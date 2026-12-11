@@ -92,6 +92,11 @@ func (m *Metrics) securitySeries(name, q string) ([]gen, bool) {
 	case "sanset_powermax_array_info":
 		for i, a := range e.Arrays {
 			model, ucode := ArrayVersion(i)
+			if _, up := m.DefChangePick(); up == a { // upgraded last night (defchange.go)
+				add(map[string]string{"instance": e.unisphereOf(a), "array": a, "model": model, "ucode": defPMaxFrom}, m.defVersionGen(DefChangePMax, true))
+				add(map[string]string{"instance": e.unisphereOf(a), "array": a, "model": model, "ucode": ucode}, m.defVersionGen(DefChangePMax, false))
+				continue
+			}
 			add(map[string]string{"instance": e.unisphereOf(a), "array": a, "model": model, "ucode": ucode}, func(float64) float64 { return 1 })
 		}
 	case "node_labels":
@@ -105,6 +110,11 @@ func (m *Metrics) securitySeries(name, q string) ([]gen, bool) {
 				seen[k] = true
 				add(map[string]string{"cluster": v.Cluster, "node": v.Node, "version": ontapVersion(v.Cluster)}, func(float64) float64 { return 1 })
 			}
+		}
+		// The OpenShift ONTAP cluster upgraded to 9.18.1 two nights ago (defchange.go).
+		if up, _ := m.DefChangePick(); up != "" && !seen[up+"/"+up+"-01"] {
+			add(map[string]string{"cluster": up, "node": up + "-01", "version": defONTAPFrom}, m.defVersionGen(DefChangeONTAP, true))
+			add(map[string]string{"cluster": up, "node": up + "-01", "version": defONTAPTo}, m.defVersionGen(DefChangeONTAP, false))
 		}
 	case "sanset_powermax_sg_unreducible_bytes", "sanset_powermax_sg_reducible_bytes", "sanset_powermax_sg_drr":
 		first := strings.Contains(q, "tfirst_over_time")

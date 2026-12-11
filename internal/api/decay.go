@@ -29,6 +29,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/defchange"
 	"github.com/peleg2312/sanset/internal/logx"
 )
 
@@ -353,6 +354,9 @@ type DecayReport struct {
 	Measures []DecayMeasureInfo
 	Errors   []string
 	At       time.Time
+	// DefChanged: rows left out because their system's numbers stepped
+	// with a new definition at an upgrade inside the 5 weeks (docs/definition-changes.md).
+	DefChanged []string `json:",omitempty"`
 }
 
 // judgeDecay turns one object's weekly points into a row, or false when it
@@ -557,6 +561,7 @@ func (s *Server) loadDecay(ctx context.Context, now time.Time) (*DecayReport, er
 		return nil, errors.Join(errs...)
 	}
 	rep := &DecayReport{Rows: []DecayRow{}, Kinds: map[string]int{}, At: now}
+	defs := DefChanges(ctx, s.Metrics, now) // definition changes at upgrades (defchange.go)
 	for i := range decayWeeks {
 		rep.Weeks = append(rep.Weeks, start.Add(time.Duration(i)*decayWeek))
 	}
@@ -569,7 +574,17 @@ func (s *Server) loadDecay(ctx context.Context, now time.Time) (*DecayReport, er
 		if !skip {
 			objs := m.build(d)
 			info.Checked = len(objs)
-			rep.Rows = append(rep.Rows, rankDecay(m, objs)...)
+			for _, r := range rankDecay(m, objs) {
+				sys := r.System
+				if m.Kind == "switch" {
+					sys = r.Object // the switch; System is its fabric
+				}
+				if mk := decayDefChange(defs, m.ID, sys, levelStart, end); mk != nil {
+					rep.DefChanged = append(rep.DefChanged, decayLine(r)+": "+mk.Text)
+					continue
+				}
+				rep.Rows = append(rep.Rows, r)
+			}
 		}
 		rep.Measures = append(rep.Measures, info)
 	}
@@ -580,6 +595,29 @@ func (s *Server) loadDecay(ctx context.Context, now time.Time) (*DecayReport, er
 	rep.Total = len(rep.Rows)
 	rep.Errors = append([]string{}, d.errs...)
 	return rep, nil
+}
+
+// decayDefChange is the definition change that explains a row's rise, or
+// nil: a step at an upgrade inside the weeks compared, in the row's family.
+func decayDefChange(defs *defchange.Set, measure, system string, from, to time.Time) *defchange.Marker {
+	plat, fam := "", ""
+	switch measure {
+	case "array_lat", "sg_lat":
+		plat, fam = defchange.PlatPowerMax, defchange.FamLatency
+	case "array_iops", "sg_iops", "sg_iosize", "fe_dir", "fe_port":
+		plat, fam = defchange.PlatPowerMax, defchange.FamWorkload
+	case "pflex_lat":
+		plat, fam = defchange.PlatPowerFlex, defchange.FamLatency
+	case "ontap_lat":
+		plat, fam = defchange.PlatONTAP, defchange.FamLatency
+	case "pool_growth":
+		fam = defchange.FamCapacity // any platform: the row's system is the array, PowerFlex system or cluster
+	case "switch_busy", "switch_crc":
+		fam = defchange.FamWorkload
+	default:
+		return nil
+	}
+	return defs.First(plat, system, fam, from, to)
 }
 
 // decayLine is one row in words: "Storage group SG_X (0001): Write latency p95 1.2 -> 2.1 ms (x1.75, up 4 of 4 weeks)".

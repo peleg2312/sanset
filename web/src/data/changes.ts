@@ -162,3 +162,18 @@ export type WIDSChoice = {
   VC: string; Name: string; Datastores: number; Mounted: number; SizeBytes: number; VMs: number;
   Systems: string[]; Site?: string; Rank?: number; Headroom?: number; State: string; Why: string;
 };
+
+/** "Definition changed" markers at source upgrades (/api/defchanges, docs/definition-changes.md). */
+export type DefKnown = { vendor: string; version: string; family: string; metric: string; note: string; link?: string };
+export type DefDriver = { Name: string; Before: number; After: number; Steady: boolean };
+export type DefMarker = {
+  ID: string; Platform: string; Component: string; System: string; Family: "latency" | "capacity" | "workload"; Metric: string; Unit: string;
+  From: string; To: string; At: string; Status: "marked" | "expected" | "real" | "waiting";
+  Before?: number; After?: number; ChangePct?: number; Drivers: DefDriver[] | null; Known?: DefKnown; Why: string; Text: string;
+  Dismissed?: boolean; DismissedBy?: string; DismissedAt?: string; Note?: string;
+};
+export type DefUpgrade = { Platform: string; System: string; From: string; To: string; At: string };
+export type DefChangesResp = {
+  Markers: DefMarker[]; Upgrades: DefUpgrade[]; Known: DefKnown[]; Counts: Record<string, number>; Active: number; Window: string;
+  From: string; At: string; Disabled?: boolean; Errors?: string[]; CanEdit: boolean; Why?: string;
+};

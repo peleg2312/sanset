@@ -3,6 +3,7 @@ import { WhoIsHurting } from "../components/Analysis";
 import { InvestigateButton } from "../components/InvestigateButton";
 import { lunHealthQ, lunQ, objLatencyQ } from "../queries";
 import { LatencyChart, type ChartLine } from "../components/LatencyChart";
+import { useDefMarks } from "../components/DefMarks";
 import "./storage.css";
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
@@ -299,9 +300,10 @@ const objLines: ChartLine[] = [["write", "Write", "#cf3f1c", 1.5, undefined], ["
 
 // ObjLatency charts the device's storage group (or PowerFlex or NetApp volume) like the VM chart:
 // write and read with the normal for this hour of the week and its band. Hidden when the device has no such object.
-function ObjLatency({ naa }: { naa: string }) {
+function ObjLatency({ naa, platform, system }: { naa: string; platform: string; system?: string }) {
   const [range, setRange] = useState("6h");
   const q = useQuery(objLatencyQ(naa, range));
+  const defs = useDefMarks(platform, system, "latency"); // a new definition at an upgrade (docs/definition-changes.md)
   const d = q.data;
   if (!d?.Kind) return null;
   const banded = !!d.Series.normal?.length;
@@ -314,7 +316,7 @@ function ObjLatency({ naa }: { naa: string }) {
           {latRanges.map(([r, l]) => <button key={r} type="button" aria-pressed={range === r} onClick={() => setRange(r)}>{l}</button>)}
         </div>
       </div>
-      <div className="pb"><LatencyChart vc="" name={d.ID ?? naa} range={range} query={objLatencyQ(naa, range)} lines={objLines} empty={`No samples for ${d.ID}`} /></div>
+      <div className="pb"><LatencyChart vc="" name={d.ID ?? naa} range={range} query={objLatencyQ(naa, range)} lines={objLines} empty={`No samples for ${d.ID}`} defMarks={defs} /></div>
     </section>
   );
 }
@@ -544,7 +546,7 @@ function LunPageNow() {
       <PathLatencyBlock lun={d.NAA} />
       {removeFirst && removal}
 
-      <ObjLatency naa={d.NAA} />
+      <ObjLatency naa={d.NAA} platform={pm ? "powermax" : pf ? "powerflex" : na ? "ontap" : ""} system={pm?.Array ?? pf?.System ?? na?.Cluster} />
       {hq.isPending && (
         <section className="pn" aria-label="Checking latency by layer" aria-busy="true">
           <div className="ph"><h2>Latency by layer</h2><span className="note">checking…</span></div>

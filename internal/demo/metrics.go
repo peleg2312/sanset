@@ -184,7 +184,8 @@ func (m *Metrics) query(q string, start, end float64, step time.Duration) []metr
 		res := metrics.Series{Labels: g.labels}
 		val := func(t float64) float64 {
 			v := g.f(t)
-			v *= m.decayFactor(name, g.labels, t) // slow decay: the past was better (decay.go)
+			v *= m.decayFactor(name, g.labels, t)     // slow decay: the past was better (decay.go)
+			v *= m.defchangeFactor(name, g.labels, t) // a definition change at an upgrade (defchange.go)
 			if g.counter {
 				v *= win * steps
 			}
@@ -199,7 +200,9 @@ func (m *Metrics) query(q string, start, end float64, step time.Duration) []metr
 			}
 			v := val(t)
 			if wk {
-				v = weeklyVal(func(x float64) float64 { return g.f(x) * m.decayFactor(name, g.labels, x) }, t, g.counter)
+				v = weeklyVal(func(x float64) float64 {
+					return g.f(x) * m.decayFactor(name, g.labels, x) * m.defchangeFactor(name, g.labels, x)
+				}, t, g.counter)
 			}
 			switch {
 			case normal:

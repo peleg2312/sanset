@@ -305,6 +305,7 @@ func New(cfg *config.Config, sink metrics.Sink) (*Collector, error) {
 		srcs: config.Enabled(cfg.Sources), names: sourceNames(cfg.Sources), all: cfg.Sources, siteRules: cfg.SiteRules(), th: cfg.API.Thresholds, reload: make(chan struct{}, 1),
 		live: liveMetrics{tee: tee, routes: &metrics.Routes{}}}
 	c.applyMetrics(cfg)
+	api.SetDefChange(cfg.API.DefChange) // definition-changed markers the baselines ignore (api/defchange.go)
 	c.brain = brain.NewSyncer(filepath.Join(filepath.Dir(cfg.Collector.TopologyPath), "brain.json"), cfg.Brain)
 	// No GitLab token: the access key comes from the session key (brain.Key).
 	c.brain.SharedKeyFile = cfg.API.Auth.SessionKeyFile
@@ -326,6 +327,8 @@ func (c *Collector) Reload(n *config.Config) {
 	c.all = n.Sources
 	c.siteRules = n.SiteRules()
 	c.th = n.API.Thresholds // anomaly and surge jobs: the same limits as the api replicas
+	// Definition-changed markers the baselines ignore (api/defchange.go).
+	api.SetDefChange(n.API.DefChange)
 	c.srcMu.Unlock()
 	select {
 	case c.reload <- struct{}{}:

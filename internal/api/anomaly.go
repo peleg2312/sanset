@@ -111,6 +111,10 @@ func normKey(kind, system, id string) string { return kind + "\x00" + system + "
 func SeasonalNormals(ctx context.Context, vc *VMClient, now time.Time, t *config.Thresholds) (out []Normal, learning int, err error) {
 	period, need := season(t)
 	var errs []error
+	// Definition changes at upgrades (defchange.go): a week from before one is
+	// read on today's definition (times the step), or left out when the step
+	// was not measured, so the new level is not off normal.
+	defs := DefChanges(ctx, vc, now)
 	for _, f := range anomFamilies {
 		type acc struct {
 			sys, id       string
@@ -144,12 +148,17 @@ func SeasonalNormals(ctx context.Context, vc *VMClient, now time.Time, t *config
 				}
 				sys, id := f.key(x.Labels)
 				k := sys + "\x00" + id
+				fac, drop := defRebase(defs, f.Kind, sys, now.Add(-off), now)
+				if drop {
+					continue
+				}
 				a := objs[k]
 				if a == nil {
 					a = &acc{sys: sys, id: id}
 					objs[k] = a
 				}
-				s := sd[k]
+				s := sd[k] * fac
+				v *= fac
 				a.n++
 				a.sum += v
 				a.sq += v * v

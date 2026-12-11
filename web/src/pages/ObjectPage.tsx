@@ -4,9 +4,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import uPlot from "uplot";
-import { api, num, type ObjCell, type ObjMetric, type ObjPageResp, type ObjTable } from "../api";
+import { api, num, type DefMarker, type ObjCell, type ObjMetric, type ObjPageResp, type ObjTable } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { fmtDateTime } from "../format";
+import { DefMarkNote, defMarkPlugin, defPlatform, useDefMarks } from "../components/DefMarks";
 
 // One page for every object SANset knows that has no page of its own (NetApp volume,
 // aggregate, node, SVM; PowerMax SRP, director, port; PowerFlex pool, SDS, SDC;
@@ -86,9 +87,13 @@ function Tile({ m }: { m: ObjMetric }) {
 const COLORS = ["#cf3f1c", "#4b3a9c", "#e8902a", "#2f6b3a", "#7a5c99", "#a35a0c"];
 
 /** The history of the metrics of one group (same unit) on one chart, with limits dashed. */
-function Chart({ ms, title }: { ms: ObjMetric[]; title: string }) {
+function Chart({ ms, title, defs = [] }: { ms: ObjMetric[]; title: string; defs?: DefMarker[] }) {
   const ref = useRef<HTMLDivElement>(null);
   const unit = ms[0]?.Unit;
+  // A new definition at an upgrade (docs/definition-changes.md): on latency and space charts.
+  const fam = unit === "ms" || unit === "us" ? "latency" : unit === "bytes" ? "capacity" : "workload";
+  const marks = defs.filter((m) => m.Family === fam);
+  const markKey = marks.map((m) => m.ID).join("|");
   const data = useMemo(() => {
     const ts = [...new Set(ms.flatMap((m) => (m.Points ?? []).map((p) => p[0])))].sort((a, b) => a - b);
     const idx = new Map(ts.map((t, i) => [t, i]));
@@ -109,18 +114,20 @@ function Chart({ ms, title }: { ms: ObjMetric[]; title: string }) {
     const u = new uPlot({
       width: el.clientWidth || 600, height: 170, series,
       axes: [{}, { size: 84, values: (_u, vs) => vs.map((v) => fmtObj(v, unit)) }],
-      legend: { live: true }, cursor: { drag: { x: false, y: false } },
+      legend: { live: true }, cursor: { drag: { x: false, y: false } }, plugins: [defMarkPlugin(marks)],
       scales: { y: { range: (_u, lo, hi) => [Math.min(0, lo), hi > 0 ? hi * 1.1 : 1] } },
     }, [data.ts, ...data.cols, ...data.lims] as uPlot.AlignedData, el);
     const ro = new ResizeObserver(() => u.setSize({ width: el.clientWidth, height: 170 }));
     ro.observe(el);
     return () => { ro.disconnect(); u.destroy(); };
-  }, [data, ms, unit]);
+  }, [data, ms, unit, markKey]);
   if (data.ts.length < 2) return null;
+  const inRange = marks.filter((m) => { const t = Date.parse(m.At) / 1000; return t >= data.ts[0] && t <= data.ts[data.ts.length - 1]; });
   return (
     <div className="ob-chart">
       <h3>{title}</h3>
       <div ref={ref} />
+      <DefMarkNote marks={inRange} />
     </div>
   );
 }
@@ -203,6 +210,7 @@ export function ObjectPage() {
     queryFn: ({ signal }) => api<ObjPageResp>(`/api/obj/${encodeURIComponent(kind)}?${key}&range=${rng}`, signal),
     refetchInterval: 120_000, retry: false,
   });
+  const defs = useDefMarks(defPlatform(kind), params.get("array") ?? params.get("cluster") ?? params.get("system") ?? undefined);
   if (q.isPending) return <Loading what={kind} />;
   if (q.isError) return <Failed error={q.error} onRetry={() => q.refetch()} />;
   const d = q.data;
@@ -255,7 +263,7 @@ export function ObjectPage() {
           <div className="ob-tiles">{ms.map((m) => <Tile key={m.Key} m={m} />)}</div>
           <p className="note ob-tnote">Now is the last sample; average and peak over the last {RANGES.find((r) => r[0] === rng)?.[1] ?? rng}; normal is the median of the 7 days before.</p>
           <div className="ob-charts">
-            {[...groups.entries()].map(([g, list]) => <Chart key={g} ms={list} title={groupTitle[list[0].Group] ?? list[0].Group} />)}
+            {[...groups.entries()].map(([g, list]) => <Chart key={g} ms={list} title={groupTitle[list[0].Group] ?? list[0].Group} defs={defs} />)}
           </div>
         </section>
       )}

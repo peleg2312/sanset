@@ -16,6 +16,7 @@ function once<T>(imp: () => Promise<T>): () => Promise<T> {
 export const pages = {
   FabricPage: once(() => import("./pages/FabricPage")),
   RolloutsPage: once(() => import("./pages/RolloutsPage")),
+  DefChangesPage: once(() => import("./pages/DefChangesPage")),
   FlowsPage: once(() => import("./pages/FlowsPage")),
   PathsPage: once(() => import("./pages/PathsPage")),
   ImpactPage: once(() => import("./pages/ImpactPage")),
@@ -96,6 +97,7 @@ function plan(path: string, search: URLSearchParams, qc: QueryClient): (() => un
     case "whatif": return [pages.WhatIfPage];
     case "history": return [pages.HistoryPage];
     case "rollouts": return [pages.RolloutsPage];
+    case "defchanges": return [pages.DefChangesPage];
     case "checks": return [pages.ChecksPage];
     case "gameday": return [pages.GamedayPage];
     case "neighbours": return [pages.NeighboursPage];

@@ -3,6 +3,7 @@ import { ErrText } from "../components/ErrText";
 import "uplot/dist/uPlot.min.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import uPlot from "uplot";
+import { DefMarkNote, defMarkPlugin } from "../components/DefMarks";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, arrayHref, arrayLabel, bytes, enc, fmtDate, fmtDayMonth, num, qs, type Capacity, type Pool, type Surges } from "../api";
@@ -102,6 +103,7 @@ function PoolChart({ p }: { p: Pool }) {
         },
         // Space is never below zero: a steep trend fitted back in time must not draw a negative axis.
         scales: { y: { range: (_u, _min, max) => [0, Math.max(max, p.Total / 2 ** 40) * 1.05] } },
+        plugins: p.DefChange ? [defMarkPlugin([p.DefChange])] : [], // a new definition at an upgrade (docs/definition-changes.md)
         series: [{}, ...fc.map(([label, stroke, width, dash]) => ({ label, stroke, width, dash, points: { show: false } }))],
         axes: [
           // "Dec 7", as everywhere else; never uPlot's US "12/7".
@@ -136,6 +138,7 @@ function PoolChart({ p }: { p: Pool }) {
       <div style={{ position: "relative", flex: "1 1 auto", minHeight: 220 }}>
         <div ref={el} style={{ position: "absolute", inset: 0 }} role="img" aria-label={`Used space of ${p.Name} with its trend, pool size ${bytes(p.Total)}`} />
       </div>
+      {p.DefChange && <DefMarkNote marks={[p.DefChange]} />}
     </>
   );
 }

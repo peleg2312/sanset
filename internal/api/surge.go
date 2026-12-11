@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/defchange"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/topology"
 )
@@ -79,6 +80,7 @@ func poolGrowths(ctx context.Context, vc *VMClient, now time.Time, t *config.Thr
 	end := now.Truncate(time.Minute)
 	var out []poolGrowth
 	var errs []error
+	defs := DefChanges(ctx, vc, now) // definition changes at upgrades (defchange.go)
 	for _, src := range capacitySources {
 		by := src.By[0] + ", " + src.By[1]
 		key := func(l map[string]string) string { return l[src.By[0]] + "\x00" + l[src.By[1]] }
@@ -108,6 +110,10 @@ func poolGrowths(ctx context.Context, vc *VMClient, now time.Time, t *config.Thr
 				g.usual = (pts[n-2][1] - pts[0][1]) / float64(n-2)
 			}
 			g.surge = isSurge(g, t)
+			// A used-space step from a new definition at an upgrade is not growth.
+			if g.surge && defs.First(src.Platform, g.array, defchange.FamCapacity, end.Add(-surgeWindow-time.Hour), end) != nil {
+				g.surge = false
+			}
 			out = append(out, g)
 		}
 	}

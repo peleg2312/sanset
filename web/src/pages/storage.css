@@ -541,3 +541,6 @@ td.rc-step { white-space: normal; }
 .dc-sub { display: block; color: var(--muted); }
 .dc-th { margin-top: 8px; font-size: 13px; }
 .dc-pager { display: flex; gap: 8px; align-items: center; }
+/* Definition changes (DefChangesPage): the dismiss controls. */
+.dc-act { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.dc-act .inp { min-width: 120px; flex: 1 1 120px; }

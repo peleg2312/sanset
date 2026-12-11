@@ -126,6 +126,8 @@ type API struct {
 	Investigations Investigations `yaml:"investigations"`
 	// Tuner proposes threshold changes from the team's verdicts (docs/rule-tuner.md).
 	Tuner Tuner `yaml:"tuner"`
+	// DefChange marks source upgrades that change how a number is computed (docs/definition-changes.md).
+	DefChange DefChange `yaml:"defchange"`
 	// OpticsForecast tunes the optics trend forecast (docs/optics.md, Forecast).
 	OpticsForecast OpticsForecast `yaml:"optics_forecast"`
 	// SlowDrain tunes the slow-drain protection coverage (docs/slow-drain-protection.md).
@@ -1053,6 +1055,7 @@ func (c *Config) Validate() error {
 	errs = append(errs, c.API.Apps.validate()...)
 	errs = append(errs, c.API.Thresholds.validate()...)
 	errs = append(errs, c.API.Tuner.validate()...)
+	errs = append(errs, c.API.DefChange.validate()...)
 	errs = append(errs, c.API.Upgrade.validate()...)
 	switch c.API.Settings.Editors {
 	case "", EditorsAdmins, EditorsEveryone, EditorsNobody:
