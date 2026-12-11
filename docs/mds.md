@@ -120,6 +120,9 @@ Read-only: the client only sends `cli_show`, and every command must pass
 - SAN Analytics, where the switch has it: per-flow ECT and DAL counters
   (`sanset_mds_flow_*`), one `show analytics query` per side per cycle, plus
   per-LUN detail on demand. See docs/flows.md.
+- SAN Analytics ITL rows every `mds.itl.every` (15m), the cycle's one extra read:
+  per-path latency, I/O size, outstanding I/Os and errors (`sanset_mds_path_*`),
+  the slowest ITLs per switch (`sanset_mds_itl_*`). See docs/path-latency.md.
 
 ## Assumptions to check on site (`sanset probe -source mds-a1`)
 

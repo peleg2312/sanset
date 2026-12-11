@@ -17,6 +17,7 @@ export const pages = {
   FabricPage: once(() => import("./pages/FabricPage")),
   RolloutsPage: once(() => import("./pages/RolloutsPage")),
   FlowsPage: once(() => import("./pages/FlowsPage")),
+  PathsPage: once(() => import("./pages/PathsPage")),
   ImpactPage: once(() => import("./pages/ImpactPage")),
   FailurePairsPage: once(() => import("./pages/FailurePairsPage")),
   CapacityPage: once(() => import("./pages/CapacityPage")),
@@ -88,6 +89,7 @@ function plan(path: string, search: URLSearchParams, qc: QueryClient): (() => un
       return [pages.LunList];
     case "fabric": return seg.length === 1 ? [pages.FabricPage, fetch(fabricQ())] : [pages.FabricPage];
     case "flows": return [pages.FlowsPage];
+    case "paths": return [pages.PathsPage];
     case "impact": return [pages.ImpactPage];
     case "failure-pairs": return [pages.FailurePairsPage];
     case "change": return [pages.ChangePage];

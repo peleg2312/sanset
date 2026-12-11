@@ -395,6 +395,7 @@ func (s *Server) ApplyConfig(c *config.Config) {
 	SetThresholds(c.API.Thresholds)
 	s.SetTuner(c.API.Tuner) // rule tuner settings and decisions (tuner.go)
 	SetOpticsForecast(c.API.OpticsForecast)
+	SetSlowDrain(c.API.SlowDrain) // slow-drain protection levels and driver rows (slowdrain.go)
 	SetStaleAfter(c.API.StaleAfter)
 	s.applyMetricsLive(c)
 	// Answers that depend on these: drop them now rather than within a minute.

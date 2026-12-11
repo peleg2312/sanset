@@ -219,6 +219,15 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `api.optics_forecast.horizon_days` | 60 | Flag only a crossing of the optic's level within this many days. |
 | `api.optics_forecast.error_growth` | 2 | Port errors: this week at least this many times last week... |
 | `api.optics_forecast.min_errors` | 100 | ...and at least this many errors this week. |
+| `api.slow_drain` | | Slow-drain protection coverage ([docs/slow-drain-protection.md](slow-drain-protection.md)). |
+| `api.slow_drain.min_windows` | 4 | A repeat offender: at least this many slow-drain 15-minute windows or credit losses in 30 days... |
+| `api.slow_drain.min_days` | 2 | ...on at least this many different days. |
+| `api.slow_drain.host_fpin` | | Site rows for HBA driver FPIN support, tried before the built-in table (first match wins). |
+| `api.slow_drain.host_fpin[].driver` | | ESXi driver name: `nfnic`, `lpfc`, `qlnativefc`. |
+| `api.slow_drain.host_fpin[].min_version` | | Lowest driver version the row covers (empty: any). |
+| `api.slow_drain.host_fpin[].min_esxi` | | Lowest ESXi release the row covers, e.g. `8.0U3e` (empty: any). |
+| `api.slow_drain.host_fpin[].verdict` | yes | `yes` (acts on FPIN) or `no`. |
+| `api.slow_drain.host_fpin[].note` | | Where the fact comes from, shown on the page. |
 | `api.metrics_db` | **chart** | The metrics database as deployed, shown on Settings > Metrics database. Written by the chart; not set by hand. |
 | `api.metrics_db.mode` | | `builtin` or `external`. |
 | `api.metrics_db.replicas` | | |
@@ -262,6 +271,17 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `collector.topology_gap` | `5m` | Least time between two topology rebuilds after the first. |
 | `collector.topology_warmup` | `6m` | A new leader with a topology on disk waits this long before its first build. |
 | `collector.min_queue_depth` | 32 | ESXi device queue depth below which `mp_queue_depth` flags a LUN ([docs/multipath.md](multipath.md)). |
+| `collector.port_monitor` | | MDS port-monitor policy audit ([docs/port-monitor.md](port-monitor.md)). Read at each topology build. |
+| `collector.port_monitor.slowport_ms` | 1 | Slowport-monitor delay expected on core and edge ports, ms (Cisco: 1). |
+| `collector.port_monitor.reference` | Cisco sample policies | Replaces the reference values of single counters, per port type. |
+| `collector.port_monitor.reference[].type` | | `edge` or `core`. |
+| `collector.port_monitor.reference[].counter` | | Counter name as in the config, e.g. `txwait`. |
+| `collector.port_monitor.reference[].poll` | | Poll interval, seconds. |
+| `collector.port_monitor.reference[].mode` | | `delta` or `absolute`. |
+| `collector.port_monitor.reference[].rising` | | Rising threshold. |
+| `collector.port_monitor.reference[].falling` | | Falling threshold. |
+| `collector.port_monitor.reference[].event` | | Event level of both thresholds. |
+| `collector.port_monitor.reference[].off` | false | The reference does not monitor this counter. |
 | `collector.fingerprints` | | Workload fingerprints job ([docs/fingerprints.md](fingerprints.md)). |
 | `collector.fingerprints.off` | false | Stop the fingerprints job (no reads, no state). |
 | `collector.fingerprints.kinds` | all | Kinds fingerprinted: `sg`, `pflex`, `ontap`, `vm`, `dev`. |
@@ -321,6 +341,8 @@ One entry per system read. Common keys first, then the per-type blocks.
 | `sources[].unisphere.categories` | `StorageGroup, FEPort, SRP, FEDirector` | |
 | `sources[].unisphere.device_metrics` | `false` | Per-device latency and IOPS every 5 min in ranged calls (docs/per-lun.md). Turn on after `sanset probe` says OK. |
 | `sources[].unisphere.device_range` | `1000` | Devices per ranged call. |
+| `sources[].unisphere.bulk_perf` | `auto` | Unisphere 10.5 bulk performance read: every category (and the devices) of an array in one call. `auto` when the server reports 10.5+ and answers it, `on` on any version, `off` never. Falls back per call (docs/powermax-105.md). |
+| `sources[].unisphere.fpin` | `auto` | Read the FPIN notices the arrays logged from the 10.5 REST API (one call per array per 5 min). `auto` on 10.5+, `on` on any version, `off` never (docs/powermax-105.md). |
 | `sources[].mds` | | One source per MDS switch ([docs/mds.md](mds.md)). |
 | `sources[].mds.fabric` | | `A` or `B`. |
 | `sources[].mds.counter_commands` | `show interface`, `show interface counters detailed` | Plain `show` commands only. |
@@ -330,6 +352,12 @@ One entry per system read. Common keys first, then the per-type blocks.
 | `sources[].mds.health_every` | `6h` (at least `1h`) | |
 | `sources[].mds.answer_timeout` | `150s` | How long one NX-API call may take to start answering. A joined call that times out is split, one command per call, for that switch from then on. |
 | `sources[].mds.config_backup` | true | Daily running-config copy ([docs/config-backup.md](config-backup.md)). |
+| `sources[].mds.itl` | | Per initiator-target-LUN SAN Analytics read: per-path latency ([docs/path-latency.md](path-latency.md)). |
+| `sources[].mds.itl.enabled` | true | Read ITL rows where the switch has SAN Analytics. |
+| `sources[].mds.itl.every` | `15m` (at least `5m`) | How often the ITL rows are read. |
+| `sources[].mds.itl.top_n` | 50 (at most 500) | ITLs per switch kept as their own series, slowest first. |
+| `sources[].mds.itl.max_rows` | 100000 (at least 1000) | ITL rows read per switch per round; more is reported as partial. |
+| `sources[].mds.itl.side` | `auto` | `auto` (initiator view, then target view when it has no rows), `initiator` or `target`. |
 | `sources[].ucs` | | UCS Central or Manager ([docs/ucs.md](ucs.md)). |
 | `sources[].ucs.mode` | `central` | Or `manager` (one source per domain). |
 | `sources[].ucs.endpoint` | `/xmlIM/central-mgr` (manager: `/nuova`) | |

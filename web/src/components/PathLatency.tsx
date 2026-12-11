@@ -1,0 +1,95 @@
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { api, enc, qs, type PathLat, type PathLatency } from "../api";
+import "./pathlatency.css";
+
+// Per-path latency from MDS SAN Analytics (docs/path-latency.md): one line with the switch-side split
+// (array vs path) and who owns the time, then a table of the paths behind a toggle. A path much slower
+// than the host's other paths to the same array opens the table and is marked: a path problem, not the array.
+const ms = (v: number | null | undefined) => (v == null ? "–" : `${v < 9.95 ? v.toFixed(1) : v.toFixed(0)} ms`);
+const n1 = (v: number | null | undefined, unit = "") => (v == null ? "–" : `${v < 10 ? v.toFixed(1) : v.toFixed(0)}${unit}`);
+const verdict: Record<string, [string, string]> = {
+  path: ["Path", "crit"], array: ["Array", "warn"], normal: ["Normal", "info"], idle: ["No I/O", "info"],
+};
+const short = (w: string) => (w.startsWith("fcid ") ? w : `…${w.split(":").slice(-3).join(":")}`);
+
+export function pathLatencyQ(p: { vm?: string; host?: string; lun?: string; window?: string; limit?: number }) {
+  return {
+    queryKey: ["pathlat", p.vm ?? "", p.host ?? "", p.lun ?? "", p.window ?? "30m", p.limit ?? 100],
+    queryFn: ({ signal }: { signal: AbortSignal }) => api<PathLatency>(`/api/paths/latency${qs({ vm: p.vm, host: p.host, lun: p.lun, window: p.window, limit: p.limit })}`, signal),
+    staleTime: 60_000,
+  };
+}
+
+function ownerLine(d: PathLatency): string {
+  if (d.ECTMs == null) return d.Note || "No per-path numbers.";
+  const split = `Switch-side time ${ms(d.ECTMs)}: ${ms(d.DALMs)} in the array, ${ms(d.PathMs)} on the path`;
+  if (d.Owner === "path" && d.Imbalanced > 0) return `${split}. ${d.Imbalanced === 1 ? "One path is" : `${d.Imbalanced} paths are`} much slower than the host's other paths to the same array: a path problem, not the array.`;
+  if (d.Owner === "path") return `${split}. Most of it is outside the array: transfer, fabric or host.`;
+  if (d.Owner === "array") return `${split}. Most of it is the array's.`;
+  return `${split}. Normal.`;
+}
+
+export function PathRows({ rows, showHost }: { rows: PathLat[]; showHost?: boolean }) {
+  return (
+    <table className="pl-table">
+      <thead><tr>
+        {showHost && <th>Host</th>}<th>HBA</th><th>Array port</th><th>Fabric</th><th title="Exchange completion time: command to status">ECT</th>
+        <th title="Data access latency: command to first data, the array's part">In array</th><th title="ECT minus DAL: transfer, fabric and host side">On path</th>
+        <th title="Median ECT of the host's other paths to the same array">Siblings</th><th>IOPS</th><th>MB/s</th><th>I/O KB</th><th title="I/Os in flight">Queued</th><th title="Aborts and failures a minute">Errors/min</th><th>Verdict</th>
+      </tr></thead>
+      <tbody>
+        {rows.map((p) => {
+          const [vt, tone] = p.Imbalanced ? ["Path (imbalanced)", "crit"] : verdict[p.Verdict] ?? [p.Verdict, "info"];
+          return (
+            <tr key={`${p.Fabric}|${p.Initiator.FCID}|${p.Target.FCID}`} className={p.Imbalanced ? "crit" : ""}
+              title={`Seen on ${p.Switch}, fabric ${p.Fabric}, VSAN ${p.VSAN}${p.WriteHostDelayMs != null ? `; write data from host ${ms(p.WriteHostDelayMs)}, array asks for it after ${ms(p.WriteArrayDelayMs)}` : ""}`}>
+              {showHost && <td>{p.Initiator.Host ? <Link to={`/hosts/${enc(p.Initiator.VC)}/${enc(p.Initiator.Host)}`}>{p.Initiator.Host.split(".")[0]}</Link> : "–"}</td>}
+              <td className="mono" title={p.Initiator.WWPN}>{short(p.Initiator.WWPN)}</td>
+              <td className="mono" title={p.Target.WWPN}>{p.Target.FEPort ? `${p.Target.Array} ${p.Target.FEPort}` : short(p.Target.WWPN)}</td>
+              <td>{p.Fabric}</td>
+              <td className="n" title={`read ${ms(p.ReadMs)}, write ${ms(p.WriteMs)}`}><b>{ms(p.ECTMs)}</b></td>
+              <td className="n">{ms(p.DALMs)}</td>
+              <td className="n">{ms(p.PathMs)}</td>
+              <td className="n">{ms(p.SiblingMs)}</td>
+              <td className="n">{n1(p.IOPS)}</td>
+              <td className="n">{n1(p.MBps)}</td>
+              <td className="n">{n1(p.IOKB)}</td>
+              <td className="n">{n1(p.Outstanding)}</td>
+              <td className={`n ${p.ErrorsPerMin ? "warn" : ""}`}>{n1(p.ErrorsPerMin)}</td>
+              <td><span className={`tag ${tone}`}>{vt}</span></td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+/** Per-path latency of a VM, host or device (give one of vm, host, lun as "vc/name" or an NAA). */
+export function PathLatencyBlock(p: { vm?: string; host?: string; lun?: string }) {
+  const [open, setOpen] = useState(false);
+  const q = useQuery(pathLatencyQ(p));
+  if (q.isPending) return null;
+  if (q.isError) return <section className="pl"><div className="pl-line note">Per-path latency not read: {q.error instanceof Error ? q.error.message : String(q.error)}</div></section>;
+  const d = q.data;
+  const rows = d.Paths ?? [];
+  if (!rows.length && !d.Wanted) return null; // no SAN Analytics on this estate: nothing to say here
+  const show = open || d.Imbalanced > 0;
+  const tone = d.Owner === "path" ? "callout crit" : d.Owner === "array" ? "callout warn" : "note";
+  return (
+    <section className="pl" aria-label="Per-path latency">
+      <div className={`pl-line ${tone}`}>
+        <b>Per-path latency</b> ({d.Window}, SAN Analytics): {ownerLine(d)}
+        {d.Note && d.ECTMs != null ? <span className="muted"> {d.Note}</span> : null}
+        {d.Errors?.length ? <span className="muted"> ({d.Errors.join("; ")})</span> : null}{" "}
+        {rows.length > 0 && <button type="button" className="link" aria-expanded={show} onClick={() => setOpen(!show)}>{show ? "hide paths" : `show ${rows.length} paths`}</button>}
+      </div>
+      {show && rows.length > 0 && <PathRows rows={rows} />}
+      {show && (d.LUNs?.length ?? 0) > 0 && (
+        <p className="note pl-luns">Slowest LUNs on these paths: {d.LUNs!.slice(0, 8).map((l) => `LUN ${l.LUN} via ${l.Array || short(l.TargetWWPN)} ${ms(l.ECTMs)}`).join(", ")}</p>
+      )}
+    </section>
+  );
+}

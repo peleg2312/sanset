@@ -1,0 +1,20 @@
+/* Latency budget (LatencyBudget.tsx): the same colours as the diagnosis bar (styles.css .tseg.w-*). */
+.lbud .lbud-say { margin: 0 0 2px; font-size: 14.5px; }
+.lbud .sub { margin: 0 0 8px; }
+.lbud-svg { display: block; width: 100%; height: 150px; }
+.lbud-svg .lb-grid { stroke: var(--line-2); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.lbud-svg .lb-ax { font: 10px Inter, system-ui, sans-serif; fill: var(--muted); }
+.lb-host { fill: #a79fb3; background: #a79fb3; }
+.lb-path { fill: #8d80c4; background: #8d80c4; }
+.lb-array { fill: #b88a52; background: #b88a52; }
+.lbud-svg .lb-unexplained { fill: url(#lb-hatch); }
+.lb-dot.lb-unexplained { background: repeating-linear-gradient(45deg, #ece6df 0 2px, #c9bfb3 2px 4px); }
+.lbud-leg { list-style: none; margin: 8px 0 4px; padding: 0; display: grid; gap: 3px; font-size: 13px; color: var(--ink-2); }
+.lbud-leg li { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.lbud-leg li.own { color: var(--ink); font-weight: 600; }
+.lbud-leg .lb-dot { display: inline-block; flex: none; width: 9px; height: 9px; border-radius: 2px; }
+.lbud-leg .nm { color: var(--muted); font-style: italic; }
+.lbud-leg .src { color: var(--muted); font-weight: 400; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.lbud .evid { font-size: 13px; }
+.lbud .evid summary { cursor: pointer; color: var(--ink-2); }
+.inc-layer { margin: 6px 0 0; }

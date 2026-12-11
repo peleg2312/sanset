@@ -41,6 +41,7 @@ Snapshot tables (no schema bump; an API reading an older snapshot shows "no copi
 - **Switch configs** page (`/switch-config`): golden rules over every switch, fabric twins, last 7 days.
 - **What changed**: kind "Switch config"; a row opens that day's diff.
 - **Settings > Golden rules**: the rules (below).
+- **Switch configs > Port monitor**: the port-monitor policy audit from the same copies ([port-monitor.md](port-monitor.md)).
 - API: `GET /api/fabric/{switch}/config?day=YYYY-MM-DD`, `GET /api/config-compare`,
   `POST /api/fabric/{switch}/config/explain?day=` (model only). MCP tool `switch_config_diff`.
 

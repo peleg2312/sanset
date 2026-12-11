@@ -125,6 +125,8 @@ type API struct {
 	Tuner Tuner `yaml:"tuner"`
 	// OpticsForecast tunes the optics trend forecast (docs/optics.md, Forecast).
 	OpticsForecast OpticsForecast `yaml:"optics_forecast"`
+	// SlowDrain tunes the slow-drain protection coverage (docs/slow-drain-protection.md).
+	SlowDrain SlowDrainCfg `yaml:"slow_drain"`
 }
 
 // Memory is where the incident memory is kept (records, notes, audit).
@@ -358,6 +360,9 @@ type Collector struct {
 	// MinQueueDepth: the ESXi device queue depth below which the
 	// mp_queue_depth check flags a LUN (docs/multipath.md). Default 32.
 	MinQueueDepth int `yaml:"min_queue_depth"`
+	// PortMonitor: reference values for the MDS port-monitor policy audit
+	// (docs/port-monitor.md). Empty: Cisco's sample edge and core policies.
+	PortMonitor PortMonitor `yaml:"port_monitor"`
 	// TopologyWarmup: a collector that just took the lease and already has a
 	// topology.db on disk waits this long before its first build, so the
 	// sources refresh its inventory first (the standby's is stale). Default 6m.
@@ -624,6 +629,14 @@ type UnisphereOptions struct {
 	DeviceMetrics bool `yaml:"device_metrics,omitempty"`
 	// DeviceRange: devices per ranged call (default 1000).
 	DeviceRange int `yaml:"device_range,omitempty"`
+	// BulkPerf: the Unisphere 10.5 bulk performance read, several
+	// categories (and the devices) of one array in one call
+	// (docs/powermax-105.md). "" or "auto": used when the server reports
+	// 10.5 or later and answers it; "on": tried on any version; "off": never.
+	BulkPerf string `yaml:"bulk_perf,omitempty"`
+	// FPIN: read the array's FPIN (fabric congestion) notifications where
+	// the REST API offers them (10.5+). "" or "auto": when offered; "off": never.
+	FPIN string `yaml:"fpin,omitempty"`
 }
 
 // MDSOptions tune the NX-API pull of one MDS switch (one source per switch).
@@ -651,6 +664,8 @@ type MDSOptions struct {
 	// mask secrets and keep 30 days of copies for the config diff.
 	// Default true. docs/config-backup.md.
 	ConfigBackup *bool `yaml:"config_backup,omitempty"`
+	// ITL: the per initiator-target-LUN SAN Analytics read (docs/path-latency.md).
+	ITL MDSITL `yaml:"itl,omitempty"`
 }
 
 // ReadConfigBackup reports whether the daily running-config copy is read.

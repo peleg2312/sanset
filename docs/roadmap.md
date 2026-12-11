@@ -38,6 +38,18 @@ Every feature works without a model and lists its site assumptions in its doc.
 
 ### Research ideas 2026-12-10
 
+- Per-path latency from SAN Analytics (idea 8): every 15 min one ITL pull query per analytics switch (no clear/differential, field sets by NX-OS release, port by port past 20000 rows, NVMe ITN views), differences summed per path (host HBA x array port) with ECT, DAL, I/O size, outstanding I/Os, errors and the 9.2(2) write delay split; slowest ITLs kept; imbalanced path (2x its siblings) = path problem; API `/api/paths/latency`, MCP `path_latency`, `PathLatency()` for the latency budget, VM/host/LUN pages and Fabric > Path latency (docs/path-latency.md).
+
+- Slow-drain protection coverage (idea 6): per switch DIRL, FPIN sent, portguard, slowport monitor and drop timeouts from the NX-OS release and daily config copy; per host HBA whether it acts on FPIN (ESXi and driver version table); 30-day repeat offenders ranked by stalls x VMs, unprotected first. Congestion > Protection, `/api/fabric/slowdrain`, MCP `slow_drain_coverage` (docs/slow-drain-protection.md).
+
+- 2026-12-10, idea E5 PowerMax 10.5 lighter reads: on Unisphere 10.5 one bulk call per array for every category and one
+  for every device (118 -> 15 calls per 5 min per Unisphere on the full sim, FPIN included), same series and source times,
+  per-call fallback; FPIN notices from the arrays as `sanset_powermax_fpin_events`, on the host page, Events, slow-drain
+  diagnosis, `/api/fpin`, MCP `fpin_notices` and `events`. Path and fields assumed, feature-detected (docs/powermax-105.md).
+- Port-monitor policy audit (section E idea 4): each MDS switch's active port-monitor policies, read from the daily config backup (no switch call, NX-OS 6.2-9.4 syntax), against Cisco's sample edge/core policies, the fabric twin and the majority; findings with severity and fix lines as text; Switch configs > Port monitor, `/api/fabric/portmonitor`, MCP `port_monitor_audit`, check `mds_port_monitor` (docs/port-monitor.md).
+
+- Latency budget per VM and the layer at fault (ideas E2 and E9): ESXi KAVG, path (SAN Analytics ECT - DAL), array service time and "unexplained" from one formula shared with the diagnosis bar; history on every VM page, `/api/vms/{vc}/{name}/budget`, MCP `latency_budget`, `diagnose_vm` `Layers`, Ask answers and incident pages say "Layer at fault: array (4.1 of 5.3 ms)" (docs/latency-budget.md).
+
 - 2026-12-10, idea 11 workload fingerprints: per-object fingerprint (SG, PowerFlex volume, ONTAP LUN, VM, device),
   robust weekday baseline, Ledoit-Wolf Mahalanobis with per-feature contributions, CUSUM change points with a fixed
   false-alarm budget, impact ranking, k-medoids workload types, plain-word explanations. API `/api/fingerprints`,

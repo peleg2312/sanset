@@ -47,12 +47,13 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `slow_now` | slowest VMs now, causes, slow storage groups |
 | `insights` | groups and volumes far off their 4-week normal; pools full soon |
 | `list_incidents` | incidents (problems that started together on one part of the SAN): id, element, start, end, blast radius; `state`, `since`, `query` (docs/incidents.md) |
-| `incident` | one incident by id: element and its path, blast radius with sample VMs, hosts and PVs, every member signal |
+| `incident` | one incident by id: element and its path, blast radius with sample VMs, hosts and PVs, every member signal, `LayerAtFault` (the layer at fault of its slowest sample VM) |
 | `similar_incidents` | past incidents built like this one (weighted Jaccard over cause codes, element kinds, objects, metric shape, time of day; not text), with what people confirmed and fixed, and a "Seen before" line; by `incident`, `vm` + `case`, or `element` + `causes` (docs/memory.md) |
 | `object_notes` | engineers' notes on objects (array, director, switch, storage group, host, incident); `element`, `query`. Read-only: notes are added on the object's page |
 | `investigate` | investigate an incident, a complaint as written or an object over a past window: evidence, hypotheses tested, leading cause, unknowns, read-only next steps; or read one by `id` (docs/investigations.md) |
 | `vm` | one VM's full SAN path and disks |
 | `diagnose_vm` | why one VM is slow: verdict, cause code, every hop |
+| `latency_budget` | one VM's latency split into ESXi host, path, array and unexplained over a range, the layer at fault (docs/latency-budget.md); `diagnose_vm` carries the split for now in `Layers` |
 | `peer_outliers` | the odd one out among peers: a host slower than the others on its storage, a busy FE port, a slow SDS, one HBA with errors or all the traffic, one port-channel member carrying the channel's load (docs/outliers.md, docs/portchannel.md) |
 | `slow_vms_share` | what the slow VMs share: path parts ranked by lift against all VMs (docs/bubbleup.md) |
 | `rank_causes` | graph walk from the slow VMs: the shared elements most likely to be the cause, with evidence and BubbleUp agreement (docs/graph-rca.md) |
@@ -69,10 +70,13 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `what_if` | simulate scale, move, clone or a new workload: pool runway, FE busy, write pending, ISLs, SRDF before and after, or rank arrays for placement (docs/whatif.md) |
 | `fabric_health` | both fabrics: ports with errors, slow drain, logged-out HBAs |
 | `fabric_congestion` | congested switch ports and slow drain over time (docs/congestion.md) |
+| `path_latency` | per-path ECT, DAL, IOPS, I/O size, outstanding I/Os and errors from SAN Analytics ITL rows; imbalanced paths; path vs array owner (docs/path-latency.md) |
+| `slow_drain_coverage` | slow-drain protection per switch (DIRL, FPIN sent, portguard, slowport monitor, NX-OS release) and the 30-day repeat offenders, unprotected first (docs/slow-drain-protection.md) |
 | `fabric_optics` | SFP optics near their limits (docs/optics.md) |
 | `optics_forecast` | SFP optics getting worse: days until they cross their levels; port errors growing week over week (docs/optics.md) |
 | `fabric_switch_health` | switch CPU, memory, fans, power, temperature (docs/switch-health.md) |
 | `switch_config_diff` | MDS daily config backups: one switch's changes per day with the diff, hosts on changed ports and zones, twin and golden compare; without `switch`, golden and twin over every switch (docs/config-backup.md) |
+| `port_monitor_audit` | MDS port-monitor policies from the config backups against Cisco's sample policies, the fabric twin and the majority: findings with severity and the config lines to fix them; filters switch, fabric, severity (docs/port-monitor.md) |
 | `capacity` | every pool with growth and days until full |
 | `replication_health` | SRDF and SnapMirror lag and state (docs/replication.md) |
 | `capacity_surges` | pools that grew far more than usual in the last 3 hours, and who grew them |
@@ -93,6 +97,7 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `recent_changes` | what changed in the topology and ONTAP events, newest first (docs/changes.md) |
 | `as_of` | a VM, host or device as it was at a past time: path then vs now, changes before, incidents, latency around it (docs/time-machine.md) |
 | `events` | syslog storage events (docs/events.md): QUEUE FULL and SCSI errors per device, host and path, dead paths, APD/PDL, port-monitor trips, link failures, credit loss, FPIN, zone changes |
+| `fpin_notices` | FPIN notices the PowerMax arrays logged (Unisphere 10.5 REST, docs/powermax-105.md): congestion, peer congestion, link integrity, delivery disruption per host HBA, array port and time; also in `events` as ArrayFPIN |
 | `new_log_patterns` | log templates new in the last 24 h or 5x their usual rate (Drain, counted by SANset; the model only labels them) |
 | `sources` | each source's version, last success and lag |
 | `rollouts` | version rollouts (ESXi, HBA driver, NX-OS, PowerMaxOS, PowerFlex, UCS) with progress and fault rates after the change vs the old version; verdict fine / watch / stop (docs/rollouts.md) |
@@ -210,7 +215,10 @@ the storage off its normal (Insights). Short PowerMax serials ("array 0009") and
 names work in list questions. The example "why is ... slow" names this site's slowest VM. "What is
 wrong" ranks problems as Home does. "Fabric" lists congestion culprits, ports
 flapping or down and failing switch checks. A VM name in several vCenters gets
-one answer per vCenter, slow first; name the vCenter to ask about one. If the model fails or times out, the answer
+one answer per vCenter, slow first; name the vCenter to ask about one. A slow VM's answer names the layer at
+fault with its numbers ("Layer at fault: array (4.1 of 5.3 ms)", docs/latency-budget.md), from the diagnosis's
+`Layers`, with or without a model; the model is told to cite those numbers, and the number check finds them in
+`diagnose_vm`'s result. If the model fails or times out, the answer
 falls back to the same basic answer and says why.
 
 List questions ("VMs on array X slower than 10 ms", "PVCs in namespace etl") get the live list as a table,

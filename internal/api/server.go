@@ -94,6 +94,8 @@ type Server struct {
 	evCache        cache[*events.Set]
 	evFail         atomic.Int64 // unix nanoseconds of the last failed events read
 	patCache       cache[*patternsResp]
+	// fpinCache: FPIN notices from the arrays (fpin.go).
+	fpinCache cache[fpinCached]
 
 	// Memory is the incident memory: records, notes, runbook drafts (api.memory); nil: off.
 	Memory *MemoryConf
@@ -166,6 +168,7 @@ type Server struct {
 	rolloutCache  cache[*rolloutsResp] // rollouts.go: per snapshot, 5 minutes
 	diagCache     cache[*Diagnosis]
 	flowCache     cache[*flowSet]
+	pathCache     cache[*pathSet]                // per-path latency per window (pathlatency.go)
 	trendCache    cache[map[string][][2]float64] // flow ECT trends per page of initiators and range
 	insCache      cache[*insightsResp]
 	seasCache     cache[map[string]Normal] // hour-of-week normals of groups and volumes (anomaly.go)
@@ -319,6 +322,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("GET /api/incidents", s.incidentsList)
 	mux.HandleFunc("GET /api/incidents/{id}", s.incidentGet)
+	mux.HandleFunc("GET /api/incidents/{id}/layers", s.incidentLayersGet) // layer at fault (latency_budget_api.go)
 	// Grafana's webhook contact point: its own token, not a sign-in (auth.Guard lets it through).
 	mux.HandleFunc("POST /api/alerts/grafana", s.alertsGrafana)
 	s.memRoutes(mux)
@@ -333,6 +337,7 @@ func (s *Server) Handler() http.Handler {
 	s.objRoutes(mux)
 	s.timeMachineRoutes(mux)
 	s.eventsRoutes(mux)
+	s.fpinRoutes(mux) // FPIN notices from the arrays (fpin.go, docs/powermax-105.md)
 	s.siteRoutes(mux)
 	s.gamedayRoutes(mux)
 	s.routes = mux

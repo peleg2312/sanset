@@ -11,6 +11,7 @@ func (s *Server) perfRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/vms/{vc}/{name}/arrayview", s.arrayView)
 	mux.HandleFunc("GET /api/vms/{vc}/{name}/hops", s.hops)
 	mux.HandleFunc("GET /api/vms/{vc}/{name}/diagnosis", s.diagnose)
+	mux.HandleFunc("GET /api/vms/{vc}/{name}/budget", s.vmBudget)
 	mux.HandleFunc("GET /api/vms/{vc}/{name}/live", s.vmLive) // vcenter source: last 5 min at 20 s
 	mux.HandleFunc("GET /api/hosts/{vc}/{name}/target-ports", s.snap(s.hostPortPerf))
 	mux.HandleFunc("GET /api/hosts/{vc}/{name}/aria-paths", s.snap(s.esxPaths))
@@ -22,6 +23,7 @@ func (s *Server) perfRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/rootcause/walk", s.rootcauseWalk)
 	mux.HandleFunc("GET /api/flows", s.flows)
 	mux.HandleFunc("GET /api/flows/luns", s.flowLUNs)
+	mux.HandleFunc("GET /api/paths/latency", s.snap(s.pathLatency))
 	mux.HandleFunc("GET /api/luns/{naa}/device-latency", s.deviceLatency)
 	mux.HandleFunc("GET /api/luns/{naa}/health", s.deviceHealth)
 	mux.HandleFunc("GET /api/luns/{naa}/load", s.lunPageLoad)

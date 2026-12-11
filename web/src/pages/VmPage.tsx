@@ -8,6 +8,7 @@ import { api, bps, iops, kilo, mbPerSec, num, type MaxKind, splitText, type VMSt
 import { Failed } from "../components/Status";
 import { SanPath, devName, diskHealth, disksOf, pathProblems, type Disk, type PathMode, type Problem } from "../components/SanPath";
 import { VmDiskChart } from "../components/VmDiskChart";
+import { LatencyBudget } from "../components/LatencyBudget";
 import { VmLoadFor } from "../components/VmLoad";
 import { VmLive } from "../components/VmLive";
 import { Diagnosis, causeLabel, useDiagnosis, type PathRisk } from "../components/Diagnosis";
@@ -19,6 +20,7 @@ import { PathChanges, historyStart, usePathChanges } from "../components/ChangeL
 import { StaleNote } from "../components/Stale";
 import { PathStrip } from "../components/Answer";
 import { TargetPorts } from "../components/TargetPorts";
+import { PathLatencyBlock } from "../components/PathLatency";
 import { VmAnswer, slowLimit, vmStops } from "./VmAnswer";
 import { shortCause } from "../plain";
 import { has, usePresent } from "../components/present";
@@ -166,6 +168,7 @@ function VmPageNow() {
 
       <PathStrip stops={vmStops(d, vc, disks, plats, fabrics, hbas.size, upHBAs.size, fc, dg.data, vmSt, hq.isPending || dg.isPending, () => openTab("path"))} />
       <TargetPorts ports={hops?.TargetPorts} notes={hops?.PortNotes} />
+      <PathLatencyBlock vm={`${vc}/${name}`} />
 
       {/* Load: IOPS, MB/s and latency now, read and write. */}
       <VmLoadFor vc={vc} name={name} hops={hops} />
@@ -182,6 +185,8 @@ function VmPageNow() {
         </div>
         <div className="pb"><VmDiskChart vc={vc} name={name} range={range} marks={chg.data?.Rows ?? undefined} normal={hops?.Write.Normal} slowAt={slowLimit(hops)} /></div>
       </section>
+      {/* Where the latency comes from over the same range (latency budget, docs/latency-budget.md). */}
+      <LatencyBudget vc={vc} name={name} range={range} />
 
       <section className="vm-detail" id="vm-detail" aria-labelledby="vm-detail-h">
         <div className="vmd-head">

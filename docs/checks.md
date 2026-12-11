@@ -36,6 +36,7 @@ Page: **Health checks** (`/checks`). API: `GET /api/checks`,
 | hba_mixed_cluster | warning | compute cluster whose hosts run more than one HBA driver or firmware for the same HBA model ([multipath.md](multipath.md); "no data" when the kuparashit export has no HBA details) |
 | pflex_unmapped_in_use | warning | PowerFlex volume ESXi uses (datastore, RDM, or hosts see it) that PowerFlex maps to no SDC (needs PowerFlex) |
 | source_field_drift | critical | a source's answers dropped or retyped a field SANset reads (read from the collector's sampled answers, not the topology; docs/drift.md) |
+| mds_port_monitor | warning | MDS switch and port type with a critical or warning port-monitor audit finding: no policy, a slow-drain counter missing or ×2 looser, portguard errordisable, slowport-monitor off (read from the config backups; [port-monitor.md](port-monitor.md)) |
 
 Two owners is data corruption: neither side knows the other. A Released PV
 counts too (a Delete policy would remove the volume under the other owner).

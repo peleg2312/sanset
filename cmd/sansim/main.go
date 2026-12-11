@@ -61,6 +61,7 @@ func main() {
 	mdsSlow := flag.String("mds-slow", "", "some or all MDS switches answer joined NX-API calls slowly (3 s): with a short -answer wait the collector must split calls")
 	harvestVer := flag.String("harvest-version", "", "fake Harvest exporters serve this Harvest release's metric and label shapes, e.g. 24.05 (no serial_hex, no lun_total_ops) or 22.08; empty: 26.11 (docs/vendor/harvest.md)")
 	pfGen2 := flag.String("pflex-gen2", "", "PowerFlex systems that answer like 5.x (Gen2, /dtapi metrics): some (one in three) or all")
+	uniVer := flag.String("unisphere-version", "", "Unisphere servers that answer as 10.5 (bulk performance read, FPIN notifications): some (servers 2 and 4) or 10.5 (all); empty: 10.1 (docs/powermax-105.md)")
 	pfNoBulk := flag.Bool("pflex-no-bulk", false, "PowerFlex gateways answer 404 to the bulk statistics query (per-type form only)")
 	kupShape := flag.String("kup-shape", "a", "shape of the fake kuparashit API's downloads: a (by vCenter), b (rows), c (by name); docs/kuparashit.md")
 	devMetrics := flag.Bool("device-metrics", true, "turn on the PowerMax per-device pull (unisphere.device_metrics) in the written config (docs/per-lun.md)")
@@ -95,6 +96,7 @@ func main() {
 		e.MakeBadDay()
 	}
 	e.PFNoBulk = *pfNoBulk
+	e.UniVersion = *uniVer
 	e.PFGen2 = *pfGen2
 	e.MDSReleases = *mdsRel
 	e.HarvestVersion = *harvestVer

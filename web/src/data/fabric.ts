@@ -58,6 +58,27 @@ export type CongestedPort = {
 export type CongestionResp = { Ports: CongestedPort[]; Culprits: number; Victims: number; Spreading: number; RxWait: boolean; TxWaitWarn: number; UtilWarn: number; UtilBad: number; Errors: string[] | null; At: string;
   /** Switches with load but no TxWait readings (NX-OS 8.2): slow drain not measured there. */
   NoTxWait?: string[] };
+// Slow-drain protection coverage (/api/fabric/slowdrain, docs/slow-drain-protection.md).
+/** yes | no | unknown; host FPIN also "bug" (a release with the StorageFPIN bug: FPIN must stay off). */
+export type SDVerdict = "yes" | "no" | "bug" | "unknown" | "";
+export type SlowDrainSwitch = {
+  Switch: string; Fabric: string; Site: string; Version: string; CanFPIN: SDVerdict; CanDIRL: SDVerdict; ReleaseNote?: string;
+  ConfigDay: string; FPM: boolean; Policies: string[] | null; Actions: string[] | null; SendsFPIN: SDVerdict; DIRL: SDVerdict; Portguard: SDVerdict;
+  SlowportMs: number; CongDropMs: number; NoCreditDropMs: number; Hosts: number; HostFPIN: Record<string, number> | null; VMs: number;
+  Offenders: number; Unprotected: number; Fix: string[] | null;
+};
+export type SlowDrainOffender = {
+  Switch: string; Fabric: string; Site: string; Port: string; Kind: "host" | "fi" | "array"; Attached: string; Host?: string; Hosts: number;
+  Array?: string; ArrayPort?: string; Windows: number; Days: number; CreditLoss: number; VMsOnSwitch: number; Score: number;
+  SendsFPIN: SDVerdict; DIRL: SDVerdict; Portguard: SDVerdict; HostFPIN: SDVerdict; HostFPINWhy?: string; HostFPINLink?: string;
+  Coverage: "protected" | "portguard" | "unprotected" | "unknown"; How: string; Shared?: boolean;
+};
+export type SlowDrainRule = { Side: string; What: string; From: string; Verdict: string; Note: string; Link: string };
+export type SlowDrainFabric = { Fabric: string; Switches: number; WithDIRL: number; WithFPIN: number; WithPortguard: number; NoRelease: number; NoCopy: number; Offenders: number; Unprotected: number };
+export type SlowDrainResp = {
+  Switches: SlowDrainSwitch[]; Offenders: SlowDrainOffender[]; Total: number; Coverage: Record<string, number>; Fabrics: SlowDrainFabric[] | null;
+  Rules: SlowDrainRule[]; MinWindows: number; MinDays: number; TxWaitWarn: number; Errors: string[] | null; At: string;
+};
 export type OpticPort = {
   Switch: string; Fabric: string; Port: string; Kind: string; Attached: string; Host: string; State: "bad" | "weak" | "dropping" | "ok"; Text: string;
   RxDBm: number; TxDBm: number; RxNormal: number; RxDrop: number; RxMargin: number; RxWarnLo: number; RxAlarmLo: number; TxWarnLo: number; TxAlarmLo: number;
@@ -163,3 +184,11 @@ export type ClusterRisk = { VC: string; Cluster: string; Site?: string; Hosts: n
   TwoAwayHosts: number; TwoAwayVMs: number; Pairs: number; WorstPair?: PairElem[] | null; WorstPairVMs: number };
 export type PairsResp = { Rows: FailurePair[]; Total: number; Offset: number; Limit: number; Clusters: ClusterRisk[]; ClustersTotal: number; ClusterOffset: number; ClusterLimit: number;
   OneAwayHosts: number; TwoAwayHosts: number; Devices: number; Families: number; NotJudged: number; Millis: number; Notes: string[] | null; Kinds: string[]; Site: string };
+/** GET /api/fabric/portmonitor: the MDS port-monitor policy audit (docs/port-monitor.md). fix: config lines, text only. */
+export type PMonFinding = { switch: string; fabric: string; severity: "crit" | "warn" | "info"; kind: string; type?: string; policy?: string; counter?: string; text: string; fix: string[] };
+export type PMonRefValue = { poll: number; mode: string; rising: number; rising_event: number; falling: number; falling_event: number; off: boolean };
+export type PMonSwitchRow = { switch: string; fabric: string; release: string; twin: string; edge: string; core: string; enabled: boolean;
+  slowport: Record<string, number>; fpm: boolean; crit: number; warn: number; info: number; top: string[] };
+export type PMonResp = { available: boolean; note: string; source: string; source_url: string; overrides: number; slowport_ms: number;
+  reference: { counter: string; edge: PMonRefValue; core: PMonRefValue }[]; switches: PMonSwitchRow[]; findings: PMonFinding[];
+  counts: Record<string, number>; total: number };

@@ -1,0 +1,6 @@
+{"system":"000120000001","resource_type":"performance-categories","categories":[
+ {"id":"StorageGroup","metric_instances":[{"id":"SG_ORA","metrics":[{"Timestamp":1765087500000,"HostIOs":1200,"ResponseTime":0.8,"WriteResponseTime":1.1,"PercentVPSpace":12}]}]},
+ {"id":"FEPort","metric_instances":[{"id":"OR-1C:0","metrics":[{"Timestamp":1765087500000,"PercentBusy":22.5,"IOs":900}]}]},
+ {"id":"SRP","error":{"status":400,"message":"Category not available for this system"}},
+ {"id":"Array","message":"","metric_instances":[{"id":"000120000001","metrics":[{"Timestamp":1765087500000,"PercentCacheWP":11,"WPCount":44000}]}]}
+],"paging":{"total_instances":4,"remaining_instances":0}}

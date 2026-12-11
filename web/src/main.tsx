@@ -37,6 +37,7 @@ const page = <K extends string>(load: () => Promise<Record<K, ComponentType>>, n
 const FabricList = page(pages.FabricPage, "FabricList");
 const SwitchPage = page(pages.FabricPage, "SwitchPage");
 const FlowsPage = page(pages.FlowsPage, "FlowsPage");
+const PathsPage = page(pages.PathsPage, "PathsPage");
 const ImpactPage = page(pages.ImpactPage, "ImpactPage");
 const FailurePairsPage = page(pages.FailurePairsPage, "FailurePairsPage");
 const CapacityPage = page(pages.CapacityPage, "CapacityPage");
@@ -126,6 +127,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="fabric/:name" element={<SwitchPage />} />
               <Route path="fabric/fi/:domain/:side" element={<FIPage />} />
               <Route path="flows" element={<FlowsPage />} />
+              <Route path="paths" element={<PathsPage />} />
               <Route path="congestion" element={<CongestionPage />} />
               <Route path="optics" element={<OpticsPage />} />
               <Route path="top-ports" element={<TopPortsPage />} />

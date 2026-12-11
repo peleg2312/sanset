@@ -26,7 +26,9 @@ downloads (a: by vCenter, b: rows in `{"data": [...]}`, c: by name;
 docs/kuparashit.md). `-kup-folder` points the config at the folder instead
 (needed for the `kup-partial` fault, which cuts a folder file). The written config turns on the
 PowerMax per-device pull (`unisphere.device_metrics`, docs/per-lun.md); `-device-metrics=false`
-leaves it off. The collector writes to a
+leaves it off. `-unisphere-version some` (servers 2 and 4) or `10.5` (all) makes Unisphere servers answer
+as 10.5: the bulk performance read and the arrays' FPIN notices, so one estate runs both paths at once
+(docs/powermax-105.md). The collector writes to a
 VictoriaMetrics at 127.0.0.1:8428 if one runs there.
 
 ## What the estate holds (`-scale full`)
@@ -188,6 +190,12 @@ so wall times are high; CPU times are the steadier number):
 Every switch answers `show running-config` (cli_show_ascii) with its zones (at most 500). The config changes a
 little each UTC day (a port shut, zone members, a port-monitor threshold); switch 3 strays from the port-monitor
 policy of the others, so the golden rule and its twin compare show it (docs/config-backup.md).
+Slow-drain protection differs by switch position (i % 4): DIRL and FPIN with slowport monitor, FPIN only, the sample's
+portguard flap, nothing; with `-mds-releases mixed` some run 8.2/8.4 (no DIRL or FPIN). `-day bad` slow-drain ports
+become repeat offenders once a few days of history exist (docs/slow-drain-protection.md).
+The config carries Cisco's sample edge and core port-monitor policies (9.4 syntax) with a few gaps per fabric for
+the port-monitor audit: mds-a02 no core policy, mds-a05 slowport-monitor off on core, mds-b03 portguard errordisable,
+mds-b06 txwait not monitored (docs/port-monitor.md).
 
 ## SAN Analytics in the simulator
 3 MDS per fabric answer `show analytics query` (cli_show_ascii); the rest refuse it,
@@ -195,6 +203,10 @@ like a switch without analytics. Each host HBA has IT flows to its two zoned FE
 ports. About 8% of hosts on a hot storage group get slow flows (array verdict) and
 about 0.7% of flows lose time in the fabric (fabric verdict). ITL answers up to 64
 LUNs per initiator. Unisphere answers the per-device Volume/metrics POST (60 min max).
+The periodic ITL read (`select <fields> from fc-scsi.scsi_initiator_itl_flow [where port=X] limit N`)
+answers every flow's LUNs with only the asked fields, plus bytes, aborts, failures, outstanding I/Os and the
+write host/array delay. One path is degraded: host `DegradedPathHost()`'s second fabric A array port, ~10 ms
+with DAL 8% and aborts (docs/path-latency.md).
 
 ## Planted peer outlier
 Every estate (normal day and bad day) has one host whose VMs are all slow in Aria while its storage group is

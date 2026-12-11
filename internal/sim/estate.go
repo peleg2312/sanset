@@ -159,6 +159,10 @@ type Estate struct {
 	// MDSSlow: "some" (switch 2, 6, ...) or "all" switches answer a joined
 	// NX-API call slowly (mdsSlowJoined), like the site's busy directors.
 	MDSSlow string
+	// UniVersion makes Unisphere servers answer as 10.5 (bulk performance
+	// read, FPIN notifications; uni105.go): "" none, "some" (servers 2, 4),
+	// "10.5" or "all" every server.
+	UniVersion string
 	// PFESXi are the ESXi hosts that run the SDC of each PowerFlex system
 	// (system -> hosts, SDC id PFESXiSDCID(system, i)).
 	PFESXi [][]*Host

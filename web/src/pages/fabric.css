@@ -573,3 +573,41 @@ details.imp-caveat p { margin: 4px 0 0; }
 .cg-tbl.op-fc tr.op-has-why td { border-bottom: 0; padding-bottom: 2px; }
 .cg-tbl.op-fc tr.op-why td { padding-top: 0; font-size: 12.5px; color: var(--muted); white-space: normal; overflow: visible; }
 .op-fc-none { padding: 4px 0 8px; }
+
+/* Congestion views (Now / Protection) and slow-drain protection (CongestionProtection.tsx). */
+.fz-head.cg-head > .tabs { margin-left: auto; }
+.sd-sum { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: stretch; margin: 10px 0 12px; }
+.sd-tile { display: flex; flex-direction: column; align-items: flex-start; min-width: 118px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card, transparent); cursor: pointer; font: inherit; text-align: left; }
+.sd-tile b { font-size: 20px; font-variant-numeric: tabular-nums; }
+.sd-tile span { font-size: 12px; color: var(--muted); }
+.sd-tile.crit b { color: var(--critical-ink); }
+.sd-tile.warn b { color: var(--warning); }
+.sd-tile.ok b { color: var(--ok); }
+.sd-tile.on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.sd-fab { display: flex; flex-direction: column; gap: 2px; justify-content: center; padding: 6px 12px; font-size: 13px; border-left: 1px solid var(--line); }
+.sd-fab .warn { color: var(--warning); }
+.sd-yn { font-size: 12px; font-weight: 600; }
+.sd-yn.sd-yes { color: var(--ok); }
+.sd-yn.sd-no { color: var(--critical-ink); }
+.sd-yn.sd-bug { color: var(--warning); }
+.sd-yn.sd-unknown, .sd-yn.sd-na { color: var(--muted); }
+.sd-tag { margin-left: 6px; }
+.sd-fix details summary { cursor: pointer; font-size: 12px; }
+.sd-fix ul { margin: 4px 0 0 16px; padding: 0; font-size: 12px; }
+.sd-rules { padding: 10px 14px; }
+.sd-rules summary { cursor: pointer; font-weight: 600; }
+.sd-sw td:first-child, .sd-off td:first-child { white-space: nowrap; }
+.sd-sw td.mono .sd-tag { font-family: inherit; }
+/* Port-monitor audit (Switch configs > Port monitor) */
+.pm-tbl .pm-sev { width: 92px; }
+.pm-tbl .pm-sw { width: 130px; }
+.pm-tbl .pm-kind { width: 190px; }
+.pm-tbl .sub { display: block; }
+.pm-text { white-space: normal; }
+.pm-top { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pm-fix { margin-top: 4px; }
+.pm-fix pre { margin: 4px 0 0; padding: 6px 8px; background: var(--sand); border-radius: 4px; white-space: pre; overflow-x: auto; font-size: 12px; }
+.pm-ref { padding: 10px 14px; }
+.pm-ref summary { cursor: pointer; font-weight: 600; }
+.pm-link { background: none; border: 0; padding: 0; color: var(--accent, #4b3a9c); cursor: pointer; font: inherit; font-variant-numeric: tabular-nums; }
+.pm-link:disabled { color: var(--ink-2); cursor: default; }

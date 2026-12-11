@@ -1,0 +1,9 @@
+/* Per-path latency block (components/PathLatency.tsx) and the Paths page. */
+.pl { margin: 8px 0 12px; }
+.pl-line { padding: 8px 12px; border-radius: 8px; line-height: 1.5; }
+.pl-table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 13px; }
+.pl-table th, .pl-table td { padding: 4px 8px; text-align: left; border-bottom: 1px solid rgba(30, 27, 46, 0.08); white-space: nowrap; }
+.pl-table td.n, .pl-table th:nth-child(n + 5) { text-align: right; }
+.pl-table tr.crit td { background: rgba(207, 63, 28, 0.06); }
+.pl-table td.warn { color: #8a5a00; }
+.pl-luns { margin: 6px 0 0; }

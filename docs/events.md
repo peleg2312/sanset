@@ -18,6 +18,10 @@ What you get:
   "ESXi log (syslog)" with two causes; Home's morning brief "From the logs";
   MCP tools `events` and `new_log_patterns`.
 
+FPIN notices the PowerMax arrays themselves logged (Unisphere 10.5 REST) are read by the collector,
+not from syslog, and show on this page and in `events` as `ArrayFPIN` even when syslog is off
+(docs/powermax-105.md).
+
 ## Why VictoriaLogs
 
 One more single binary from the VictoriaMetrics team (same operations, same air-gap

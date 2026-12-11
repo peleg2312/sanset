@@ -1,0 +1,8 @@
+Total number of rows: 1
+{ "values": {
+ "1": {"port": "fc2/3", "vsan": 20, "initiator_id": "0x2a0100", "target_id": "0x2b0000", "lun": "0005-0000-0000-0000",
+  "total_read_io_count": 1000, "total_write_io_count": 500, "total_read_io_time": 1500000, "total_write_io_time": 1000000,
+  "total_read_io_initiation_time": 900000, "total_write_io_initiation_time": 300000,
+  "total_read_io_bytes": 8192000, "total_write_io_bytes": 4096000,
+  "read_io_aborts": 0, "write_io_aborts": 0, "read_io_failures": 0, "write_io_failures": 0}
+}}

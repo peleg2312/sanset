@@ -227,6 +227,13 @@ var toolList = []Tool{
 			if d == nil {
 				return nil, toolErr{"no incident " + strconv.Quote(id) + "; list_incidents gives the ids"}
 			}
+			// The layer at fault from the sample VMs' latency budgets (latency_budget_api.go).
+			if l, err := s.incidentLayers(ctx, d); err == nil {
+				return struct {
+					*IncidentDetail
+					LayerAtFault *IncidentLayers
+				}{d, l}, nil
+			}
 			return d, nil
 		},
 	},
@@ -339,6 +346,24 @@ var toolList = []Tool{
 				return nil, err
 			}
 			return s.get(ctx, "/api/vms/"+url.PathEscape(vc)+"/"+url.PathEscape(name)+"/diagnosis", nil)
+		},
+	},
+	{
+		Name: "latency_budget", Title: "Where a VM's latency comes from, over time",
+		Uses: []string{config.TypeAria, config.TypeUnisphere, config.TypeMDS, config.TypePowerFlex},
+		Description: "One VM's latency split into layers over a time range: ESXi host (KAVG, kernel and queue), path (HBA, FI, fabric: " +
+			"SAN Analytics ECT minus DAL), array service time (PowerMax, NetApp LUN via Harvest, PowerFlex volume) and unexplained " +
+			"(what no layer measures; never forced onto a layer). Per step, the mean owner over the range (Text: \"Layer at fault: array " +
+			"(4.1 of 5.3 ms)\"), the split now and at the slowest step. A layer with no measurement has null values. diagnose_vm carries " +
+			"the same split for now in Layers.",
+		Schema: obj(map[string]any{"name": vmArgs["name"], "vcenter": vmArgs["vcenter"],
+			"range": pStr("time range, e.g. 6h, 24h, 7d (default 6h)"), "kind": pEnum("latency kind, default: the slower", "write", "read")}, "name"),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			vc, name, err := s.resolve(ctx, "vm", a.str("vcenter"), a.str("name"))
+			if err != nil {
+				return nil, err
+			}
+			return s.get(ctx, "/api/vms/"+url.PathEscape(vc)+"/"+url.PathEscape(name)+"/budget", url.Values{"range": {a.str("range")}, "kind": {a.str("kind")}})
 		},
 	},
 	{
@@ -548,6 +573,59 @@ var toolList = []Tool{
 		Schema: obj(map[string]any{}),
 		run: func(ctx context.Context, s *Server, a args) (any, error) {
 			return s.get(ctx, "/api/fabric/congestion", nil)
+		},
+	},
+	{
+		Name: "path_latency", Title: "Per-path latency (SAN Analytics)",
+		Uses: []string{config.TypeMDS},
+		Description: "Latency of each SAN path (host HBA to array port) from Cisco MDS SAN Analytics ITL rows: ECT (command to status), " +
+			"DAL (command to first data: the array's part), ECT minus DAL (transfer, fabric and host side), IOPS, MB/s, I/O size, outstanding I/Os, " +
+			"aborts and failures a minute. imbalanced = one path at least 2x slower (and 2 ms more) than the host's other paths to the same array: " +
+			"a path problem, not the array. Owner names who holds the time: path, array or none. Give vm, host or lun; none lists the slow and " +
+			"imbalanced paths of the estate. LUNs lists the slowest ITLs the collector keeps.",
+		Schema: obj(map[string]any{"vm": vmArgs["name"], "host": hostArgs["name"], "vcenter": vmArgs["vcenter"],
+			"lun":    pStr("NAA id of a device"),
+			"window": pEnum("time window, default 30m", "30m", "1h", "6h", "24h"), "limit": pInt("paths, default 50, at most 100"), "offset": pInt("paths to skip")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := pageArgs(a, 50)
+			q.Set("window", a.str("window"))
+			switch {
+			case a.str("vm") != "":
+				vc, name, err := s.resolve(ctx, "vm", a.str("vcenter"), a.str("vm"))
+				if err != nil {
+					return nil, err
+				}
+				q.Set("vm", vc+"/"+name)
+			case a.str("host") != "":
+				vc, name, err := s.resolve(ctx, "host", a.str("vcenter"), a.str("host"))
+				if err != nil {
+					return nil, err
+				}
+				q.Set("host", vc+"/"+name)
+			case a.str("lun") != "":
+				q.Set("lun", toolNAA(a.str("lun")))
+			}
+			return s.get(ctx, "/api/paths/latency", q)
+		},
+	},
+	{
+		Name: "slow_drain_coverage", Title: "Slow-drain protection",
+		Uses: []string{config.TypeMDS, config.TypeKuparashit},
+		Description: "What protects each Cisco MDS switch from slow-drain devices, and the host, UCS uplink and array ports that stalled again and again " +
+			"in the last 30 days. Per switch: NX-OS release (FPIN and DIRL need 8.5(1)+), feature fpm, the active edge port-monitor policy's portguard " +
+			"actions (DIRL, FPIN, congestion-signals, flap, errordisable), slowport monitor and drop timeouts from the daily config copy, and the ESXi " +
+			"hosts by whether their HBA driver acts on FPIN (ESXi 8.0 U3e+ with nfnic 5.0.0.45+; lpfc/qlnativefc unknown unless a site row says). " +
+			"Per offender: slow-drain windows, days, credit losses, VMs on the switch, score, and coverage: protected (DIRL, or FPIN sent and acted on), " +
+			"portguard (flap or error-disable only), unprotected or unknown. Unprotected first, by score.",
+		Schema: obj(map[string]any{
+			"fabric":   pStr("A or B"),
+			"switch":   pStr("one switch"),
+			"coverage": pEnum("only offenders with this coverage", "unprotected", "unknown", "portguard", "protected"),
+			"limit":    pInt("offenders, default 30"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := url.Values{"fabric": {a.str("fabric")}, "switch": {a.str("switch")}, "coverage": {a.str("coverage")}, "limit": {strconv.Itoa(a.num("limit", 30, 500))}}
+			return s.get(ctx, "/api/fabric/slowdrain", q)
 		},
 	},
 	{
@@ -791,6 +869,31 @@ var toolList = []Tool{
 				q.Set("day", d)
 			}
 			return s.get(ctx, "/api/fabric/"+url.PathEscape(sw)+"/config", q)
+		},
+	},
+	{
+		Name: "port_monitor_audit", Title: "MDS port-monitor policy audit",
+		Uses: []string{config.TypeMDS},
+		Description: "Audit of each Cisco MDS switch's port-monitor policies, read from the daily running-config backup (no switch call). " +
+			"Compares the active edge and core policies with Cisco's sample policies (or the site's reference), the twin switch on the other " +
+			"fabric and the majority of switches. Findings: port monitor off, no active policy for a port type, only the built-in default, " +
+			"counters not monitored, thresholds looser or stricter than the reference (counts compared per second, percentages by value), " +
+			"portguard errordisable or flap (can shut or reset a port with hosts behind it), slowport-monitor off, alerts not to syslog, " +
+			"edge/core mix-ups, lines SANset does not know. Each finding has severity, plain text and the config lines that would fix it " +
+			"(text only, SANset never applies them). switch=<name> adds the parsed policies of that switch.",
+		Schema: obj(map[string]any{
+			"switch":   pStr("one switch's name"),
+			"fabric":   pEnum("only this fabric", "A", "B"),
+			"severity": pEnum("only findings of this severity", "crit", "warn", "info"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := url.Values{}
+			for _, k := range []string{"switch", "fabric", "severity"} {
+				if v := a.str(k); v != "" {
+					q.Set(k, v)
+				}
+			}
+			return s.get(ctx, "/api/fabric/portmonitor", q)
 		},
 	},
 	{
@@ -1351,7 +1454,8 @@ var toolList = []Tool{
 		Description: "Storage events SANset parsed from syslog (ESXi vmkernel/vobd, MDS, UCS FIs, PowerFlex) kept in VictoriaLogs: QUEUE FULL " +
 			"and other SCSI errors per device, host and path, dead paths, APD/PDL, lost access to a volume, MDS port-monitor trips, link failures, " +
 			"credit loss, FPIN and zone changes. Counts per device row and per switch port, plus the latest events. Off unless syslog is set up " +
-			"(the answer then says so). kind: comma-separated: " + eventKindList() + ".",
+			"(the answer then says so). kind: comma-separated: " + eventKindList() + ". " +
+			"ArrayFPIN (also without syslog): FPIN notices the PowerMax arrays logged (Unisphere 10.5 REST), per host HBA, type and array port.",
 		Schema: obj(map[string]any{
 			"host": pStr("ESXi host (with or without domain)"), "naa": pStr("device NAA"), "switch": pStr("MDS switch or FI name"),
 			"port": pStr("switch port, e.g. fc1/12"), "kind": pStr("comma-separated event kinds"),
@@ -1369,6 +1473,27 @@ var toolList = []Tool{
 				q.Set("q", v)
 			}
 			return s.get(ctx, "/api/events", q)
+		},
+	},
+	{
+		Name: "fpin_notices", Title: "FPIN notices from the PowerMax arrays",
+		Description: "Fabric Performance Impact Notifications (FPIN) the PowerMax arrays received and Unisphere 10.5 lists in its REST API: " +
+			"congestion, peer congestion, link integrity (bad link) and delivery disruption (dropped frames), counted per port they are about, " +
+			"with the host and switch port of that HBA when it is a host's, the array port that received them and the newest time. Older Unisphere " +
+			"releases do not offer them (Read is 0, the answer says so). Evidence for slow drain: a host HBA with congestion notices is slow to take frames.",
+		Schema: obj(map[string]any{
+			"host": pStr("ESXi host (with or without domain)"), "vc": pStr("vCenter of the host"), "wwn": pStr("port WWPN the notices are about"),
+			"array": pStr("PowerMax array serial"), "type": pStr("comma-separated: congestion, peer-congestion, link-integrity, delivery"),
+			"since": pEnum("how far back, default 24h", "1h", "6h", "24h", "7d"), "limit": pInt("rows, default 30, at most 100"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := url.Values{"limit": {strconv.Itoa(a.num("limit", 30, 100))}}
+			for _, k := range []string{"host", "vc", "wwn", "array", "type", "since"} {
+				if v := a.str(k); v != "" {
+					q.Set(k, v)
+				}
+			}
+			return s.get(ctx, "/api/fpin", q)
 		},
 	},
 	{

@@ -210,7 +210,21 @@ export type Diagnosis = {
   /** The VM's LUNs are on known arrays but no array step has numbers yet (first minutes after a start). */
   ArrayUnread?: boolean;
   ArrayWhy?: string; // NetApp LUN matched to no Harvest LUN: no first pull will fix it
+  /** The VM's latency split into host, path, array and unexplained, and the layer at fault (latency_budget.go). */
+  Layers?: LayerSplit | null;
 };
+
+// Latency budget (internal/api/latency_budget.go, docs/latency-budget.md).
+export type LayerKey = "host" | "path" | "array" | "unexplained";
+export type Layer = { Key: LayerKey; Name: string; Ms: number | null; Source?: string; Trimmed?: number };
+export type LayerSplit = { TotalMs: number; Layers: Layer[]; Owner: LayerKey | ""; OwnerMs: number; NotMeasured?: LayerKey[] | null; Text: string };
+export type BudgetSeries = { Key: LayerKey; Name: string; Source: string; Measured: boolean; Ms: (number | null)[] };
+export type BudgetHistory = {
+  Range: string; Step: string; Kind: "write" | "read"; Times: number[]; VM: (number | null)[]; Layers: BudgetSeries[];
+  Owner: LayerKey | ""; OwnerMs: number; MeanMs: number; Text: string; Now?: LayerSplit; Worst?: LayerSplit; WorstAt?: number;
+  Host: string; Devices: number; Notes?: string[] | null;
+};
+export type IncidentLayers = { Text: string; Owner?: LayerKey; VM?: string; Agree: number; Slow: number; Read: number; VMs: { VM: string; Slow: boolean; Layers?: LayerSplit }[] | null };
 
 export type OffNormal = { Kind: "sg" | "pflex" | "ontap"; Label: string; System: string; ID: string; NowMs: number; NormalMs: number; Ratio: number; NoNormal?: boolean;
   /** Judged against the normal for this hour of the week (Score: anomaly score; BandMs: top of the normal band). */
@@ -279,3 +293,19 @@ export type DecayRow = {
 };
 export type DecayMeasure = { ID: string; Kind: string; KindLabel: string; What: string; Unit: string; MinAbs: number; MinRel: number; Top: number; Checked: number };
 export type DecayReport = { Rows: DecayRow[]; Total: number; Kinds: Record<string, number>; Weeks: string[]; Measures: DecayMeasure[]; Errors: string[]; At: string };
+
+/** One path's numbers from SAN Analytics ITL rows (internal/api/pathlatency.go, docs/path-latency.md). */
+export type PathEnd = { FCID: string; WWPN: string; Switch: string; Port: string; VC: string; Host: string; Cluster: string; VMs: number; Array?: string; FEPort?: string };
+export type PathLat = {
+  Fabric: string; Switch: string; Side: string; Proto: string; VSAN: number; Initiator: PathEnd; Target: PathEnd; IOPS: number;
+  ECTMs: number | null; ReadMs: number | null; WriteMs: number | null; DALMs: number | null; PathMs: number | null;
+  MBps: number | null; IOKB: number | null; Outstanding: number | null; ErrorsPerMin: number | null;
+  WriteHostDelayMs?: number | null; WriteArrayDelayMs?: number | null; SiblingMs: number | null; Imbalanced: boolean;
+  Verdict: "path" | "array" | "normal" | "idle"; Source: "itl" | "it";
+};
+export type PathLUN = { Switch: string; Fabric: string; VSAN: number; Initiator: string; Target: string; InitiatorWWPN: string; TargetWWPN: string; Host: string; Array: string; LUN: string; IOPS: number; ECTMs: number | null; DALMs: number | null };
+export type PathLatency = {
+  Window: string; Paths: PathLat[] | null; Total: number; LUNs?: PathLUN[] | null;
+  ECTMs: number | null; DALMs: number | null; PathMs: number | null; Owner: "" | "path" | "array" | "none";
+  Imbalanced: number; Wanted: number; Covered: number; Note?: string; Errors: string[] | null;
+};

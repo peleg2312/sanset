@@ -264,6 +264,8 @@ func runChecks(w *writer, at string) {
 	q("SELECT count(*) FROM ocp_clusters", &nOCP)
 	q("SELECT count(*) FROM pflex_volumes", &nPF)
 	mp := w.mpNeeds()
+	var nPmon int
+	q("SELECT count(*) FROM pmon_switches", &nPmon)
 	for _, c := range Checks {
 		ran, note := true, ""
 		switch c.needs {
@@ -281,6 +283,8 @@ func runChecks(w *writer, at string) {
 			ran, note = nOCP > 0, "needs an OpenShift cluster"
 		case "pflex":
 			ran, note = nPF > 0, "needs a PowerFlex system"
+		case "pmon":
+			ran, note = nPmon > 0, "needs a running-config backup of an MDS switch"
 		default:
 			if strings.HasPrefix(c.needs, "mp:") {
 				ran, note = mp[c.needs] > 0, mpNeedNote[c.needs]

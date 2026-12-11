@@ -63,6 +63,7 @@ On top of the per-source caps:
 - **MDS config backup:** one `show running-config` call per switch per day, in a slot between 01:00 and
   03:00 UTC spread by switch name, retried at most hourly; skipped when today's copy is on disk
   (docs/config-backup.md).
+- **MDS port-monitor audit:** no call; it reads the config backup's copy (docs/port-monitor.md).
 - **Your VictoriaMetrics and Harvest's database** (Settings > Metrics): each api pod runs at most
   3 queries at once there (9 for 3 pods). VictoriaMetrics runs 2 x cores (max 16) at once and
   queues the rest, so most of its slots stay free for your Grafana. The built-in VictoriaMetrics:
@@ -81,10 +82,12 @@ inventory is included once). "Peak minute" is the busiest minute, the hourly inv
 | Aria ESXi hosts (`aria.hosts`, 2026-12-10, computed for 1,270 hosts per Aria, not yet metered) | | +2.7 per Aria | +6 (hourly: HostSystem list, one host's properties and stat keys, 3 latest-properties queries of 500 hosts) | +13 stats queries per 5 min (100 hosts each, HBA and per-LUN keys in the same call) |
 | Aria LUN queue depth (`disk:<naa>|maxQueueDepth_average`, 2026-12-10, diagnosis host depth) | | +0 | +0 | 0 calls: asked once an hour inside the host stats queries (16 more keys per host in that cycle). Computed with the full sim estate: 13 queries per Aria with or without the key (the 100-host cap binds, not the 2,000-key cap); `sansim -meter -scale small -fault hostfab`, one cycle: 2 stats queries (VMs, hosts), as before |
 | MDS (each of 12) | 0.5 | 0.5 | 5 | 4-5 per 5 min |
+| MDS SAN Analytics ITL read (`mds.itl`, 2026-12-10, sansim full scale, each of the 6 analytics switches, 56k-58k ITLs) | 0.5 | 0.67 (+10 calls an hour) | +0 (never in the inventory cycle) | 1 ITL call every 15 min (whole switch), or port by port (4 ports a call) past 20000 rows; ~55 MB of answer text a round; docs/path-latency.md |
 | PowerFlex (each of 20) | 1.0 | 1.0 | 12 | 2 per 5 min, 1 sign-in in 18 min |
 | PowerFlex 5.x (PR 102, `-pflex-gen2 some`) | | 0.76 (4.6: 0.38, same run) | 4 | 4 per 5 min: volume, pool, pool activity, storage node metrics |
 | Unisphere per-device pull (`unisphere.device_metrics`, docs/per-lun.md, 2026-12-09) | | +3.3 per Unisphere (24-30 ranged calls in 9 min each; 63k devices with numbers) | 0 | 3 ranged calls per array per 5 min (1,000 devices each) |
 | Unisphere, inside the array (slow-VM diagnosis, 2026-12-10: BEDirector and DiskGroup per array, RDFDirector per array with SRDF/S or Metro) | 15.5 | +3.0 per Unisphere (counted per category over a steady cycle of the collector against sansim at full scale: 50 calls per 5 min with 5 arrays, was 35) | 0 | +2 or +3 per array per 5 min; the new StorageGroup, Array and FEPort fields ride on calls made anyway; a category refused with a 4xx is not asked again on that array for a day |
+| Unisphere 10.5 bulk read and FPIN (2026-12-10, docs/powermax-105.md; only servers that report 10.5 and answer the bulk path) | 23.6 (per category, with per-device pull) | 3.0 per Unisphere (one steady cycle of the collector against sansim's Unisphere 1 at full scale, 5 arrays, `-unisphere-version 10.5`, calls counted per path as `sansim -meter` does: 118 calls per 5 min per category and ranged, 15 with bulk: 2 bulk calls per array, categories and devices, plus 1 FPIN list) | 0 | per array per 5 min: 1 bulk call for every category (was 6-9), 1 bulk call for every device (was one ranged call per 1,000 devices, 13-14 on the sim's arrays), 1 FPIN list. A refill longer than one hour, a slow key and a failed bulk call keep the old reads. Bytes per answer grow with the categories carried: the same rows, fewer requests. `go test ./internal/sources/unisphere -run TestMeter105` with `SANSET_METER105=1` |
 | OpenShift (each of 4) | 0.8 | 0.8 | 14 | 0 (14 paged lists of 500, hourly) |
 | OpenShift, liveness and storage classes (2026-12, round 2 hunt) | | +0.2 | +1 (storage classes) | 1 per 5 min (`persistentvolumes?limit=1`: reachability, token, rights, PV count); a changed count re-reads the inventory at most every 15 min |
 | UCS Central | 0.3 | 0.3 | 5 | 0 (5 calls hourly, log in and out) |
