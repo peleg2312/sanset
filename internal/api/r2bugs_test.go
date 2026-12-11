@@ -30,7 +30,7 @@ func TestLUNPageLoadTotalsInGo(t *testing.T) {
 	s := &Server{Metrics: &VMClient{URL: vm.URL}}
 	ctx := context.Background()
 
-	pf, err := s.loadLUNPageLoad(ctx, &topology.LUNDetail{NAA: "eui.1", PowerFlex: &topology.PFVolume{System: "s1", Name: "v1"}}, time.Hour)
+	pf, err := s.loadLUNPageLoad(ctx, &topology.LUNDetail{LUNRow: topology.LUNRow{NAA: "eui.1"}, PowerFlex: &topology.PFVolume{System: "s1", Name: "v1"}}, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestLUNPageLoadTotalsInGo(t *testing.T) {
 		t.Fatalf("no total series: %v", pf.Series)
 	}
 
-	pm, err := s.loadLUNPageLoad(ctx, &topology.LUNDetail{NAA: "naa.6", PowerMax: &topology.PMVolume{Array: "a1", StorageGroups: []string{"SG1"}}}, time.Hour)
+	pm, err := s.loadLUNPageLoad(ctx, &topology.LUNDetail{LUNRow: topology.LUNRow{NAA: "naa.6"}, PowerMax: &topology.PMVolume{Array: "a1", StorageGroups: []string{"SG1"}}}, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
