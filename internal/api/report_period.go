@@ -496,7 +496,7 @@ func buildPeriod(in *periodIn, now time.Time) *PeriodReport {
 
 func pf(v float64) *float64 { return &v }
 
-func tb(b float64) float64 { return math.Round(b/(1<<40)*10) / 10 }
+func tbytes(b float64) float64 { return math.Round(b/(1<<40)*10) / 10 }
 
 func periodCapacity(in *periodIn) ReportSection {
 	sec := ReportSection{ID: "capacity", Title: "Capacity by owner", Link: "/capacity?view=owners"}
@@ -517,9 +517,9 @@ func periodCapacity(in *periodIn) ReportSection {
 			growPrev, hasPrev = growPrev+*p, true
 		}
 	}
-	gc := ReportCount{Label: "Growth", N: tb(grow), Unit: "TB", Level: "info", head: true}
+	gc := ReportCount{Label: "Growth", N: tbytes(grow), Unit: "TB", Level: "info", head: true}
 	if hasPrev {
-		gc.Prev = pf(tb(growPrev))
+		gc.Prev = pf(tbytes(growPrev))
 	}
 	if !hasGrow {
 		gc.Text = "unknown"
@@ -533,7 +533,7 @@ func periodCapacity(in *periodIn) ReportSection {
 		}
 	}
 	sec.Counts = []ReportCount{
-		{Label: "Used", N: tb(used), Unit: "TB", Level: "info"}, gc,
+		{Label: "Used", N: tbytes(used), Unit: "TB", Level: "info"}, gc,
 		{Label: "Pools full within 30 days", N: soon, Level: level(soon, "crit"), head: true},
 		{Label: "Pools full within 90 days", N: warn, Level: level(warn, "warn")},
 	}

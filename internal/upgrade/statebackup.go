@@ -28,8 +28,10 @@ import (
 
 // stateConfigMaps are SANset's own state, as <release>-<name>. Saved in
 // every backup and put back by a restore. "settings" holds triage, teams
-// and every Settings screen change.
-var stateConfigMaps = []string{"settings", "signouts", "plans", "gamedays", "advisories", "interop", "incidents", "memory"}
+// and every Settings screen change; team-0..7 the triage store (docs/triage.md),
+// migrations and views the migration tracker and team views.
+var stateConfigMaps = []string{"settings", "signouts", "plans", "gamedays", "advisories", "interop", "incidents", "memory", "migrations", "views",
+	"team-0", "team-1", "team-2", "team-3", "team-4", "team-5", "team-6", "team-7"}
 
 // keepBackups is how many backup folders each node keeps.
 const keepBackups = 5
