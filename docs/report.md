@@ -69,6 +69,9 @@ How it is built: the workbook is written in Go with the standard library (`inter
 XML, inline strings, a bold frozen header row and an autofilter per sheet). Rows stream from the snapshot into
 the response; memory holds only the per-VM numbers (three VictoriaMetrics reads, one map) and the hourly
 series of the profile (twelve range reads, 720 points per array). At most 2 exports run at once per api pod.
+The VM numbers and the profile load in the background from the start while the topology sheets stream, and
+the profile is kept per hour (its window ends at the last whole hour; a profile with a platform not read is not
+kept): full demo scale 1.9 s, 5.2 s for the first workbook in an hour (Dec 11 2026, docs/testing.md).
 Full demo scale (36k VMs, 2,540 hosts, 37k devices): 4.7 s, a 4 MB file. Without a metrics store the
 latency, IOPS, pools and profile columns stay empty and About says so.
 

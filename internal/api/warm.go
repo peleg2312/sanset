@@ -84,6 +84,9 @@ var warmPhases = [][]string{
 		"/api/capacity/headroom?limit=50",
 		"/api/checks",
 		"/api/changes?since=7d&offset=0&limit=50",
+		// Measured by the speed check over every route (speed_test.go): first answers of 1-4 s at full scale.
+		"/api/rollouts",     // every page's rollout banner (RolloutAlert): versions, changes and fault events
+		"/api/fingerprints", // Workload changes: the collector's report (one fetch serves every filter and page)
 	},
 	{"/api/estate"}, // reads the slow VMs, congestion, optics, replication
 	{ // read the estate and the phase-one answers

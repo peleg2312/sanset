@@ -51,4 +51,17 @@ vm=$(curl -s "$SANSET_API/api/vms?limit=1" | jq -r '(.Rows // .rows)[0] | "\(.VC
 check "/api/vms/$vm" 1
 check "/api/vms/$vm/diagnosis" 5
 rm -f /tmp/smoke.$$
+
+# Every GET route the api registers (read from its router), with real targets
+# from this estate, warmed once then timed against the page budget (300 ms)
+# or a route's own (exports): internal/api/speed_test.go, docs/testing.md
+# "Speed check over every route". SMOKE_ROUTES=0 leaves it out;
+# SANSET_SPEED_ONLY=<regexp> times only the matching routes.
+if [ "${SMOKE_ROUTES:-1}" != 0 ]; then
+	echo "== every GET route (warm answer, sorted by time)"
+	if ! (cd "$(dirname "$0")/.." && SANSET_SPEED_URL="$SANSET_API" go test ./internal/api -run '^TestSpeedEveryRoute$' -count=1 -v -timeout 30m |
+		grep -vE '^(=== RUN|--- )' ); then
+		fail=1
+	fi
+fi
 exit $fail

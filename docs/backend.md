@@ -309,6 +309,20 @@ takes 2.7-3.0 s from cold (4.7 s one at a time) and 1.5 s when refreshing. Each 
 the pass: 0.5-8 ms (before: up to 0.8 s, e.g. flows 820 ms, apps 210 ms, OpenShift PVs 190 ms, LUN list 110 ms).
 Home, estate and the report read stored normals, not a live 28-day median over every group.
 
+Speed check over every route (Dec 11 2026, docs/testing.md): every GET route, real targets, warm answer under
+300 ms on the full-size demo estate. What it found and what changed:
+- `/api/fingerprints` (the collector's report, 3-4 s to fetch and decode at full scale) and `/api/rollouts` (every
+  page's rollout banner: versions, changes, fault events) were not in the warm pass, so the first person after a
+  swap or a quiet spell waited. Both are warm paths now.
+- The estate workbook read 30 days of hourly series per platform on every click (4-5 s of its 6.8 s). The
+  performance profile is kept per hour (its window ends at the last whole hour), and the VM numbers and the
+  profile load in the background from the first byte while the topology sheets stream: 1.9 s, 5.2 s the first
+  in an hour.
+- The port's load (`/api/fabric/port-load`) computed the port's and the FI's impact (`vm_paths` scan) on every
+  ask; it now shares `/api/impact`'s per-snapshot cache.
+- The game day replay ran its 12 diagnoses one after another (1.25 s); 4 at a time now, and the answer is kept a
+  minute per snapshot, VM and window.
+
 ## 7. A bad day, measured (Dec 7 2026)
 
 `sansim -day bad` at full scale (docs/simulation.md): 6,325 slow VMs, busy directors, slow-drain ports,

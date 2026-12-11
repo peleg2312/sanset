@@ -12,8 +12,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/logx"
 	"github.com/peleg2312/sanset/internal/topology"
 	"github.com/peleg2312/sanset/internal/xlsx"
 )
@@ -58,8 +60,15 @@ type exportRun struct {
 	notes []string
 	vm    map[string][3]float64 // vc/vm -> write p95 ms, read p95 ms, IOPS avg (NaN = none)
 	vmOK  bool
-	site  string            // site= asked for: rows that name only another site's objects are left out
-	names map[string]string // where each name is (nameSitesCtx), with site
+	// The metric parts load once each, in the background from the start of
+	// a workbook (prefetch) while the topology sheets stream; a sheet that
+	// needs one waits for it. Their notes join x.notes where the sheet would
+	// have written them, so the About sheet reads as before.
+	vmOnce, profOnce sync.Once
+	vmNotes          []string
+	prof             profileResult
+	site             string            // site= asked for: rows that name only another site's objects are left out
+	names            map[string]string // where each name is (nameSitesCtx), with site
 }
 
 // keep says whether a row stays in the export at x.site (always, with no site).
@@ -111,7 +120,8 @@ var exportSheets = []exportSheet{
 		{"Devices (NAA)", 40}, {"Arrays / systems", 20}, {"Storage groups", 24}, {"Fabric path (fabric:switch/port)", 36}, {"Fabrics", 8},
 		{"Write latency p95 ms (7 d)", 12}, {"Read latency p95 ms (7 d)", 12}, {"IOPS avg (7 d)", 12}},
 		rows: func(ctx context.Context, x *exportRun, emit func([]any) error) error {
-			x.loadVMStats(ctx)
+			x.vmOnce.Do(func() { x.loadVMStats(ctx) })
+			x.notes = append(x.notes, x.vmNotes...)
 			row := make([]any, 13)
 			return x.t.ExportRows(ctx, topology.ExportVMs, func(r []any) error {
 				copy(row, r)
@@ -171,7 +181,7 @@ func str(v any) string {
 func (x *exportRun) loadVMStats(ctx context.Context) {
 	x.vm = map[string][3]float64{}
 	if x.s.Metrics == nil {
-		x.notes = append(x.notes, "VM latency and IOPS: no metrics store configured.")
+		x.vmNotes = append(x.vmNotes, "VM latency and IOPS: no metrics store configured.")
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
@@ -194,7 +204,7 @@ func (x *exportRun) loadVMStats(ctx context.Context) {
 	)
 	for i, e := range errs {
 		if e != nil {
-			x.notes = append(x.notes, fmt.Sprintf("VM %s: not read (%s).", []string{"write latency", "read latency", "read IOPS", "write IOPS"}[i], shortErr(e)))
+			x.vmNotes = append(x.vmNotes, fmt.Sprintf("VM %s: not read (%s).", []string{"write latency", "read latency", "read IOPS", "write IOPS"}[i], shortErr(e)))
 		}
 	}
 	keys := map[string]bool{}
@@ -402,15 +412,53 @@ func sortedKeysOf[V any](m map[string]V) []string {
 	return out
 }
 
-// profile reads each platform's hourly ops, bytes, reads and writes over profileDays.
+// profileResult is the performance profile sheet: its rows and its notes.
+type profileResult struct {
+	rows  [][]any
+	notes []string
+}
+
+// exportProfiles keeps the profile per hour (its window ends at the last
+// whole hour): a second export in the same hour does not read 30 days of
+// hourly series again (4-5 s at full scale). A profile with a platform not
+// read is not kept.
+var exportProfiles = cache[profileResult]{max: 4}
+
+var errProfilePartial = errors.New("a platform was not read")
+
+// profile emits the performance profile (loadProfile, kept per hour).
 func (x *exportRun) profile(ctx context.Context, emit func([]any) error) error {
-	if x.s.Metrics == nil {
-		x.notes = append(x.notes, "Performance profile: no metrics store configured.")
-		return nil
+	x.profOnce.Do(func() { x.prof = x.profileCached(ctx) })
+	x.notes = append(x.notes, x.prof.notes...)
+	for _, r := range x.prof.rows {
+		if err := emit(r); err != nil {
+			return err
+		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	defer cancel()
+	return nil
+}
+
+func (x *exportRun) profileCached(ctx context.Context) profileResult {
+	if x.s.Metrics == nil {
+		return profileResult{notes: []string{"Performance profile: no metrics store configured."}}
+	}
 	end := x.at.Truncate(time.Hour)
+	res, _ := exportProfiles.getTTL(fmt.Sprintf("%p|%s", x.s.Metrics, end.Format(time.RFC3339)), time.Hour, func() (profileResult, error) {
+		// Not the request's context: requests waiting on this load share it.
+		lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
+		defer cancel()
+		r := x.loadProfile(lctx, end)
+		if len(r.notes) > 0 {
+			return r, errProfilePartial
+		}
+		return r, nil
+	})
+	return res
+}
+
+// loadProfile reads each platform's hourly ops, bytes, reads and writes over profileDays up to end.
+func (x *exportRun) loadProfile(ctx context.Context, end time.Time) profileResult {
+	var out profileResult
 	start := end.Add(-profileDays * 24 * time.Hour)
 	for _, src := range profileSrcs {
 		var got [4]map[string]map[int64]float64
@@ -426,18 +474,31 @@ func (x *exportRun) profile(ctx context.Context, emit func([]any) error) error {
 		}
 		parallel(fns...)
 		if errs[0] != nil {
-			x.notes = append(x.notes, fmt.Sprintf("Performance profile %s: not read (%s).", src.platform, shortErr(errs[0])))
+			out.notes = append(out.notes, fmt.Sprintf("Performance profile %s: not read (%s).", src.platform, shortErr(errs[0])))
 			continue
 		}
 		for _, p := range buildProfiles(src.platform, src.mix.bytesPer, got[0], got[1], got[2], got[3]) {
-			name := p.Name
-			if err := emit([]any{p.Platform, name, round1(p.IOPSAvg), round1(p.IOPSP95), round1(p.IOPSMax), round1(p.MBAvg),
-				round1(p.MBP95), round1(p.ReadPct), round1(p.IOKB), fmt.Sprintf("%02d:00", p.PeakHour), p.Days}); err != nil {
-				return err
-			}
+			out.rows = append(out.rows, []any{p.Platform, p.Name, round1(p.IOPSAvg), round1(p.IOPSP95), round1(p.IOPSMax), round1(p.MBAvg),
+				round1(p.MBP95), round1(p.ReadPct), round1(p.IOKB), fmt.Sprintf("%02d:00", p.PeakHour), p.Days})
 		}
 	}
-	return nil
+	return out
+}
+
+// prefetch starts the workbook's metric parts (VM numbers, profile) at
+// once, so they load while the topology sheets stream instead of one after
+// another. wait returns when both ended (call it before the snapshot is let go).
+func (x *exportRun) prefetch(ctx context.Context) (wait func()) {
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		defer logx.Recover("export:vm")
+		x.vmOnce.Do(func() { x.loadVMStats(ctx) })
+	})
+	wg.Go(func() {
+		defer logx.Recover("export:profile")
+		x.profOnce.Do(func() { x.prof = x.profileCached(ctx) })
+	})
+	return wg.Wait
 }
 
 func (s *Server) exportStart(w http.ResponseWriter, r *http.Request) (*exportRun, func(), bool) {
@@ -475,7 +536,8 @@ func (s *Server) exportXLSX(w http.ResponseWriter, r *http.Request) {
 	}
 	defer done()
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
-	defer cancel()
+	wait := x.prefetch(ctx)
+	defer func() { cancel(); wait() }() // before done lets the snapshot go
 	t0 := time.Now()
 	w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="sanset-estate-%s.xlsx"`, x.at.Format("2006-01-02")))
