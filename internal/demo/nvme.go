@@ -111,6 +111,8 @@ func (e *Estate) nvmeTCPCase() {
 		x.DS[name] = datastore(dev, v.SizeBytes)
 		dss = append(dss, name)
 	}
+	// The group's numbers (LUN page, device stats): an ordinary busy group.
+	e.Groups = append(e.Groups, GroupInfo{Array: array, Name: "SG_WEB_NVME_TCP", Base: 0.5, IOPS: 4200})
 	nqn := NVMeTCPNQN(array)
 	for hi, h := range hosts {
 		hh := x.ESX[h]
@@ -186,7 +188,7 @@ func (e *Estate) nvmeFCCase() {
 // moveVMs puts every 4th VM's home datastore on one of dss.
 func (e *Estate) moveVMs(x *kuparashit.Export, vms, dss []string) {
 	sort.Strings(vms)
-	keep := map[string]bool{"web-018": true} // the VMs other cases tell stories about stay where they are
+	keep := map[string]bool{"web-018": true, "na-sql-01": true} // na-sql-01: the game days' NetApp VM // the VMs other cases tell stories about stay where they are
 	for _, sc := range e.Scenarios {
 		keep[sc.VM] = true
 	}
