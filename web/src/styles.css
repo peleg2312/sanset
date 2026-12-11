@@ -1006,3 +1006,15 @@ main h1, main h2, main h3, main small, main p, main .note, main .empty { overflo
 .rigor .rg-list ul { margin: 2px 0 0; padding-left: 18px; }
 .rigor .rg-side li { color: var(--ink-2); }
 .rigor .rg-meta { color: var(--muted); }
+/* PageTabs: the lower half of a long page (LUN, host, VM) as tabs. Sections inside lose their own box. */
+.pg-tabs .tabs .ob-badge { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 6px; border-radius: 9px; font: 700 11.5px/18px Inter, sans-serif; text-align: center; color: #fff; }
+.pg-tabs .tabs .ob-badge.b-crit { background: var(--critical); }
+.pg-tabs .tabs .ob-badge.b-warn { background: var(--warning); }
+.pg-panel > .pn, .pg-panel > div > .pn, .pg-panel > .cols > .pn { border: 0; border-radius: 0; box-shadow: none; margin: 0; }
+.pg-panel > * + *, .pg-panel > div > .pn + .pn { border-top: 1px solid var(--line-2); }
+.pg-panel > .cols { margin: 0; }
+.pg-panel:empty::after { content: "Nothing here."; display: block; padding: 14px 16px; color: var(--muted); }
+details.ar-nodes > summary { cursor: pointer; padding: 10px 16px; font-weight: 600; color: var(--ink-2); background: #fff; border: 1px solid var(--line-2); border-radius: 12px; }
+details.ar-nodes[open] > summary { margin-bottom: 10px; }
+.vmp-budget > .pn { border: 0; box-shadow: none; border-radius: 0; margin: 0; }
+.vmp-lview button h2 { color: inherit; }

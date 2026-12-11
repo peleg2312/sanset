@@ -363,11 +363,20 @@ func (col *Collector) readCore(ctx context.Context, a string) (ArrayInventory, [
 		col.dr[a] = dr
 	}
 	// Host I/O limit values, best effort: a failed read keeps last hour's.
-	if lims, err := col.c.SGIOLimits(ctx, a); err == nil && lims != nil {
-		if col.ioLim == nil {
-			col.ioLim = map[string][]SGIOLimit{}
+	// Service levels come in the same call.
+	if d, err := col.c.SGDetails(ctx, a); err == nil {
+		if d.Limits != nil {
+			if col.ioLim == nil {
+				col.ioLim = map[string][]SGIOLimit{}
+			}
+			col.ioLim[a] = d.Limits
 		}
-		col.ioLim[a] = lims
+		if d.Levels != nil {
+			if col.slo == nil {
+				col.slo = map[string][]SGLevel{}
+			}
+			col.slo[a] = d.Levels
+		}
 	}
 	return ArrayInventory{Array: a, Volumes: vols}, sgs, nil
 }

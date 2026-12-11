@@ -9,8 +9,9 @@ import { Link } from "react-router-dom";
 import { api, enc, num } from "../api";
 import { hhmm } from "./ChangeChart";
 
-type Change = { What: string; Kind: string; VC?: string; VM?: string; Host?: string; Now: number; Normal: number; Since: number; Sample?: string };
-type Resp = { VC: string; VM: string; Host: string; Began?: number; Changes: Change[]; Timeline?: { Start: number; End: number; Step: number; Latency: [number, number][]; Load?: [number, number][]; LoadName?: string; Since?: number } };
+type Change = { What: string; Kind: string; VC?: string; VM?: string; Host?: string; Now: number; Normal: number; Since: number; Sample?: string; Usual?: number; IsUsual?: boolean };
+export type Band = { Lo: [number, number][]; Hi: [number, number][] };
+type Resp = { VC: string; VM: string; Host: string; Began?: number; Changes: Change[]; Timeline?: { Start: number; End: number; Step: number; Latency: [number, number][]; Load?: [number, number][]; LoadName?: string; Since?: number; LatencyUsual?: Band; LoadUsual?: Band }; UsualLoadNewHurt?: boolean };
 
 const f = (v: number) => (v >= 100 ? num(Math.round(v)) : v >= 10 ? v.toFixed(0) : v.toFixed(1));
 const LAT = "#cf3f1c", LOAD = "#4b3a9c";
@@ -28,7 +29,8 @@ function Line({ c, vc }: { c: Change; vc: string }) {
   if (c.Kind === "log") return <li><b>ESXi log on <Link to={`/events?host=${enc(c.Host!)}`}>{c.Host}</Link></b>: {f(c.Now)} storage lines per 15 min since <b>{hhmm(c.Since)}</b>, normal {f(c.Normal)}{c.Sample ? <> · <span className="mono muted">{c.Sample}</span></> : null}</li>;
   const label = c.Kind === "latency" ? "Its latency" : c.Kind === "host" ? `In ESXi: ${c.What.replace(/ %$/, "")}` : c.Kind === "hba" ? `HBA ${c.What.replace(/ ms$/, "")} on ${c.Host}` : c.Kind === "array" ? `Array ${c.Host}: ${c.What.replace(/ ms$/, "")}` : c.Kind === "load" ? "Its own load" : c.Kind === "neighbour"
     ? <>Neighbour <Link to={`/vms/${enc(vc)}/${enc(c.VM!)}`}>{c.VM}</Link></> : portLabel(c.What);
-  return <li><b>{label}</b>: {f(c.Now)}{unit} since <b>{hhmm(c.Since)}</b>, normal {f(c.Normal)}{unit} <span className="crit">(+{f(c.Now - c.Normal)}{unit}{times})</span></li>;
+  if (c.IsUsual) return <li className="usual"><b>{label}</b>: {f(c.Now)}{unit} since {hhmm(c.Since)}: <b>usual at this hour</b> (earlier days up to {f(c.Usual ?? 0)}{unit})</li>;
+  return <li><b>{label}</b>: {f(c.Now)}{unit} since <b>{hhmm(c.Since)}</b>, normal {f(c.Normal)}{unit} <span className="crit">(+{f(c.Now - c.Normal)}{unit}{times})</span>{c.Usual != null ? <span className="muted"> · not usual: earlier days at this hour up to {f(c.Usual)}{unit}</span> : null}</li>;
 }
 
 function Chart({ t }: { t: NonNullable<Resp["Timeline"]> }) {
@@ -37,13 +39,20 @@ function Chart({ t }: { t: NonNullable<Resp["Timeline"]> }) {
     if (!el.current) return;
     const ts = new Set<number>();
     for (const l of [t.Latency, t.Load ?? []]) for (const [x] of l) ts.add(x);
+    const lu = t.LatencyUsual, du = t.Load?.length ? t.LoadUsual : undefined;
     const x = [...ts].sort((a, b) => a - b);
     if (x.length < 2) return;
     const align = (pts: [number, number][]) => { const m = new Map(pts); return x.map((k) => m.get(k) ?? null); };
     const since = t.Since;
     const plot = new uPlot({
       width: el.current.clientWidth, height: 130, legend: { show: false }, cursor: { points: { size: 5 } },
-      series: [{}, { label: "ms", stroke: LAT, width: 2, points: { show: false } }, { label: "load", stroke: LOAD, width: 1.5, fill: "rgba(75,58,156,.07)", scale: "load", points: { show: false } }],
+      series: [{}, { label: "ms", stroke: LAT, width: 2, points: { show: false } }, { label: "load", stroke: LOAD, width: 1.5, scale: "load", points: { show: false } },
+        // the usual band: the same hours on earlier days, lowest to highest
+        { label: "usual ms hi", stroke: "rgba(207,63,28,.35)", width: 0.5, dash: [2, 3], points: { show: false } },
+        { label: "usual ms lo", stroke: "rgba(207,63,28,.35)", width: 0.5, dash: [2, 3], points: { show: false } },
+        { label: "usual load hi", stroke: "rgba(75,58,156,.35)", width: 0.5, dash: [2, 3], scale: "load", points: { show: false } },
+        { label: "usual load lo", stroke: "rgba(75,58,156,.35)", width: 0.5, dash: [2, 3], scale: "load", points: { show: false } }],
+      bands: [{ series: [3, 4], fill: "rgba(207,63,28,.10)" }, { series: [5, 6], fill: "rgba(75,58,156,.12)" }],
       axes: [
         { stroke: "#6a6175", font: "11px Inter, sans-serif", grid: { stroke: "#efe5d9", width: 1 }, ticks: { show: false }, size: 26, values: (_u: uPlot, s: number[]) => s.map(hhmm) },
         { stroke: "#6a6175", font: "11px Inter, sans-serif", grid: { stroke: "#efe5d9", width: 1 }, ticks: { show: false }, size: 46, values: (_u: uPlot, s: number[]) => s.map((v) => `${v} ms`) },
@@ -56,7 +65,7 @@ function Chart({ t }: { t: NonNullable<Resp["Timeline"]> }) {
         ctx.fillStyle = LAT; ctx.font = `600 ${Math.round(11 * (window.devicePixelRatio || 1))}px Inter, sans-serif`; ctx.fillText(txt, cx - ctx.measureText(txt).width - 6, u.bbox.top + u.bbox.height / 2);
         ctx.restore();
       }] } : {},
-    }, [x, align(t.Latency), align(t.Load ?? [])] as uPlot.AlignedData, el.current);
+    }, [x, align(t.Latency), align(t.Load ?? []), align(lu?.Hi ?? []), align(lu?.Lo ?? []), align(du?.Hi ?? []), align(du?.Lo ?? [])] as uPlot.AlignedData, el.current);
     const ro = new ResizeObserver(() => el.current && plot.setSize({ width: el.current.clientWidth, height: 130 }));
     ro.observe(el.current);
     return () => { ro.disconnect(); plot.destroy(); };
@@ -66,6 +75,7 @@ function Chart({ t }: { t: NonNullable<Resp["Timeline"]> }) {
       <ul className="lat-legend" aria-label="Legend">
         <li><span className="lat-sw" style={{ borderTop: `2px solid ${LAT}` }} aria-hidden="true" />Its latency (ms)</li>
         {t.LoadName && <li><span className="lat-sw" style={{ borderTop: `2px solid ${LOAD}` }} aria-hidden="true" />{t.LoadName} (right axis)</li>}
+        {(t.LatencyUsual || t.LoadUsual) && <li title="The same hours yesterday, 2 and 3 days ago and a week ago: lowest to highest"><span className="lat-sw vr-band" aria-hidden="true" />Shaded: usual at this hour</li>}
       </ul>
       <div ref={el} className="lat-plot" role="img" aria-label="What changed around this VM, last 6 hours" />
     </div>
@@ -84,8 +94,9 @@ export function VmRises({ vc, name }: { vc: string; name: string }) {
     <section className="pn vmp vr" aria-labelledby="vr-h">
       <div className="ph"><h2 id="vr-h">What changed, last 6 hours</h2>{d.Began ? <span className="note">its latency rose at {hhmm(d.Began)}</span> : null}</div>
       <div className="pb">
+        {d.UsualLoadNewHurt && <p className="vr-flag">The load is usual at this hour, but the latency is not: the same work hurts more than on other days. Look for what else changed (path, port, array).</p>}
         <ul className="vr-l">{d.Changes.map((c, i) => <Line key={i} c={c} vc={vc} />)}</ul>
-        <p className="note" style={{ margin: "0 0 6px" }}>What rose at the same time as the latency is where to look first. Normal = the median before it rose.</p>
+        <p className="note" style={{ margin: "0 0 6px" }}>What rose at the same time as the latency is where to look first. Normal = the median before it rose; usual at this hour = the same hours yesterday, 2 and 3 days ago and a week ago.</p>
         {d.Timeline && <Chart t={d.Timeline} />}
       </div>
     </section>

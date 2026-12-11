@@ -237,3 +237,6 @@
 /* What changed, last 6 hours (components/VmRises.tsx) */
 .vr .vr-l { margin: 0 0 6px; padding-left: 18px; font-size: 13px; line-height: 1.55; }
 .vr .crit { color: var(--crit, #cf3f1c); font-weight: 600; }
+.vr .vr-l li.usual { color: var(--muted); }
+.vr .vr-flag { margin: 0 0 8px; padding: 6px 10px; border-left: 3px solid var(--crit, #cf3f1c); background: #fff4ef; font-size: 13px; }
+.vr-band { display: inline-block; width: 14px; height: 8px; background: rgba(75,58,156,.15); border: 0 !important; vertical-align: middle; }

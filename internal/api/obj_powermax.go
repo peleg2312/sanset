@@ -126,6 +126,15 @@ func objPmaxSG(ctx context.Context, s *Server, t *topology.Snapshot, q url.Value
 		limTxt = fmt.Sprintf("%.0f MB/s", limMBs)
 	}
 	p.Facts = append(p.Facts, ObjFact{Label: "Host I/O limit", Value: limTxt, Title: limTitle})
+	level := s.pmaxSLOs(ctx, a)[sg]
+	if level != "" {
+		p.Facts = append(p.Facts, ObjFact{Label: "Service level", Value: pmaxSLOText(level), Title: "Set on the storage group; the expected time is Dell's published target for the level (about, without SCM drives)"})
+		if rt, ok := pmaxGroupRT(p.Metrics); ok {
+			if l := pmaxSLOLine(sg, level, rt); l != nil {
+				p.Problems = append(p.Problems, *l)
+			}
+		}
+	}
 	if v, ok := s.instant1(ctx, "max(last_over_time(sanset_powermax_sg_snapshots"+lsel+"[3h]))"); ok {
 		p.Facts = append(p.Facts, ObjFact{Label: "SnapVX snapshots", Value: fmt.Sprintf("%.0f", v)})
 	}
@@ -323,7 +332,8 @@ func pmaxDir(port string) string {
 // pmaxGroupsTable is the array's storage groups with IOPS, write response time and size, busiest first.
 func (s *Server) pmaxGroupsTable(ctx context.Context, t *topology.Snapshot, a string, only map[string]bool, title string) ObjTable {
 	tb := ObjTable{Key: "groups", Title: title, Open: true, Cols: []ObjCol{{Key: "sg", Label: "Storage group"}, {Key: "io", Label: "IOPS", Unit: "iops"},
-		{Key: "x", Label: "vs its normal", Unit: "x"}, {Key: "wrt", Label: "Write ms", Unit: "ms"}, {Key: "lim", Label: "% time over I/O limit", Unit: "%"}, {Key: "devs", Label: "Devices", Unit: "count"}, {Key: "size", Label: "Size", Unit: "bytes"}}}
+		{Key: "x", Label: "vs its normal", Unit: "x"}, {Key: "wrt", Label: "Write ms", Unit: "ms"}, {Key: "lim", Label: "% time over I/O limit", Unit: "%"}, {Key: "devs", Label: "Devices", Unit: "count"}, {Key: "size", Label: "Size", Unit: "bytes"}, {Key: "slo", Label: "Service level"}}}
+	slos := s.pmaxSLOs(ctx, a)
 	rows, _ := t.Rows(ctx, `SELECT g.sg, count(*) AS n, COALESCE(sum(v.size_bytes),0) AS size FROM pmax_vol_sgs g JOIN pmax_volumes v ON v.id = g.volume WHERE v.array = ? GROUP BY g.sg`, a)
 	asel := "{array=" + promQ(a) + "}"
 	io := s.instantBy(ctx, "max by (id) (avg_over_time(sanset_powermax_storage_group_host_ios"+asel+"[15m]))", "id")
@@ -352,7 +362,7 @@ func (s *Server) pmaxGroupsTable(ctx context.Context, t *topology.Snapshot, a st
 			devs, sz = cNum(n), cNum(size)
 		}
 		tb.Rows = append(tb.Rows, ObjRow{Cells: []ObjCell{cLink(sg, objHref("pmax-sg", "array", a, "sg", sg)), optNum(v, ok, ""), x,
-			optNum(w, wok, toneOver(w, th.SlowMs, 4*th.SlowMs)), optNum(o, ook && o > 0, toneOver(o, th.IOLimitWarn, th.IOLimitBad)), devs, sz}})
+			sloCell(w, wok, slos[sg], toneOver(w, th.SlowMs, 4*th.SlowMs)), optNum(o, ook && o > 0, toneOver(o, th.IOLimitWarn, th.IOLimitBad)), devs, sz, cText(slos[sg])}})
 	}
 	for _, r := range rows {
 		add(rowStr(r, "sg"), rowFloat(r, "n"), rowFloat(r, "size"), true)
@@ -458,20 +468,9 @@ func objPmaxDirector(ctx context.Context, s *Server, t *topology.Snapshot, q url
 	pt := s.pmaxDirPorts(ctx, t, a, pnames)
 	p.Tables = append(p.Tables, pt)
 	if len(pgs) > 0 {
-		ph, args := sqlIn(keysOf(pgs))
-		rows, _ := t.Rows(ctx, `SELECT DISTINCT sg FROM pmax_mviews WHERE array = ? AND pg IN (`+ph+`)`, append([]any{a}, args...)...)
-		only := map[string]bool{}
-		for _, r := range rows {
-			only[rowStr(r, "sg")] = true
-		}
-		// Child groups of a masked parent hold the devices: add groups sharing devices with them.
-		if len(only) > 0 {
-			ph2, args2 := sqlIn(keysOf(only))
-			kids, _ := t.Rows(ctx, `SELECT DISTINCT g2.sg FROM pmax_vol_sgs g JOIN pmax_volumes v ON v.id = g.volume JOIN pmax_vol_sgs g2 ON g2.volume = g.volume
- WHERE v.array = ? AND g.sg IN (`+ph2+`)`, append([]any{a}, args2...)...)
-			for _, r := range kids {
-				only[rowStr(r, "sg")] = true
-			}
+		only := pmaxGroupsOfPGs(ctx, t, a, keysOf(pgs))
+		if dt, ok := s.pmaxBusiestDevices(ctx, t, a, only, "its ports"); ok {
+			p.Tables = append(p.Tables, dt)
 		}
 		gt := s.pmaxGroupsTable(ctx, t, a, only, "Storage groups served through it, busiest first")
 		gt.Note = "Groups masked through a port group that holds one of its ports."
@@ -563,11 +562,9 @@ func objPmaxPort(ctx context.Context, s *Server, t *topology.Snapshot, q url.Val
 			names = append(names, rowStr(r, "pg"))
 		}
 		p.Facts = append(p.Facts, ObjFact{Label: "Port groups", Value: strings.Join(names, ", ")})
-		ph, args := sqlIn(names)
-		rows, _ := t.Rows(ctx, `SELECT DISTINCT sg FROM pmax_mviews WHERE array = ? AND pg IN (`+ph+`)`, append([]any{a}, args...)...)
-		only := map[string]bool{}
-		for _, r := range rows {
-			only[rowStr(r, "sg")] = true
+		only := pmaxGroupsOfPGs(ctx, t, a, names)
+		if dt, ok := s.pmaxBusiestDevices(ctx, t, a, only, "this port"); ok {
+			p.Tables = append(p.Tables, dt)
 		}
 		if len(only) > 0 {
 			p.Tables = append(p.Tables, s.pmaxGroupsTable(ctx, t, a, only, "Storage groups masked through it, busiest first"))

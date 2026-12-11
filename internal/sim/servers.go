@@ -474,8 +474,13 @@ func (e *Estate) unisphereBase(idx int) http.Handler {
 		// (ransomware signal, docs/ransomware.md); one planted group per
 		// estate turns unreducible an hour after start.
 		dr := strings.Contains(r.URL.Query().Get("select"), "unreducible_data_gb")
+		slo := strings.Contains(r.URL.Query().Get("select"), "service_level")
 		var list []any
 		for _, sg := range sortedKeys(e.SGs[a]) {
+			if slo { // the hourly host I/O limit + service level select (unisphere/slo.go)
+				list = append(list, map[string]any{"id": sg, "service_level": SimSGLevel(sg)})
+				continue
+			}
 			if !dr {
 				list = append(list, map[string]string{"id": sg})
 				continue
@@ -1824,4 +1829,10 @@ func pvcFill(p int) float64 {
 		return 0.01 + 0.02*noise(k+"/f3", 0)
 	}
 	return 0.2 + 0.6*noise(k+"/f4", 0)
+}
+
+// SimSGLevel is the service level the simulated Unisphere gives a storage
+// group: mostly Diamond and Gold, some Optimized (no target), a few Platinum.
+func SimSGLevel(sg string) string {
+	return []string{"Diamond", "Gold", "Optimized", "Diamond", "Platinum", "Gold", "Optimized", "Diamond"}[fnvIdx(sg, 8)]
 }
