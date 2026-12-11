@@ -133,6 +133,16 @@ func TestGameDaySimulated(t *testing.T) {
 			if c := getH(t, h, "/api/vms/"+vm.VC+"/"+vm.Name+"/rises", map[string]string{practiceHeader: view.Run.ID}, &rs); c != 200 || rs.Began == 0 || len(rs.Changes) < 2 {
 				t.Errorf("%s: rises %d, began %d, changes %+v", sc.ID, c, rs.Began, rs.Changes)
 			}
+			// The game's problem is new, not usual at this hour; its daily
+			// routines (Rule.Daily) read as usual.
+			for _, ch := range rs.Changes {
+				if ch.Kind == "latency" && ch.IsUsual {
+					t.Errorf("%s: the game's latency reads as usual at this hour", sc.ID)
+				}
+			}
+			if sc.ID == "dirty-fibre" && !rs.UsualLoadNewHurt {
+				t.Errorf("dirty-fibre: the VM's daily backup should read usual and the latency new: %+v", rs.Changes)
+			}
 			// The port card's "Who drives the load" names the VM that fills the port.
 			if want := map[string]string{"narrow-pipe": vm.Name, "midnight-copy": full["root"]}[sc.ID]; want != "" {
 				var pl PortLoad

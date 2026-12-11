@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/topology"
@@ -47,6 +48,10 @@ type LoadChange struct {
 	Now, Normal  float64
 	Since        int64
 	Sample       string `json:",omitempty"` // a log line, for Kind log
+	// Usual: the highest the same hours reached on earlier days (usual.go);
+	// IsUsual: Now is within it, a daily or weekly routine, not a change.
+	Usual   *float64 `json:",omitempty"`
+	IsUsual bool     `json:",omitempty"`
 }
 
 // LoadTimeline is the chart under "What changed": the port and the VM
@@ -57,7 +62,10 @@ type LoadTimeline struct {
 	Busy, TxWait [][2]float64
 	VM           string       `json:",omitempty"`
 	VMMBps       [][2]float64 `json:",omitempty"`
-	Since        int64        `json:",omitempty"`
+	// The same hours on earlier days (usual.go): the port's busy % and the VM's MB/s.
+	BusyUsual *UsualBand `json:",omitempty"`
+	VMUsual   *UsualBand `json:",omitempty"`
+	Since     int64      `json:",omitempty"`
 }
 
 // PortMember is one member of the port's port-channel.
@@ -383,6 +391,50 @@ func (s *Server) portLoadChanges(ctx context.Context, out *PortLoad, sw, port st
 			}
 		}
 	}
+	// Usual at this hour: the same hours on earlier days.
+	step := time.Duration(h.Step) * time.Second
+	start, end := time.Unix(h.Start, 0), time.Unix(h.End, 0)
+	win := fmt.Sprintf("[%ds]", h.Step)
+	psel := `{instance=` + pql(sw) + `,port=` + pql(port) + `}`
+	var tw *UsualBand
+	fns := []func(){
+		func() {
+			tl.BusyUsual = s.usualAt(ctx, []string{"max(avg_over_time(sanset_mds_port_utilization_ratio" + psel + win + usualOff + "))"}, true, 100, start, end, step)
+		},
+		func() {
+			tw = s.usualAt(ctx, []string{"max(increase(sanset_mds_port_txwait_total" + psel + win + usualOff + "))"}, true, 2.5e-6/step.Seconds()*100, start, end, step)
+		},
+	}
+	vmBands := map[string]*UsualBand{}
+	for _, c := range out.Changes {
+		if c.Kind != "vm" {
+			continue
+		}
+		vsel := `{vc=` + pql(c.VC) + `,vm=` + pql(c.VM) + `}`
+		k := c.VC + "/" + c.VM
+		vmBands[k] = nil
+		fns = append(fns, func() {
+			b := s.usualAt(ctx, []string{"max(avg_over_time(sanset_vm_read_kbps" + vsel + win + usualOff + "))", "max(avg_over_time(sanset_vm_write_kbps" + vsel + win + usualOff + "))"}, false, 1.0/1024, start, end, step)
+			bandMu.Lock()
+			vmBands[k] = b
+			bandMu.Unlock()
+		})
+	}
+	parallel(fns...)
+	for i := range out.Changes {
+		c := &out.Changes[i]
+		switch c.Kind {
+		case "busy":
+			judgeUsual(c, tl.BusyUsual, 15)
+		case "txwait":
+			judgeUsual(c, tw, 1)
+		case "vm":
+			judgeUsual(c, vmBands[c.VC+"/"+c.VM], 20)
+			if c.VM == tl.VM {
+				tl.VMUsual = vmBands[c.VC+"/"+c.VM]
+			}
+		}
+	}
 	if tl.Since == 0 {
 		for _, c := range out.Changes {
 			if tl.Since == 0 || c.Since < tl.Since {
@@ -392,6 +444,9 @@ func (s *Server) portLoadChanges(ctx context.Context, out *PortLoad, sw, port st
 	}
 	out.Timeline = tl
 }
+
+// bandMu guards the bands filled in parallel.
+var bandMu sync.Mutex
 
 // riseOf finds the last rise in pts: the run of points at the end that sit
 // above the normal before them (1.5x and at least floor more). since is the
