@@ -15,6 +15,7 @@ import { FindView } from "./CapacityFind";
 import { StaleNote } from "../components/Stale";
 import { EverySite, Purpose } from "../components/Purpose";
 import { Select } from "../components/Select";
+import { ExportCSV } from "../components/ExportCSV";
 
 const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax SRPs"], ["ontap", "ONTAP aggregates"], ["powerflex", "PowerFlex pools"], ["vast", "VAST clusters"]];
 const platformName: Record<string, string> = { powermax: "PowerMax", ontap: "ONTAP", powerflex: "PowerFlex", vast: "VAST" };
@@ -239,6 +240,7 @@ function PoolsView() {
           options={windows.map((w) => ({ value: w, label: w.replace("d", " days") }))} />
         <Select size="sm" label="Warn below" prefix="Warn" value={String(warn)} onChange={(v) => set({ warn: Number(v) })}
           options={warns.map((w) => ({ value: String(w), label: `${w} days` }))} />
+        <ExportCSV path={`/api/capacity${qs({ window: win, platform })}`} total={pools.length} what="pools" />
       </section>
       <SurgePanel />
       <section className="pn">

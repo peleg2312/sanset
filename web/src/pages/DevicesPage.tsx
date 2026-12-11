@@ -16,6 +16,7 @@ import { Answer, type Tone } from "../components/Answer";
 import { Term } from "../components/Term";
 import type { DevicesSummary } from "../api";
 import { StaleNote } from "../components/Stale";
+import { ExportCSV } from "../components/ExportCSV";
 import { Failed } from "../components/Status";
 
 const kinds: [string, string][] = [["host", "Hosts"], ["storage", "Array ports"], ["fi", "FI uplinks"], ["unknown", "Unknown"]];
@@ -77,7 +78,7 @@ export function DevicesPage() {
     <div className="fz">
       <div className="fz-head">
         <div><h1>End devices<small>{s ? `${num(s.Devices)} logins on ${num(s.Switches.length)} switch${s.Switches.length === 1 ? "" : "es"}` : "…"}</small></h1><Purpose /></div>
-        <div className="fz-acts"><Link className="btn sm" to="/zones">Zones</Link></div>
+        <div className="fz-acts"><ExportCSV path={url} total={sum.data?.Total} what="logins" /><Link className="btn sm" to="/zones">Zones</Link></div>
       </div>
       <StaleNote types={["mds"]} />
       {s && s.Devices > 0 && <DevicesAnswer s={s} nz={nz.data?.Summary} filtered={active} set={set} />}

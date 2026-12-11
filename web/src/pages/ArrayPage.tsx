@@ -18,6 +18,7 @@ import type { HealthKindName } from "../data/health";
 import { PathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
+import { ExportCSV } from "../components/ExportCSV";
 import { SortTh, sortRows } from "../components/SortTh";
 import { FilterInput } from "../components/FilterInput";
 import { Select } from "../components/Select";
@@ -125,6 +126,7 @@ export function ArrayList() {
           <Select size="sm" label="Platform" prefix="Platform" value={platform} onChange={(v) => set({ platform: v })} options={platOpts} />
           {sort && <button type="button" className="lnk" onClick={() => set({ sort: "" })}>Worst first</button>}
           {lq.data && <span className="note st-push">{num(rows.length)} shown · as of {fmtTime(lq.data.At)}</span>}
+          {lq.data && <ExportCSV path={`/api/arrays${qs({ platform, q, sort })}`} total={rows.length} what="arrays" />}
         </div>
         {lq.isPending ? <Loading what="arrays" /> : lq.isError ? <Failed error={lq.error} onRetry={() => lq.refetch()} /> : (
           <div className="scroll">

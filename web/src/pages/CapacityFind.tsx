@@ -12,6 +12,7 @@ import { Chips } from "../components/Chips";
 import { trendNote } from "../captrend";
 import { ArrayLink } from "../components/ArrayLink";
 import { hasPlatform, usePresent } from "../components/present";
+import { ExportCSV } from "../components/ExportCSV";
 import { ErrLine, Failed, Loading } from "../components/Status";
 
 // Capacity overview and search: one list over arrays, pools, storage groups, owners,
@@ -259,6 +260,7 @@ export function FindView() {
           {kind && <span className="note">{num(all)} of all kinds</span>}
           {parent && <Remove label={`In ${parent}`} onRemove={() => update({ parent: "" })} />}
           {array && <ArrayLink className="linkish st-push" name={array} tab="capacity">Open {arrayLabel(array)}</ArrayLink>}
+          <ExportCSV path={url} what={kind ? `${kindWord[kind as CapKind] ?? "item"}s` : "items"} />
         </div>
         {counts.data?.Errors?.length ? <ErrLine onRetry={() => void counts.refetch()}>Could not read <ErrText list={counts.data.Errors} sep=", " />.</ErrLine> : null}
         <PagedTable<CapRow>

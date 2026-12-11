@@ -16,6 +16,7 @@ import { Purpose } from "../components/Purpose";
 import { Answer, type Tone } from "../components/Answer";
 import { Term } from "../components/Term";
 import { StaleNote } from "../components/Stale";
+import { ExportCSV } from "../components/ExportCSV";
 import { Failed, Loading } from "../components/Status";
 
 /** Zone flags: short label and what it means (Cisco zoning best practice). */
@@ -105,7 +106,7 @@ export function ZonesPage() {
     <div className="fz">
       <div className="fz-head">
         <div><h1>Zones<small>{s ? `${num(s.Zones)} active zone${s.Zones === 1 ? "" : "s"} in ${num(sets.length)} zoneset${sets.length === 1 ? "" : "s"}${read ? `, read ${fmtDateTime(read)}` : ""}` : "…"}</small></h1><Purpose /></div>
-        <div className="fz-acts"><Link className="btn sm" to="/devices">End devices</Link></div>
+        <div className="fz-acts"><ExportCSV path={url} total={sum.data?.Total} what="zones" /><Link className="btn sm" to="/devices">End devices</Link></div>
       </div>
       <StaleNote types={["mds"]} />
       {s && <ZonesAnswer s={s} filtered={active} pick={(k) => set({ flag: k })} />}

@@ -357,12 +357,12 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /api/me", func(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, map[string]any{"auth": false})
 		})
-		return secHeaders(timing(gzipped(sameOrigin(goodQuery(s.practiceView(s.siteFilter(mux)))))))
+		return secHeaders(timing(gzipped(sameOrigin(goodQuery(s.listCSV(s.practiceView(s.siteFilter(mux))))))))
 	}
 	mux.HandleFunc("POST /api/login", s.Auth.Login)
 	mux.HandleFunc("POST /api/logout", s.Auth.Logout)
 	mux.HandleFunc("GET /api/me", s.Auth.Me)
-	return secHeaders(timing(gzipped(sameOrigin(goodQuery(s.Auth.Guard(s.practiceView(s.siteFilter(mux))))))))
+	return secHeaders(timing(gzipped(sameOrigin(goodQuery(s.Auth.Guard(s.listCSV(s.practiceView(s.siteFilter(mux)))))))))
 }
 
 type handlerFunc func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error)
