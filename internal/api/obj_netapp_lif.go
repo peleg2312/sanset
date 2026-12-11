@@ -380,7 +380,8 @@ func objNetAppIgroup(ctx context.Context, s *Server, t *topology.Snapshot, q url
 			sel := naExactSel(cluster, svm, "volume=~"+metricRE(keysOf(vols)))
 			p.Metrics = s.objMetrics(ctx, []metricSpec{
 				{Key: "iops", Label: "IOPS of its LUNs' volumes", Unit: "iops", Group: "iops", Q: "sum(max by (volume) (volume_total_ops" + sel + "))", Note: "whole volumes: a volume shared with other igroups counts all its load"},
-				{Key: "lat", Label: "Worst volume latency", Unit: "ms", Group: "latency", Warn: 5, Bad: 20, Q: "max(volume_avg_latency" + sel + ") / 1000"},
+				naWorstWriteSpec(s, cluster, sel, nil),
+				{Key: "lat", Label: "Worst volume latency (reads and writes)", Unit: "ms", Group: "latency", Warn: 5, Bad: 20, Q: "max(volume_avg_latency" + sel + ") / 1000"},
 			}, rng)
 		}
 		if len(lr) == 0 {

@@ -330,6 +330,12 @@ func (e *Estate) fiCases(portOf map[string]int) {
 					}
 				}
 			}
+			// The channel's speed is its members that are up (NX-OS: 6 x 32G = 192G).
+			for i := range mi.Ports {
+				if mi.Ports[i].Name == fi.MDSPC {
+					mi.Ports[i].Speed = fmt.Sprintf("%dG", fiUplinkGbps*fi.up())
+				}
+			}
 		}
 	}
 }

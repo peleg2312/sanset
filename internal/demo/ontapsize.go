@@ -148,7 +148,7 @@ func (e *Estate) ontapInventory() {
 	for _, n := range e.NANamespaces {
 		if k := n.Cluster + "/" + n.SVM + "/" + n.Volume; n.Volume != "" && !seen[k] {
 			seen[k] = true
-			inv.Volumes = append(inv.Volumes, ontap.Volume{Cluster: n.Cluster, SVM: n.SVM, Name: n.Volume})
+			inv.Volumes = append(inv.Volumes, ontap.Volume{Cluster: n.Cluster, SVM: n.SVM, Name: n.Volume, Node: n.Node(), Aggr: n.Aggr(), Type: "rw", SizeBytes: n.Size})
 		}
 	}
 	// FC LIFs (Harvest fc_lif_labels): the ESXi cluster's LIFs, home on nodes

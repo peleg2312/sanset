@@ -176,3 +176,14 @@ The probe also asks pool `netCapacityInUseInKb` / `netUnusedCapacityInKb` and VT
 | 5.x: latency in microseconds, bandwidth in KB/s | probe `5.x latency sample`: compare with PowerFlex Manager |
 | 5.x: pool activity names (`host_*_iops`, `rebuild_bandwidth`, `rebalance_bandwidth`) | probe `5.x pool activity` |
 | 5.x: ESXi names NVMe/TCP namespaces `eui.<system id><volume id>` like SDC volumes | probe `5.x NVMe hosts`, then `esxcli storage core device list` on one host |
+
+## SDC state and version, pool raw capacity (UX audit WP8)
+
+- SDC state is `mdmConnectionState` and the SDC version `versionInfo`, else `softwareVersionInfo`, else
+  `installedSoftwareVersionInfo` (gateways name it differently), from the same `Sdc/instances` read: no new
+  call. Fixture: `internal/sources/powerflex/testdata/Sdc_versions.json`.
+- A pool's raw capacity (`maxCapacityInKb`, both copies and the spare) is never smaller than its usable
+  capacity; when the gateway's figure is (units read wrong), the pool page says it is not usable instead of
+  showing it next to a larger usable number.
+- The array header shows the system's version (the resolver Advisories uses); a PowerFlex system's hosts are
+  its SDCs on the arrays list and its page.

@@ -86,11 +86,14 @@ type VMFilter struct {
 	Cluster  string
 	Host     string
 	HasRDM   bool
-	Problems bool       // a path whose host does not see the LUN, no host, or storage on one fabric only
-	Array    string     // a path reaches a LUN on this PowerMax array, NetApp cluster or PowerFlex system
-	Groups   []GroupKey // when not nil, a path reaches a LUN in one of these PowerMax storage groups
-	Names    []string   // when not nil, only VMs with these names
-	IDs      []int64    // when not nil, only VMs with these row ids (an app filter)
+	Problems bool // a path whose host does not see the LUN, no host, or storage on one fabric only
+	// Problem narrows Problems to one kind, as the VMs page tiles count them
+	// (WP8 F33): "fabric" (issue single_fabric) or "blind" (path_host_blind).
+	Problem string
+	Array   string     // a path reaches a LUN on this PowerMax array, NetApp cluster or PowerFlex system
+	Groups  []GroupKey // when not nil, a path reaches a LUN in one of these PowerMax storage groups
+	Names   []string   // when not nil, only VMs with these names
+	IDs     []int64    // when not nil, only VMs with these row ids (an app filter)
 }
 
 // vmWhere turns a filter into a WHERE clause over vms v / vcenters c.
@@ -126,6 +129,9 @@ func vmWhere(f VMFilter) (string, []any) {
 	}
 	if f.Problems {
 		where = append(where, "v.problem = 1") // no host, one fabric, or a path whose host does not see the LUN
+		if k := map[string]string{"fabric": "single_fabric", "blind": "path_host_blind"}[f.Problem]; k != "" {
+			where, args = append(where, "EXISTS (SELECT 1 FROM issues i WHERE i.kind = ? AND i.vc = c.name AND i.object = v.name)"), append(args, k)
+		}
 	}
 	if f.Names != nil {
 		if len(f.Names) == 0 {

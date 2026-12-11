@@ -14,6 +14,7 @@ import { ErrText } from "../components/ErrText";
 import { hasPlatform, usePresent } from "../components/present";
 import { ErrLine, Failed, Loading } from "../components/Status";
 import { resourceHref } from "../links";
+import { windowLabel } from "../format";
 
 // Performance headroom next to space (GET /api/capacity/headroom, docs/headroom.md): FE directors and ports,
 // ONTAP nodes and aggregates, PowerFlex pools. Busy at the busy hour against the limit, days until the trend
@@ -43,7 +44,7 @@ function BusyBar({ r }: { r: HeadroomRow }) {
   return (
     <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "flex-end", gap: 6 }} title={`Busiest daily 95th percentile of the last 7 days: ${fmtV(r.Busy, r.Unit)}; limit ${fmtV(r.Limit, r.Unit)}`}>
       <span className="dbar" style={{ width: 60 }}><span className={`dfill ${share >= 1 ? "crit" : share >= 0.85 ? "warn" : ""}`} style={{ width: `${Math.min(100, share * 100)}%` }} /></span>
-      <span>{fmtV(r.Busy, r.Unit)} <span className="muted">of {fmtV(r.Limit, r.Unit)}</span></span>
+      <span>{fmtV(r.Busy, r.Unit)} <span className="muted">of {fmtV(r.Limit, r.Unit)} · {windowLabel("p95-7d")}</span></span>
     </span>
   );
 }

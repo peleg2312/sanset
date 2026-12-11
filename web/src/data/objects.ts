@@ -26,7 +26,9 @@ export type ObjSeriesLine = { Name: string; Href?: string; Points: [number, numb
 export type ObjSeriesSet = { Key: string; Title: string; Unit: string; Tab?: string; Note?: string; Lines: ObjSeriesLine[] | null; Others?: number };
 export type ObjPageResp = {
   Kind: string; KindLabel: string; Concept?: string; ConceptOf?: string; Name: string; Sub?: string; Up?: ObjLink[]; Verdict: ObjVerdict;
-  Facts?: ObjFact[]; Metrics?: ObjMetric[]; Problems?: ObjLine[]; Tables?: ObjTable[]; Actions?: ObjLink[]; Notes?: string[]; Series?: ObjSeriesSet[]; Range: string;
+  Facts?: ObjFact[]; Metrics?: ObjMetric[]; Problems?: ObjLine[]; Tables?: ObjTable[]; Actions?: ObjLink[]; Notes?: string[]; Series?: ObjSeriesSet[];
+  /** The range read ("6h0m0s"), or "fixed": the page reads fixed windows whatever the range (no range picker). */
+  Range: string;
   Capacity?: ObjCapacity;
   /** Its numbers come from a source past its stale limit (its array's Unisphere, its PowerFlex gateway). */
   Stale?: { Type: string; Source: string; Object: string; AgeSeconds?: number | null; Note: string; Reason?: string };

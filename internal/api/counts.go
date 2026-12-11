@@ -42,6 +42,10 @@ type Count struct {
 	Crit    int         `json:",omitempty"`
 	AtLeast bool        `json:",omitempty"` // N is a floor (only the worst were checked)
 	Parts   []CountPart `json:",omitempty"`
+	// How: how this count relates to the others with similar nouns (open
+	// problems: issues, problems, root causes, incidents), one line for the
+	// page that shows it (WP8 F10).
+	How string `json:",omitempty"`
 }
 
 // CountPart is one piece of a count, with its own link when it has one.
@@ -472,6 +476,9 @@ func buildCounts(in *countInputs) *countsResp {
 	if op.Muted > 0 {
 		c.Parts = append(c.Parts, CountPart{Key: "muted", N: op.Muted, Label: nPlural(op.Muted, "snoozed or in maintenance, not counted", "snoozed or in maintenance, not counted")})
 	}
+	if op.Known && op.Total > 0 {
+		c.How = openHow(op, openCauses(in.est), in.inc)
+	}
 	put(c)
 
 	// Slow VMs.
@@ -711,4 +718,27 @@ func sourcesOnly(in *sourcesResp, status string) *sourcesResp {
 		}
 	}
 	return &cp
+}
+
+// openHow says how Home's nouns relate (WP8 F10): problems are the rows of
+// Needs you now, issues are those rows with one kind folded into one line,
+// root causes are the slow storage and fabric spots (the morning brief's
+// number), and incidents group signals over time (their own page).
+func openHow(op *openProblemsResp, causes int, inc *incidentsResp) string {
+	var parts []string
+	if op.Groups < op.Total {
+		parts = append(parts, fmt.Sprintf("%s are the rows of Needs you now, folded into %s where one kind repeats",
+			nPlural(op.Total, "problem", "problems"), nPlural(op.Groups, "issue", "issues")))
+	} else {
+		parts = append(parts, nPlural(op.Total, "problem is", "problems are")+" the rows of Needs you now")
+	}
+	if causes > 0 {
+		parts = append(parts, fmt.Sprintf("%s (slow storage or fabric spots, the morning brief's number) are rows of their own or folded into them",
+			nPlural(causes, "root cause", "root causes")))
+	}
+	if inc != nil && inc.Open > 0 {
+		parts = append(parts, fmt.Sprintf("%s group problems that started together; one that no root cause stands for is a row of its own",
+			nPlural(inc.Open, "open incident", "open incidents")))
+	}
+	return "How these are counted: " + strings.Join(parts, "; ") + "."
 }

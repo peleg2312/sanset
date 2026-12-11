@@ -345,9 +345,11 @@ func buildHealth(in healthInputs) *healthSet {
 				link += url.QueryEscape(x.worst.System)
 			}
 			title := fmt.Sprintf("%s slow", nWord(x.n, f.what))
-			detail := fmt.Sprintf("%s: %.1f ms write latency, %.1fx its normal %.1f ms", x.worst.ID, x.worst.NowMs, x.worst.Ratio, x.worst.NormalMs)
+			// The same numbers in the same words as the array page's table
+			// and the object pages (normal.go: one normal, written alike).
+			detail := fmt.Sprintf("%s: %s write latency, %s its normal %s", x.worst.ID, msWords(x.worst.NowMs), ratioText(x.worst.Ratio), msWords(x.worst.NormalMs))
 			if x.worst.NoNormal {
-				detail = fmt.Sprintf("%s: %.1f ms write latency, normal not known yet", x.worst.ID, x.worst.NowMs)
+				detail = fmt.Sprintf("%s: %s write latency, normal not known yet", x.worst.ID, msWords(x.worst.NowMs))
 			}
 			add(f.kind, x.worst.System, HealthDeduction{Category: catPerf, Severity: sev, Rule: "slow_storage", Title: title, Link: link, Detail: detail})
 		}

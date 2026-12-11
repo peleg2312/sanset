@@ -301,3 +301,30 @@ export function avgMaxText(avg: number | null | undefined, max: number | null | 
   const a = `${fmt(avg)}${unit && known(avg) ? ` ${unit}` : ""}`;
   return known(avg) && known(max) ? `${a} · ${maxShort(kind)} ${fmt(max)}` : a;
 }
+
+// Windows (UX audit F106): the same headroom read "111%" on Health, "120% of 85%" on Capacity and "115%" on the
+// node page because each page reads a different window. Every headroom (or busy) value says its window.
+
+/** The window a number was read over. */
+export type ValueWindow = "now" | "15m" | "range" | "p95-7d" | "daily";
+
+const windowWords: Record<ValueWindow, string> = {
+  now: "now",
+  "15m": "15-min avg",
+  range: "average over the range",
+  "p95-7d": "busiest daily p95, 7 days",
+  daily: "daily average",
+};
+
+const windowShort: Record<ValueWindow, string> = { now: "now", "15m": "15 min", range: "range avg", "p95-7d": "p95 7 d", daily: "daily" };
+
+/** "15-min avg", "busiest daily p95, 7 days": the label that goes beside a value read over w (short: for a narrow cell). */
+export function windowLabel(w: ValueWindow, short = false): string {
+  return short ? windowShort[w] : windowWords[w];
+}
+
+/** A headroom (% of the optimal point, or % busy) with its window: "124% (15-min avg)". */
+export function headroomText(v: number | null | undefined, w: ValueWindow): string {
+  if (v == null || !Number.isFinite(v)) return "–";
+  return `${v < 10 ? v.toFixed(1) : Math.round(v)}% (${windowWords[w]})`;
+}

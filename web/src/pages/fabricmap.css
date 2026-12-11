@@ -67,3 +67,12 @@
 .hw-grid h3 { margin: 4px 0 6px; font-size: 14.5px; }
 .hw-grid h3 .count { margin-left: 6px; font-weight: 500; color: var(--muted); font-size: 13px; }
 @media (forced-colors: active) { .fm-tbl tr.sel td { outline: 1px solid Highlight; } .fm-link.on .fm-line { stroke: Highlight; } }
+/* UCS FI uplinks into each switch (audit F137): one chip per FI port-channel, coloured by its state. */
+.fm-fis { display: grid; gap: 6px; padding: 4px 14px 12px; }
+.fm-fis-row { display: grid; grid-template-columns: 90px 1fr; gap: 8px; align-items: start; font-size: 12.5px; }
+.fm-fis-sw { font-weight: 600; padding-top: 3px; }
+.fm-fis-list { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.fm-fi { display: inline-flex; gap: 6px; align-items: baseline; padding: 2px 8px; border: 1px solid var(--line); border-left-width: 3px; border-radius: 6px; background: #fff; font-variant-numeric: tabular-nums; }
+.fm-fi.lv-ok { border-left-color: #6aa36f; }
+.fm-fi.lv-warn { border-left-color: #d39a2a; }
+.fm-fi.lv-bad, .fm-fi.lv-down { border-left-color: var(--critical, #cf3f1c); }

@@ -302,18 +302,57 @@ func objArrayLoad(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 				{Key: "lat", Label: "Worst latency", Unit: "ms"}, {Key: "rebuild", Label: "Rebuild", Unit: "MB/s"}, {Key: "why", Label: "Why it is marked"}}})
 	}
 	p.Tables = append(p.Tables, pt)
-	switch {
-	case len(ports) == 0 && len(pools) == 0:
-		p.Verdict = ObjVerdict{Tone: "unknown", Title: "No port or pool numbers from the sources yet"}
-	case hot > 0:
-		p.Verdict = ObjVerdict{Tone: "warn", Title: fmt.Sprintf("%d front-end ports busy", hot)}
-		if hot > 3 {
-			p.Verdict.Tone = "crit"
-		}
-	default:
-		p.Verdict = ObjVerdict{Tone: "ok", Title: "No front-end port is busy"}
-	}
+	p.Verdict = loadVerdict(p, len(ports), hot, pools)
+	// Every number here is a fixed window (15-minute average, peak of the
+	// last 24 hours), whatever range is picked: the page says so and the UI
+	// hides the range picker (UX audit F68).
+	p.Range = "fixed"
+	p.Notes = append(p.Notes, "Numbers on this page: % busy now and pool load are 15-minute averages; peaks and the heatmap are the last 24 hours. The page has no time range to pick.")
 	return p, nil
+}
+
+// loadVerdict is the array-load page's answer: its busy front-end ports and
+// its pools past a limit (UX audit F68: the pools table marked two
+// aggregates past their optimal point while the verdict spoke of ports
+// only). Pool lines go to the problems, linked to the pool.
+func loadVerdict(p *ObjPage, nPorts, hot int, pools []ObjRow) ObjVerdict {
+	var hotPools, critPools int
+	for _, r := range pools {
+		if len(r.Cells) == 0 {
+			continue
+		}
+		why := r.Cells[len(r.Cells)-1]
+		if why.Tone != "crit" && why.Tone != "warn" {
+			continue
+		}
+		hotPools++
+		if why.Tone == "crit" {
+			critPools++
+		}
+		if hotPools <= 8 {
+			p.Problems = append(p.Problems, ObjLine{Tone: why.Tone, Text: fmt.Sprintf("Pool %s: %s", r.Cells[0].Text, why.Text), Href: r.Cells[0].Href, LinkText: "Open it"})
+		}
+	}
+	var parts []string
+	if hotPools > 0 {
+		parts = append(parts, fmt.Sprintf("%s past a limit", nWord(hotPools, "pool")))
+	}
+	if hot > 0 {
+		parts = append(parts, fmt.Sprintf("%s busy", nWord(hot, "front-end port")))
+	}
+	switch {
+	case nPorts == 0 && len(pools) == 0:
+		return ObjVerdict{Tone: "unknown", Title: "No port or pool numbers from the sources yet"}
+	case len(parts) > 0:
+		v := ObjVerdict{Tone: "warn", Title: capFirst(joinAnd(parts))}
+		if hot > 3 || critPools > 0 {
+			v.Tone = "crit"
+		}
+		return v
+	case len(pools) > 0:
+		return ObjVerdict{Tone: "ok", Title: "No pool past a limit and no front-end port busy"}
+	}
+	return ObjVerdict{Tone: "ok", Title: "No front-end port is busy"}
 }
 
 func onArray(page, array string) string {
@@ -347,7 +386,8 @@ func (s *Server) loadPools(ctx context.Context, t *topology.Snapshot, array stri
 			},
 			func() { disk = s.instantBy(ctx, "max by (aggr) (avg_over_time(aggr_disk_busy"+nsel+"[15m]))", "aggr") },
 			func() {
-				vlat = s.instantBy(ctx, "max by (volume) (avg_over_time(volume_avg_latency"+nsel+"[15m])) / 1000", "volume")
+				// Write latency of its volumes' LUNs, as the note says and the array page lists them (UX audit F59).
+				vlat = s.instantBy(ctx, naWorstWriteQ(nsel, "15m"), "volume")
 			},
 		)
 		for a, v := range head {

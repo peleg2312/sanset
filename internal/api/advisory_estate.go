@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/advisory"
+	"github.com/peleg2312/sanset/internal/topology"
 )
 
 // advEstateSet is every object SANset knows a version of, for the advisories.
@@ -18,14 +19,24 @@ type advEstateSet struct {
 	errors   []string
 }
 
+// advEstate is SANset's ONE version resolver: Advisories, Interop, the
+// slow-drain page and Sources read their versions here, and it takes them
+// from the topology's versions table first (the table Switch inventory and
+// Rollouts read), so a switch or array has one version on every page.
+//
 // Versions come from what the collectors already publish (no new calls):
+//   - the topology versions table (topology/versions.go): NX-OS per switch,
+//     PowerMaxOS per array, PowerFlex per system, ESXi build and HBA driver
+//     per host (kuparashit esx export);
 //   - PowerMax: sanset_powermax_array_info{array, model, ucode} (Unisphere's
-//     array details, read with the hourly inventory);
-//   - MDS, PowerFlex, UCS Central: sanset_source_info{version};
+//     array details, read with the hourly inventory) for the model, and the
+//     version where the topology has none;
+//   - MDS, PowerFlex, UCS Central: sanset_source_info{version} where the
+//     topology has none;
 //   - ONTAP: Harvest's node_labels{version} (assumption: docs/advisories.md).
 //
 // Features: SRDF and SnapVX from the replication state, SAN Analytics and
-// port speeds from the topology. ESXi builds and HBA firmware are not polled.
+// port speeds from the topology.
 func (s *Server) advEstate(ctx context.Context) (*advEstateSet, error) {
 	return s.advCache.getTTL("", 5*time.Minute, func() (*advEstateSet, error) {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -89,7 +100,9 @@ func (s *Server) loadAdvEstate(ctx context.Context) (*advEstateSet, error) {
 	san := map[string]bool{}
 	speeds := map[string]map[string]bool{}
 	hosts := 0
-	if t, err := s.Snaps.Get(); err == nil {
+	tv := topoVersionSet{}
+	if t, err := s.snapOrNil(); t != nil && err == nil {
+		tv = topoVersions(ctx, t)
 		if so, err := t.SourceObjects(ctx); err == nil {
 			arrays, pflex = so.Arrays, so.PowerFlex
 		}
@@ -148,7 +161,15 @@ func (s *Server) loadAdvEstate(ctx context.Context) (*advEstateSet, error) {
 			Link: "/capacity", Features: map[string]bool{"srdf": srdf[array], "snapvx": snaps[array]}, Known: pmKnown()})
 	}
 	for _, l := range qs["pmax"].rows {
-		addPM(l["array"], l["instance"], l["model"], l["ucode"])
+		ver := l["ucode"]
+		if v, ok := tv.byName[topology.CompPowerMax][l["array"]]; ok {
+			ver = v.Version
+		}
+		addPM(l["array"], l["instance"], l["model"], ver)
+	}
+	for _, a := range sortedKeys(tv.byName[topology.CompPowerMax]) {
+		v := tv.byName[topology.CompPowerMax][a]
+		addPM(a, v.Place, "", v.Version)
 	}
 	for _, a := range sortedKeys(arrays) {
 		addPM(a, arrays[a], "", "")
@@ -159,7 +180,18 @@ func (s *Server) loadAdvEstate(ctx context.Context) (*advEstateSet, error) {
 		if srcVer[l["source"]] == nil {
 			srcVer[l["source"]] = map[string]string{}
 		}
-		srcVer[l["source"]][l["instance"]] = l["version"]
+		// An upgrade inside the day leaves two series: the higher is now.
+		if old := srcVer[l["source"]][l["instance"]]; old == "" || advisory.Compare(l["version"], old) > 0 {
+			srcVer[l["source"]][l["instance"]] = l["version"]
+		}
+	}
+	// The topology's versions win: the same field, read with the inventory
+	// that Switch inventory and Rollouts show.
+	for n, v := range tv.byName[topology.CompNXOS] {
+		if srcVer["mds"] == nil {
+			srcVer["mds"] = map[string]string{}
+		}
+		srcVer["mds"][n] = v.Version
 	}
 	mdsSeen := map[string]bool{}
 	addMDS := func(name, ver string) {
@@ -187,7 +219,11 @@ func (s *Server) loadAdvEstate(ctx context.Context) (*advEstateSet, error) {
 	pfSeen := map[string]bool{}
 	for _, sys := range sortedKeys(pflex) {
 		pfSeen[sys] = true
-		out.objects = append(out.objects, advisory.Object{Product: "powerflex", Name: sys, Where: pflex[sys], Version: srcVer["powerflex"][pflex[sys]]})
+		ver := srcVer["powerflex"][pflex[sys]]
+		if v, ok := tv.byName[topology.CompPowerFlex][sys]; ok {
+			ver = v.Version
+		}
+		out.objects = append(out.objects, advisory.Object{Product: "powerflex", Name: sys, Where: pflex[sys], Version: ver})
 	}
 	for _, gw := range sortedKeys(srcVer["powerflex"]) {
 		used := false
@@ -215,6 +251,16 @@ func (s *Server) loadAdvEstate(ctx context.Context) (*advEstateSet, error) {
 	for _, c := range ontapClusters {
 		if !naSeen[c] {
 			out.objects = append(out.objects, advisory.Object{Product: "ontap", Name: c, Where: c})
+		}
+	}
+	// ESXi build and HBA driver per host: the kuparashit esx export, as on
+	// the Interop and Rollouts pages.
+	for _, v := range tv.hosts {
+		if v.esxi != "" {
+			out.objects = append(out.objects, advisory.Object{Product: "esxi", Name: v.name, Where: v.place, Version: v.esxi, Link: v.link})
+		}
+		if v.driver != "" {
+			out.objects = append(out.objects, advisory.Object{Product: "hba", Name: v.name, Where: v.place, Version: v.driver, Link: v.link})
 		}
 	}
 	sort.SliceStable(out.objects, func(i, j int) bool {
@@ -248,12 +294,75 @@ func (s *Server) loadAdvEstate(ctx context.Context) (*advEstateSet, error) {
 		if c[1] > 0 {
 			n = advNoVersionNote(c[1], n)
 		}
-		out.coverage = append(out.coverage, advCoverage{Product: p, Name: advisory.ProductName(p), Known: c[0], NoVersion: c[1], Note: n})
+		name := advisory.ProductName(p)
+		if p == "ontap" {
+			name = "ONTAP nodes" // Interop counts the clusters its hosts use
+		}
+		out.coverage = append(out.coverage, advCoverage{Product: p, Name: name, Known: c[0], NoVersion: c[1], Note: n})
+	}
+	hosts = max(hosts, len(tv.hosts))
+	esx, drv := count["esxi"][0], count["hba"][0]
+	esxNote, drvNote := "ESXi build per host (kuparashit esx export)", "HBA driver per host (kuparashit esx export); HBA firmware is on the Interop page"
+	if hosts-esx > 0 {
+		esxNote = advNoVersionNote(hosts-esx, "kuparashit esx export build field")
+	}
+	if hosts-drv > 0 {
+		drvNote = advNoVersionNote(hosts-drv, "kuparashit esx export HBA driver")
 	}
 	out.coverage = append(out.coverage,
-		advCoverage{Product: "esxi", Name: "ESXi", NoVersion: hosts, Note: "ESXi builds are not polled: ESXi rules cannot match yet"},
-		advCoverage{Product: "hba", Name: "HBA", Note: "HBA driver and firmware are not polled: HBA rules cannot match yet"})
+		advCoverage{Product: "esxi", Name: "ESXi", Known: esx, NoVersion: hosts - esx, Note: esxNote},
+		advCoverage{Product: "hba", Name: "HBA driver", Known: drv, NoVersion: hosts - drv, Note: drvNote})
 	return out, nil
+}
+
+// topoVersionSet is the topology's versions table: by component and object
+// name, and per host (ESXi build, HBA driver).
+type topoVersionSet struct {
+	byName map[string]map[string]topology.ObjectVersion
+	hosts  []topoHostVersion
+}
+
+type topoHostVersion struct {
+	name, place, link string
+	esxi, driver      string
+}
+
+// topoVersions reads the snapshot's versions table (empty for a snapshot
+// built before it).
+func topoVersions(ctx context.Context, t *topology.Snapshot) topoVersionSet {
+	out := topoVersionSet{byName: map[string]map[string]topology.ObjectVersion{}}
+	vs, err := t.Versions(ctx)
+	if err != nil {
+		return out
+	}
+	hosts := map[string]*topoHostVersion{}
+	var order []string
+	for _, v := range vs {
+		if v.Kind == "host" {
+			h := hosts[v.Ref]
+			if h == nil {
+				ref := strings.TrimPrefix(v.Ref, "host:")
+				h = &topoHostVersion{name: v.Name, place: v.Place, link: hostLink(ref)}
+				hosts[v.Ref] = h
+				order = append(order, v.Ref)
+			}
+			switch v.Component {
+			case topology.CompESXi:
+				h.esxi = v.Version
+			case topology.CompHBADriver:
+				h.driver = v.Version
+			}
+			continue
+		}
+		if out.byName[v.Component] == nil {
+			out.byName[v.Component] = map[string]topology.ObjectVersion{}
+		}
+		out.byName[v.Component][v.Name] = v
+	}
+	for _, r := range order {
+		out.hosts = append(out.hosts, *hosts[r])
+	}
+	return out
 }
 
 func sortedKeys[V any](m map[string]V) []string {

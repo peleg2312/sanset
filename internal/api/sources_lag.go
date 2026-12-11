@@ -6,6 +6,7 @@ import (
 
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/sources/kuparashit"
+	"github.com/peleg2312/sanset/internal/topology"
 )
 
 // lagLimit is how old a source's newest data may be before the Sources page
@@ -32,4 +33,13 @@ func lagWhy(st *SourceStatus) string {
 // "on change", which reports as kuparashit too).
 func isKupAPI(st *SourceStatus) bool {
 	return st.Type == config.TypeKuparashit && st.Interval != "on change"
+}
+
+// snapOrNil is the current snapshot, or nil when none is loaded (or the
+// server has no snapshot holder, as in some tests).
+func (s *Server) snapOrNil() (*topology.Snapshot, error) {
+	if s.Snaps == nil {
+		return nil, nil
+	}
+	return s.Snaps.Get()
 }

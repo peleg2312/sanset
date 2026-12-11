@@ -60,3 +60,20 @@ The same rule on the pages (docs/freshness.md, docs/unread-arrays.md):
 ## Assumptions
 
 - None needing a site fact. The four fabric setup checks are a fixed list (`fabricSetupChecks`).
+
+## Same number on every page (UX audit WP8)
+
+- Open problems: `Count.How` says how the nouns relate ("87 problems are the rows of Needs you now, folded
+  into 38 issues; 63 root causes ...; 44 open incidents group problems that started together"). Home shows it
+  under Needs you now.
+- Optics: one count, bad + weak + dropping, on Home, the Fabric hub, the Report ("Optics to look at") and the
+  Optics header; the Optics header also names the "getting worse" and "errors growing" sections.
+- Report capacity buckets are cumulative: "full within 30 days" is part of "full within 90 days".
+- Arrays: the list's "Slow now ... of N" and the array page count the same units (`arrayUnits`: storage groups,
+  volumes, PowerFlex volumes without snapshots); a PowerFlex system's hosts are its SDCs on both.
+- No copy at all: each group or volume once; OpenShift PVs ride on their row.
+- Devices: "In no zone" leaves out FI uplinks (never zoned, `NotZonedFI`), as the banner does.
+- VMs: a path-problem tile lists only its own kind (`tile=fabric|blind`), so the list total is the tile.
+- Switch health: the credit-loss check adds the port counters' 24-hour losses (the /congestion number).
+- Capacity headroom: one row per pool (`mergeMaxBy`), not one per SDS.
+`TestDemoWP8Consistency` and the WP8 unit tests in internal/api/wp8_counts_test.go hold these.

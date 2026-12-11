@@ -150,6 +150,9 @@ func (e *Estate) nvmeFCCase() {
 		node := naNodes[i%2]
 		inv.Namespaces = append(inv.Namespaces, ontap.Namespace{Cluster: naCluster, SVM: naSVM, Volume: nvmeNAVolume, Name: fmt.Sprintf("ns_esx_%02d", i+1),
 			Node: node, UUID: uuid, NSID: fmt.Sprint(i + 1), Subsystem: nvmeNASubsys, SizeBytes: 2 << 40})
+		// Harvest RestPerf's namespace object for it (WP8 F44: the LUN page read no array numbers).
+		e.esxNS = append(e.esxNS, NANamespace{Cluster: naCluster, SVM: naSVM, Volume: nvmeNAVolume, Path: "/vol/" + nvmeNAVolume + "/" + fmt.Sprintf("ns_esx_%02d", i+1),
+			Subsystem: nvmeNASubsys, Base: 0.35 + 0.2*float64(i), IOPS: 9000 + 4000*float64(i), Size: 2 << 40})
 		dev := "eui." + u
 		if i == 0 {
 			dev = "uuid." + u // ESXi 8 lists some ONTAP namespaces by UUID

@@ -17,6 +17,7 @@ import { SortTh, sortRows } from "../components/SortTh";
 import { matchText } from "../components/listFilter";
 import { Purpose } from "../components/Purpose";
 import { Crumbs } from "../components/Crumbs";
+import { FabricTotals } from "../components/FabricTotals";
 
 // One UCS fabric interconnect (docs/ucs.md): its FC uplinks to the MDS, its SAN
 // port-channels, open faults and the server vHBAs it carries. UCS gives states,
@@ -125,6 +126,7 @@ export function FIPage() {
       <StaleNote types={["ucs", "mds"]} switches={[...new Set(ups.map((u) => u.Switch).filter(Boolean))]} />
       {d.Stale && <div className="stale-note" role="status" data-testid="fi-stale"><b>Stale since {d.StaleSince ? fmtDateTime(d.StaleSince) : "an earlier read"}</b>: {d.StaleReason || "UCS Central cannot see this domain"}. Uplinks, vHBAs and pinning below are the last good read from UCS Central.</div>}
       <Answer tone={v.tone} headline={v.headline} checks={v.checks} />
+      <FabricTotals kind="fi" params={{ domain: d.Domain, side: d.Side }} title="FI traffic" />
       {d.StatsAvailable === false && <p className="note fi-src">UCS Central gives no port counters; load, errors and slow drain below are from the MDS port each uplink lands on.</p>}
 
       {pcs.length > 0 && (

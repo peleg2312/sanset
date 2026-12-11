@@ -49,6 +49,8 @@ type Estate struct {
 	PFVols    []PFVolInfo // PowerFlex volumes (OpenShift CSI)
 	// NANamespaces are Trident ontap-san volumes (OpenShift): NVMe namespaces and a few LUNs.
 	NANamespaces []NANamespace
+	// esxNS: the ESXi NVMe datastores' namespaces (nvme.go), for Harvest's namespace_* series only.
+	esxNS []NANamespace
 	// SRPHot is extra pool response time during the incident, per array (ms).
 	SRPHot map[string]float64
 	// WPHot is the array cache share held by write pending during the incident (%, 0 = normal).
@@ -252,7 +254,7 @@ func Build(sc Scale) *Estate {
 	invs := make([]*unisphere.Inventory, 5)
 	arrIdx := map[string]*unisphere.ArrayInventory{}
 	for i := range invs {
-		invs[i] = &unisphere.Inventory{Source: fmt.Sprintf("unis%02d", i+1), Version: "10.1.0.6", Collected: time.Now()}
+		invs[i] = &unisphere.Inventory{Source: fmt.Sprintf("unis%02d", i+1), Version: SourceVersion("unisphere", ""), Collected: time.Now()}
 	}
 	for a, id := range e.Arrays {
 		invs[a%5].Arrays = append(invs[a%5].Arrays, unisphere.ArrayInventory{Array: id})
@@ -367,7 +369,7 @@ func Build(sc Scale) *Estate {
 		ai.Volumes = append(ai.Volumes, unisphere.Volume{ID: id, Name: name, NAA: naa, SizeBytes: size, SGs: []string{sg}})
 		return naa
 	}
-	e.pfInv = &powerflex.Inventory{Name: pfSystem, SystemID: pfSystemID, System: pfSystem, Version: "4.6.0", Collected: time.Now()}
+	e.pfInv = &powerflex.Inventory{Name: pfSystem, SystemID: pfSystemID, System: pfSystem, Version: SourceVersion("powerflex", pfSystem), Collected: time.Now()}
 	e.pfSDC = map[string]string{}
 	e.fab, e.swOf = fab, map[string]string{}
 	type naZone struct {
@@ -585,7 +587,7 @@ func Build(sc Scale) *Estate {
 				array = ""
 				key := vc + "/" + name
 				e.pfSDC[key] = fmt.Sprintf("%016x", h32(key))
-				e.pfInv.SDCs = append(e.pfInv.SDCs, powerflex.SDC{ID: e.pfSDC[key], Name: name, IP: fmt.Sprintf("10.40.%d.%d", h32(key)%250, h32(key+"i")%250), OS: "ESXi"})
+				e.pfInv.SDCs = append(e.pfInv.SDCs, powerflex.SDC{ID: e.pfSDC[key], Name: name, IP: fmt.Sprintf("10.40.%d.%d", h32(key)%250, h32(key+"i")%250), OS: "ESXi", State: "Connected", Version: sdcVersion(pfSystem)})
 			}
 			ex.ESX[name] = kuparashit.Host{PWWNs: wwpns, LUNs: append([]string(nil), clusterLUNs...), Cluster: cluster, FI: dom, VC: vc}
 			e.fiHosts[dom] = append(e.fiHosts[dom], vc+"/"+name)

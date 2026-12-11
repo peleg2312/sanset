@@ -76,8 +76,10 @@ func objPmaxSG(ctx context.Context, s *Server, t *topology.Snapshot, q url.Value
 	limIOPS, hasLimIOPS := s.instant1(ctx, "max(last_over_time(sanset_powermax_sg_host_io_limit_iops"+lsel+"[3h]))")
 	limMBs, hasLimMBs := s.instant1(ctx, "max(last_over_time(sanset_powermax_sg_host_io_limit_mbs"+lsel+"[3h]))")
 	th := lim()
+	norms := s.latNormsOf(ctx)
 	specs := []metricSpec{
-		{Key: "wrt", Label: "Write response time", Unit: "ms", Group: "latency", Total: true, Q: "max(sanset_powermax_storage_group_write_response_time" + sel + ")", Warn: th.SlowMs, Bad: 4 * th.SlowMs},
+		{Key: "wrt", Label: "Write response time", Unit: "ms", Group: "latency", Total: true, Q: "max(sanset_powermax_storage_group_write_response_time" + sel + ")", Warn: th.SlowMs, Bad: 4 * th.SlowMs,
+			NormalOf: func(context.Context) (float64, string, bool) { v, ok := norms.get("sg", a, sg); return v, "", ok }},
 		{Key: "rrt", Label: "Read response time", Unit: "ms", Group: "latency", Total: true, Q: "max(sanset_powermax_storage_group_read_response_time" + sel + ")", Warn: th.SlowMs, Bad: 4 * th.SlowMs},
 		{Key: "ios", Label: "IOPS", Unit: "iops", Group: "iops", Q: "max(sanset_powermax_storage_group_host_ios" + sel + ")", Limit: limIOPS, LimitLabel: "host I/O limit"},
 		{Key: "mbs", Label: "Throughput", Unit: "MB/s", Group: "mbps", Total: true, Q: "max(sanset_powermax_storage_group_host_mbs" + sel + ")", Limit: limMBs, LimitLabel: "host I/O limit"},
@@ -130,10 +132,15 @@ func objPmaxSG(ctx context.Context, s *Server, t *topology.Snapshot, q url.Value
 	level := s.pmaxSLOs(ctx, a)[sg]
 	if level != "" {
 		p.Facts = append(p.Facts, ObjFact{Label: "Service level", Value: pmaxSLOText(level), Title: "Set on the storage group; the expected time is Dell's published target for the level (about, without SCM drives)"})
-		if rt, ok := pmaxGroupRT(p.Metrics); ok {
-			if l := pmaxSLOLine(sg, level, rt); l != nil {
-				p.Problems = append(p.Problems, *l)
-			}
+	}
+	// Slow now by the array page's rule and THE normal (normal.go), and
+	// against its service level (UX audit F90): the words of the array
+	// page's health line, so both pages say the same.
+	if l, ok := s.pmaxSGLatLine(ctx, a, sg, norms); ok {
+		p.Problems = append(p.Problems, l)
+	} else if rt, ok := pmaxGroupRT(p.Metrics); ok && level != "" {
+		if l := pmaxSLOLine(sg, level, rt); l != nil {
+			p.Problems = append(p.Problems, *l)
 		}
 	}
 	if v, ok := s.instant1(ctx, "max(last_over_time(sanset_powermax_sg_snapshots"+lsel+"[3h]))"); ok {
@@ -504,6 +511,14 @@ func objPmaxSRP(ctx context.Context, s *Server, t *topology.Snapshot, q url.Valu
 	if len(srps) > 1 {
 		tb.Note = "Every group on the array: which SRP a group draws from is not read."
 	}
+	// Its storage groups' problems roll up (UX audit F80): one slow group
+	// makes the pool worth a look, as it makes the array's health poor.
+	if l, _, ok := memberLatLine(a, s.pmaxGroupLats(ctx, a, nil, nil), "storage groups"); ok {
+		if len(srps) > 1 {
+			l.Text += " (groups of every SRP on the array: which SRP a group draws from is not read)"
+		}
+		p.Problems = append(p.Problems, l)
+	}
 	if line, ok := srpReconcile(cp, tb, len(srps)); ok {
 		p.Facts = append(p.Facts, line)
 	}
@@ -599,6 +614,9 @@ func objPmaxDirector(ctx context.Context, s *Server, t *topology.Snapshot, q url
 		objWholeNotShare(&gt, "group totals over all their ports", "io")
 		gt.Note = "Groups masked through a port group that holds one of its ports. IOPS is each group's whole load over all its ports, not its share of this director."
 		p.Tables = append(p.Tables, gt)
+		if l, ok := s.servedLatLine(ctx, a, only, p.Metrics, "director"); ok {
+			p.Problems = append(p.Problems, l)
+		}
 	}
 	p.Actions = []ObjLink{{Name: "Array front end", Href: arrayTabHref(a, "frontend")}}
 	return p, nil
@@ -697,6 +715,9 @@ func objPmaxPort(ctx context.Context, s *Server, t *topology.Snapshot, q url.Val
 			objWholeNotShare(&gt, "group totals over all their ports", "io")
 			gt.Note = "IOPS is each group's whole load over all the ports it is masked through, not its share of this port."
 			p.Tables = append(p.Tables, gt)
+			if l, ok := s.servedLatLine(ctx, a, only, p.Metrics, "port"); ok {
+				p.Problems = append(p.Problems, l)
+			}
 		}
 	}
 	// Hosts zoned with it.

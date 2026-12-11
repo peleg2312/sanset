@@ -9,6 +9,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"sort"
 	"strings"
@@ -76,9 +77,15 @@ func (s *Server) loadSwitchHealth(ctx context.Context, t *topology.Snapshot) (*s
 		return nil, err
 	}
 	// State series, re-emitted every 5 minutes between the reads.
-	var vals, dets, whys map[string]float64
+	var vals, dets, whys, loss map[string]float64
 	var e [3]error
 	parallel(
+		func() {
+			// The port counters /congestion reads (24 h): one credit-loss
+			// source per port and window on every page (WP8 F135).
+			loss, _ = s.instant(ctx, "max by (instance, port) ("+counterInc("sanset_mds_port_credit_loss_total", "", "24h")+")",
+				func(l map[string]string) string { return l["instance"] + "\x00" + l["port"] })
+		},
 		func() {
 			vals, e[0] = s.instant(ctx, "max by (instance, fabric, key) (last_over_time(sanset_mds_health_value[1h]))",
 				func(l map[string]string) string { return l["instance"] + "\x00" + l["fabric"] + "\x00" + l["key"] })
@@ -121,6 +128,7 @@ func (s *Server) loadSwitchHealth(ctx context.Context, t *topology.Snapshot) (*s
 		d[p[0]][p[1]] = p[2]
 	}
 	out := judgeSwitches(fabric, v, d)
+	portCreditLoss(out, loss)
 	healthWhy(out, whys)
 	for i, err := range e {
 		if err != nil {
@@ -192,4 +200,85 @@ func judgeSwitches(fabric map[string]string, v map[string]map[string]float64, d 
 		return a.Switch < b.Switch
 	})
 	return out
+}
+
+// portCreditLoss adds the port counters' credit losses of the last 24 h (the
+// numbers /congestion shows) to each switch's credit-loss check: creditmon's
+// 7-day event list can be empty while the counters count losses, and the
+// pages then disagreed (pass here, 3 losses there). A passing check turns
+// warn and names the ports; the counts are made again. Pure, for tests.
+func portCreditLoss(out *switchHealthResp, loss map[string]float64) {
+	by := map[string][]string{}
+	n := map[string]float64{}
+	for k, v := range loss {
+		if v < 1 {
+			continue
+		}
+		sw, port, _ := strings.Cut(k, "\x00")
+		by[sw] = append(by[sw], fmt.Sprintf("%s %.0f", port, v))
+		n[sw] += v
+	}
+	if len(by) == 0 {
+		return
+	}
+	for i := range out.Switches {
+		sh := &out.Switches[i]
+		ports := by[sh.Switch]
+		if len(ports) == 0 {
+			continue
+		}
+		sort.Strings(ports)
+		for j := range sh.Checks {
+			c := &sh.Checks[j]
+			if c.Name != "creditloss" || c.State == "fail" || c.State == "unknown" {
+				continue
+			}
+			if len(ports) > 4 {
+				ports = append(ports[:4], fmt.Sprintf("+%d more", len(ports)-4))
+			}
+			c.Reason = strings.TrimSpace(c.Reason + fmt.Sprintf(" Port counters: %.0f credit losses in 24 h (%s), as on Congestion.", n[sh.Switch], strings.Join(ports, ", ")))
+			c.State = "warn"
+		}
+	}
+	recountHealth(out)
+}
+
+// recountHealth sets each switch's worst state and the totals from its checks.
+func recountHealth(out *switchHealthResp) {
+	rank := map[string]int{"fail": 0, "warn": 1, "unknown": 2, "pass": 3}
+	out.Fail, out.Warn, out.Pass, out.Unread, out.FailChecks, out.WarnChecks = 0, 0, 0, 0, 0, 0
+	for i := range out.Switches {
+		sh := &out.Switches[i]
+		if !sh.ReadAt.IsZero() {
+			sh.State = "pass"
+			for _, c := range sh.Checks {
+				switch c.State {
+				case "fail":
+					out.FailChecks++
+				case "warn":
+					out.WarnChecks++
+				}
+				if c.State != "unknown" && rank[c.State] < rank[sh.State] {
+					sh.State = c.State
+				}
+			}
+		}
+		switch sh.State {
+		case "fail":
+			out.Fail++
+		case "warn":
+			out.Warn++
+		case "pass":
+			out.Pass++
+		default:
+			out.Unread++
+		}
+	}
+	sort.SliceStable(out.Switches, func(i, j int) bool {
+		a, b := out.Switches[i], out.Switches[j]
+		if rank[a.State] != rank[b.State] {
+			return rank[a.State] < rank[b.State]
+		}
+		return a.Switch < b.Switch
+	})
 }

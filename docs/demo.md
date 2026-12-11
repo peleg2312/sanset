@@ -129,4 +129,9 @@ the MDS and smart zoning. The demo follows it as far as is safe:
   normals, rollout path flaps). Moving the logins means moving those cases onto the FI port-channel members
   (shared by every host of the FI) and rewording their verdicts. The API already reads an F port-channel with
   many logins as an FI (`attached`: "UCS FI uplink (N logins)"; docs/ucs.md lanes), so the change is in the
-  demo and its cases.
+  demo and its cases. Still left after WP2 (UX audit F127, 2026-12-11) for the same reason: moving them would
+  replace every host-port case listed above.
+- Port-channels (WP2, F128): a port-channel's Rx and Tx are the sum of its members' series and its busy % that
+  sum over the members that are up times 32G (`pcMembersOf`, `TestPCSumOfMembers`); a downed FI uplink drops
+  the MDS channel's speed (6 × 32G = 192G). A busy case's members (port-channel2, the ISL case) all hold its
+  mark, so the sum stays over it at any hour.

@@ -52,7 +52,7 @@ export type DriftItem = {
   Detail?: string; Since: string; Severity: "crit" | "warn" | "info"; Text: string;
 };
 /** Storage with no copy (/api/protection, docs/protection.md). */
-export type ProtGap = { Platform: string; System: string; Object: string; Bytes: number; Devices?: number; Backing?: string; Owner: string; OwnerBy: string; Why: string };
+export type ProtGap = { Platform: string; System: string; Object: string; Bytes: number; Devices?: number; Backing?: string; /** OpenShift PVs on this group or volume (counted with it). */ PVs?: number; Claims?: string; Owner: string; OwnerBy: string; Why: string };
 export type ProtResp = {
   Items: ProtGap[]; Total: number; Owners: { Owner: string; Gaps: number; Bytes: number }[];
   Counts: Record<string, { Checked: number; Gaps: number; Bytes: number }>; NotChecked: string[] | null; Errors?: string[]; At: string;

@@ -22,6 +22,8 @@ const hhmm = (t: number) => { const d = new Date(t * 1000); return `${pad(d.getH
 export function rate(v: number | null | undefined): string {
   return v == null || !(v > 0) ? "–" : rateBytes(v);
 }
+/** A line rate in bytes/s from a speed ("32G", "256 Gbps"): FC 32G is 3.2 GB/s. 0 when not known. */
+const lineRate = (sp: string) => { const m = /(\d+(?:\.\d+)?)/.exec(sp || ""); if (!m) return 0; const g = Number(m[1]); return (g >= 1000 ? g / 1000 : g) * 1e8; };
 const pctText = (v: number | null | undefined) => (v == null ? "–" : v >= 10 ? `${v.toFixed(0)}%` : v > 0 ? `${v.toFixed(1)}%` : "0%");
 
 export const portHistQ = (sw: string, port: string, range: string) => ({
@@ -107,7 +109,7 @@ export function PortTraffic({ sw, port }: { sw: string; port: string }) {
     <div className={`pt-wrap${q.isPlaceholderData ? " stale" : ""}`} aria-busy={q.isPlaceholderData}>
       <div className="pt-head">
         <b>Traffic</b>
-        {d && !empty && <span className="note">peak Rx {rate(peak(d.Rx))} · Tx {rate(peak(d.Tx))}{d.Util.length ? ` · ${pctText(peak(d.Util))} busy` : ""}</span>}
+        {d && !empty && <span className="note">peak Rx {rate(peak(d.Rx))} · Tx {rate(peak(d.Tx))}{d.Util.length ? ` · ${pctText(peak(d.Util))} busy` : ""}{lineRate(d.Speed) > 0 ? ` of ${rate(lineRate(d.Speed))}${/port-channel/i.test(port) ? " (its links that are up together; Rx and Tx are their sum)" : ""}` : ""}</span>}
         {picker}
       </div>
       {q.isPending ? <div className="skel" style={{ height: HEIGHT + 22 }} role="status" aria-label="Loading traffic" /> : empty ? (

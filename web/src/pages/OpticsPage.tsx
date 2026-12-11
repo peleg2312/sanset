@@ -202,6 +202,8 @@ export function OpticsPage() {
   };
   const [f, set] = useListFilters("", { fabric: "", sw: "" });
   const q = useQuery({ queryKey: ["optics"], queryFn: ({ signal }) => api<OpticsWithSwitches>("/api/fabric/optics", signal), refetchInterval: 300_000 });
+  // The same answer as "Getting worse" below (one fetch): the header counts every section (WP8 F142).
+  const fq = useQuery({ queryKey: ["optics-forecast"], queryFn: ({ signal }) => api<OpticsForecastResp>("/api/fabric/optics/forecast", signal), refetchInterval: 900_000 });
   if (q.isPending) return <Loading what="optics" />;
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
@@ -222,7 +224,7 @@ export function OpticsPage() {
   return (
     <div className="fz">
       <div className="fz-head">
-        <div><h1>Optics<small>{problems ? `${num(problems)} of ${num(d.Total)} need a look` : d.Total ? `${num(d.Total)} optics, all fine` : "no readings yet"}, read hourly</small></h1><Purpose /></div>
+        <div><h1>Optics<small>{problems ? `${num(problems)} of ${num(d.Total)} need a look` : d.Total ? `${num(d.Total)} optics, ${fq.data?.Optics.length || fq.data?.Errors.length ? "none weak or dropping" : "all fine"}` : "no readings yet"}{opticsHeaderParts(d, fq.data)}, read hourly</small></h1><Purpose /></div>
       </div>
       <StaleNote types={["mds"]} />
       <details className="fz-how">
@@ -304,4 +306,14 @@ export function OpticsPage() {
       )}
     </div>
   );
+}
+
+/** " (2 weak · 2 dropping · 4 getting worse · 4 errors growing)": every section of the page in the header. */
+function opticsHeaderParts(d: { Bad: number; Weak: number; Dropping: number }, fc?: OpticsForecastResp): string {
+  const parts: string[] = [];
+  if (d.Bad + d.Weak) parts.push(`${num(d.Bad + d.Weak)} weak`);
+  if (d.Dropping) parts.push(`${num(d.Dropping)} dropping`);
+  if (fc?.Optics.length) parts.push(`${num(fc.Optics.length)} getting worse`);
+  if (fc?.Errors.length) parts.push(`${num(fc.Errors.length)} errors growing`);
+  return parts.length > 1 || (parts.length === 1 && !(d.Bad + d.Weak + d.Dropping)) ? ` (${parts.join(" · ")})` : "";
 }

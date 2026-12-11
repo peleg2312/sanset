@@ -37,6 +37,11 @@ const pct = (v: number) => (v > 0 ? `${(Math.min(v, 1) * 100).toFixed(v < 0.1 ? 
 
 function Connected({ p }: { p: TopPort }) {
   const more = p.Hosts > 1 ? <span className="note"> · {num(p.Hosts)} hosts</span> : null;
+  // A port-channel member has no login of its own (audit F132): name its channel and what the channel connects to.
+  if (p.Member && !p.Host && !p.Array) {
+    const to = p.Link === "fi" && fiHrefIn(p.Attached) ? <Link to={fiHrefIn(p.Attached)}>{p.Attached}</Link> : p.Link === "isl" ? "ISL" : p.Attached;
+    return <span><span className="note">member of </span><Link className="mono" to={`/fabric/${enc(p.Switch)}?port=${enc(p.Member)}`}>{p.Member}</Link>{to ? <> → {to}</> : null}{more}</span>;
+  }
   if (p.Link === "fi") return <span title={p.WWPN}>{fiHrefIn(p.Attached) ? <Link to={fiHrefIn(p.Attached)}>{p.Attached}</Link> : p.Attached}{more}</span>;
   if (p.Host) return <><Link to={refLink("host", p.Host)} title={p.WWPN}>{p.Attached || p.Host}</Link>{more}</>;
   if (p.Array) return <><ArrayLink name={p.Array} title={`${arrayLabel(p.Array)} ${p.ArrayPort ?? ""}`} />{p.ArrayPort && <> <ArrayPortLink array={p.Array} port={p.ArrayPort} /></>}</>;

@@ -133,6 +133,8 @@ export type TopPort = {
   Switch: string; Fabric: string; Port: string; Speed: string; Kind: "host" | "storage" | "isl" | "other"; Link: "host" | "array" | "isl" | "fi" | "core" | "unused" | "other";
   Attached: string; Host: string; Hosts: number; FI: string; WWPN: string; Array?: string; ArrayPort?: string;
   RxAvg: number; RxPeak: number; TxAvg: number; TxPeak: number; Util: number; UtilPeak: number; TxWaitPct: number; CRC: number;
+  /** The port-channel this port is a member of (its Link, FI and hosts are the channel's). */
+  Member?: string;
 };
 export type TopPortsResp = { PortsRead?: number;
   Ports: TopPort[]; Total: number; Kinds: Record<string, number>; By: "load" | "errors" | "txwait"; Kind: string; Window: "1h" | "24h"; Fabric: string;
@@ -161,7 +163,7 @@ export type ZoneMember = DevWho & { Given: "pwwn" | "fwwn" | "fcid" | "interface
 export type SharedZone = { Fabric: string; Site: string; VSAN: number; Name: string; Shared: number; Members: number };
 export type ZoneDetail = ZoneRow & { List: ZoneMember[]; Shared: SharedZone[]; SharedTotal: number; RefsKnown: boolean };
 export type EndDevice = DevLogin & DevWho & { WWPN: string; Alias: string; Zones: number };
-export type DevicesSummary = { Devices: number; Kinds: Record<string, number>; Fabrics: Record<string, number>; NotZoned: number; Switches: string[] };
+export type DevicesSummary = { Devices: number; Kinds: Record<string, number>; Fabrics: Record<string, number>; NotZoned: number; /** FI uplinks in no zone (normal), apart from NotZoned. */ NotZonedFI?: number; Switches: string[] };
 export type DevicesResp = { Rows: EndDevice[]; Total: number; Summary: DevicesSummary };
 // Fabric map, switch hardware and inventory (/api/fabric/map, /api/fabric/{switch}/hardware, /api/fabric/inventory; docs/fabric-map.md).
 export type MapSwitch = {
@@ -175,7 +177,12 @@ export type MapLink = {
   Level: "ok" | "warn" | "bad" | "down"; Why: string;
 };
 export type MapISL = { Switch: string; Port: string; State: string; Speed: string; PeerName: string; PeerIP: string; PeerPort: string; PeerDomain: number; Why: string };
-export type FabricMapResp = { Known: boolean; Switches: MapSwitch[]; Links: MapLink[]; Unmatched: MapISL[]; Metrics: boolean; UtilWarn: number; UtilBad: number; Errors?: string[] | null; At: string };
+/** One UCS FI's uplinks landing on one MDS port (its F port-channel), with that port's load (a port-channel's: its links' sum). */
+export type MapFILink = {
+  FI: string; Site: string; Fabric: string; Switch: string; Port: string; Speed: string; Links: number; LinksUp: number;
+  RxBps: number; TxBps: number; Util: number; UtilPeak: number; CRC: number; TxWaitPct: number; Level: "ok" | "warn" | "bad" | "down"; Why: string;
+};
+export type FabricMapResp = { Known: boolean; Switches: MapSwitch[]; Links: MapLink[]; Unmatched: MapISL[]; FILinks?: MapFILink[] | null; Metrics: boolean; UtilWarn: number; UtilBad: number; Errors?: string[] | null; At: string };
 export type HWItem = { name: string; desc?: string; pid?: string; serial?: string };
 export type EnvItem = { name: string; model?: string; status: string; ok: boolean };
 export type HWTemp = { module?: string; sensor: string; celsius: number; major?: number; minor?: number; status?: string };

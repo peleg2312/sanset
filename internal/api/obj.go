@@ -279,6 +279,13 @@ type metricSpec struct {
 	Of string
 	// Total: the object's own number, drawn in the Totals row (ObjMetric.Total).
 	Total bool
+	// NormalOf, when set, is the metric's normal instead of the median of
+	// the 7 days before the range: THE normal of a storage object's write
+	// latency (normal.go), so the page says the same "× its normal" as the
+	// array page and the health score. note says whose normal it is when
+	// that is not obvious ("of vol_x, the slowest volume now"); ok false
+	// leaves the metric with no normal (too young to have one).
+	NormalOf func(ctx context.Context) (v float64, note string, ok bool)
 }
 
 // wavgQ is the latency of a set of members weighted by their rate: the sum
@@ -334,7 +341,7 @@ func (s *Server) objMetrics(ctx context.Context, specs []metricSpec, rng time.Du
 					m.Peak, m.PeakAt = fp(peak), int64(at)
 				}
 			}
-			if have[i] && !sp.NoNormal {
+			if have[i] && !sp.NoNormal && (sp.NormalOf == nil || sp.Total) {
 				nend := end.Add(-rng)
 				if ns, err := s.objRange(ctx, sp, nend.Add(-7*24*time.Hour), nend, time.Hour); err == nil {
 					npts := merge(ns, sc)
@@ -344,6 +351,24 @@ func (s *Server) objMetrics(ctx context.Context, specs []metricSpec, rng time.Du
 							m.NormalLo, m.NormalHi = objQuantile(npts, 0.1), objQuantile(npts, 0.9)
 						}
 					}
+				}
+			}
+			if have[i] && !sp.NoNormal && sp.NormalOf != nil {
+				m.Normal = nil
+				if v, note, ok := sp.NormalOf(ctx); ok {
+					m.Normal = fp(v)
+					if note != "" {
+						sp.Note = joinNote(note, sp.Note)
+					}
+					// The usual range stays the 7 days' one, widened to hold the normal.
+					if m.NormalLo != nil && *m.NormalLo > v {
+						m.NormalLo = fp(v)
+					}
+					if m.NormalHi != nil && *m.NormalHi < v {
+						m.NormalHi = fp(v)
+					}
+				} else {
+					m.NormalLo, m.NormalHi = nil, nil
 				}
 			}
 			m.Tone, m.Note = metricTone(m, sp)

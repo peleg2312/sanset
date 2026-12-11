@@ -11,14 +11,18 @@ package api
 // per window and kept 15 minutes; filters, sorting and paging run on it.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/peleg2312/sanset/internal/metrics"
 )
 
 // headPFLatMs: a PowerFlex pool's SDS disks are near their limit past this
@@ -153,7 +157,9 @@ func (s *Server) loadHeadroom(ctx context.Context, win string, days int, now tim
 			resp.NotRead = append(resp.NotRead, "No "+f.What+" yet.")
 			continue
 		}
-		for _, x := range res[i] {
+		// One row per object (the query's "max by"): a store that answers
+		// with one series per SDS or disk made 48 PowerFlex "pools" of 8 (WP8 F107).
+		for _, x := range mergeMaxBy(res[i], f.By) {
 			hist := make([][2]float64, 0, len(x.Points))
 			for _, pt := range x.Points {
 				if !math.IsNaN(pt[1]) && !math.IsInf(pt[1], 0) {
@@ -491,6 +497,37 @@ func headroomLines(h *headroomResp, n int) []string {
 			continue
 		}
 		out = append(out, fmt.Sprintf("%s %s: %s.", arrayPlatLabel[a.Platform], a.Array, strings.Join(parts, "; ")))
+	}
+	return out
+}
+
+// mergeMaxBy folds series with the same values of the by labels into one,
+// keeping the largest value at each time, as "max by (by...)" does.
+func mergeMaxBy(ser []metrics.Series, by [2]string) []metrics.Series {
+	idx := map[[2]string]int{}
+	var out []metrics.Series
+	for _, x := range ser {
+		k := [2]string{x.Labels[by[0]], x.Labels[by[1]]}
+		i, ok := idx[k]
+		if !ok {
+			idx[k] = len(out)
+			out = append(out, metrics.Series{Labels: map[string]string{by[0]: k[0], by[1]: k[1]}, Points: slices.Clone(x.Points)})
+			continue
+		}
+		at := map[float64]int{}
+		for j, p := range out[i].Points {
+			at[p[0]] = j
+		}
+		for _, p := range x.Points {
+			if j, ok := at[p[0]]; ok {
+				if math.IsNaN(out[i].Points[j][1]) || p[1] > out[i].Points[j][1] {
+					out[i].Points[j][1] = p[1]
+				}
+			} else {
+				out[i].Points = append(out[i].Points, p)
+			}
+		}
+		slices.SortFunc(out[i].Points, func(a, b [2]float64) int { return cmp.Compare(a[0], b[0]) })
 	}
 	return out
 }

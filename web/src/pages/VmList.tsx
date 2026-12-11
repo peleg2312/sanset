@@ -201,7 +201,9 @@ export function VmList() {
   const f = { q, vc: sp.get("vc") ?? "", cluster: sp.get("cluster") ?? "", host: sp.get("host") ?? "", rdm: sp.get("rdm") === "1", problems: show === "problems",
     array: sp.get("array") ?? "", minlat: sp.get("minlat") ?? "",
     // group (array/sg, comma-separated) and director (array/dir) come from an incident's "+N more" VMs.
-    group: sp.get("group") ?? "", director: sp.get("director") ?? "" };
+    group: sp.get("group") ?? "", director: sp.get("director") ?? "",
+    // The tile clicked narrows the path problems to its own kind, so the list counts what the tile counts.
+    tile: show === "problems" ? sp.get("tile") ?? "" : "" };
   // Hosts tab: only the hosts with no path, one fabric only, or an HBA down.
   const paths = view === "hosts" && sp.get("paths") === "problem" ? "problem" : "";
   const pr = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal) }).data?.Present;

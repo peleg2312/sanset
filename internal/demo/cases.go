@@ -245,7 +245,7 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 	// PowerFlex: one pool per case, one volume per VM.
 	pf := e.pfInv
 	if pf == nil {
-		pf = &powerflex.Inventory{Name: pfSystem, SystemID: pfSystemID, System: pfSystem, Version: "4.6.0", Collected: time.Now()}
+		pf = &powerflex.Inventory{Name: pfSystem, SystemID: pfSystemID, System: pfSystem, Version: SourceVersion("powerflex", pfSystem), Collected: time.Now()}
 	}
 	sdc := e.pfSDC
 	if sdc == nil {
@@ -268,7 +268,7 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		key := v.VC + "/" + v.Host
 		if sdc[key] == "" {
 			sdc[key] = fmt.Sprintf("%016x", h32(key))
-			pf.SDCs = append(pf.SDCs, powerflex.SDC{ID: sdc[key], Name: v.Host, IP: fmt.Sprintf("10.40.%d.%d", h32(key)%250, h32(key+"i")%250), OS: "ESXi"})
+			pf.SDCs = append(pf.SDCs, powerflex.SDC{ID: sdc[key], Name: v.Host, IP: fmt.Sprintf("10.40.%d.%d", h32(key)%250, h32(key+"i")%250), OS: "ESXi", State: "Connected", Version: sdcVersion(pfSystem)})
 		}
 		pf.Volumes = append(pf.Volumes, powerflex.Volume{ID: vid, Name: vol.Name, SizeInKb: 2 << 30, PoolID: pid, VolumeType: "ThinProvisioned", SDCs: []string{sdc[key]}})
 		p.addRDM(v, "eui."+pfSystemID+vid)

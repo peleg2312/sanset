@@ -91,11 +91,17 @@ func (s *SDC) UnmarshalJSON(b []byte) error {
 	type plain SDC
 	var w struct {
 		plain
+		// The driver version under other names: softwareVersionInfo (3.6+
+		// gateways) and installedSoftwareVersionInfo; versionInfo wins.
+		Software  string `json:"softwareVersionInfo,omitempty"`
+		Installed string `json:"installedSoftwareVersionInfo,omitempty"`
 	}
 	if err := json.Unmarshal(b, &w); err != nil {
 		return err
 	}
 	*s = SDC(w.plain)
+	s.Version = strings.TrimSpace(cmpOr(s.Version, cmpOr(w.Software, w.Installed)))
+	s.State = strings.TrimSpace(s.State)
 	s.IP = strings.TrimSpace(s.IP)
 	if s.IP == "" {
 		for _, ip := range s.IPs {

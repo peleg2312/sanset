@@ -633,5 +633,12 @@ func objVMCluster(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 	if len(mine) > 0 {
 		p.Problems = append(p.Problems, ObjLine{Tone: "warn", Text: fmt.Sprintf("%d VMs are slow now (write latency at or over %s)", nMine, fmtUnit(lim().SlowMs, "ms")), Href: vmHref(mine[0][0], mine[0][1]), LinkText: "Open the slowest, " + mine[0][1]})
 	}
+	// How far its hosts are from losing storage (UX audit F16): the
+	// Failure pairs page's answer for this cluster.
+	if lines, ok := s.clusterPairLines(ctx, t, vc, cl); ok {
+		p.Problems = append(p.Problems, lines...)
+	} else {
+		p.Notes = append(p.Notes, "The failure-pair check (hosts one failure from losing storage) is still running: Failure pairs shows it when ready.")
+	}
 	return p, nil
 }

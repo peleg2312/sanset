@@ -406,6 +406,10 @@ harvest:
     FCP: fcp.yaml
     LIF: lif.yaml
     Lun: lun.yaml
+    # NVMe namespaces' own IOPS, latency and MB/s (Harvest's stock RestPerf
+    # template): the LUN page of an NVMe datastore and a Trident volume read
+    # them as they read lun_* for a LUN (WP8 F44). One object per cluster.
+    Namespace: namespace.yaml
     Node: system_node.yaml
     Volume: volume.yaml
     # "Why is it slow": node and aggregate headroom, and where ONTAP spends

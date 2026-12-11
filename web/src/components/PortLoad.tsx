@@ -10,11 +10,14 @@ import { ChangeChart, hhmm, type Timeline } from "./ChangeChart";
 
 export type PortLoadResp = {
   Switch: string; Port: string; PortChannel?: string;
-  Members?: { Port: string; State: string; Speed: string; Util?: number; TxWait?: number }[];
+  Members?: { Port: string; State: string; Speed: string; Util?: number; TxWait?: number; RxMBps?: number; TxMBps?: number }[];
   FI?: string;
   Hosts: { VC: string; Host: string; WWPN: string; HBA: string; MBps?: number; IOPS?: number; ViaFI?: string }[];
   HostsTotal: number;
-  VMs: { VC: string; VM: string; Host: string; MBps: number; IOPS: number }[];
+  /** Every host's HBA on the link together; PortMBps: the link's own Rx + Tx from the switch. */
+  HostsMBps?: number; HostsIOPS?: number; PortMBps?: number;
+  /** MBps, IOPS: the VM's total over all its paths; PortMBps, PortIOPS: its share on this link. */
+  VMs: { VC: string; VM: string; Host: string; MBps: number; IOPS: number; PortMBps?: number; PortIOPS?: number }[];
   Notes?: string[];
   Changes?: { What: string; Kind: string; VC?: string; VM?: string; Host?: string; Now: number; Normal: number; Since: number; Usual?: number; IsUsual?: boolean }[];
   Timeline?: Timeline;
@@ -94,6 +97,31 @@ export function CauseHelp({ cause }: { cause: string }) {
   );
 }
 
+/** A line rate in MB/s from a speed ("32G": 3,200 MB/s), 0 when not known. */
+export function speedMBps(sp: string): number {
+  const m = /(\d+(?:\.\d+)?)/.exec(sp || "");
+  if (!m) return 0;
+  const g = Number(m[1]);
+  return (g >= 1000 ? g / 1000 : g) * 100;
+}
+
+/** The port-channel's own row (audit F128): Rx and Tx the sum of its members, its speed the members that are up
+ *  times their speed, busy the busier direction against that. */
+export function pcTotals(mem: { State: string; Speed: string; RxMBps?: number; TxMBps?: number }[]) {
+  const up = mem.filter((m) => !m.State || /up|trunk/i.test(m.State));
+  const rx = mem.reduce((t, m) => t + (m.RxMBps ?? 0), 0), tx = mem.reduce((t, m) => t + (m.TxMBps ?? 0), 0);
+  const cap = up.reduce((t, m) => t + speedMBps(m.Speed), 0);
+  const per = up.length ? speedMBps(up[0].Speed) : 0;
+  const same = up.every((m) => speedMBps(m.Speed) === per);
+  return { rx, tx, cap, up: up.length, speed: cap ? (same && per ? `${up.length} × ${per / 100}G = ${cap / 100}G` : `${cap / 100}G`) : "–", busy: cap ? (Math.max(rx, tx) / cap) * 100 : undefined };
+}
+
+function PCTotal({ pc, mem }: { pc: string; mem: { State: string; Speed: string; RxMBps?: number; TxMBps?: number }[] }) {
+  if (!mem.some((m) => m.RxMBps != null || m.TxMBps != null)) return null;
+  const t = pcTotals(mem);
+  return <tfoot><tr className="pl-tot"><td className="mono" title="The port-channel: its members together">{pc}</td><td title={`${t.up} of ${mem.length} links up`}>{t.speed}</td><td className="n">{mb(t.rx)}</td><td className="n">{mb(t.tx)}</td><td className="n" title="The busier direction against the speed of the links that are up">{pct(t.busy)}</td><td /></tr></tfoot>;
+}
+
 export function PortLoad({ sw, port }: { sw: string; port: string }) {
   const q = useQuery({
     queryKey: ["port-load", sw, port],
@@ -104,8 +132,13 @@ export function PortLoad({ sw, port }: { sw: string; port: string }) {
   if (q.isError || !q.data) return null;
   const d = q.data;
   if (d.Hosts.length === 0 && (d.Members ?? []).length === 0) return null;
+  // A VM's share on this link (audit F130), its total over all paths when its host's HBAs are not read.
+  const share = d.VMs.some((v) => v.PortMBps != null);
+  const onLink = (v: PortLoadResp["VMs"][number]) => (share ? v.PortMBps ?? 0 : v.MBps);
   const top = d.VMs[0], second = d.VMs[1];
-  const stands = top && top.MBps > 0 && (!second || top.MBps >= 2 * second.MBps);
+  const stands = top && onLink(top) > 0 && (!second || onLink(top) >= 2 * onLink(second));
+  const vmSum = d.VMs.reduce((t, v) => t + onLink(v), 0);
+  const vmIOSum = d.VMs.reduce((t, v) => t + (share ? v.PortIOPS ?? 0 : v.IOPS), 0);
   const mem = d.Members ?? [];
   const busiest = mem.reduce((b, m, i) => ((m.Util ?? -1) > (mem[b]?.Util ?? -1) ? i : b), 0);
   const [dom, side] = (d.FI ?? "").split("/");
@@ -113,7 +146,7 @@ export function PortLoad({ sw, port }: { sw: string; port: string }) {
     <div className="pl" aria-label="Who drives the load">
       <h3>Who drives the load</h3>
       {d.FI && <p className="note">Behind UCS fabric interconnect <Link to={fiLink(dom, side)}>{dom} FI-{side}</Link>{d.PortChannel ? <> over {d.PortChannel}</> : null}: {num(d.HostsTotal)} ESXi host{d.HostsTotal === 1 ? " uses" : "s share"} this link, so each host's own HBA numbers show who uses it.</p>}
-      {stands && <p className="pl-lead"><b>{top.VM}</b> on {top.Host} moves {mb(top.MBps)} MB/s, more than twice any other VM here.</p>}
+      {stands && <p className="pl-lead"><b>{top.VM}</b> on {top.Host} moves {mb(onLink(top))} MB/s {share ? "over this link" : "(all its paths)"}, more than twice any other VM here.</p>}
       {(d.Changes?.length || d.Timeline) ? (
         <div className="pl-chg" aria-label="What changed">
           <small>What changed, last 6 hours</small>
@@ -124,9 +157,14 @@ export function PortLoad({ sw, port }: { sw: string; port: string }) {
       <div className="pl-grid">
         {d.VMs.length > 0 && (
           <div>
-            <small>Busiest VMs</small>
-            <table className="pl-t"><thead><tr><th>VM</th><th>Host</th><th className="n">MB/s</th><th className="n">IOPS</th></tr></thead>
-              <tbody>{d.VMs.map((v, i) => <tr key={`${v.VC}/${v.VM}`} className={i === 0 && stands ? "hot" : undefined}><td><Link to={`/vms/${enc(v.VC)}/${enc(v.VM)}`}>{v.VM}</Link></td><td className="muted">{v.Host}</td><td className="n">{mb(v.MBps)}</td><td className="n">{num(Math.round(v.IOPS))}</td></tr>)}</tbody>
+            <small>{share ? "Busiest VMs on this link" : "Busiest VMs (their totals, all paths)"}</small>
+            <table className="pl-t"><thead><tr><th>VM</th><th>Host</th>
+              {share ? <><th className="n" title="Its share on this link: the VM's I/O times its host's HBA on this link over all the host's HBAs">MB/s here</th><th className="n" title="Its share on this link">IOPS here</th><th className="n" title="The VM's total over every path of both fabrics">VM total MB/s</th></>
+                : <><th className="n" title="The VM's total over every path of both fabrics">MB/s, all paths</th><th className="n">IOPS, all paths</th></>}</tr></thead>
+              <tbody>{d.VMs.map((v, i) => <tr key={`${v.VC}/${v.VM}`} className={i === 0 && stands ? "hot" : undefined}><td><Link to={`/vms/${enc(v.VC)}/${enc(v.VM)}`}>{v.VM}</Link></td><td className="muted">{v.Host}</td>
+                {share ? <><td className="n">{mb(v.PortMBps)}</td><td className="n">{v.PortIOPS == null ? "–" : num(Math.round(v.PortIOPS))}</td><td className="n muted">{mb(v.MBps)}</td></>
+                  : <><td className="n">{mb(v.MBps)}</td><td className="n">{num(Math.round(v.IOPS))}</td></>}</tr>)}</tbody>
+              <tfoot><tr className="pl-tot"><td colSpan={2}>These {num(d.VMs.length)} VMs{share ? " on this link" : ""}</td><td className="n">{mb(vmSum)}</td><td className="n">{num(Math.round(vmIOSum))}</td>{share && <td />}</tr></tfoot>
             </table>
           </div>
         )}
@@ -135,6 +173,10 @@ export function PortLoad({ sw, port }: { sw: string; port: string }) {
             <small>Hosts on this link, their HBA</small>
             <table className="pl-t"><thead><tr><th>Host</th><th>HBA</th><th className="n">MB/s</th><th className="n">IOPS</th></tr></thead>
               <tbody>{d.Hosts.slice(0, 10).map((h) => <tr key={h.WWPN}><td><Link to={`/hosts/${enc(h.VC)}/${enc(h.Host)}`}>{h.Host}</Link></td><td className="mono muted" title={h.WWPN}>{h.HBA || h.WWPN}</td><td className="n">{mb(h.MBps)}</td><td className="n">{h.IOPS == null ? "–" : num(Math.round(h.IOPS))}</td></tr>)}</tbody>
+              <tfoot>
+                {d.HostsMBps != null && <tr className="pl-tot"><td colSpan={2}>All {num(d.HostsTotal)} host{d.HostsTotal === 1 ? "" : "s"}, their HBAs</td><td className="n">{mb(d.HostsMBps)}</td><td className="n">{d.HostsIOPS == null ? "–" : num(Math.round(d.HostsIOPS))}</td></tr>}
+                {d.PortMBps != null && <tr className="pl-tot muted"><td colSpan={2} title="Rx + Tx of the link, from the switch, last 15 minutes">The link itself (switch, Rx + Tx)</td><td className="n">{mb(d.PortMBps)}</td><td /></tr>}
+              </tfoot>
             </table>
             {d.HostsTotal > 10 && <span className="note">and {num(d.HostsTotal - 10)} more hosts</span>}
           </div>
@@ -142,8 +184,9 @@ export function PortLoad({ sw, port }: { sw: string; port: string }) {
         {mem.length > 0 && (
           <div>
             <small>{d.PortChannel} links, side by side</small>
-            <table className="pl-t"><thead><tr><th>Link</th><th>Speed</th><th className="n">Busy</th><th className="n">TxWait</th></tr></thead>
-              <tbody>{mem.map((m, i) => <tr key={m.Port} className={m.Port === port ? "me" : undefined}><td className="mono">{m.Port}{m.Port === port ? " (this)" : ""}</td><td>{m.Speed || "–"}{m.State && !/up|trunk/i.test(m.State) ? <span className="crit"> {m.State}</span> : null}</td><td className={`n${i === busiest && mem.length > 1 && (m.Util ?? 0) >= 80 ? " crit" : ""}`}>{pct(m.Util)}</td><td className="n">{pct(m.TxWait)}</td></tr>)}</tbody>
+            <table className="pl-t"><thead><tr><th>Link</th><th>Speed</th><th className="n">Rx MB/s</th><th className="n">Tx MB/s</th><th className="n">Busy</th><th className="n">TxWait</th></tr></thead>
+              <tbody>{mem.map((m, i) => <tr key={m.Port} className={m.Port === port ? "me" : undefined}><td className="mono">{m.Port}{m.Port === port ? " (this)" : ""}</td><td>{m.Speed || "–"}{m.State && !/up|trunk/i.test(m.State) ? <span className="crit"> {m.State}</span> : null}</td><td className="n">{mb(m.RxMBps)}</td><td className="n">{mb(m.TxMBps)}</td><td className={`n${i === busiest && mem.length > 1 && (m.Util ?? 0) >= 80 ? " crit" : ""}`}>{pct(m.Util)}</td><td className="n">{pct(m.TxWait)}</td></tr>)}</tbody>
+              <PCTotal pc={d.PortChannel ?? "port-channel"} mem={mem} />
             </table>
             <span className="note">The links should share the load evenly and run at the same speed.</span>
           </div>

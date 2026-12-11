@@ -1,6 +1,7 @@
 package demo
 
 import (
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -10,13 +11,16 @@ import (
 // Rollouts for the Rollouts page (docs/rollouts.md): every object carries
 // a version, and two rollouts are under way.
 //
-//   - NX-OS 9.3(9) -> 9.4(2) on 6 of 12 switches, two a day (6, 4 and 2 days
-//     ago): healthy, no fault rate is up.
+//   - NX-OS 9.3(9) -> 9.4(2) on 6 of the 8 switches on 9.3(9), two a day (6, 4
+//     and 2 days ago): healthy, no fault rate is up. The other four
+//     (mds-*-05/06) are still on 8.4(2c): the Advisories page's end-of-support
+//     row and the slow-drain page's "no DIRL" switches.
 //   - ESXi 8.0U3b -> 8.0U3c on the hosts of cluster WEB-PROD, a third at a
 //     time (4 days, 2 days and 26 hours ago): bad. After its upgrade a host's
 //     HBA links flap about three times as often as on the other hosts.
 const (
 	nxosOld, nxosNew = "9.3(9)", "9.4(2)"
+	nxosLegacy       = "8.4(2c)" // mds-*-05 and -06: not in the rollout
 	esxOld, esxNew   = "8.0U3b", "8.0U3c"
 	hbaDriver        = "lpfc 14.2.0.10"
 	arrayCode        = "10.1.0.2"
@@ -36,7 +40,7 @@ var nxosWaves = []struct {
 	// have nothing to do with the upgrade.
 	{6 * 24 * time.Hour, []string{"mds-a-02", "mds-b-04"}},
 	{4 * 24 * time.Hour, []string{"mds-a-04", "mds-b-02"}},
-	{2 * 24 * time.Hour, []string{"mds-a-03", "mds-b-05"}},
+	{2 * 24 * time.Hour, []string{"mds-a-03", "mds-b-03"}},
 }
 
 // esxWaves: the bad build reached a third of the cluster's hosts each time.
@@ -69,10 +73,7 @@ func (e *Estate) versions(portOf map[string]int) {
 		}
 	}
 	for _, f := range e.Inputs.Fabric {
-		f.Version = nxosOld
-		if upgraded[f.Switch] {
-			f.Version = nxosNew
-		}
+		f.Version = NXOSVersion(f.Switch)
 	}
 	for _, x := range e.Exports {
 		for n, h := range x.ESX {
@@ -101,11 +102,37 @@ func (e *Estate) versions(portOf map[string]int) {
 			}
 		}
 	}
+	// The array's ucode as Unisphere's array details give it: the same
+	// value sanset_powermax_array_info carries (ArrayVersion), so the
+	// Advisories, Interop and Rollouts pages name one version per array.
+	idx := map[string]int{}
+	for i, a := range e.Arrays {
+		idx[a] = i
+	}
 	for _, inv := range e.Inputs.PowerMax {
 		for a := range inv.Arrays {
-			inv.Arrays[a].Ucode = arrayCode
+			if i, ok := idx[inv.Arrays[a].Array]; ok {
+				_, inv.Arrays[a].Ucode = ArrayVersion(i)
+			} else if inv.Arrays[a].Ucode == "" {
+				inv.Arrays[a].Ucode = arrayCode
+			}
 		}
 	}
+}
+
+// NXOSVersion is a demo switch's NX-OS release now: what show version says,
+// both in the topology (Switch inventory, Rollouts) and in
+// sanset_source_info (Advisories, Interop, Sources). One value per switch.
+func NXOSVersion(sw string) string {
+	if strings.HasSuffix(sw, "-05") || strings.HasSuffix(sw, "-06") {
+		return nxosLegacy
+	}
+	for _, w := range nxosWaves {
+		if slices.Contains(w.Switches, sw) {
+			return nxosNew
+		}
+	}
+	return nxosOld
 }
 
 // undoVersions puts back the versions of the waves that happened after ago.
