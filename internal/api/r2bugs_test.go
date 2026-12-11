@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"github.com/peleg2312/sanset/internal/metrics"
 	"math"
 	"net/http/httptest"
 	"strings"
@@ -216,5 +217,37 @@ func TestMPNotReadIsNoPass(t *testing.T) {
 	full := mpItem(topology.MPRow{NAA: "naa.2", Platform: "NetApp", PSP: "VMW_PSP_RR", RRIOPS: 1, Paths: 4, Active: 4, SATP: "VMW_SATP_ALUA", QueueDepth: 64})
 	if mpNotRead([]DiagItem{full}) != "" {
 		t.Fatal("a fully read LUN has nothing not read")
+	}
+}
+
+// Bug: a PowerMax FE port's way up read "PowerMax PowerMax 0001..." and sat
+// under the pool SRP_1. A port, director or masking object sits on the array.
+func TestPmaxUpIsTheArray(t *testing.T) {
+	up := (&Server{}).pmaxUp(context.Background(), "000197900782")
+	if len(up) != 1 || up[0].Kind != "PowerMax" || up[0].Name != "000197900782" {
+		t.Fatalf("up %+v", up)
+	}
+}
+
+// Bug: "normal 141%" beside 44% now: the normal summed the series of a
+// max(...) query while the line took their max. One fold for both.
+func TestObjNormalFoldsLikeTheLine(t *testing.T) {
+	ser := []metrics.Series{{Points: [][2]float64{{1, 40}, {2, 44}}}, {Points: [][2]float64{{1, 30}, {2, 20}}}}
+	got := objMerge(metricSpec{Q: "max(x)"})(ser, 1)
+	if got[1][1] != 44 {
+		t.Fatalf("max query folds to %v, want the max", got)
+	}
+	if sum := objMerge(metricSpec{Q: "sum(x)"})(ser, 1); sum[1][1] != 64 {
+		t.Fatalf("sum query folds to %v", sum)
+	}
+}
+
+// Bug: a node's CPU headroom card disagreed with the same node's headroom
+// elsewhere: the ratio was PromQL arithmetic that not every store applies.
+// It is divided in Go, point by point.
+func TestLinePctOf(t *testing.T) {
+	got := linePctOf([][2]float64{{1, 40}, {2, 30}, {3, 5}}, [][2]float64{{1, 80}, {2, 0}})
+	if len(got) != 1 || got[0][1] != 50 {
+		t.Fatalf("got %v, want [[1 50]]", got)
 	}
 }

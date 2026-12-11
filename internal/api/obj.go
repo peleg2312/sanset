@@ -223,6 +223,10 @@ type metricSpec struct {
 	NoNormal                bool
 	Keep0                   bool // show it even when the source has no samples (as "no data")
 	Max                     bool // several answered series fold by max (a "worst of"), not by sum
+	// Of, when set, makes the value Q as a percent of Of, divided here point
+	// by point (headroom used = current / optimal point): no arithmetic in
+	// the PromQL, so every metrics store (and the demo) answers alike.
+	Of string
 }
 
 // objMetrics reads every spec over rng (history, now, average, peak) and its
@@ -248,16 +252,10 @@ func (s *Server) objMetrics(ctx context.Context, specs []metricSpec, rng time.Du
 			if sp.Limit > 0 {
 				m.Limit = fp(sp.Limit)
 			}
-			merge := mergeSeries
-			if sp.Max {
-				merge = mergeSeriesMax
-			}
-			ser, err := s.Metrics.QueryRange(ctx, sp.Q, end.Add(-rng), end, step)
+			merge := objMerge(sp)
+			ser, err := s.objRange(ctx, sp, end.Add(-rng), end, step)
 			if err == nil && len(ser) > 0 {
 				pts := merge(ser, sc)
-				if !sp.Max && strings.HasPrefix(sp.Q, "max(") && len(ser) > 1 { // a max answered as several series
-					pts = mergeSeriesMax(ser, sc)
-				}
 				if len(pts) > 0 {
 					have[i] = true
 					m.Points = pts
@@ -276,7 +274,7 @@ func (s *Server) objMetrics(ctx context.Context, specs []metricSpec, rng time.Du
 			}
 			if have[i] && !sp.NoNormal {
 				nend := end.Add(-rng)
-				if ns, err := s.Metrics.QueryRange(ctx, sp.Q, nend.Add(-7*24*time.Hour), nend, time.Hour); err == nil {
+				if ns, err := s.objRange(ctx, sp, nend.Add(-7*24*time.Hour), nend, time.Hour); err == nil {
 					if v := objMedian(merge(ns, sc)); v != nil {
 						m.Normal = v
 					}
@@ -294,6 +292,50 @@ func (s *Server) objMetrics(ctx context.Context, specs []metricSpec, rng time.Du
 		}
 	}
 	return res
+}
+
+// objRange reads a spec's series over start..end: Q, or Q as a percent of Of.
+func (s *Server) objRange(ctx context.Context, sp metricSpec, start, end time.Time, step time.Duration) ([]metrics.Series, error) {
+	ser, err := s.Metrics.QueryRange(ctx, sp.Q, start, end, step)
+	if err != nil || sp.Of == "" || len(ser) == 0 {
+		return ser, err
+	}
+	of, err := s.Metrics.QueryRange(ctx, sp.Of, start, end, step)
+	if err != nil {
+		return nil, err
+	}
+	return []metrics.Series{{Points: linePctOf(objMerge(sp)(ser, 1), objMerge(metricSpec{Q: sp.Of})(of, 1))}}, nil
+}
+
+// linePctOf is a as a percent of b at the times both have a value (b > 0).
+func linePctOf(a, b [][2]float64) [][2]float64 {
+	bv := make(map[float64]float64, len(b))
+	for _, p := range b {
+		bv[p[0]] = p[1]
+	}
+	out := make([][2]float64, 0, len(a))
+	for _, p := range a {
+		if d, ok := bv[p[0]]; ok && d > 0 {
+			out = append(out, [2]float64{p[0], p[1] / d * 100})
+		}
+	}
+	return out
+}
+
+// objMerge is how a metric's answered series fold into one line, the same
+// for the range and for its normal: a max(...) answered as several series is
+// their max. The normal summed them while the line took the max, so a node's
+// busiest FC port read "normal 141%" beside 44% now.
+func objMerge(sp metricSpec) func([]metrics.Series, float64) [][2]float64 {
+	if sp.Max || strings.HasPrefix(sp.Q, "max(") {
+		return func(ser []metrics.Series, sc float64) [][2]float64 {
+			if len(ser) == 1 && !sp.Max {
+				return mergeSeries(ser, sc)
+			}
+			return mergeSeriesMax(ser, sc)
+		}
+	}
+	return mergeSeries
 }
 
 // mergeSeries folds several answered series into one by time (sum), scaled.

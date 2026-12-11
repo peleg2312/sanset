@@ -37,8 +37,17 @@ func (s *Server) pmaxSRPs(ctx context.Context, a string) []string {
 }
 
 // pmaxUp is the breadcrumb array › SRP (when the array has one).
+// pmaxUp is the way up from an object of array a: the array ("PowerMax"
+// with its serial, not "PowerMax PowerMax <serial>"). Ports, directors and
+// masking sit on the array itself; only a storage group (pmaxUpSRP) has its
+// pool above it.
 func (s *Server) pmaxUp(ctx context.Context, a string) []ObjLink {
-	up := []ObjLink{{Kind: "PowerMax", Name: arrayName(a), Href: arrHref(pmaxPlat, a)}}
+	return []ObjLink{{Kind: "PowerMax", Name: a, Href: arrHref(pmaxPlat, a)}}
+}
+
+// pmaxUpSRP is pmaxUp with the array's pool, where it has one.
+func (s *Server) pmaxUpSRP(ctx context.Context, a string) []ObjLink {
+	up := s.pmaxUp(ctx, a)
 	if srps := s.pmaxSRPs(ctx, a); len(srps) == 1 {
 		up = append(up, ObjLink{Kind: "SRP", Name: srps[0], Href: objHref("pmax-srp", "array", a, "srp", srps[0])})
 	}
@@ -79,7 +88,7 @@ func objPmaxSG(ctx context.Context, s *Server, t *topology.Snapshot, q url.Value
 		{Key: "paced", Label: "Write pacing delay", Unit: "ms", Group: "latency", Q: "max(sanset_powermax_storage_group_write_paced_delay" + sel + ")", Warn: 1, Bad: 5, Note: "SRDF/A or write pending pacing slows the group's writes"},
 	}
 	p := &ObjPage{Kind: "pmax-sg", KindLabel: "PowerMax storage group", Name: sg, Sub: fmt.Sprintf("On %s · %d devices", arrayName(a), len(devs))}
-	p.Up = s.pmaxUp(ctx, a)
+	p.Up = s.pmaxUpSRP(ctx, a)
 	p.Metrics = s.objMetrics(ctx, specs, rng)
 	p.Actions = []ObjLink{{Name: "Its LUNs in the LUN list", Href: "/luns?" + url.Values{"group": {a + "/" + sg}}.Encode()}, {Name: "Array page", Href: arrHref(pmaxPlat, a)}}
 

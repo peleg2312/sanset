@@ -681,7 +681,7 @@ func objNetAppAggr(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 	vsel := "{cluster=" + strconv.Quote(cluster) + ",volume=~" + metricRE(uniq(append([]string(nil), volNames...))) + "}"
 	specs := []metricSpec{
 		{Key: "headroom", Label: "Headroom used", Unit: "%", Group: "busy", Warn: 85, Bad: 100,
-			Q:    "max(headroom_aggr_current_utilization" + al + " / headroom_aggr_optimal_point_utilization" + al + ") * 100", // % of the optimal point, as the node's
+			Q: "max(headroom_aggr_current_utilization" + al + ")", Of: "max(headroom_aggr_optimal_point_utilization" + al + ")", // % of the optimal point, as the node's
 			Note: "100% is the optimal point: past it latency climbs faster than throughput"},
 		{Key: "disk", Label: "Disk busy (average)", Unit: "%", Group: "busy", Warn: naDiskWarn, Bad: naDiskBad, Q: "max(aggr_disk_busy" + al + ")"},
 		{Key: "diskmax", Label: "Busiest disk", Unit: "%", Group: "busy", Warn: naDiskMaxWarn, Bad: naDiskMax, Q: "max(aggr_disk_max_busy" + al + ")"},
@@ -924,7 +924,7 @@ func objNetAppNode(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 	specs := []metricSpec{
 		{Key: "cpu", Label: "CPU busy", Unit: "%", Group: "cpu", Warn: naCPUWarn, Bad: naCPUBad, Q: "max(node_cpu_busy" + nl + " or node_avg_processor_busy" + nl + ")"},
 		{Key: "headroom", Label: "CPU headroom used", Unit: "%", Group: "busy", Warn: 85, Bad: 100,
-			Q:    "max(headroom_cpu_current_utilization" + nl + " / headroom_cpu_optimal_point_utilization" + nl + ") * 100",
+			Q: "max(headroom_cpu_current_utilization" + nl + ")", Of: "max(headroom_cpu_optimal_point_utilization" + nl + ")",
 			Note: "100% is the optimal point"},
 		{Key: "kahuna", Label: "Kahuna domain", Unit: "%", Group: "domains", Warn: naKahunaWarn, Bad: naKahunaBad,
 			Q:    `max(node_cpu_domain_busy{cluster=` + strconv.Quote(cluster) + `,node=` + strconv.Quote(node) + `,metric="kahuna"})`,
