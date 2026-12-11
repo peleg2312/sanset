@@ -454,7 +454,7 @@ func (s *Server) backtestExpr(ctx context.Context, q, metric, op string, value f
 			var dc string
 			if dfam != "" {
 				t0 := time.Unix(int64(sp.First), 0)
-				if mk := defs.First(dplat, x.Labels[dlabel], dfam, t0.Add(-30*time.Minute), t0.Add(30*time.Minute)); mk != nil {
+				if mk := defs.FirstOn(dplat, x.Labels[dlabel], x.Labels["node"], dfam, t0.Add(-30*time.Minute), t0.Add(30*time.Minute)); mk != nil {
 					dc = mk.Text
 					out.DefChanged++
 				}

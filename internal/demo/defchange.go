@@ -3,8 +3,12 @@ package demo
 import (
 	"fmt"
 	"math"
+	"slices"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/peleg2312/sanset/internal/metrics"
 )
 
 // "Definition changed" markers (docs/definition-changes.md): two upgrades
@@ -204,4 +208,69 @@ func (m *Metrics) defVersionGen(which string, old bool) func(float64) float64 {
 		}
 		return math.NaN()
 	}
+}
+
+// An unplanned takeover (docs/definition-changes.md, "A takeover is not an
+// upgrade"): on another ONTAP cluster, node A failed yesterday at 14:10 and
+// was taken over by its partner B for 50 minutes, on the same version. The
+// Definition changes page lists it as a takeover that is not an upgrade, the
+// ONTAP events show it, and nothing is marked.
+const defFailMinutes = 50
+
+// DefTakeoverPick: the cluster and the failed node and its partner ("" none).
+func (m *Metrics) DefTakeoverPick() (cluster, node, partner string) {
+	up, _ := m.DefChangePick()
+	nodes := map[string][]string{}
+	for _, v := range m.E.NAVols {
+		if v.Cluster == "" || v.Node == "" || v.Cluster == up || v.Cluster == naCluster || slices.Contains(nodes[v.Cluster], v.Node) {
+			continue
+		}
+		nodes[v.Cluster] = append(nodes[v.Cluster], v.Node)
+	}
+	for cl, ns := range nodes {
+		if len(ns) < 2 || cl <= cluster && cluster != "" {
+			continue
+		}
+		slices.Sort(ns)
+		cluster, node, partner = cl, ns[0], ns[1]
+	}
+	return cluster, node, partner
+}
+
+// defFailAt: the failure's start, yesterday 14:10 local.
+func (m *Metrics) defFailAt() float64 {
+	now := m.now()
+	l := localAt(now)
+	d := l.AddDate(0, 0, -1)
+	at := time.Date(d.Year(), d.Month(), d.Day(), 14, 10, 0, 0, l.Location())
+	return now - l.Sub(at).Seconds()
+}
+
+// takeoverSeries answers the takeover reads (node_labels by state or
+// partner, Harvest's node_new_status); ok false: not one of them.
+func (m *Metrics) takeoverSeries(q string, start, end float64, step time.Duration) ([]metrics.Series, bool) {
+	state := strings.Contains(q, "node_labels{state=")
+	partner := strings.Contains(q, `node_labels{ha_partner!=""}`)
+	if !state && !partner && !strings.Contains(q, "node_new_status") {
+		return nil, false
+	}
+	out := []metrics.Series{}
+	cl, n, p := m.DefTakeoverPick()
+	if cl == "" || !state && !partner {
+		return out, true
+	}
+	l := map[string]string{"cluster": cl, "node": n, "ha_partner": p}
+	s := metrics.Series{Labels: l}
+	from := m.defFailAt()
+	for t := start; t <= end; t += step.Seconds() {
+		if partner || t >= from && t < from+defFailMinutes*60 {
+			s.Points = append(s.Points, [2]float64{t, 1})
+		}
+	}
+	if partner {
+		out = append(out, s, metrics.Series{Labels: map[string]string{"cluster": cl, "node": p, "ha_partner": n}, Points: s.Points})
+	} else if len(s.Points) > 0 {
+		out = append(out, s)
+	}
+	return out, true
 }

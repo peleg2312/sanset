@@ -140,6 +140,9 @@ func (m *Metrics) query(q string, start, end float64, step time.Duration) []metr
 	if rolloutQuery(q) {
 		return out
 	}
+	if ser, ok := m.takeoverSeries(q, start, end, step); ok {
+		return ser // an unplanned ONTAP takeover (defchange.go)
+	}
 	name := reName.FindString(q)
 	if name == "" {
 		name = naDeepName(q) // node_cpu_*, wafl_* (cases_ontap_deep.go)

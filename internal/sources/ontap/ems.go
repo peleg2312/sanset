@@ -118,6 +118,7 @@ var categoryText = map[string]string{
 	"lun": "LUN state", "volume": "volume state", "space": "volume full", "aggregate": "aggregate",
 	"disk": "disk", "port": "FC port or LIF", "ransomware": "ransomware protection",
 	"replication": "SnapMirror", "nvme": "NVMe namespace",
+	"ha": "node taken over, not an upgrade",
 }
 
 // emsCategories maps an EMS name prefix (lower case) to its category. The

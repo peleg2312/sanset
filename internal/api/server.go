@@ -27,6 +27,7 @@ import (
 
 	"github.com/peleg2312/sanset/internal/auth"
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/defchange"
 	"github.com/peleg2312/sanset/internal/events"
 	"github.com/peleg2312/sanset/internal/fingerprint"
 	"github.com/peleg2312/sanset/internal/metrics"
@@ -217,6 +218,9 @@ type Server struct {
 	briefCache  cache[*Brief]        // the morning brief, per window and snapshot (5 minutes)
 	emsCache    cache[[]ontap.Event] // ONTAP EMS events, per window (ontapevents.go)
 	wiCache     cache[*WhatIfResp]   // what-if scenarios, per scenario and snapshot (whatif.go)
+
+	// haCache: unplanned ONTAP takeovers, per window (takeover.go).
+	haCache cache[[]defchange.Takeover]
 
 	// WhatIfExamples are ready scenarios on the What if page (the demo's presets).
 	WhatIfExamples []WhatIfExample

@@ -104,23 +104,26 @@ var defVersionQueries = []struct{ query, platform string }{
 
 // isDefVersionQuery: one of the version history reads (tests count reads).
 func isDefVersionQuery(q string) bool {
-	return slices.ContainsFunc(defVersionQueries, func(v struct{ query, platform string }) bool { return v.query == q })
+	return isDefTakeoverQuery(q) || slices.ContainsFunc(defVersionQueries, func(v struct{ query, platform string }) bool { return v.query == q })
 }
 
 // DefChangesResp is GET /api/defchanges.
 type DefChangesResp struct {
 	Markers  []defchange.Marker // newest first
 	Upgrades []defchange.Upgrade
-	Known    []defchange.Known
-	Counts   map[string]int // markers by status
-	Active   int            // markers the baselines ignore now
-	Window   string         // "2h"
-	From     time.Time      // upgrades looked for since
-	At       time.Time
-	Disabled bool     `json:",omitempty"`
-	Errors   []string `json:",omitempty"`
-	CanEdit  bool     // may dismiss (admins, the Settings rule)
-	Why      string   `json:",omitempty"` // why not
+	// Takeovers: every ONTAP node taken over in the 5 weeks; Upgrade false is
+	// a failure or a halt (version unchanged): a real event, never a marker.
+	Takeovers []defchange.Takeover `json:",omitempty"`
+	Known     []defchange.Known
+	Counts    map[string]int // markers by status
+	Active    int            // markers the baselines ignore now
+	Window    string         // "2h"
+	From      time.Time      // upgrades looked for since
+	At        time.Time
+	Disabled  bool     `json:",omitempty"`
+	Errors    []string `json:",omitempty"`
+	CanEdit   bool     // may dismiss (admins, the Settings rule)
+	Why       string   `json:",omitempty"` // why not
 }
 
 // defEntry is the answer for one metrics client (the api's, the collector's;
@@ -290,7 +293,9 @@ func computeDefChanges(ctx context.Context, vc *VMClient, snaps *Snapshots, now 
 		out.Errors = append(out.Errors, "metrics store not configured: no version history")
 		return out
 	}
-	ups := defVersionHistory(ctx, vc, now, &out.Errors)
+	var ontapVers []defchange.VersionSeries
+	ups := defVersionHistory(ctx, vc, now, &out.Errors, &ontapVers)
+	out.Takeovers = defTakeovers(ctx, vc, now.Add(-defLookback), now, defVersionStep, ontapVers)
 	ups = append(ups, defHostUpgrades(ctx, snaps, now, &out.Errors)...)
 	sort.SliceStable(ups, func(i, j int) bool { return ups[i].At.After(ups[j].At) })
 	if len(ups) > defMaxUpgrades {
@@ -325,7 +330,7 @@ func computeDefChanges(ctx context.Context, vc *VMClient, snaps *Snapshots, now 
 
 // defVersionHistory: one range read per version series, 10-minute steps
 // over 5 weeks, turned into upgrades the way each vendor upgrades.
-func defVersionHistory(ctx context.Context, vc *VMClient, now time.Time, errs *[]string) []defchange.Upgrade {
+func defVersionHistory(ctx context.Context, vc *VMClient, now time.Time, errs *[]string, ontapVers *[]defchange.VersionSeries) []defchange.Upgrade {
 	var ups []defchange.Upgrade
 	arrays := map[string][]string{} // Unisphere server -> its arrays
 	for _, vq := range defVersionQueries {
@@ -365,6 +370,9 @@ func defVersionHistory(ctx context.Context, vc *VMClient, now time.Time, errs *[
 			}
 			if len(vs.Times) > 0 {
 				by[plat] = append(by[plat], vs)
+				if plat == defchange.PlatONTAP && ontapVers != nil {
+					*ontapVers = append(*ontapVers, vs) // the takeovers' versions (takeover.go)
+				}
 			}
 		}
 		plats := make([]string, 0, len(by))

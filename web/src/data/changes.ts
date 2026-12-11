@@ -179,7 +179,12 @@ export type DefUpgrade = {
   Platform: string; System: string; Object?: string; Group?: string; Scope: "object" | "system"; From: string; To: string; At: string;
   Start: string; MixedFrom: string; MixedTo?: string; Members?: string[]; Covers?: string[];
 };
+/** An ONTAP node taken over; Upgrade false: a failure or a halt (version unchanged), a real event. */
+export type DefTakeover = {
+  Platform: string; System: string; Object: string; Partner?: string; From: string; To: string; Active?: boolean;
+  Version: string; VersionAfter: string; Upgrade: boolean; Text: string;
+};
 export type DefChangesResp = {
-  Markers: DefMarker[]; Upgrades: DefUpgrade[]; Known: DefKnown[]; Counts: Record<string, number>; Active: number; Window: string;
+  Markers: DefMarker[]; Upgrades: DefUpgrade[]; Takeovers?: DefTakeover[]; Known: DefKnown[]; Counts: Record<string, number>; Active: number; Window: string;
   From: string; At: string; Disabled?: boolean; Errors?: string[]; CanEdit: boolean; Why?: string;
 };

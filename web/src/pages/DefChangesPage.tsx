@@ -2,7 +2,7 @@ import "./storage.css";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, fmtDateTime, fmtTime, num, postJSON, type DefChangesResp, type DefMarker, type DefUpgrade } from "../api";
+import { api, fmtDateTime, fmtTime, num, objLink, postJSON, type DefChangesResp, type DefMarker, type DefTakeover, type DefUpgrade } from "../api";
 import { Purpose } from "../components/Purpose";
 import { ErrLine, Failed, Loading } from "../components/Status";
 
@@ -77,6 +77,37 @@ function Upgrades({ ups }: { ups: DefUpgrade[] }) {
             </table>
           )}
           {ups.length > upShown && <div className="pb"><p className="note">Newest {upShown} of {num(ups.length)}.</p></div>}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** ONTAP takeovers: an upgrade's are part of it; one with the version unchanged is a failure or a halt, a real event, never marked. */
+function Takeovers({ ts }: { ts: DefTakeover[] }) {
+  const real = ts.filter((t) => !t.Upgrade);
+  if (ts.length === 0) return null;
+  return (
+    <section className="pn">
+      <div className="ph">
+        <h2>Takeovers that are not upgrades<span className="count">{num(real.length)}</span></h2>
+        <span className="note">A node failed or was halted, version unchanged: real, counted everywhere, never marked. {num(ts.length - real.length)} takeovers were part of an upgrade.</span>
+      </div>
+      {real.length > 0 && (
+        <div className="scroll">
+          <table className="st-tbl fixed">
+            <colgroup><col style={{ width: "22%" }} /><col style={{ width: "18%" }} /><col /></colgroup>
+            <thead><tr><th>When</th><th>Cluster</th><th>What happened</th></tr></thead>
+            <tbody>
+              {real.slice().reverse().slice(0, upShown).map((t) => (
+                <tr key={`${t.System}|${t.Object}|${t.From}`}>
+                  <td>{fmtDateTime(t.From)}{t.Active ? " – now" : ` – ${fmtTime(t.To)}`}</td>
+                  <td><Link to={objLink("netapp-node", { cluster: t.System, node: t.Object })}>{t.System}</Link></td>
+                  <td>{t.Text}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
     </section>
@@ -191,6 +222,7 @@ export function DefChangesPage() {
         )}
       </section>
       <Upgrades ups={d.Upgrades} />
+      <Takeovers ts={d.Takeovers ?? []} />
       <section className="pn">
         <div className="ph"><h2>Known changes<span className="count">{num(d.Known.length)}</span></h2><span className="note">Marked as expected at the upgrade, even before a step is seen. Add rows in api.defchange.known.</span></div>
         <div className="scroll">

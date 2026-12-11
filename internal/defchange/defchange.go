@@ -516,6 +516,23 @@ func (s *Set) In(platform, system, family string, from, to time.Time) []*Marker 
 	return out
 }
 
+// FirstOn is First for one member (object: an ONTAP node's series): a
+// marker of another member is not about it (that node upgraded, this one
+// did not: a failure of this one in the other's mixed window stays real).
+// object "" (the series names no member): every marker, as First.
+func (s *Set) FirstOn(platform, system, object, family string, from, to time.Time) *Marker {
+	var best *Marker
+	for _, m := range s.In(platform, system, family, from, to) {
+		if object != "" && m.Scope == ScopeObject && m.Object != "" && m.Object != object {
+			continue
+		}
+		if best == nil || m.At.Before(best.At) {
+			best = m
+		}
+	}
+	return best
+}
+
 // First is the earliest active marker in (from, to], or nil.
 func (s *Set) First(platform, system, family string, from, to time.Time) *Marker {
 	var best *Marker

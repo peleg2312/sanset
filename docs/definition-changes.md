@@ -59,6 +59,29 @@ old one is its start. What lies between is left out of the step test (see below)
   - The marker shows the cluster's mixed-version window: from the first node off the old release to
     the last one on the new; "still mixed since ..." while some nodes have not moved.
 
+### A takeover is not an upgrade
+
+A node is also taken over when it fails (panic, hardware fault) or is halted by hand, not only during an
+upgrade. Only a change of that node's own ONTAP version (`node_labels{version}`) across the takeover
+makes it part of an upgrade. A takeover alone never makes an upgrade or a marker, and the 30-minute pad
+and the 1-hour join above only ever stretch the span of a node whose version changed, joined only with
+other nodes whose version changed. So an unplanned takeover keeps its numbers: it is in the baselines,
+the anomaly normals, decay, the alert-draft replay, and no window around it is left out. A node that
+fails during another node's mixed-version window counts too: the alert replay only lets a node marker
+explain a firing of that same node (`node` label), not of its neighbour. A node that fails right after
+its own upgrade (a second takeover on the new version) is a new, real event, not part of the upgrade.
+
+SANset shows an unplanned takeover as a real event: "node X taken over by Y (not an upgrade: version
+unchanged, 9.15.1)". It reads the node state already stored, no source call: `node_labels{state}`
+(`taken_over`, `waiting_for_giveback`, `down`; SANset's direct ONTAP reader writes it, and Harvest templates
+that export it) or Harvest's `node_new_status` (0 = not up), with the partner from `node_labels{ha_partner}`.
+It shows in the ONTAP events (`/api/ontap/events`, category `ha`: the NetApp LUN page for LUNs on that node,
+the brief, the `ontap_events` tool), in `Takeovers` of `GET /api/defchanges` (every takeover in 5 weeks,
+`Upgrade` true or false), and as an incident signal on the cluster (source `takeover`) while it lasts and
+30 minutes after the giveback. The node state comes with the hourly inventory: a takeover shorter than the
+gap between two reads may not be seen. With neither series in VictoriaMetrics no takeover is listed (and
+still none is ever marked).
+
 ### Dell PowerMax: the whole array at once
 
 - How it upgrades: PowerMaxOS is loaded director by director, then activated on all directors
@@ -206,12 +229,18 @@ who, when and a note), with a line in Settings > History. "Mark again" undoes it
 - ESXi: the WEB-PROD rollout (8.0U3b → 8.0U3c, a third of the hosts at a time, from the Rollouts
   demo) shows one upgrade per host with the cluster's window still open. No definition step is
   planted there (its path flaps are real): nothing is marked.
+- An unplanned takeover on another ONTAP cluster: its first node failed yesterday at 14:10 and was
+  taken over by its partner for 50 minutes, same version. Listed as a takeover that is not an upgrade;
+  no upgrade, no marker on that cluster.
 
 All at night: in the demo's routine day the morning rise moves the workload, and a step then
 would be (rightly) `real`. Tests: `TestDemoDefChanges`, `TestDemoDefChangesESXi`; table tests in
 `internal/defchange`: the step test (noise, spike, ramp, early step, a real workload change that
 must not be marked), rolling ONTAP with mixed versions and a cluster still mixed, the takeover window
-ignored, an MDS reload's counter reset, ESXi per host, single systems and vCenter builds, scopes in
+ignored, takeovers that are not upgrades (`TestTakeoverNotUpgrade`: a failure with the same version,
+a failure of a non-upgrading node inside another node's mixed window, an upgrade takeover, a node failing
+right after its own upgrade; `TestQuietOnlyVersionChanges`; and in `internal/api`
+`TestTakeoverFailureIsReal`, `TestTakeoverDuringUpgradeCounts`), an MDS reload's counter reset, ESXi per host, single systems and vCenter builds, scopes in
 the baselines. sansim needs nothing new: a source that reports a new version is picked up as above.
 
 ## Sources (vendor documents read for the per-vendor rules)
@@ -242,6 +271,8 @@ the baselines. sansim needs nothing new: a source that reports a new version is 
 - Harvest's version needs its metadata series in VictoriaMetrics; template changes have no version.
 - Baselines key ONTAP numbers by cluster: a node marker restarts the cluster's baselines and leaves
   the old weeks out (it cannot scale a cluster's number by one node's step).
+  Only a version change makes such a marker, never a takeover alone. The alert replay is per node.
+- Harvest's own node template may not export `state` on `node_labels`; `node_new_status` covers it.
 - The 2-hour window, 15% step and 25% workload tolerance are first guesses (`api.defchange.*`).
 - An upgrade inside a busy morning can move the workload: the step is then `real`, not marked.
   A known-changes row still marks it `expected`.

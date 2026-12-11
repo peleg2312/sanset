@@ -83,6 +83,29 @@ func TestDemoDefChanges(t *testing.T) {
 			t.Errorf("unexpected marker %s: %s", k, x.Why)
 		}
 	}
+	// The unplanned takeover on another cluster: a real event, not an upgrade, no marker.
+	tcl, tnode, tpartner := m.DefTakeoverPick()
+	unplanned := 0
+	for _, o := range res.Takeovers {
+		if o.System == tcl && o.Object == tnode && !o.Upgrade && o.Partner == tpartner {
+			unplanned++
+		} else if !o.Upgrade {
+			t.Errorf("unexpected unplanned takeover %+v", o)
+		}
+	}
+	if tcl == "" || unplanned != 1 {
+		t.Errorf("demo takeover on %s/%s: %d found in %+v", tcl, tnode, unplanned, res.Takeovers)
+	}
+	for _, x := range res.Markers {
+		if x.System == tcl {
+			t.Errorf("a marker on the cluster with the failure: %+v", x)
+		}
+	}
+	for _, u := range res.Upgrades {
+		if u.System == tcl {
+			t.Errorf("an upgrade on the cluster with the failure: %+v", u)
+		}
+	}
 	// The baselines see them.
 	set := DefChanges(context.Background(), srv.Metrics, time.Now())
 	if f, ok := set.Factor(defchange.PlatPowerMax, array, defchange.FamLatency, time.Now().Add(-7*24*time.Hour), time.Now()); !ok || f < 1.15 {
