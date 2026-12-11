@@ -1,7 +1,7 @@
 // Slow VMs by cause (web/src/causeorder.ts): causes with slow VMs lead, server order kept inside each part.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { withVMsFirst } from "../src/causeorder.ts";
+import { byImpact, withVMsFirst } from "../src/causeorder.ts";
 
 test("causes holding no slow VM go after the ones that do", () => {
   const cases: { in: [string, number][]; want: string[] }[] = [
@@ -13,4 +13,10 @@ test("causes holding no slow VM go after the ones that do", () => {
   for (const c of cases) {
     assert.deepEqual(withVMsFirst(c.in.map(([Key, Count]) => ({ Key, Count }))).map((x) => x.Key), c.want);
   }
+});
+
+test("by impact: critical first, then by slow VMs; causes with none last", () => {
+  const c = [["ucs19", 15, false], ["ucs16", 15, false], ["pmax560", 204, true], ["drain", 0, true], ["pmax412", 227, true], ["ucs18", 15, false]] as const;
+  const got = byImpact(c.map(([Key, Count, Crit]) => ({ Key, Count, Crit })), (x) => x.Crit).map((x) => x.Key);
+  assert.deepEqual(got, ["pmax412", "pmax560", "ucs19", "ucs16", "ucs18", "drain"]);
 });

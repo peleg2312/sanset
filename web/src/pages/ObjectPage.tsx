@@ -10,6 +10,7 @@ import { api, num, type DefMarker, type ObjCapacity, type ObjCell, type ObjMetri
 import { Failed, Loading } from "../components/Status";
 import { fmtDateTime } from "../format";
 import { DefMarkNote, defMarkPlugin, defPlatform, useDefMarks } from "../components/DefMarks";
+import { StaleNote } from "../components/Stale";
 
 // One page for every object SANset knows that has no page of its own (NetApp volume,
 // aggregate, node, SVM; PowerMax SRP, director, port; PowerFlex pool, SDS, SDC;
@@ -693,6 +694,9 @@ export function ObjectPage({ kindOf }: { kindOf?: string } = {}) {
         </div>
       </div>
 
+      {/* Old numbers (its array's Unisphere or its PowerFlex gateway past the stale limit): the same line as the array page. */}
+      {kind.startsWith("pmax-") && params.get("array") ? <StaleNote types={["unisphere"]} arrays={[params.get("array")!]} />
+        : kind.startsWith("pflex-") && params.get("system") ? <StaleNote types={["powerflex"]} systems={[params.get("system")!]} /> : null}
       <section className={`pn ob-verdict ${v.Tone}`} aria-label="Is it normal">
         <div className="ob-vrow">
           <h2><Tone t={v.Tone} /> {v.Title}</h2>

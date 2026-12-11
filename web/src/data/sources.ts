@@ -30,7 +30,11 @@ export type SourceAge = {
   /** Aria only: vCenters whose own numbers are old while this Aria answers (vCenter -> age in seconds). */
   LateVCs?: Record<string, number>;
 };
-export type Freshness = { Now: number; StaleCount: number; Sources: SourceAge[]; Arrays: Record<string, string>; PowerFlex: Record<string, string>; Aria?: Record<string, string>; Error: string };
+export type Freshness = {
+  Now: number; StaleCount: number; Sources: SourceAge[]; Arrays: Record<string, string>; PowerFlex: Record<string, string>; Aria?: Record<string, string>; Error: string;
+  /** PowerMax arrays whose numbers come from their own stream, fresh (array -> seconds since the last push): never stale because their Unisphere is late. */
+  Streams?: Record<string, number>;
+};
 /** One expected field of a source (docs/field-checks.md). Status: found | empty | missing | not checked. */
 export type FieldCheck = { Field: string; Call?: string; Doc?: string; Status: string; Used?: string; Alt?: boolean; Pages?: string[]; Main?: string[] };
 /** The field check of one source instance (/api/sources/fields). */

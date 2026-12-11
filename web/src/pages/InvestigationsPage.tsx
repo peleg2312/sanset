@@ -36,7 +36,7 @@ const example = "Payroll users say the app is slow since Tuesday, worst at 02:00
 function FirstOne() {
   const q = useQuery({
     queryKey: ["incidents", "inv-first"],
-    queryFn: ({ signal }) => api<IncidentsResp>(`/api/incidents${qs({ state: "open", sort: "-blast", limit: 25 })}`, signal),
+    queryFn: ({ signal }) => api<IncidentsResp>(`/api/incidents${qs({ state: "open", sort: "impact", limit: 25 })}`, signal),
     retry: false,
   });
   // Critical first, then biggest: a stale source with a big blast radius is not where to start at 3 am.

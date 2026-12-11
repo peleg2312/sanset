@@ -192,7 +192,7 @@ when there are more hits than asked; a datastore hit carries `Page`, its LUN's p
 | VM host not in export | `vm_unknown_host`; VM has no paths |
 | Host does not see the VM's device | `path_host_blind`; path rows kept with `host_sees_lun = 0` |
 | RDM that no host sees (stale RDM) | `rdm_no_hosts` |
-| Device only seen by hosts (orphan) | `luns.kind = unused` (reclaim candidate) |
+| Device only seen by hosts (orphan) | `luns.kind = unused` (reclaim candidate). The UI says "Unused" only with no I/O: with IOPS seen it reads "No VMware or OpenShift user, but I/O seen" (`web/src/lunuse.ts`) |
 | Both datastore and RDM | `lun_conflict` |
 | HBA not in any FLOGI (logged out) | `hba_not_logged_in`; path has no switch hop |
 | HBA in no active zone | `hba_not_zoned` (only if that fabric's zones were read) |

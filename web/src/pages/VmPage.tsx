@@ -107,6 +107,8 @@ function VmPageNow() {
         : all.problems.length ? { cls: "warn", text: `${all.problems.length} to look at` }
           // No Aria latency (VM not in Aria, renamed, its vCenter not mapped): never "Healthy".
           : hops?.Write.Now == null && hops?.Read?.Now == null ? { cls: "pending", text: noAria ? "No latency: no Aria" : "No latency yet" }
+          // Its array's numbers are old (Unisphere not answering): "?", never "Healthy" on them.
+          : dg.data?.Stale?.length ? { cls: "pending", text: "? Array numbers old" }
           : { cls: "ok", text: "Healthy" };
   // The home datastore's own device (a VM on several datastores has several datastore disks).
   const ds = homeDisk(d, disks);

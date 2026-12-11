@@ -19,6 +19,7 @@ import { api, ApiError, aluaLine, arrayHref, arrayLabel, arrayLink, bytes, copyT
 import { Failed } from "../components/Status";
 import { median, Spark, useStat } from "../components/Stats";
 import { kindTag } from "../components/kindTag";
+import { unusedLabel, unusedState } from "../lunuse";
 import { LogEvents } from "../components/LogEvents";
 import { PathChanges } from "../components/ChangeList";
 import { OntapEvents } from "../components/OntapEvents";
@@ -423,6 +424,9 @@ function LunPageNow() {
   const vl = volLayer(h, platform);
   const g = (platform === "powermax" ? vl : undefined) ?? [...(h?.Groups ?? [])].sort((a, b) => (b.Now ?? 0) - (a.Now ?? 0))[0] ?? vl;
   const gWord = vl && g === vl ? (platform === "netapp" ? "LUN" : platform === "powermax" ? "Device" : "Volume") : "Group";
+  // Nothing in VMware or OpenShift uses it, yet I/O is seen: a user SANset does not see. Never "Unused" then (review F28).
+  const ioState = unusedState(d.Kind, g ? g.IOPS : ps.data?.IOPS, g && g !== vl ? "group" : "lun");
+  const ioSeen = ioState === "io" || ioState === "group-io" ? (g ? g.IOPS : ps.data?.IOPS) ?? undefined : undefined;
   const gst = g ? latState(g.Now, g.Normal, h!.SlowMs, h!.SlowRatio) : "none";
   const vms = h?.VMs ?? [];
   const vNow = med(vms.flatMap((v) => (v.Write.Now == null ? [] : [v.Write.Now])));
@@ -497,7 +501,7 @@ function LunPageNow() {
     fabric: fab ? { st: fab.st, text: fab.brief ? cap(fab.brief) : `Busiest port ${fab.util ?? fab.now} busy, no errors` } : undefined,
     paths: knownLegs ? { ok: okLegs, all: knownLegs } : undefined,
     sdcs: pf ? sdcs.length : undefined,
-    users: { vms: d.VMs, hosts: d.Hosts, pvcs: pvcs.length, ds: ds.length, rdms: rdms.length, podNames: pvcs.flatMap((p) => p.Pods ?? []).join(", ") },
+    users: { vms: d.VMs, hosts: d.Hosts, pvcs: pvcs.length, ds: ds.length, rdms: rdms.length, podNames: pvcs.flatMap((p) => p.Pods ?? []).join(", "), io: ioSeen, ioGroup: ioState === "group-io" },
     remove: { title: vtitle, tone: vtone },
     hold: (d.Delete.Hold ?? []).length,
     load: g ? [g === vl ? `${kilo(g.IOPS)} IOPS` : `Storage group ${kilo(g.IOPS)} IOPS`, g === vl || h?.IOPSNormal == null ? "" : `normal ${kilo(h.IOPSNormal)}`, ioMixText(g)].filter(Boolean).join(" · ")
@@ -530,7 +534,7 @@ function LunPageNow() {
           <button type="button" className="btn xs" onClick={copy} aria-live="polite">{copied ? "Copied" : "Copy"}</button>
           <InvestigateButton req={{ Kind: "lun", Name: d.NAA }} label="Investigate" />
           <AsOfButton />
-          <span>{[ds.length ? "" : klabel, d.SizeBytes ? bytes(d.SizeBytes) : "", pm?.Name && !ds.some((x) => x.endsWith(`/${pm.Name}`)) ? pm.Name : ""].filter(Boolean).join(" · ")}</span>
+          <span>{[ds.length ? "" : unusedLabel(ioState) || klabel, d.SizeBytes ? bytes(d.SizeBytes) : "", pm?.Name && !ds.some((x) => x.endsWith(`/${pm.Name}`)) ? pm.Name : ""].filter(Boolean).join(" · ")}</span>
           {d.RDMNoHosts && <b className="crit">stale RDM, no host sees it</b>}
           {d.NotRead && <Link className="ent" to={arrayLink(d.NotRead.Array)} title={d.NotRead.Reason}><small>Array</small><b className="warn">{d.NotRead.Array} not read</b></Link>}
           {pm && <Link className="ent" to={arrayHref(pm.Array, "groups", "powermax")} title={`PowerMax ${pm.Array}: its storage groups`}><small>Array</small><b>{arrayLabel(pm.Array)}</b></Link>}

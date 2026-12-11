@@ -5,6 +5,8 @@ import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
 import { api, arrayHref, arrayLabel, bytes, enc, ioMixText, notReadName, num, platformName, platformOf, qs, type Estate, type LUNRow, type Summary } from "../api";
 import { PagedTable, rowStat, useWide } from "../components/PagedTable";
+import type { RowStat } from "../components/Stats";
+import { unusedLabel, unusedState } from "../lunuse";
 import { ExportCSV } from "../components/ExportCSV";
 import { FilterInput } from "../components/FilterInput";
 import { Select } from "../components/Select";
@@ -46,11 +48,15 @@ const statCell = (c: Ctx, el: ReactNode) => {
   return groupCell(c, s?.Scope === "group" ? <span className="st-grp" title={`Storage group ${c.row.original.Group}: this device has no numbers of its own`}>{el}<small>group</small></span> : el);
 };
 
-function usedBy(r: LUNRow) {
+function usedBy(r: LUNRow, st?: RowStat) {
   if (r.RDMNoHosts) return <><span className="tag crit" title="A VM still maps this LUN directly (RDM), but no ESXi host sees it: the VM's disk is broken or left over">stale RDM</span><span className="sub">{r.RDMNames || "VM"}, no host sees it</span></>;
   if (r.Kind === "datastore") return <>{r.DatastoreNames}<span className="sub">datastore, {num(r.VMs)} VM{r.VMs === 1 ? "" : "s"}, {num(r.Hosts)} host{r.Hosts === 1 ? "" : "s"}</span></>;
   if (r.Kind === "rdm") return <><span title={r.RDMNames}>{r.RDMNames}</span>{r.RDMVMs > 3 ? ` +${r.RDMVMs - 3}` : ""}<span className="sub" title="Raw device mapping: the VM uses the LUN directly, not through a datastore">RDM, {num(r.Hosts)} host{r.Hosts === 1 ? " sees" : "s see"} it</span></>;
   if (r.Kind === "conflict") return <><span className="tag crit" title="One LUN used as a datastore and also mapped directly to a VM (RDM): two users write to it">datastore and RDM</span><span className="sub">{r.DatastoreNames}; {r.RDMNames}</span></>;
+  // I/O on a LUN nothing in VMware or OpenShift uses: someone SANset does not see uses it. Never "Unused" (review F28).
+  const io = unusedState(r.Kind, st?.IOPS, st?.Scope);
+  if (io === "io") return <><span className="crit" title="SANset sees no datastore, RDM or OpenShift volume on it, yet it does I/O: a user outside VMware and OpenShift (a physical host, a backup proxy). Do not remove it.">{unusedLabel(io)}</span><span className="sub">but I/O seen ({num(Math.round(st?.IOPS ?? 0))} IOPS); {num(r.Hosts)} host{r.Hosts === 1 ? " sees" : "s see"} it</span></>;
+  if (io === "group-io") return <><span className="warn" title="No datastore, RDM or OpenShift volume on it. Its storage group does I/O and this device has no numbers of its own, so SANset cannot say it is idle.">{unusedLabel(io)}</span><span className="sub">its group does I/O, its own not read; {num(r.Hosts)} host{r.Hosts === 1 ? " sees" : "s see"} it</span></>;
   if (r.Kind === "unused") return <><span className="warn">Unused</span><span className="sub" title={r.Hosts === 1 ? "Only one host sees it and nothing uses it: often that host's boot LUN. Check before removing." : undefined}>{r.Hosts === 1 ? "1 host sees it, maybe its boot LUN" : `${num(r.Hosts)} hosts see it, no datastore or VM`}</span></>;
   if (r.Kind === "openshift") return <><a href={href(`/ocp${qs({ q: r.NAA })}`)} title="Open its OpenShift volume: the claim, cluster and pods">OpenShift claim</a><span className="sub" title="PV: an OpenShift persistent volume">PV, no datastore or RDM{r.Hosts ? `; ${num(r.Hosts)} ESXi host${r.Hosts === 1 ? " sees" : "s see"} it` : ""}</span></>;
   if (r.Kind === "no_host") return <NoHost r={r} />;
@@ -86,7 +92,7 @@ export const lunColumns = [
       return <><a className="mono" href={href(`/luns/${enc(r.NAA)}`)} title={r.Volume || undefined}><b>{name}</b></a><span className="sub">{sys ? <a className="lul-arr" href={href(arrayHref(sys, undefined, pf))} title={`Open ${where}`}>{where}</a> : where}{r.Site ? ` · ${r.Site}` : ""}</span></>;
     },
   }),
-  col.accessor("Kind", { id: "kind", header: "Used by", size: 160, cell: (c) => usedBy(c.row.original) }),
+  col.accessor("Kind", { id: "kind", header: "Used by", size: 160, cell: (c) => usedBy(c.row.original, rowStat(c)) }),
   col.accessor("Group", { id: "group", header: "Storage group", size: 165, cell: (c) => <>{!c.getValue() ? <span className="muted">–</span> : groupCell(c, gkey(c.row.original) ? <a className="st-glink" href={href(`/luns?group=${enc(gkey(c.row.original))}`)} title={`${c.getValue()}: only this group's LUNs`}>{c.getValue()}</a> : <>{c.getValue()}</>)}</> }),
   col.accessor("SizeBytes", { id: "size", header: "Size", size: 90, meta: { num: true }, cell: (c) => bytes(c.getValue()) || <span className="muted">–</span> }),
   col.display({ id: "lat", header: "Write", size: 120, meta: { num: true, title: "Write latency of this LUN. A PowerMax device without numbers of its own shows its storage group's (marked group)" }, cell: (c) => statCell(c, <StatWrite s={rowStat(c)} />) }),

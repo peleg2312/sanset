@@ -28,6 +28,8 @@ export type ObjPageResp = {
   Kind: string; KindLabel: string; Concept?: string; ConceptOf?: string; Name: string; Sub?: string; Up?: ObjLink[]; Verdict: ObjVerdict;
   Facts?: ObjFact[]; Metrics?: ObjMetric[]; Problems?: ObjLine[]; Tables?: ObjTable[]; Actions?: ObjLink[]; Notes?: string[]; Series?: ObjSeriesSet[]; Range: string;
   Capacity?: ObjCapacity;
+  /** Its numbers come from a source past its stale limit (its array's Unisphere, its PowerFlex gateway). */
+  Stale?: { Type: string; Source: string; Object: string; AgeSeconds?: number | null; Note: string; Reason?: string };
 };
 
 /** The UI address of an object page: /o/<kind>?k=v... (empty values left out). */

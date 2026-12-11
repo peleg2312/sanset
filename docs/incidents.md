@@ -56,8 +56,21 @@ an array not yet read) is filed under `alert:<alertname>`. Each cycle maps such 
 labels they came with (and a resend from Grafana does the same); once they map, they leave that
 incident and join the one where they belong. An incident left empty goes away.
 
-**Blast radius**: the VMs, ESXi hosts and OpenShift PVs whose storage path runs through the element
-(for ports on both fabrics or an unmapped alert: through any member's subjects), from the snapshot.
+**Blast radius**: the VMs, ESXi hosts and OpenShift PVs the incident's signals affect: the union over
+its members of each member's own subjects (`affectedOf`). A subject named for context does not count every
+VM on it: busy FE directors and cache write pending hit the VMs on the slow storage groups under them
+(`Signal.Affects`), and a whole array is dropped when the signal also names its directors, groups or SRDF
+group. What runs through the incident's element is shown apart as **reachable** (`Blast.ReachVMs`,
+`ReachHosts`) when it is more: "affected 227 VMs (of 2,270 reachable)". Members about a stale source hit
+nothing: they count apart (`Blast.StaleVMs`, "numbers old for 7,450 VMs"). An incident with no member
+left counts its element. Sort `impact` (Investigations' first pick) is critical first, then VMs affected.
+
+**Array-side switch ports**: the element index follows the fabric login (FLOGI) of each switch port where an
+array target logs in (PowerMax FE port, ONTAP FC LIF) to the zones that hold that target, the hosts whose HBAs
+are in them, and their VMs that use a device on that array (`Elements.addTargetPorts`). Slow drain on
+`mds-a-03 fc9/13` then has the VMs behind `PowerMax 000197900745 FA-3D:4` as its blast radius, not
+"nothing mapped", and the incident page names what is attached (`IncidentDetail.Attached`, linked to the
+port or LIF page). Before, only host-facing ports were on any VM's path.
 
 Later-round rules: an off-normal signal already in an incident stays while it is off normal, even when it
 falls below the worst 100. A root cause on an array whose Unisphere is late says "as of HH:MM <zone>" in
@@ -94,7 +107,8 @@ incidents stay far under its 1 MiB.
 
 ## API, MCP, UI, series
 
-- `GET /api/incidents?state=open|closed|all&since=24h&q=&limit=&offset=` open first, then newest.
+- `GET /api/incidents?state=open|closed|all&since=24h&q=&limit=&offset=&sort=` open first, then newest;
+  `sort` start, minutes, blast, signals, title, where (`-` for descending) or impact (critical, then VMs affected).
 - `GET /api/incidents/{id}` one incident with members, blast radius samples and the element's path.
 - `POST /api/alerts/grafana` Grafana's webhook contact point (JSON as Grafana sends it). Token:
   `Authorization: Bearer <token>` or basic auth with the token as password; token file
