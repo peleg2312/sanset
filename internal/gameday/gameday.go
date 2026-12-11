@@ -138,6 +138,31 @@ func Codename(id string) string {
 	return "Case"
 }
 
+// CaseID is the id a player sees until the game ends ("case-07", matching
+// Codename "Case 07"): the real id ("quiet-throttle") names the answer, and
+// the browser's network tab shows every id the API sends. Get takes both.
+func CaseID(id string) string {
+	for i, s := range catalogue {
+		if s.ID == id {
+			return fmt.Sprintf("case-%02d", i+1)
+		}
+	}
+	return id
+}
+
+// realID maps a case id back to the scenario's real id; any other id stays.
+func realID(id string) string {
+	n, ok := strings.CutPrefix(id, "case-")
+	if !ok {
+		return id
+	}
+	var i int
+	if _, err := fmt.Sscanf(n, "%d", &i); err != nil || fmt.Sprintf("%02d", i) != n || i < 1 || i > len(catalogue) {
+		return id
+	}
+	return catalogue[i-1].ID
+}
+
 // Clue is one step of the way to the answer: where to go, what to read,
 // what it tells. Page, Do, Look and Means may hold {{vars}}.
 type Clue struct {
@@ -205,8 +230,9 @@ func CauseName(code string) string {
 	return code
 }
 
-// Get returns a scenario by id.
+// Get returns a scenario by its real id or its case id (CaseID).
 func Get(id string) (Scenario, bool) {
+	id = realID(id)
 	for _, s := range All() {
 		if s.ID == id {
 			return s, true

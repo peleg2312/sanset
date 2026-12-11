@@ -1,6 +1,10 @@
 package gameday
 
-import "time"
+import (
+	"slices"
+	"strings"
+	"time"
+)
 
 // Values a person reads off the gear before a lab game. Defaults are the
 // usual factory settings; the Before steps say where to read the real one.
@@ -79,6 +83,39 @@ func port(metric, sw, p string, v float64) Rule {
 	return Rule{Metric: metric, Labels: map[string]string{"instance": sw, "port": p}, Value: v}
 }
 
+// volLatency is a volume's average, write and read latency (ms, as the pages
+// read it: volume_*_latency / 1000) for the labels and query parts given.
+func volLatency(labels map[string]string, query []string, avg, w, r float64) []Rule {
+	var out []Rule
+	for m, v := range map[string]float64{"volume_avg_latency": avg, "volume_write_latency": w, "volume_read_latency": r} {
+		out = append(out, Rule{Metric: m, Labels: labels, Query: query, Value: v})
+	}
+	slices.SortFunc(out, func(a, b Rule) int { return strings.Compare(a.Metric, b.Metric) })
+	return out
+}
+
+// aggrVolLatency: every volume on the VM's aggregate. A rule labelled by
+// aggr on a volume_ metric is spread to each volume on the aggregate when
+// the game starts (api spreadGameRules): a page that reads volumes by name
+// (max by volume) carries no aggr label.
+func aggrVolLatency(avg, w, r float64) []Rule {
+	return volLatency(map[string]string{"cluster": "{{na_cluster}}", "aggr": "{{na_aggr}}"}, nil, avg, w, r)
+}
+
+// rootVolLatency: the root volume (root kind aggr-volume); goes after aggrVolLatency.
+func rootVolLatency(avg, w, r float64) []Rule {
+	return volLatency(map[string]string{"cluster": "{{na_cluster}}", "volume": "{{root}}"}, []string{`volume="{{root}}"`}, avg, w, r)
+}
+
+// vmVolLatency: the VM's own volume; last, so it wins. Its own page asks
+// volume="..."; a max(...) over a list of volumes that holds it (the
+// aggregate's "Worst volume latency", volume=~"a|b|c") is the VM's volume too.
+func vmVolLatency(avg, w, r float64) []Rule {
+	l := map[string]string{"cluster": "{{na_cluster}}", "volume": "{{na_volume}}"}
+	return slices.Concat(volLatency(l, []string{`volume="{{na_volume}}"`}, avg, w, r),
+		volLatency(l, []string{`volume=~`, "{{na_volume}}"}, avg, w, r))
+}
+
 // daily marks a rule as a routine at this hour every day ("usual at this hour").
 func daily(r Rule) Rule {
 	r.Daily = true
@@ -93,7 +130,7 @@ const herringCRC = "A few CRC errors on a port in the other fabric: real, but to
 var catalogue = []Scenario{
 	{
 		ID: "quiet-throttle", Title: "The quiet throttle", Level: "easy", Platforms: []string{"netapp"}, Minutes: 10,
-		Story: "\"{{vm}} has been slow since this morning. Nothing changed, we swear.\"",
+		Story: "\"{{vm}} has been slow for about an hour. Nothing changed, we swear.\"",
 		Cause: "na-throttle", Where: "array",
 		Fix:     "Take the QoS policy off the LUN (or raise its max throughput).",
 		Explain: "Someone put a QoS policy with a low max throughput on the LUN. ONTAP holds every I/O back on purpose, so the LUN's latency is almost all in the QoS (throttle) delay center while disks, node and fabric are quiet.",
@@ -137,7 +174,7 @@ var catalogue = []Scenario{
 	},
 	{
 		ID: "crooked-writes", Title: "Crooked writes", Level: "medium", Platforms: []string{"netapp"}, Minutes: 15,
-		Story: "\"A new app on {{vm}} writes slower than the old server did on the same storage.\"",
+		Story: "\"A new app went live on {{vm}} about an hour ago and writes slower than the old server did on the same storage.\"",
 		Cause: "na-misaligned", Where: "guest", AcceptWhere: []string{"array"},
 		Fix:     "Align the I/O to 4 KB: right LUN OS type, partitions starting on a 4 KB boundary, the app writing whole 4 KB blocks.",
 		Explain: "The writes start half a kilobyte off ONTAP's 4 KB blocks, so every write touches two blocks and ONTAP must read before it writes. The LUN shows a high share of partial (misaligned) writes.",
@@ -168,7 +205,7 @@ var catalogue = []Scenario{
 	},
 	{
 		ID: "wrong-side", Title: "Wrong side of the cluster", Level: "hard", Platforms: []string{"netapp", "fc"}, Minutes: 25,
-		Story: "\"After last night's network work, {{vm}} is slower. The network team says their side is fine.\"",
+		Story: "\"Since the network work about an hour ago, {{vm}} is slower. The network team says their side is fine.\"",
 		Cause: "na-indirect", Accept: []string{"path-dead-events", "na-ems-port"}, Where: "array-port",
 		Fix:     "Bring the LIFs on the LUN's own node back up (or move them home), so I/O takes the optimized paths again.",
 		Explain: "The FC LIFs on the node that owns the LUN are down. ESXi still has paths through the partner node (ALUA non-optimized), so I/O works but crosses the cluster interconnect: the LUN shows a big share of I/O through the partner node. The dead-path log lines are a symptom, not the cause.",
@@ -213,7 +250,7 @@ var catalogue = []Scenario{
 	},
 	{
 		ID: "busy-neighbour", Title: "The busy neighbour", Level: "hard", Platforms: []string{"netapp"}, Minutes: 25,
-		Story: "\"{{vm}} got slow today. The app team swears its own load is the same as every day.\"",
+		Story: "\"{{vm}} got slow about an hour ago. The app team swears its own load is the same as every day.\"",
 		Cause: "na-neighbour", Accept: []string{"na-aggr", "na-disk", "na-disks-busy"}, Where: "backend",
 		Root:    &Root{Kind: "aggr-volume", Ask: "Which volume on the aggregate is behind it?"},
 		Fix:     "Find the volume that rose first on the same aggregate and limit it (QoS max) or move one of them to another aggregate.",
@@ -224,7 +261,7 @@ var catalogue = []Scenario{
 			"Who else is on that aggregate, and who rose first? (Who is hurting)",
 		},
 		Herrings: []string{"A switch port in the other fabric flapped a few times in the last hour: unrelated, it carries none of this VM's I/O."},
-		Sim: append(vmSlow(16, 12),
+		Sim: slices.Concat(vmSlow(16, 12), []Rule{
 			naLUN("lun_avg_write_latency", 15), naLUN("lun_avg_read_latency", 11),
 			Rule{Metric: "headroom_aggr_current_utilization", Labels: map[string]string{"cluster": "{{na_cluster}}", "aggr": "{{na_aggr}}"}, Value: 138},
 			// The neighbour: another volume on the aggregate writes many times its normal.
@@ -233,6 +270,10 @@ var catalogue = []Scenario{
 			Rule{Metric: "sanset_vm_write_iops", Labels: map[string]string{"vm": "{{root_vm}}", "vc": "{{root_vc}}"}, Value: 21000},
 			naAggr("aggr_disk_busy", 78), naAggr("aggr_disk_max_busy", 83),
 			Rule{Metric: "sanset_mds_port_up", Query: []string{"changes("}, Labels: map[string]string{"instance": "{{other_switch}}", "port": "{{other_port}}"}, Value: 6},
+		},
+			aggrVolLatency(4, 4.5, 3.2),   // every volume on the busy aggregate waits a little more
+			rootVolLatency(1.2, 1.4, 0.8), // the writer itself: its writes are acknowledged from NVRAM, its latency stays low
+			vmVolLatency(13, 15, 11),      // the VM's own volume: as slow as its LUN
 		),
 		Lab: &Lab{
 			Needs: []string{"na_aggr"},
@@ -469,7 +510,7 @@ var catalogue = []Scenario{
 	},
 	{
 		ID: "dirty-fibre", Title: "Dirty fibre", Level: "hard", Platforms: []string{"fc"}, Minutes: 20,
-		Story: "\"{{vm}} has been slower since this morning, with short freezes now and then.\"",
+		Story: "\"{{vm}} has been slower for about an hour, with short freezes now and then.\"",
 		Cause: "fab-crc", Accept: []string{"path-dead-events"}, Where: "switch",
 		Fix:     "Clean or replace the fibre and the SFP on that port; check the light levels (Optics page) on both ends.",
 		Explain: "The link between the host and its switch port corrupts frames. Every bad frame is a CRC error; the I/O times out and is retried, which shows as short freezes rather than steady slowness.",
@@ -522,7 +563,7 @@ var catalogue = []Scenario{
 	},
 	{
 		ID: "the-ceiling", Title: "The ceiling", Level: "easy", Platforms: []string{"pmax"}, Minutes: 10,
-		Story: "\"{{vm}} never gets past a fixed number of IOPS, even at night.\"",
+		Story: "\"For about an hour {{vm}} has not got past a fixed number of IOPS, however hard the app pushes.\"",
 		Cause: "pmax-io-limit", Where: "array",
 		Fix:     "Raise or remove the host I/O limit on the storage group.",
 		Explain: "The storage group has a host I/O limit. PowerMax delays I/O on purpose whenever the group goes over it.",

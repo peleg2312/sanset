@@ -614,7 +614,7 @@ func gameObjects(sc gameday.Scenario, v map[string]string) []string {
 
 // publicScenario hides the answer (the player sees the story and title only).
 func publicScenario(sc gameday.Scenario) gameday.Scenario {
-	return gameday.Scenario{ID: sc.ID, Title: gameday.Codename(sc.ID), Story: sc.Story, Level: sc.Level, Platforms: sc.Platforms, Minutes: sc.Minutes, HasSim: sc.HasSim,
+	return gameday.Scenario{ID: gameday.CaseID(sc.ID), Title: gameday.Codename(sc.ID), Story: sc.Story, Level: sc.Level, Platforms: sc.Platforms, Minutes: sc.Minutes, HasSim: sc.HasSim,
 		Lab: func() *gameday.Lab {
 			if sc.Lab == nil {
 				return nil
@@ -703,7 +703,27 @@ func (s *Server) gameViewOf(r GameRun, user string) gameView {
 		}
 		v.Lab = &lab
 	}
+	if !open {
+		hideRun(&v.Run)
+	}
 	return v
+}
+
+// hideRun: what a player's running game sends, seen in the browser's network
+// tab, must not name the answer. The scenario shows as its case id, and of the
+// values only the VM and its host stay (the device, fabric, array port, LUN,
+// volume... point at the cause). The story and hints are filled before this.
+// The game master, and everyone after the game ends, get the run whole.
+func hideRun(r *GameRun) {
+	r.Scenario = gameday.CaseID(r.Scenario)
+	r.NAA, r.Fabric = "", ""
+	vars := map[string]string{}
+	for _, k := range []string{"vm", "vc", "host"} {
+		if x, ok := r.Vars[k]; ok {
+			vars[k] = x
+		}
+	}
+	r.Vars = vars
 }
 
 // fixOptions: the right fix and three others, in an order fixed per run.

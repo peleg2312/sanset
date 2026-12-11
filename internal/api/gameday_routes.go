@@ -129,7 +129,15 @@ func (s *Server) gamedayPlan(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil, httpErr{http.StatusNotFound, fmt.Errorf("no VM %s in %s", name, vc)}
 		}
-		return s.buildPlan(r.Context(), t, sc, d, q.Get("naa"), q.Get("fabric"), typedVars(r), cmp.Or(q.Get("mode"), "lab")), nil
+		mode := cmp.Or(q.Get("mode"), "lab")
+		p := s.buildPlan(r.Context(), t, sc, d, q.Get("naa"), q.Get("fabric"), typedVars(r), mode)
+		if mode == "sim" { // the player may be the one asking: the values and test objects past the VM point at the answer
+			p.Vars = nil
+			p.Objects = slices.DeleteFunc(p.Objects, func(o string) bool {
+				return !strings.HasPrefix(o, "VM ") && !strings.HasPrefix(o, "host ")
+			})
+		}
+		return p, nil
 	})(w, r)
 }
 
@@ -419,7 +427,7 @@ func (s *Server) gamedayCheck(w http.ResponseWriter, r *http.Request) {
 		writeAnyErr(w, err)
 		return
 	}
-	if g.End == nil && g.Master != user && g.Mode == "sim" {
+	if g.End == nil && g.Master != user && (g.Mode == "sim" || g.Master != "") { // it names the cause: a player sees it at the end
 		writeErr(w, http.StatusForbidden, errors.New("SANset's own answer shows when the game is over"))
 		return
 	}
@@ -752,6 +760,7 @@ func blinded(d *Diagnosis) *Diagnosis {
 // device at 20 ms and every other VM on it at its usual 1 ms. The game's VM
 // rules are copied to the other VMs on the same device (at most 200).
 func (s *Server) spreadGameRules(rules []gameday.Rule, sc gameday.Scenario, vars map[string]string) []gameday.Rule {
+	rules = s.spreadAggrVolRules(rules)
 	switch sc.Where {
 	case "array", "backend", "array-port":
 	default:
@@ -790,4 +799,55 @@ func (s *Server) spreadGameRules(rules []gameday.Rule, sc gameday.Scenario, vars
 		}
 	}
 	return out
+}
+
+// spreadAggrVolRules: a volume_ rule labelled by aggregate (gameday
+// aggrVolLatency) becomes one rule per volume on that aggregate, in its
+// place (so the rules after it still win). The pages read volumes by name
+// (max by volume, or one volume's max): no series carries the aggr label,
+// and a rule on cluster alone would slow every volume of the cluster.
+func (s *Server) spreadAggrVolRules(rules []gameday.Rule) []gameday.Rule {
+	if !slices.ContainsFunc(rules, isAggrVolRule) {
+		return rules
+	}
+	vols := map[string][]string{} // cluster/aggr -> volumes
+	if s.Snaps != nil {
+		if ref, err := s.Snaps.Acquire(); err == nil {
+			defer ref.Release()
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			for _, r := range rules {
+				k := r.Labels["cluster"] + "/" + r.Labels["aggr"]
+				if !isAggrVolRule(r) || vols[k] != nil {
+					continue
+				}
+				vols[k] = []string{}
+				rows, err := ref.Snap.Rows(ctx, `SELECT DISTINCT name FROM ontap_volumes WHERE cluster = ? AND aggr = ? ORDER BY name LIMIT 300`, r.Labels["cluster"], r.Labels["aggr"])
+				if err != nil {
+					continue
+				}
+				for _, row := range rows {
+					vols[k] = append(vols[k], rowStr(row, "name"))
+				}
+			}
+		}
+	}
+	var out []gameday.Rule
+	for _, r := range rules {
+		if !isAggrVolRule(r) {
+			out = append(out, r)
+			continue
+		}
+		for _, v := range vols[r.Labels["cluster"]+"/"+r.Labels["aggr"]] {
+			c := r
+			c.Labels = map[string]string{"cluster": r.Labels["cluster"], "volume": v}
+			c.Query = append(slices.Clone(r.Query), `volume="`+v+`"`) // one volume's own page
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func isAggrVolRule(r gameday.Rule) bool {
+	return strings.HasPrefix(r.Metric, "volume_") && r.Labels["aggr"] != "" && r.Labels["volume"] == ""
 }
