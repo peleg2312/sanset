@@ -107,6 +107,7 @@ type ObjTable struct {
 	Total      int    // rows there are (Rows may hold the first ones only)
 	Open       bool   // drawn open; others start folded
 	More       string `json:",omitempty"` // a link to the full list
+	Tab        string `json:",omitempty"` // the page tab it is drawn on (the UI picks one by Key when empty)
 }
 
 // ObjPage is one object page.
@@ -119,12 +120,13 @@ type ObjPage struct {
 	Sub       string    `json:",omitempty"` // one line under the name
 	Up        []ObjLink `json:",omitempty"` // what it sits in, outermost first
 	Verdict   ObjVerdict
-	Facts     []ObjFact   `json:",omitempty"`
-	Metrics   []ObjMetric `json:",omitempty"`
-	Problems  []ObjLine   `json:",omitempty"`
-	Tables    []ObjTable  `json:",omitempty"`
-	Actions   []ObjLink   `json:",omitempty"` // other pages about it (impact, LUN list, array tab)
-	Notes     []string    `json:",omitempty"` // what SANset cannot see here
+	Facts     []ObjFact      `json:",omitempty"`
+	Metrics   []ObjMetric    `json:",omitempty"`
+	Problems  []ObjLine      `json:",omitempty"`
+	Tables    []ObjTable     `json:",omitempty"`
+	Actions   []ObjLink      `json:",omitempty"` // other pages about it (impact, LUN list, array tab)
+	Notes     []string       `json:",omitempty"` // what SANset cannot see here
+	Series    []ObjSeriesSet `json:",omitempty"` // a line per member (obj_members.go)
 	Range     string
 }
 
@@ -167,6 +169,7 @@ func (s *Server) objRoutes(mux *http.ServeMux) {
 		if err != nil {
 			return nil, err
 		}
+		s.objAddMembers(ctx, t, r.PathValue("kind"), q, p, rng)
 		if c, ok := objConcepts[r.PathValue("kind")]; ok && p.Concept == "" {
 			p.Concept, p.ConceptOf = c[0], c[1]
 		}

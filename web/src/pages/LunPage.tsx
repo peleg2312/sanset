@@ -1,5 +1,6 @@
 import { dellPoolHref, dellUnitHref } from "../dellLinks";
 import { naIgroupHref, naLIFHref, pmaxMViewHref } from "../data/objects";
+import { MemberCharts } from "./ObjectPage";
 import { WhoIsHurting } from "../components/Analysis";
 import { InvestigateButton } from "../components/InvestigateButton";
 import { lunHealthQ, lunQ, objLatencyQ } from "../queries";
@@ -10,7 +11,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { normalPhrase } from "../normalphrase";
 import { countLabel } from "../format";
-import { api, ApiError, aluaLine, arrayHref, arrayLabel, arrayLink, bytes, copyText, enc, ioMixText, latState, ms, notReadName, notReadShort, num, platformName, platformOf, qs, refLink, refName, type DeviceHealth, type DevicePath, type GroupHealth, portLink, objLink } from "../api";
+import { api, ApiError, aluaLine, arrayHref, arrayLabel, arrayLink, bytes, copyText, enc, ioMixText, latState, ms, notReadName, notReadShort, num, platformName, platformOf, qs, refLink, refName, type DeviceHealth, type DevicePath, type GroupHealth, type ObjPageResp, portLink, objLink } from "../api";
 import { Failed } from "../components/Status";
 import { median, Spark, useStat } from "../components/Stats";
 import { kindTag } from "../components/kindTag";
@@ -299,6 +300,26 @@ const objLines: ChartLine[] = [["write", "Write", "#cf3f1c", 1.5, undefined], ["
 
 // ObjLatency charts the device's storage group (or PowerFlex or NetApp volume) like the VM chart:
 // write and read with the normal for this hour of the week and its band. Hidden when the device has no such object.
+/** A line per VM on this LUN (what each feels and does), from /api/obj/lun-vms (internal/api/obj_members.go). */
+function LunVMGraphs({ naa }: { naa: string }) {
+  const [range, setRange] = useState("6h");
+  const q = useQuery({ queryKey: ["obj", "lun-vms", naa, range], queryFn: ({ signal }) => api<ObjPageResp>(`/api/obj/lun-vms?naa=${enc(naa)}&range=${range}`, signal), refetchInterval: 120_000, retry: false });
+  const sets = q.data?.Series ?? [];
+  if (!sets.length) return null;
+  const n = q.data?.Tables?.find((t) => t.Key === "vms")?.Total ?? 0;
+  return (
+    <section className="pn" aria-labelledby="h-lunvms">
+      <div className="ph">
+        <h2 id="h-lunvms">The VMs on it, one line each <span className="count">{n}</span></h2>
+        <div className="tools seg" role="group" aria-label="Time range">
+          {(["1h", "6h", "24h", "7d"] as const).map((k) => <button key={k} type="button" className={`btn xs${range === k ? " primary" : ""}`} aria-pressed={range === k} onClick={() => setRange(k)}>{k}</button>)}
+        </div>
+      </div>
+      <MemberCharts sets={sets} />
+    </section>
+  );
+}
+
 function ObjLatency({ naa }: { naa: string }) {
   const [range, setRange] = useState("6h");
   const q = useQuery(objLatencyQ(naa, range));
@@ -547,6 +568,7 @@ function LunPageNow() {
       {removeFirst && removal}
 
       <ObjLatency naa={d.NAA} />
+      <LunVMGraphs naa={d.NAA} />
       {hq.isPending && (
         <section className="pn" aria-label="Checking latency by layer" aria-busy="true">
           <div className="ph"><h2>Latency by layer</h2><span className="note">checking…</span></div>
