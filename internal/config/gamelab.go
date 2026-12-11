@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -35,10 +36,49 @@ type LabSystem struct {
 	Insecure      bool   `yaml:"insecure_skip_verify,omitempty" json:"insecure_skip_verify"`
 }
 
-// GameLabOverlay is the part of game_lab the Settings screen may change.
+// GameLabOverlay is game_lab as the Settings screen saves it. Systems nil:
+// config.yaml's lab systems; set: they replace them (passwords stay in files
+// of the credentials Secret, checked by CheckOverlay like a source's).
 type GameLabOverlay struct {
-	Enabled         bool `yaml:"enabled" json:"enabled"`
-	AutoUndoMinutes int  `yaml:"auto_undo_minutes,omitempty" json:"auto_undo_minutes"`
+	Enabled         bool         `yaml:"enabled" json:"enabled"`
+	AutoUndoMinutes int          `yaml:"auto_undo_minutes,omitempty" json:"auto_undo_minutes"`
+	Systems         *[]LabSystem `yaml:"systems,omitempty" json:"systems,omitempty"`
+}
+
+// checkGameLabFiles: lab systems saved on the screen read their password
+// and CA only from the secrets folder (or files and variables config.yaml's
+// game_lab already uses), never one of SANset's own secrets.
+func checkGameLabFiles(base *Config, g *GameLabOverlay, dir string, own map[string]bool) []error {
+	if g == nil || g.Systems == nil {
+		return nil
+	}
+	files, envs := map[string]bool{}, map[string]bool{}
+	for _, l := range base.GameLab.Systems {
+		files[l.PasswordFile], files[l.CAFile], envs[l.PasswordEnv] = true, true, true
+	}
+	own = maps.Clone(own)
+	for _, f := range []string{base.API.Metrics.PasswordFile, base.Collector.Metrics.PasswordFile} {
+		if f != "" {
+			own[filepath.Clean(f)] = true
+		}
+	}
+	var errs []error
+	for _, l := range *g.Systems {
+		switch {
+		case l.PasswordFile == "":
+		case own[filepath.Clean(l.PasswordFile)]:
+			errs = append(errs, fmt.Errorf("game_lab: system %q: password_file %s holds a SANset secret, not a lab password", l.Name, l.PasswordFile))
+		case !files[l.PasswordFile] && !underDir(l.PasswordFile, dir):
+			errs = append(errs, fmt.Errorf("game_lab: system %q: password_file must be under %s (a key of the credentials Secret)", l.Name, dir))
+		}
+		if l.CAFile != "" && !files[l.CAFile] && !underDir(l.CAFile, dir, CADir) {
+			errs = append(errs, fmt.Errorf("game_lab: system %q: ca_file must be under %s or %s", l.Name, dir, CADir))
+		}
+		if l.PasswordEnv != "" && !envs[l.PasswordEnv] {
+			errs = append(errs, fmt.Errorf("game_lab: system %q: password_env %s is not one config.yaml's game_lab uses; use a file under %s", l.Name, l.PasswordEnv, dir))
+		}
+	}
+	return errs
 }
 
 // LabTypes are the system types lab mode can change.
