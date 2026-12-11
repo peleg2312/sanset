@@ -8,7 +8,8 @@ import { api, arrayLabel, arrayLink, enc, fmtDateTime, fmtTime, num, qs, serials
 import { Answer, worst, type Check, type Stop, type Tone } from "../components/Answer";
 import { Plain, Term } from "../components/Term";
 import type { Disk, Problem } from "../components/SanPath";
-import { storageStopTone } from "../coldstart";
+import { faultGroup, storageStopTone } from "../coldstart";
+import { isNamespace } from "../vmds";
 import { objLink, type ObjPageResp, type ObjVerdict } from "../data/objects";
 import { ageText, useFreshness } from "../components/Stale";
 import { plainCause, plainSpeed, teamName, type Team } from "../plain";
@@ -27,11 +28,16 @@ const stopOf: Record<string, "host" | "net" | "array" | "storage"> = {
   group: "storage", "pf-volume": "storage", "na-lun": "storage", "na-where": "storage", "na-events": "storage",
 };
 
+const storageKeys = new Set(Object.keys(stopOf).filter((k) => stopOf[k] === "storage"));
+
 function stopTone(dg: Diagnosis | undefined, stop: string): Tone {
   if (!dg) return "pending";
   const hops = dg.Hops.filter((h) => (stopOf[h.Key] ?? "") === stop);
   if (!hops.length) return "none";
-  return worst(...hops.map((h) => hopTone[h.Status]));
+  // A step fed by a stale source (its Unisphere not answering) is not ticked: grey unless something is off.
+  const old = (h: DiagHop) => !!h.Stale && (h.Status === "ok" || h.Status === "confirms");
+  const w = worst(...hops.map((h) => (old(h) ? "none" : hopTone[h.Status])));
+  return w === "ok" && hops.some(old) ? "none" : w;
 }
 
 /** The slow limit the chart shades above: the larger of the fixed limit and 2x its normal. */
@@ -241,6 +247,14 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
     tone = "none";
     headline = noAria ? <>SANset cannot tell how fast {name} is: Aria is not set up.</> : <>No speed data for {name}: Aria has no samples for it. It may be powered off, a template, or just added.</>;
     lines.push({ label: "What it means", body: "The storage path is checked below, but not the VM's own speed." });
+  } else if (dg?.Stale?.length) {
+    // Its array's numbers are old (Unisphere not answering): a hung Unisphere in an outage is exactly when
+    // the array may be the problem, so no green verdict on them.
+    tone = "none";
+    headline = <>{name} is not slow from the VM side, but SANset cannot say its storage is fine: the array's numbers are old.</>;
+    lines.push({ label: "Speed", body: speed });
+    lines.push({ label: "Old numbers", body: dg.Stale.join("; ") });
+    lines.push({ label: "What to do", body: "If users say it is slow, read the array on Unisphere itself. This answer updates within a minute of the source answering again." });
   } else if (vmSt === "warn" || problems > 0 || issues > 0) {
     tone = "warn";
     headline = vmSt === "warn" ? <>{name} is a bit slower than usual, not slow.</> : <>{name} is working normally. A few things to look at.</>;
@@ -309,7 +323,12 @@ export function vmStops(d: VMDetail, vc: string, disks: Disk[], plats: string[],
   const arrays = [...new Set(disks.map((x) => (x.platform === "powerflex" ? x.pfSystem : x.platform === "netapp" ? x.na?.Cluster ?? "" : x.array)).filter(Boolean))];
   if (arrays.length) {
     stops.push({ key: "array", title: plats.length === 1 ? `${plats[0]} array` : "Arrays", name: arrays.length === 1 ? (plats.length === 1 ? arrays[0] : arrayLabel(arrays[0])) : `${arrays.length} arrays`,
-      sub: arrays.length === 1 ? undefined : arrays.map(arrayLabel).join(", "), tone: t("array"), to: arrays.length === 1 ? arrayLink(arrays[0]) : undefined, onOpen: arrays.length > 1 ? openPath : undefined });
+      sub: arrays.length === 1 ? undefined : arrays.map(arrayLabel).join(", "), tone: t("array"), to: arrays.length === 1 ? arrayLink(arrays[0]) : undefined,
+      // Several arrays: each name opens its own array page.
+      links: arrays.length > 1 ? arrays.map((a) => {
+        const x = disks.find((y) => (y.platform === "powerflex" ? y.pfSystem : y.platform === "netapp" ? y.na?.Cluster : y.array) === a);
+        return { label: arrayLabel(a), to: arrayLink(a, x?.platform === "netapp" ? "ontap" : x?.platform) };
+      }) : undefined });
   }
   const groupOf = (x: (typeof disks)[number]) => (x.platform === "powerflex" ? x.pfPool : x.platform === "netapp" ? x.na?.Volume ?? "" : x.group) ?? "";
   const groupHref = (x: (typeof disks)[number]) => x.platform === "powerflex" ? objLink("pflex-pool", { system: x.pfSystem, pool: x.pfPool })
@@ -322,13 +341,17 @@ export function vmStops(d: VMDetail, vc: string, disks: Disk[], plats: string[],
     const one = plats.length === 1 ? plats[0] : "";
     const what = one === "PowerFlex" ? "Pool" : one === "NetApp" ? "Volume" : one === "PowerMax" ? "Storage group" : "Storage";
     const home = disks.find((x) => x.via === "datastore");
-    // The stop opens the group's own page (storage group, NetApp volume, PowerFlex pool), not a LUN page:
-    // the first group by the VM's home disk, "and N more" for the rest.
-    const first = disks.find((x) => x.via === "datastore" && groupOf(x)) ?? disks.find((x) => groupOf(x));
+    // The stop opens the group's own page (storage group, NetApp volume, PowerFlex pool), not a LUN page.
+    // It leads with the group the diagnosis blames (a red card never names a healthy group first:
+    // app-na-throttle is the NetApp volume at its QoS limit, not its PowerMax home group), else the
+    // home disk's group; "and N more" for the rest.
+    const blamed = pending ? "" : faultGroup(dg?.Hops, storageKeys, groups);
+    const first = (blamed ? disks.find((x) => groupOf(x) === blamed) : undefined)
+      ?? disks.find((x) => x.via === "datastore" && groupOf(x)) ?? disks.find((x) => groupOf(x));
     const gName = first ? groupOf(first) : "";
     const more = groups.length - 1;
     stops.push({ key: "storage", title: what, term: one === "PowerMax" ? "sg" : one === "NetApp" ? "volume" : undefined,
-      name: gName ? (more > 0 ? `${gName} and ${more} more` : gName) : `${disks.length} LUNs`,
+      name: gName ? (more > 0 ? `${gName} and ${more} more` : gName) : `${disks.length} ${disks.every(isNamespace) ? "namespace" : "LUN"}${disks.length > 1 ? "s" : ""}`,
       sub: sst.unread ? "not measured yet" : `${disks.length} disk${disks.length > 1 ? "s" : ""}${disks.some((x) => x.via === "rdm") ? `, ${disks.filter((x) => x.via === "rdm").length} RDM` : ""}`,
       tone: sst.tone, to: first ? groupHref(first) : home ? `/luns/${enc(home.naa)}` : undefined, onOpen: first || home ? undefined : openPath });
   }

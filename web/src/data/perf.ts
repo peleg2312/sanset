@@ -95,6 +95,7 @@ export type Estate = {
 export type SlowList = Pick<Estate, "SlowMs" | "SlowRatio" | "Slow" | "SlowTotal" | "SlowCapped" | "SlowOutside" | "VMsAsOf" | "VMsUnknown" | "StaleVCs" | "At"> & {
   Listed?: number; // how many of the slowest are listed without filters (at most 200)
   Matched?: number; // with filters: slow VMs that match them (Slow holds the slowest 200 of those)
+  Offset?: number; // where Slow starts in the whole list (?offset=&limit=, internal/api/slowvms.go)
 };
 export type VMStat = {
   Write: number | null; Read?: number | null; IOPS: number | null; Spark: number[] | null;
@@ -204,7 +205,11 @@ export type Hypothesis = {
 export type DiagState = "bad" | "warn" | "ok" | "nodata";
 export type DiagCheck = { Label: string; Unit: "ms" | "%" | "x" | "count" | "iops" | "MB/s" | "GB" | "per s" | "KB" | "text"; Now: number | null; Peak: number | null; Normal: number | null; Warn: number; Bad: number; State: DiagState; Note: string };
 export type DiagItem = { Name: string; Sub: string; Fabric: string; Link: string; Status: DiagState; Checks: DiagCheck[] };
-export type DiagHop = { Key: string; Layer: string; Status: "cause" | "suspect" | "confirms" | "ok" | "nodata"; Why: string; Items: DiagItem[] | null };
+export type DiagHop = {
+  Key: string; Layer: string; Status: "cause" | "suspect" | "confirms" | "ok" | "nodata"; Why: string; Items: DiagItem[] | null;
+  /** Its numbers come from a source past its stale limit ("PowerMax 000197900523, numbers 25 min old (Unisphere unis04 not answering)"). */
+  Stale?: string;
+};
 export type Diagnosis = {
   VC: string; Name: string;
   VM: { WriteNow: number | null; WriteNormal: number | null; WritePeak: number | null; ReadPeak?: number | null; ReadNow: number | null; ReadNormal?: number | null; IOPSNow: number | null; Slow: boolean; SlowRead?: boolean };
@@ -222,6 +227,8 @@ export type Diagnosis = {
   ArrayWhy?: string; // NetApp LUN matched to no Harvest LUN: no first pull will fix it
   /** The VM's latency split into host, path, array and unexplained, and the layer at fault (latency_budget.go). */
   Layers?: LayerSplit | null;
+  /** One line per array or system of the VM whose numbers are old (docs/freshness.md): never a "fine" verdict then. */
+  Stale?: string[] | null;
 };
 
 // Latency budget (internal/api/latency_budget.go, docs/latency-budget.md).

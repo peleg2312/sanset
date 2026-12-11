@@ -5,23 +5,35 @@ import (
 	"strings"
 )
 
-// islCase makes one busy ISL for the noisy-neighbours page: on a fabric B
-// switch, port-channel2 runs near line rate, one host behind it (zoned to an
-// array on another switch) grew 4x, and the VMs of two others slowed.
-// Only hosts no other case uses are picked.
-func (e *Estate) islCase() {
-	type loc struct{ sw, fabric, port string }
-	at := map[string]loc{}
+// islCase makes one busy ISL for the noisy-neighbours page. The site has no
+// ISLs: every zone keeps the host and the array port on one switch. The demo
+// keeps one ISL pair for this case alone (e.islPair: mds-b-01 and mds-b-02,
+// docs/demo.md), and zones three hosts on the first switch to their array's
+// fabric B ports on the second, so their traffic crosses it. port-channel2
+// runs near line rate, one of the three hosts grew 4x and the VMs of the
+// other two slowed. Only hosts no other case uses are picked.
+func (e *Estate) islCase(portOf map[string]int) {
+	sw, far := e.islPair[0], e.islPair[1]
+	if sw == "" || e.fab[sw] == nil || e.fab[far] == nil {
+		return
+	}
+	at := map[string]string{}   // wwpn -> switch it logs in on
+	fcid := map[string]string{} // wwpn -> FCID
 	for _, inv := range e.Inputs.Fabric {
 		for _, l := range inv.Logins {
-			at[l.WWPN] = loc{inv.Switch, inv.Fabric, l.Port}
+			at[l.WWPN], fcid[l.WWPN] = inv.Switch, l.FCID
 		}
 	}
-	hostOf := map[string]string{} // wwpn -> vc/host
-	for _, x := range e.Exports {
-		for name, h := range x.ESX {
-			for _, w := range h.PWWNs {
-				hostOf[w] = x.VC + "/" + name
+	// The PowerMax ports of each array that log in on the far switch.
+	arrayOf := map[string]string{}    // array port wwpn -> array
+	farPorts := map[string][]string{} // array -> its port wwpns on the far switch
+	for _, inv := range e.Inputs.PowerMax {
+		for _, a := range inv.Arrays {
+			for _, p := range a.Ports {
+				arrayOf[p.WWPN] = a.Array
+				if at[p.WWPN] == far {
+					farPorts[a.Array] = append(farPorts[a.Array], p.WWPN)
+				}
 			}
 		}
 	}
@@ -38,53 +50,101 @@ func (e *Estate) islCase() {
 			}
 		}
 	}
-	// Switch -> host -> its port there, for hosts zoned across switches.
-	cross := map[string]map[string]string{}
-	for _, inv := range e.Inputs.Fabric {
-		if inv.Fabric != "B" {
-			continue
-		}
-		for _, z := range inv.Zones {
-			for _, w := range z.Members {
-				h, ok := hostOf[w]
-				if !ok || busy[h] {
-					continue
-				}
-				me := at[w]
-				for _, t := range z.Members {
-					if _, isHost := hostOf[t]; isHost {
+	// Hosts whose fabric B HBAs log in on sw and whose zones there reach a
+	// PowerMax array with ports on the far switch.
+	type hba struct{ wwpn, port string }
+	cand := map[string][]hba{}
+	for _, x := range e.Exports {
+		for _, name := range sortedKeys(x.ESX) {
+			h := x.VC + "/" + name
+			if busy[h] || name == faultHost || name == unzonedHost {
+				continue
+			}
+			for _, w := range x.ESX[name].PWWNs {
+				if at[w] == sw {
+					pi, ok := portOf[w]
+					if !ok {
 						continue
 					}
-					if o, ok := at[t]; ok && o.fabric == me.fabric && o.sw != me.sw {
-						if cross[me.sw] == nil {
-							cross[me.sw] = map[string]string{}
-						}
-						cross[me.sw][h] = me.port
-					}
+					cand[h] = append(cand[h], hba{w, e.Ports[pi].Port})
 				}
 			}
 		}
 	}
-	var sw string
-	for s, hs := range cross {
-		if len(hs) >= 3 && (sw == "" || len(hs) > len(cross[sw]) || len(hs) == len(cross[sw]) && s < sw) {
-			sw = s
+	inv := e.fab[sw]
+	zoneOf := map[string][]int{} // host wwpn -> its zones on sw
+	for i, z := range inv.Zones {
+		if len(z.Members) > 1 {
+			zoneOf[z.Members[0]] = append(zoneOf[z.Members[0]], i)
 		}
 	}
-	if sw == "" {
+	arrayZoned := func(w string) string {
+		zs := zoneOf[w]
+		if len(zs) != 1 {
+			return ""
+		}
+		a := arrayOf[inv.Zones[zs[0]].Members[1]]
+		if len(farPorts[a]) == 0 {
+			return ""
+		}
+		return a
+	}
+	var hosts []string
+	for _, h := range sortedKeys(cand) {
+		ok := len(cand[h]) > 0
+		for _, b := range cand[h] {
+			ok = ok && arrayZoned(b.wwpn) != ""
+		}
+		if ok {
+			hosts = append(hosts, h)
+		}
+	}
+	if len(hosts) < 3 {
 		return
 	}
-	hosts := make([]string, 0, len(cross[sw]))
-	for h := range cross[sw] {
-		hosts = append(hosts, h)
+	sort.SliceStable(hosts, func(i, j int) bool { return h32(hosts[i]+"isl") < h32(hosts[j]+"isl") })
+	hosts = hosts[:3]
+	// Rezone: the far switch's ports of the same array, and the flows follow.
+	for _, h := range hosts {
+		for _, b := range cand[h] {
+			zi := zoneOf[b.wwpn][0]
+			a := arrayZoned(b.wwpn)
+			tg := farPorts[a]
+			if len(tg) > 2 {
+				tg = tg[:2]
+			}
+			inv.Zones[zi].Members = append([]string{b.wwpn}, tg...)
+			var tmpl *FlowInfo
+			kept := e.Flows[:0]
+			for _, f := range e.Flows {
+				if f.Init == fcid[b.wwpn] {
+					if tmpl == nil {
+						c := f
+						tmpl = &c
+					}
+					continue
+				}
+				kept = append(kept, f)
+			}
+			e.Flows = kept
+			if tmpl != nil {
+				for _, t := range tg {
+					f := *tmpl
+					f.Tgt, f.Key = fcid[t], b.wwpn+t
+					f.IOPS = 150 + 900*frac(f.Key+"io")
+					e.Flows = append(e.Flows, f)
+				}
+			}
+		}
 	}
-	sort.Strings(hosts)
 	for i := range e.Ports {
 		p := &e.Ports[i]
 		switch {
 		case p.Switch == sw && p.Port == "port-channel2":
 			p.Util, p.TxWait = 0.93, 0.02
-		case p.Switch == sw && p.Port == cross[sw][hosts[0]]:
+		case p.Switch == far && p.Port == "port-channel2": // the same link seen from the far end
+			p.Util = 0.93
+		case p.Switch == sw && p.Port == cand[hosts[0]][0].port:
 			p.Util, p.Grow, p.TxWait = 0.2, 4, 0
 		}
 	}

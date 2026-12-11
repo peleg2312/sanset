@@ -7,7 +7,7 @@ import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
 import { ListFilters, useListFilters } from "../components/ListFilters";
 import { Chips } from "../components/Chips";
-import { ArrayLink } from "../components/ArrayLink";
+import { ArrayLink, ArrayPortLink } from "../components/ArrayLink";
 import { ErrText } from "../components/ErrText";
 import { rate } from "../components/PortTraffic";
 import { Answer, type Tone } from "../components/Answer";
@@ -31,8 +31,8 @@ function PortCell({ p }: { p: PortOff }) {
   if (p.Kind === "switch") {
     return <><Link className="mono" to={`/fabric/${enc(p.Switch ?? "")}?port=${enc(p.Port ?? "")}`}>{p.Switch} {p.Port}</Link> <span className={p.Fabric === "B" ? "lane-b" : "lane-a"} title={`Fabric ${p.Fabric}`}>{p.Fabric}</span></>;
   }
-  if (p.Kind === "powermax") return <><ArrayLink name={p.Array ?? ""} /> <span className="cg-fe">{p.ArrayPort}</span></>;
-  return <><ArrayLink name={p.Array ?? ""} /> <span className="mono">{p.ArrayPort}</span></>;
+  if (p.Kind === "powermax") return <><ArrayLink name={p.Array ?? ""} /> <ArrayPortLink array={p.Array} port={p.ArrayPort} platform="powermax" /></>;
+  return <><ArrayLink name={p.Array ?? ""} /> <ArrayPortLink className="mono" array={p.Array} port={p.ArrayPort} /></>;
 }
 
 /** Who is on the other end: the host HBA, array port or UCS uplink of a switch port; the switch port an array port logs in on. */
@@ -42,7 +42,7 @@ function WhoCell({ p }: { p: PortOff }) {
   }
   const more = p.Hosts && p.Hosts > 1 ? <span className="note"> · {num(p.Hosts)} hosts</span> : null;
   if (p.Host) return <><Link to={refLink("host", p.Host)}>{p.Attached || p.Host}</Link>{more}</>;
-  if (p.Array) return <><ArrayLink name={p.Array} />{p.ArrayPort && <> <span className="cg-fe">{p.ArrayPort}</span></>}</>;
+  if (p.Array) return <><ArrayLink name={p.Array} />{p.ArrayPort && <> <ArrayPortLink array={p.Array} port={p.ArrayPort} /></>}</>;
   return <span className="muted">{p.Attached || "nothing logged in"}{more}</span>;
 }
 

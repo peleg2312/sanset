@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { enc, type ESXLUN, type HostALUA } from "../api";
 import { hostAriaQ } from "../queries";
 import { iops, ms } from "../format";
+import { lunTotal } from "../lunlat";
 
 /** Latency cell: amber from 5 ms, red from 20 ms (HBA); DAVG/KAVG use their own limits. */
 function latCls(v: number | null | undefined, warn = 5, bad = 20): string {
@@ -20,16 +21,18 @@ function AluaSplit({ a }: { a?: HostALUA }) {
   const opt = a.Optimized + a.ActiveActive;
   return (
     <div className="pb" style={{ display: "flex", gap: 24, flexWrap: "wrap", alignItems: "baseline", paddingTop: 0 }} aria-label="Paths by ALUA state">
+      <span title="Paths the topology (zoning, masking, LUN maps, logins) gives this host: the split on the right adds up to this. ESXi's own counts (Aria) are above and can differ"><small className="muted">Live paths, by zoning and masking</small> <b>{a.Live}</b> <span className="muted">=</span></span>
       <span title="I/O goes here: NetApp LIFs on the LUN's own node, and every PowerMax path (active/active)"><small className="muted">Active-optimized</small> <b>{opt}</b></span>
       <span title="NetApp LIFs on the HA partner or another reporting node: used only when the optimized paths fail"><small className="muted">Active-non-optimized</small> <b className={a.NonOptimized && !a.Optimized && !a.ActiveActive ? "warn" : ""}>{a.NonOptimized}</b></span>
       {a.Unknown > 0 && <span title="NetApp paths whose LUN node or LIF node is not known"><small className="muted">Not known</small> <b>{a.Unknown}</b></span>}
+      {a.Live - opt - a.NonOptimized - a.Unknown > 0 && <span title="Live paths to arrays with neither ALUA nor active/active known (PowerFlex, other)"><small className="muted">Other</small> <b>{a.Live - opt - a.NonOptimized - a.Unknown}</b></span>}
       {a.Total > a.Live && <span title="Zoned and masked, but the HBA or the array port is not logged in"><small className="muted">Not live</small> <b className="warn">{a.Total - a.Live}</b></span>}
       <span className="note">{a.Devices} device{a.Devices === 1 ? "" : "s"}{a.ActiveActive ? "; PowerMax paths are all active (active/active)" : ""}{a.Capped ? "; first 400 devices" : ""}</span>
     </div>
   );
 }
 
-const lunWorst = (l: ESXLUN) => Math.max(l.TotalMs ?? 0, (l.DeviceMs ?? 0) + (l.KernelMs ?? 0));
+const lunWorst = (l: ESXLUN) => lunTotal(l) ?? 0;
 
 /**
  * The host's storage paths as ESXi reports them through Aria: total and active paths, the path policy,
@@ -52,7 +55,7 @@ export function HostPathsCard({ vc, name }: { vc: string; name: string }) {
   const total = d.Paths, active = d.Active;
   const down = total != null && active != null ? total - active : 0;
   const tone = down > 0 ? (active === 0 || (total != null && active != null && active < total / 2) ? "crit" : "warn") : "";
-  const luns = d.LUNs ?? [];
+  const luns = [...(d.LUNs ?? [])].sort((x, y) => lunWorst(y) - lunWorst(x));
   const shown = allLUNs ? luns : luns.slice(0, 10);
   return (
     <section className="pn" aria-labelledby="h-apaths">
@@ -88,7 +91,7 @@ export function HostPathsCard({ vc, name }: { vc: string; name: string }) {
         <>
           <div className="scroll">
             <table>
-              <thead><tr><th>LUN</th><th className="n" title="Device latency: HBA, fabric and array">DAVG</th><th className="n" title="Kernel latency: time in the ESXi storage stack">KAVG</th><th className="n" title="Queued in ESXi">QAVG</th><th className="n" title="Guest-visible device latency">Total ▾</th></tr></thead>
+              <thead><tr><th>LUN</th><th className="n" title="Device latency: HBA, fabric and array">DAVG</th><th className="n" title="Kernel latency: time in the ESXi storage stack">KAVG</th><th className="n" title="Queued in ESXi">QAVG</th><th className="n" title="Guest-visible device latency: DAVG + KAVG of the same sample">Total (DAVG + KAVG) ▾</th></tr></thead>
               <tbody>
                 {shown.map((l) => (
                   <tr key={l.NAA} className={lunWorst(l) >= 25 || (l.KernelMs ?? 0) >= 2 ? "hot" : undefined}>
@@ -96,7 +99,7 @@ export function HostPathsCard({ vc, name }: { vc: string; name: string }) {
                     <td className={latCls(l.DeviceMs, 15, 25)}>{ms(l.DeviceMs)}</td>
                     <td className={latCls(l.KernelMs, 1, 2)}>{ms(l.KernelMs)}</td>
                     <td className={latCls(l.QueueMs, 1, 2)}>{ms(l.QueueMs)}</td>
-                    <td className={latCls(l.TotalMs, 15, 25)}>{ms(l.TotalMs)}</td>
+                    <td className={latCls(lunTotal(l), 15, 25)} title={l.TotalMs != null && Math.abs(l.TotalMs - (lunTotal(l) ?? 0)) >= 0.1 ? `Aria's own total counter reads ${ms(l.TotalMs)} (another sample)` : undefined}>{ms(lunTotal(l))}</td>
                   </tr>
                 ))}
               </tbody>
@@ -104,7 +107,7 @@ export function HostPathsCard({ vc, name }: { vc: string; name: string }) {
           </div>
           {luns.length > 10 && (
             <div className="st-foot">
-              <span>{shown.length} of {luns.length} LUNs, worst first</span>
+              <span>{luns.length} LUNs with ESXi latency (Aria); top {shown.length} shown, worst first</span>
               <button type="button" className="more" aria-expanded={allLUNs} onClick={() => setAllLUNs(!allLUNs)}>{allLUNs ? "Show fewer" : `Show all ${luns.length}`}</button>
             </div>
           )}

@@ -78,7 +78,8 @@ type picker struct {
 	hostVMs               map[string][]int
 	fcid                  map[string]string // wwpn -> FCID
 	targets               map[string][]string
-	flowHot               map[string][2]float64 // initiator FCID -> extra array ms, extra fabric ms
+	flowHot               map[string][2]float64       // initiator FCID -> extra array ms, extra fabric ms
+	onSw                  func(sw string, f int) bool // when set: the switches the host's HBAs may log in on (fabric f)
 }
 
 func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
@@ -204,6 +205,9 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 	if v := p.pick("fab-crc", "Bit errors (bad optic or cable) on the host's switch port", "host", false); v != nil {
 		if pt := hostPort(v); pt != nil {
 			pt.CRC, pt.RxDBm = 420, -11.6 // the optic's Rx is under its warning level
+			// Retries after dropped frames: its flows lose a steady 9 ms in the
+			// fabric (not left to the per-flow draw of the busy-port flows).
+			p.flowHot[p.fcid[p.hbas(v)[0]]] = [2]float64{0, 9}
 		}
 		hostSlow(v, 6)
 	}
@@ -296,7 +300,16 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		if l.OwnLIF || l.HotLIF || l.SmartZone {
 			scope = "host"
 		}
+		// The host must log in where its LIFs do (no ISLs): the case LIFs on
+		// naSw, the shared ones on every switch of the cluster's site.
+		p.onSw = func(sw string, f int) bool {
+			if l.OwnLIF || l.HotLIF {
+				return sw == e.naSw[f]
+			}
+			return l.SmartZone || len(e.naLIFsAt[f][sw]) > 0
+		}
 		v := p.pick("na-"+code, story, scope, false)
+		p.onSw = nil
 		if v == nil {
 			return nil
 		}
@@ -514,7 +527,14 @@ func (p *picker) pick(code, story, scope string, analytics bool) *VMInfo {
 			p.usedHost[hk] || p.reserved[gk] || p.reservedArr[v.Array] {
 			continue
 		}
-		if scope == "shared" && p.shared[hk] >= 2 || scope != "shared" && p.shared[hk] > 0 {
+		// Shared hosts take two cases; three for the ONTAP cases (each its own
+		// LUN and volume), which must find hosts on the switches the ONTAP
+		// LIFs log in on (no ISLs: one site's hosts only).
+		limit := 2
+		if p.onSw != nil {
+			limit = 3
+		}
+		if scope == "shared" && p.shared[hk] >= limit || scope != "shared" && p.shared[hk] > 0 {
 			continue
 		}
 		if (scope == "array" && p.usedArray[v.Array]) || (scope == "group" && p.usedGroup[gk]) {
@@ -529,6 +549,9 @@ func (p *picker) pick(code, story, scope string, analytics bool) *VMInfo {
 			}
 			pt := e.Ports[pi]
 			if pt.Util >= 0.7 || pt.CRC > 0 || pt.TxWait > 0 || pt.CreditLoss > 0 {
+				ok = false
+			}
+			if p.onSw != nil && !p.onSw(pt.Switch, k%2) {
 				ok = false
 			}
 			if analytics && k == 0 && !analyticsSwitch(pt.Switch) {

@@ -29,8 +29,8 @@ member belongs to which channel. SANset reads the membership from each MDS switc
 ## Demo and sansim
 
 Every ISL port-channel has four 32G members on module 16 (`fc16/1-4` for port-channel1, `fc16/5-8` for 2).
-Demo: on the last fabric B switch, port-channel1's first member runs at about 66% while the others are at 7%
-(`Estate.PCUneven`). sansim: the same on port-channel1 of the first switch (`Estate.UnevenPortChannel`).
+Demo: the only ISLs are the pair mds-b-01/mds-b-02 (docs/demo.md); on its port-channel1 the first member runs
+at about 66% while the others are at 7%, seen from both ends (`Estate.PCUneven` names mds-b-02's). sansim: the same on port-channel1 of the first switch (`Estate.UnevenPortChannel`).
 
 ## Assumptions to check on site
 

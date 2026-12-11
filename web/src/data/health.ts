@@ -2,8 +2,8 @@
 // Part of the API types by area (docs/dev-areas.md); import from "../api", which re-exports every part.
 import { enc } from "./client";
 import { arrayLabel } from "./perf";
-import { arrayHref } from "./arrays";
 import { type TriageState } from "./changes";
+import { elemHref } from "../links";
 
 // GET /api/problems: critical issues beyond slow storage (replication, switches, full pools, parts), from the health scores.
 export type Problem = { Rule: string; Category: string; Title: string; Detail: string; Link: string; Objects: string[] | null; Count: number };
@@ -39,6 +39,8 @@ export type OntapEventsResp = { items: OntapEvent[]; total: number; active: numb
 export type IncidentRow = {
   ID: string; Title: string; Element: string; Severity: "crit" | "warn" | "info"; Start: string; End?: string; Open: boolean;
   Minutes: number; VMs: number; Hosts: number; PVs: number; Signals: number; Sources: Record<string, number>;
+  /** VMs reachable through its element, when more than the affected ones; VMs whose numbers a stale source makes old. */
+  ReachVMs?: number; StaleVMs?: number;
   /** Game days: the player, when the incident is on test objects during a lab game (a drill). */
   Practice?: string;
 };
@@ -54,7 +56,10 @@ export type IncidentDetail = {
   ID: string; Title: string; ModelTitle?: string; Name: string; Element: string; Severity: "crit" | "warn" | "info";
   Start: string; End?: string; Open: boolean; Minutes: number; Updated: string; Path: string[];
   Members: IncidentSignal[]; Dropped?: number;
-  Blast: { VMs: number; Hosts: number; PVs: number; SampleVMs?: string[]; SampleHosts?: string[]; SamplePVs?: string[] };
+  /** VMs, Hosts, PVs: affected (the union of its signals' own); Reach*: reachable through its element, when more. */
+  Blast: { VMs: number; Hosts: number; PVs: number; ReachVMs?: number; ReachHosts?: number; StaleVMs?: number; SampleVMs?: string[]; SampleHosts?: string[]; SamplePVs?: string[] };
+  /** Array-side switch ports -> the array target logged in there ("PowerMax 000197900745 FA-3D:4"). */
+  Attached?: Record<string, string>;
 };
 
 const elemKinds: Record<string, string> = {
@@ -85,41 +90,9 @@ export function elemName(el: string): [string, string] {
   return [kind, v];
 }
 
-/** The page that shows an element, "" when none. */
+/** The page that shows an element, "" when none: its object page (links.ts elemHref). */
 export function elemLink(el: string): string {
-  const i = el.indexOf(":");
-  const k = el.slice(0, i);
-  const v = el.slice(i + 1);
-  const [a, ...rest] = v.split("/");
-  const r = rest.join("/");
-  switch (k) {
-    case "vm": return `/vms/${enc(a)}/${enc(r)}`;
-    case "host": return `/hosts/${enc(a)}/${enc(r)}`;
-    case "cluster": return `/vms?vc=${enc(a)}&cluster=${enc(r)}`;
-    case "vcenter": return `/vms?vc=${enc(v)}`;
-    case "ds": return `/luns?vc=${enc(a)}&q=${enc(r)}`; // the VM list does not search datastore names: it listed nothing
-    case "lun": return `/luns/${enc(v)}`;
-    case "sg": return `/o/pmax-sg?array=${enc(a)}&sg=${enc(r)}`;
-    case "array": return arrayHref(a);
-    case "ontap": return arrayHref(a, undefined, "ontap");
-    case "pfsystem": return `/o/pflex-system?system=${enc(a)}`;
-    case "director": return `/o/pmax-director?array=${enc(a)}&director=${enc(r)}`;
-    case "srdf": return `/replication?kind=srdf&array=${enc(a)}&q=${enc(r)}&show=all`;
-    case "pfvol": return `/o/pflex-volume?system=${enc(a)}&volume=${enc(r)}`;
-    case "pfpool": return `/o/pflex-pool?system=${enc(a)}&pool=${enc(r)}`;
-    // The array page's volumes tab, searched; the ONTAP heatmap is empty without Harvest volume latency.
-    case "navol": return `${arrayHref(a, "groups", "ontap")}&uq=${enc(rest[rest.length - 1] ?? "")}`;
-    case "aggr": return `${arrayHref(a, "groups", "ontap")}&uq=${enc(r)}`;
-    case "port": return `/fabric/${enc(a)}${r ? `?port=${enc(r)}` : ""}`;
-    case "switch": return `/fabric/${enc(a)}`;
-    case "fi": return r ? `/fabric/fi/${enc(a)}/${enc(r)}` : "/fabric";
-    case "fabric": return "/fabric";
-    case "pv": return `/ocp?cluster=${enc(a)}&q=${enc(r)}`;
-    case "ocp": return `/ocp?cluster=${enc(v)}`;
-    case "source": return "/sources";
-    case "check": return `/checks?open=${enc(v)}`;
-  }
-  return "";
+  return elemHref(el);
 }
 
 /** 95 -> "1 h 35 min". */

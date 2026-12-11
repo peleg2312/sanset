@@ -17,7 +17,9 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -74,6 +76,30 @@ type ObjMetric struct {
 	Note       string       `json:",omitempty"` // why the tone, or what it means
 	Points     [][2]float64 `json:",omitempty"`
 	Lower      bool         `json:",omitempty"` // lower is worse (free space, headroom left)
+	// Total: a number of the object itself (its IOPS, MB/s, read or write
+	// latency weighted by rate), drawn in the page's Totals row above the tabs.
+	Total bool `json:",omitempty"`
+	// NormalLo and NormalHi: the usual range, the 10th and 90th percentile of
+	// the same 7 days the normal is the median of (drawn as a band).
+	NormalLo *float64 `json:",omitempty"`
+	NormalHi *float64 `json:",omitempty"`
+}
+
+// ObjCapacity is a pool's space at a glance (aggregate, SRP, PowerFlex pool):
+// used of size, free, growth a day and days to full, with its daily history,
+// from the same numbers and trend as the Capacity page (capacity.go).
+type ObjCapacity struct {
+	Used, Size, Free float64
+	Pct              float64      // used as a percent of size
+	Subscribed       float64      `json:",omitempty"` // thin devices' full size (PowerMax)
+	PerDay           *float64     `json:",omitempty"` // growth, bytes a day (least squares over Window)
+	DaysLeft         *float64     `json:",omitempty"` // nil: not growing, or no trend yet (New)
+	New              bool         `json:",omitempty"` // under 7 days of history
+	Window           string       // the trend window, "90 days"
+	Points           [][2]float64 `json:",omitempty"` // [unix day, highest used that day]
+	Tone             string       `json:",omitempty"`
+	Note             string       `json:",omitempty"`
+	Href             string       `json:",omitempty"` // the pool's forecast on the Capacity page
 }
 
 // ObjCol is one table column. Unit "" is text; a unit makes the column numeric.
@@ -81,6 +107,9 @@ type ObjCol struct {
 	Key, Label string
 	Unit       string `json:",omitempty"`
 	Title      string `json:",omitempty"`
+	// Agg is how the totals row folds the column (obj_totals.go): "sum",
+	// "max" (latency, percent: the worst row), or "none". Empty: by unit.
+	Agg string `json:",omitempty"`
 }
 
 // ObjCell is one table cell.
@@ -108,6 +137,9 @@ type ObjTable struct {
 	Open       bool   // drawn open; others start folded
 	More       string `json:",omitempty"` // a link to the full list
 	Tab        string `json:",omitempty"` // the page tab it is drawn on (the UI picks one by Key when empty)
+	// Totals is the totals row over ALL Total rows, not only the ones in Rows
+	// (obj_totals.go): a sum, or the worst value for latency and percent.
+	Totals []ObjCell `json:",omitempty"`
 }
 
 // ObjPage is one object page.
@@ -127,7 +159,11 @@ type ObjPage struct {
 	Actions   []ObjLink      `json:",omitempty"` // other pages about it (impact, LUN list, array tab)
 	Notes     []string       `json:",omitempty"` // what SANset cannot see here
 	Series    []ObjSeriesSet `json:",omitempty"` // a line per member (obj_members.go)
+	Capacity  *ObjCapacity   `json:",omitempty"` // pools: space, growth and days to full
 	Range     string
+	// Stale: the numbers on this page come from a source past its stale
+	// limit (its array's or system's), with the source and age (obj_stale.go).
+	Stale *ObjStale `json:",omitempty"`
 }
 
 // objBuilder answers one kind. q holds the kind's own parameters (cluster, svm, volume...).
@@ -165,11 +201,17 @@ func (s *Server) objRoutes(mux *http.ServeMux) {
 		// The snap wrapper gives 10 s; an object page runs a few dozen small queries.
 		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 		defer cancel()
+		// at=<unix seconds>: the range ends then, not now (an incident's
+		// window, web/src/components/ObjTotals.tsx). Never in the future.
+		if at, err := strconv.ParseInt(q.Get("at"), 10, 64); err == nil && at > 0 && at < time.Now().Unix() {
+			ctx = withEvalAt(ctx, time.Unix(at, 0))
+		}
 		p, err := b(ctx, s, t, q, rng)
 		if err != nil {
 			return nil, err
 		}
 		s.objAddMembers(ctx, t, r.PathValue("kind"), q, p, rng)
+		objFinishTotals(p)
 		if c, ok := objConcepts[r.PathValue("kind")]; ok && p.Concept == "" {
 			p.Concept, p.ConceptOf = c[0], c[1]
 		}
@@ -178,6 +220,11 @@ func (s *Server) objRoutes(mux *http.ServeMux) {
 		}
 		if p.Verdict.Tone == "" {
 			p.Verdict = objVerdictFrom(p)
+		}
+		if s.Metrics != nil {
+			if f, err := s.loadFreshness(); err == nil && f.Error == "" {
+				p.markStale(f.objStaleOf(r.PathValue("kind"), q))
+			}
 		}
 		if s.gameBlind {
 			blindObj(p) // a detective game day: the numbers, not SANset's reading of them
@@ -230,6 +277,18 @@ type metricSpec struct {
 	// by point (headroom used = current / optimal point): no arithmetic in
 	// the PromQL, so every metrics store (and the demo) answers alike.
 	Of string
+	// Total: the object's own number, drawn in the Totals row (ObjMetric.Total).
+	Total bool
+}
+
+// wavgQ is the latency of a set of members weighted by their rate: the sum
+// of latency times rate over the sum of rate, one series computed by the
+// metrics store (so a pool of 2,000 volumes answers one line, not 2,000).
+// lat and rate must answer one series per member with the same labels
+// (wrap both in the same "max by (...)"). The demo's fake store knows this
+// exact shape (internal/demo/weighted.go).
+func wavgQ(lat, rate string) string {
+	return "sum(" + lat + " * " + rate + ") / sum(" + rate + ")"
 }
 
 // objMetrics reads every spec over rng (history, now, average, peak) and its
@@ -251,7 +310,7 @@ func (s *Server) objMetrics(ctx context.Context, specs []metricSpec, rng time.Du
 			if sc == 0 {
 				sc = 1
 			}
-			m := ObjMetric{Key: sp.Key, Label: sp.Label, Unit: sp.Unit, Group: sp.Group, Note: sp.Note, LimitLabel: sp.LimitLabel, Lower: sp.Lower}
+			m := ObjMetric{Key: sp.Key, Label: sp.Label, Unit: sp.Unit, Group: sp.Group, Note: sp.Note, LimitLabel: sp.LimitLabel, Lower: sp.Lower, Total: sp.Total}
 			if sp.Limit > 0 {
 				m.Limit = fp(sp.Limit)
 			}
@@ -278,8 +337,12 @@ func (s *Server) objMetrics(ctx context.Context, specs []metricSpec, rng time.Du
 			if have[i] && !sp.NoNormal {
 				nend := end.Add(-rng)
 				if ns, err := s.objRange(ctx, sp, nend.Add(-7*24*time.Hour), nend, time.Hour); err == nil {
-					if v := objMedian(merge(ns, sc)); v != nil {
+					npts := merge(ns, sc)
+					if v := objMedian(npts); v != nil {
 						m.Normal = v
+						if sp.Total {
+							m.NormalLo, m.NormalHi = objQuantile(npts, 0.1), objQuantile(npts, 0.9)
+						}
 					}
 				}
 			}
@@ -399,6 +462,43 @@ func objMedian(pts [][2]float64) *float64 {
 	}
 	sort.Float64s(v)
 	return fp(v[len(v)/2])
+}
+
+// objQuantile is the q-th quantile (0..1) of the values, nil under 3 points.
+func objQuantile(pts [][2]float64, q float64) *float64 {
+	if len(pts) < 3 {
+		return nil
+	}
+	v := make([]float64, len(pts))
+	for i, p := range pts {
+		v[i] = p[1]
+	}
+	sort.Float64s(v)
+	return fp(v[min(len(v)-1, int(q*float64(len(v))))])
+}
+
+// objCapacityOf is a pool's capacity tile from its Capacity page entry, nil
+// when the pool has no size. href is the pool's forecast.
+func objCapacityOf(p *Pool) *ObjCapacity {
+	if p == nil || p.Total <= 0 {
+		return nil
+	}
+	c := &ObjCapacity{Used: p.Used, Size: p.Total, Free: max(0, p.Total-p.Used), Pct: p.Used / p.Total * 100,
+		Subscribed: p.Subscribed, DaysLeft: p.DaysLeft, New: p.New, Window: "90 days", Points: p.History,
+		Href: "/capacity?" + url.Values{"view": {"pools"}, "pool": {p.Platform + "/" + p.Array + "/" + p.Name}}.Encode()}
+	if !p.New && !p.Stale {
+		c.PerDay = fp(p.GrowthPerDay)
+	}
+	switch {
+	case c.Pct >= 90 || (c.DaysLeft != nil && *c.DaysLeft < 30):
+		c.Tone = "crit"
+	case c.Pct >= 80 || (c.DaysLeft != nil && *c.DaysLeft < 90):
+		c.Tone = "warn"
+	default:
+		c.Tone = "ok"
+	}
+	c.Note = p.oldNote()
+	return c
 }
 
 // metricTone: crit/warn by the spec's limits, the limit itself, or far over its normal.
@@ -552,8 +652,18 @@ func objBytes(v float64) string {
 }
 
 // Cell helpers.
-func cText(s string) ObjCell                  { return ObjCell{Text: s} }
-func cLink(s, href string) ObjCell            { return ObjCell{Text: s, Href: href} }
+func cText(s string) ObjCell { return ObjCell{Text: s} }
+
+// cLink is a name that opens its page. An empty name is no link: its page
+// would answer 400 ("cluster and aggr are needed"), so the cell says
+// "not reported" on hover and the UI shows "–".
+func cLink(s, href string) ObjCell {
+	if strings.TrimSpace(s) == "" {
+		return ObjCell{Hint: "not reported"}
+	}
+	return ObjCell{Text: s, Href: href}
+}
+
 func cNum(v float64) ObjCell                  { return ObjCell{Num: fp(v)} }
 func cNumTone(v float64, tone string) ObjCell { return ObjCell{Num: fp(v), Tone: tone} }
 
@@ -746,15 +856,26 @@ func hostHref(vc, name string) string {
 // devices with its IOPS and MB/s now against its own normal, so the VM
 // that drives a busy volume, datastore or aggregate is one click away.
 func (s *Server) objTopVMs(ctx context.Context, vms []objVM, note string) ObjTable {
+	tb := s.objVMTable(ctx, vms, note)
+	objTotals(&tb)
+	tb.Rows = objTop(tb.Rows, 3, 200)
+	return tb
+}
+
+// objVMTable is objTopVMs before ranking: one row per VM, in the order of vms.
+// IOPS and MB/s are each VM's whole load (all its disks): left out of the
+// totals row, as they do not add up to the object's own numbers.
+func (s *Server) objVMTable(ctx context.Context, vms []objVM, note string) ObjTable {
 	st := s.objVMStats(ctx, vms)
 	tb := ObjTable{Key: "vms", Title: "VMs on it, busiest first", Total: len(vms), Open: true,
 		Note: orStr(note, "IOPS and MB/s are each VM's whole load (Aria or vCenter, 15-minute average); a VM with disks elsewhere too counts all of them."),
 		Cols: []ObjCol{{Key: "vm", Label: "VM"}, {Key: "via", Label: "Uses it through"}, {Key: "host", Label: "ESXi host"},
-			{Key: "iops", Label: "IOPS", Unit: "iops"}, {Key: "x", Label: "vs its normal", Unit: "x", Title: "IOPS now divided by its median of the last 7 days"},
-			{Key: "mbps", Label: "MB/s", Unit: "MB/s"}, {Key: "lat", Label: "Write latency", Unit: "ms"}}}
+			{Key: "iops", Label: "VM IOPS (all its disks)", Unit: "iops", Agg: "none", Title: "The VM's whole load, all its disks: not its share of this object"},
+			{Key: "x", Label: "vs its normal", Unit: "x", Title: "IOPS now divided by its median of the last 7 days"},
+			{Key: "mbps", Label: "VM MB/s (all its disks)", Unit: "MB/s", Agg: "none"}, {Key: "lat", Label: "Write latency", Unit: "ms"}}}
 	for _, v := range vms {
 		m := st[v.VC+"/"+v.Name]
-		row := ObjRow{Cells: []ObjCell{cLink(v.Name, vmHref(v.VC, v.Name)), cText(v.Via), cLink(v.Host, hostHref(v.VC, v.Host))}}
+		row := ObjRow{Cells: []ObjCell{cLink(v.Name, vmHref(v.VC, v.Name)), viaCell(v), cLink(v.Host, hostHref(v.VC, v.Host))}}
 		if m == nil {
 			row.Cells = append(row.Cells, ObjCell{}, ObjCell{}, ObjCell{}, ObjCell{})
 		} else {
@@ -781,8 +902,30 @@ func (s *Server) objTopVMs(ctx context.Context, vms []objVM, note string) ObjTab
 		}
 		tb.Rows = append(tb.Rows, row)
 	}
-	tb.Rows = objTop(tb.Rows, 3, 200)
 	return tb
+}
+
+// viaCell is how a VM uses the devices: one datastore opens its page; "RDM"
+// and several datastores ("DS_A, DS_B") stay text.
+func viaCell(v objVM) ObjCell {
+	if v.Via == "" || v.Via == "RDM" || strings.Contains(v.Via, ", ") {
+		return cText(v.Via)
+	}
+	return cLink(v.Via, dsHref(v.VC, v.Via))
+}
+
+// objDropCol takes column key out of a table (the datastore page's own name in every row).
+func objDropCol(tb *ObjTable, key string) {
+	i := slices.IndexFunc(tb.Cols, func(c ObjCol) bool { return c.Key == key })
+	if i < 0 {
+		return
+	}
+	tb.Cols = slices.Delete(tb.Cols, i, i+1)
+	for r := range tb.Rows {
+		if i < len(tb.Rows[r].Cells) {
+			tb.Rows[r].Cells = slices.Delete(tb.Rows[r].Cells, i, i+1)
+		}
+	}
 }
 
 // objConcepts puts every vendor's object under the idea it shares with the

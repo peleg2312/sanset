@@ -56,6 +56,10 @@ type Signal struct {
 	Subjects []string `json:",omitempty"`
 	// Elements is every element on the subjects' paths, subjects included.
 	Elements []string `json:",omitempty"`
+	// Affects: where the VMs it hits are, when narrower than its subjects
+	// (busy directors: the slow storage groups behind them, not every group
+	// on those directors). Empty: its subjects. For the blast radius only.
+	Affects []string `json:",omitempty"`
 	// Above is Element and the broader elements right above it on the SAN
 	// path (a port's switch and fabric, a host's cluster), sorted. When all
 	// members have it, the incident is named after the lowest element above
@@ -71,10 +75,17 @@ type Signal struct {
 // Active reports whether the signal has not ended.
 func (s *Signal) Active() bool { return s.End == nil }
 
-// Blast is how much an incident touches: VMs, ESXi hosts and OpenShift PVs
-// whose storage path runs through its element.
+// Blast is how much an incident touches. VMs, Hosts and PVs are the ones
+// affected: the union of what each member signal is about (busy directors:
+// the VMs behind those directors, not every VM on their array). Reach* is
+// everything whose storage runs through the incident's element, when that
+// is more (context: "reachable through this array"). Members about a stale
+// source count apart (StaleVMs): their numbers are old, they are not hit.
 type Blast struct {
 	VMs, Hosts, PVs int
+	ReachVMs        int `json:",omitempty"`
+	ReachHosts      int `json:",omitempty"`
+	StaleVMs        int `json:",omitempty"`
 	// A few names of each, for the list and the investigation agent.
 	SampleVMs   []string `json:",omitempty"`
 	SampleHosts []string `json:",omitempty"`
@@ -333,7 +344,7 @@ func Apply(st *State, now time.Time, obs Observation, p Params) []*Incident {
 				}
 				placed := m.Element
 				m.Title, m.Detail, m.Severity, m.Link, m.Seen = s.Title, s.Detail, s.Severity, s.Link, now
-				m.Element, m.Subjects, m.Elements, m.Above, m.Labels = s.Element, s.Subjects, s.Elements, s.Above, s.Labels
+				m.Element, m.Subjects, m.Elements, m.Above, m.Labels, m.Affects = s.Element, s.Subjects, s.Elements, s.Above, s.Labels, s.Affects
 				changed[r.in] = true
 				if Unmapped(placed) && !Unmapped(s.Element) {
 					moves = append(moves, move{r.in, s.Key}) // now maps: place it again

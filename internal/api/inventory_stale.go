@@ -82,7 +82,19 @@ func (f *freshnessResp) inventoryAge() *invAge {
 				if a.Type == config.TypePowerFlex {
 					kind = "PowerFlex"
 				}
-				for _, c := range a.Covers {
+				objs := a.Covers
+				if a.Type == config.TypeUnisphere {
+					// Every array of the source: an array that streams its
+					// performance numbers (Streams, not in Covers) still has
+					// its inventory from this Unisphere.
+					objs = slices.Clone(a.Covers)
+					for arr, src := range f.Arrays {
+						if src == a.Name {
+							objs = append(objs, arr)
+						}
+					}
+				}
+				for _, c := range objs {
 					out.object[c] = invItem{kind, c + ", " + ageOf(a)}
 				}
 			}

@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import "./storage.css";
 import { useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -12,6 +13,7 @@ import { ArrayLink } from "../components/ArrayLink";
 import { ErrText } from "../components/ErrText";
 import { hasPlatform, usePresent } from "../components/present";
 import { ErrLine, Failed, Loading } from "../components/Status";
+import { resourceHref } from "../links";
 
 // Performance headroom next to space (GET /api/capacity/headroom, docs/headroom.md): FE directors and ports,
 // ONTAP nodes and aggregates, PowerFlex pools. Busy at the busy hour against the limit, days until the trend
@@ -67,7 +69,8 @@ function columns() {
       id: "name", header: "Name", size: 260,
       cell: (x) => {
         const r = x.row.original;
-        return <><ArrayLink name={r.Array} tab={r.Kind === "director" || r.Kind === "port" ? "frontend" : "capacity"} platform={r.Platform}><b>{r.Name}</b></ArrayLink><span className="sub">{kindWord[r.Kind]} on {where(r.Platform, r.Array)}</span></>;
+        // The name opens its own page (director, port, node, aggregate, pool); the array is the line under it.
+        return <>{resourceHref(r.Platform, r.Kind, r.Array, r.Name) ? <Link to={resourceHref(r.Platform, r.Kind, r.Array, r.Name)}><b>{r.Name}</b></Link> : <ArrayLink name={r.Array} tab={r.Kind === "director" || r.Kind === "port" ? "frontend" : "capacity"} platform={r.Platform}><b>{r.Name}</b></ArrayLink>}<span className="sub">{kindWord[r.Kind]} on <ArrayLink name={r.Array} platform={r.Platform}>{where(r.Platform, r.Array)}</ArrayLink></span></>;
       },
     }),
     c.display({ id: "busy", header: "Busy (p95)", size: 190, meta: { num: true }, cell: (x) => <BusyBar r={x.row.original} /> }),

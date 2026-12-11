@@ -153,6 +153,24 @@ func (s *Server) objFold(ctx context.Context, q string, rng time.Duration, key, 
 	return out
 }
 
+// vmTotalSpecs are the Totals row of a set of VMs (sel names them): read and
+// write IOPS and MB/s summed, read and write latency weighted by each VM's
+// read or write IOPS (Aria or vCenter, the VMs' whole load: datastores and RDMs).
+func vmTotalSpecs(sel string) []metricSpec {
+	by := func(m string) string { return "max by (vc, vm) (sanset_vm_" + m + sel + ")" }
+	th := lim()
+	return []metricSpec{
+		{Key: "t_riops", Label: "Read IOPS", Unit: "iops", Group: "iops", Total: true, Q: "sum(" + by("read_iops") + ")"},
+		{Key: "t_wiops", Label: "Write IOPS", Unit: "iops", Group: "iops", Total: true, Q: "sum(" + by("write_iops") + ")"},
+		{Key: "t_rmbps", Label: "Read MB/s", Unit: "MB/s", Group: "mbps", Total: true, Q: "sum(" + by("read_kbps") + ")", Scale: 1.0 / 1024},
+		{Key: "t_wmbps", Label: "Write MB/s", Unit: "MB/s", Group: "mbps", Total: true, Q: "sum(" + by("write_kbps") + ")", Scale: 1.0 / 1024},
+		{Key: "t_rlat", Label: "Read latency", Unit: "ms", Group: "latency", Total: true, Warn: th.SlowMs, Bad: 4 * th.SlowMs,
+			Q: wavgQ(by("read_latency_ms"), by("read_iops"))},
+		{Key: "t_wlat", Label: "Write latency", Unit: "ms", Group: "latency", Total: true, Warn: th.SlowMs, Bad: 4 * th.SlowMs,
+			Q: wavgQ(by("write_latency_ms"), by("write_iops"))},
+	}
+}
+
 // vmSel is a selector for these VMs of one or more vCenters (at most 600 names).
 func objVMSel(vms []objVM) string {
 	vcs, names := map[string]bool{}, map[string]bool{}
@@ -274,8 +292,10 @@ func objDatastore(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 		p.Metrics = append(p.Metrics, s.objFold(ctx, "max by (vc, vm) (sanset_vm_write_latency_ms"+sel+")", rng, "vm_w", "VMs' write latency (Aria)", "ms", "latency")...)
 	}
 	p.Verdict = dsVerdict(p, len(vms))
-	tb := s.objTopVMs(ctx, vms, "Every VM with a disk on this datastore. IOPS and MB/s are each VM's whole load (Aria or vCenter); write latency is what the VM feels (guest to array and back).")
+	dio, dok := metricNow(p.Metrics, "dev_iops")
+	tb := s.objTopVMsOn(ctx, t, vms, naas, dio, dok, "Every VM with a disk on this datastore. IOPS on it is an estimate: the VM's whole load split over its devices. VM IOPS and MB/s are each VM's whole load (Aria or vCenter), all its disks; write latency is what the VM feels (guest to array and back).")
 	tb.Title = "VMs on this datastore, busiest first"
+	objDropCol(&tb, "via") // every row would repeat this datastore's own name
 	p.Tables = append(p.Tables, tb)
 
 	// Hosts that mount it.
@@ -384,6 +404,10 @@ func slowTable(slow [][2]string, lat map[string]float64, total int) ObjTable {
 		}
 		tb.Rows = append(tb.Rows, ObjRow{Cells: []ObjCell{cLink(x[1], vmHref(x[0], x[1])), c}})
 	}
+	objTotals(&tb) // slowest first: the first row is the worst of all of them
+	if tb.Totals != nil && tb.Total > len(tb.Rows) {
+		tb.Totals[0].Text = fmt.Sprintf("All %s slow VMs", humanCount(tb.Total))
+	}
 	return tb
 }
 
@@ -403,12 +427,15 @@ func objVCenter(ctx context.Context, s *Server, t *topology.Snapshot, q url.Valu
 	if len(cnt) > 0 {
 		c := cnt[0]
 		p.Sub = fmt.Sprintf("%d ESXi hosts, %d VMs, %d datastores", rowInt(c, "hosts"), rowInt(c, "vms"), rowInt(c, "ds"))
-		p.Facts = append(p.Facts, ObjFact{Label: "ESXi hosts", Value: strconv.FormatInt(rowInt(c, "hosts"), 10)},
+		p.Facts = append(p.Facts, ObjFact{Label: "ESXi hosts", Value: strconv.FormatInt(rowInt(c, "hosts"), 10), Href: "/vms?" + url.Values{"view": {"hosts"}, "vc": {name}}.Encode()},
 			ObjFact{Label: "VMs", Value: strconv.FormatInt(rowInt(c, "vms"), 10), Href: "/vms?vc=" + url.QueryEscape(name)},
-			ObjFact{Label: "Datastores", Value: strconv.FormatInt(rowInt(c, "ds"), 10)})
+			ObjFact{Label: "Datastores", Value: strconv.FormatInt(rowInt(c, "ds"), 10), Href: "/luns?vc=" + url.QueryEscape(name)})
 	}
+	// Up: the site's VMs (or every vCenter's), so the page is not a dead end.
+	p.Up = []ObjLink{{Kind: "Hosts and VMs", Name: "All vCenters", Href: "/vms"}}
 	if site := siteOfObj(ctx, t, "vcenter", name); site != "" {
 		p.Facts = append(p.Facts, ObjFact{Label: "Site", Value: site})
+		p.Up = []ObjLink{{Kind: "Site", Name: site, Href: "/vms?site=" + url.QueryEscape(site)}}
 	}
 	p.Actions = []ObjLink{{Name: "Its VMs and hosts", Href: "/vms?vc=" + url.QueryEscape(name)}}
 	sel := "{vc=" + strconv.Quote(name) + "}"
@@ -416,19 +443,10 @@ func objVCenter(ctx context.Context, s *Server, t *topology.Snapshot, q url.Valu
 	slow, lat, nSlow := s.slowVMs(ctx, sel, 50)
 	cls, _ := t.Rows(ctx, `SELECT COALESCE(h.cluster,'') AS cluster, count(DISTINCT h.id) AS hosts, (SELECT count(*) FROM vms v WHERE v.vc_id = ? AND v.cluster = COALESCE(h.cluster,'')) AS vms
   FROM hosts h WHERE h.vc_id = ? GROUP BY h.cluster ORDER BY h.cluster`, id, id)
-	slowBy := map[string]int{}
-	if len(slow) > 0 {
-		vr, _ := t.Rows(ctx, `SELECT name, cluster FROM vms WHERE vc_id = ?`, id)
-		byName := map[string]string{}
-		for _, x := range vr {
-			byName[rowStr(x, "name")] = rowStr(x, "cluster")
-		}
-		for _, x := range slow {
-			slowBy[byName[x[1]]]++
-		}
-	}
+	slowBy := slowByCluster(ctx, t, id, lat)
 	ct := ObjTable{Key: "clusters", Title: "Clusters", Total: len(cls), Open: true,
-		Cols: []ObjCol{{Key: "cluster", Label: "Cluster"}, {Key: "hosts", Label: "Hosts", Unit: "count"}, {Key: "vms", Label: "VMs", Unit: "count"}, {Key: "slow", Label: "Slow VMs", Unit: "count"}}}
+		Cols: []ObjCol{{Key: "cluster", Label: "Cluster"}, {Key: "hosts", Label: "Hosts", Unit: "count", Agg: "sum"}, {Key: "vms", Label: "VMs", Unit: "count", Agg: "sum"},
+			{Key: "slow", Label: "Slow VMs", Unit: "count", Agg: "sum", Title: "Every slow VM of the cluster (write latency at or over the slow limit, 15-minute average): adds up to the vCenter's slow count"}}}
 	for _, c := range cls {
 		n := slowBy[rowStr(c, "cluster")]
 		sc := cNum(float64(n))
@@ -439,13 +457,36 @@ func objVCenter(ctx context.Context, s *Server, t *topology.Snapshot, q url.Valu
 		}
 		ct.Rows = append(ct.Rows, row)
 	}
-	p.Tables = append(p.Tables, slowTable(slow, lat, nSlow), ct)
+	slowList := "/vms?" + url.Values{"vc": {name}, "slow": {"1"}}.Encode()
+	st := slowTable(slow, lat, nSlow)
+	if st.Total > len(st.Rows) {
+		st.More = slowList
+	}
+	p.Tables = append(p.Tables, st, ct)
 	p.Tables = append(p.Tables, arraysTable(ctx, t, `h.vc_id = ?`, id))
 	if len(slow) > 0 {
-		p.Problems = append(p.Problems, ObjLine{Tone: "warn", Text: fmt.Sprintf("%d VMs are slow now (write latency at or over %s)", nSlow, fmtUnit(lim().SlowMs, "ms")), Href: vmHref(slow[0][0], slow[0][1]), LinkText: "Open the slowest, " + slow[0][1]})
+		// The line names all of them: it opens the list of them, not one VM.
+		p.Problems = append(p.Problems, ObjLine{Tone: "warn", Text: fmt.Sprintf("%d VMs are slow now (write latency at or over %s)", nSlow, fmtUnit(lim().SlowMs, "ms")), Href: slowList, LinkText: "List them"})
 	}
 	p.Problems = append(p.Problems, issueLines(ctx, t, `vc = ?`, name)...)
 	return p, nil
+}
+
+// slowByCluster counts every slow VM of a vCenter per cluster: lat holds
+// every VM's write latency now (slowVMs), not only the slowest rows shown,
+// so the column adds up to the vCenter's slow count.
+func slowByCluster(ctx context.Context, t *topology.Snapshot, vcID int64, lat map[string]float64) map[string]int {
+	out := map[string]int{}
+	if len(lat) == 0 {
+		return out
+	}
+	vr, _ := t.Rows(ctx, `SELECT c.name AS vc, v.name, COALESCE(v.cluster,'') AS cluster FROM vms v JOIN vcenters c ON c.id = v.vc_id WHERE v.vc_id = ?`, vcID)
+	for _, x := range vr {
+		if v, ok := lat[rowStr(x, "vc")+"/"+rowStr(x, "name")]; ok && v >= lim().SlowMs {
+			out[rowStr(x, "cluster")]++
+		}
+	}
+	return out
 }
 
 func orBlank(a, b string) string {
@@ -470,7 +511,8 @@ func arraysTable(ctx context.Context, t *topology.Snapshot, hostWhere string, ar
 		return tb
 	}
 	for _, r := range rows {
-		tb.Rows = append(tb.Rows, ObjRow{Cells: []ObjCell{cLink(rowStr(r, "a"), arrayHrefOf(rowStr(r, "a"))), cText(rowStr(r, "pl")), cNum(rowFloat(r, "n"))}})
+		pl := map[string]string{"PowerMax": "powermax", "NetApp": "ontap", "PowerFlex": "powerflex"}[rowStr(r, "pl")]
+		tb.Rows = append(tb.Rows, ObjRow{Cells: []ObjCell{cLink(rowStr(r, "a"), arrHref(pl, rowStr(r, "a"))), cText(rowStr(r, "pl")), cNum(rowFloat(r, "n"))}})
 	}
 	tb.Total = len(tb.Rows)
 	return tb
@@ -536,7 +578,20 @@ func objVMCluster(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 	}
 	if len(vms) > 0 {
 		sel = objVMSel(vms)
-		p.Metrics = s.objFold(ctx, "max by (vc, vm) (sanset_vm_write_latency_ms"+sel+")", rng, "vm_w", "VMs' write latency (Aria)", "ms", "latency")
+		var tot []ObjMetric
+		parallel(
+			func() {
+				p.Metrics = s.objFold(ctx, "max by (vc, vm) (sanset_vm_write_latency_ms"+sel+")", rng, "vm_w", "VMs' write latency (Aria)", "ms", "latency")
+			},
+			func() {
+				if len(vms) <= 600 { // objVMSel names them; past that it is the whole vCenter
+					tot = s.objMetrics(ctx, vmTotalSpecs(sel), rng)
+				}
+			})
+		p.Metrics = append(tot, p.Metrics...)
+		if len(vms) > 600 {
+			p.Notes = append(p.Notes, fmt.Sprintf("Cluster totals are left out: its %d VMs are more than one query names (600).", len(vms)))
+		}
 	}
 	slow, lat, _ := s.slowVMs(ctx, sel, 5000)
 	var mine [][2]string

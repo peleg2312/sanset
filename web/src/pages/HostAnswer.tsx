@@ -73,7 +73,7 @@ export function HostAnswer({ name, known, hbas, working, unknown = 0, unknownWhy
 }
 
 /** Host, its HBAs, the SAN network (fabric A and B), its arrays. */
-export function hostStops(name: string, fi: string, hbas: { fabric: string; ok: boolean; sw: string; unknown?: boolean }[], arrays: { name: string; label: string; luns: number }[], blind: number): Stop[] {
+export function hostStops(name: string, fi: string, hbas: { fabric: string; ok: boolean; sw: string; unknown?: boolean }[], arrays: { name: string; label: string; luns: number; platform?: string }[], blind: number): Stop[] {
   const up = hbas.filter((x) => x.ok).length;
   const fabs = [...new Set(hbas.map((x) => x.fabric).filter(Boolean))].sort();
   const lanes = fabs.map((f) => {
@@ -90,7 +90,8 @@ export function hostStops(name: string, fi: string, hbas: { fabric: string; ok: 
   ];
   if (arrays.length) {
     stops.push({ key: "arrays", title: arrays.length === 1 ? "Array" : "Arrays", name: arrays.length === 1 ? arrays[0].label : `${arrays.length} arrays`,
-      sub: arrays.length === 1 ? `${num(arrays[0].luns)} LUNs` : arrays.map((a) => a.label).join(", "), tone: blind > 0 ? "crit" : "ok", to: arrays.length === 1 ? arrayLink(arrays[0].name) : undefined });
+      sub: arrays.length === 1 ? `${num(arrays[0].luns)} LUNs` : arrays.map((a) => a.label).join(", "), tone: blind > 0 ? "crit" : "ok", to: arrays.length === 1 ? arrayLink(arrays[0].name, arrays[0].platform) : undefined,
+      links: arrays.length > 1 ? arrays.map((a) => ({ label: a.label, to: arrayLink(a.name, a.platform) })) : undefined });
   }
   return stops;
 }

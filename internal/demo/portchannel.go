@@ -7,10 +7,11 @@ import (
 	"github.com/peleg2312/sanset/internal/sources/mds"
 )
 
-// Port-channel members (docs/portchannel.md): every ISL port-channel has four
-// 32G members on module 16 ("show port-channel database"). They share their
-// port-channel's load evenly, except on one port-channel where one member
-// carries most of it: the "uneven traffic across members" peer outlier.
+// Port-channel members (docs/portchannel.md): every ISL port-channel (only
+// the demo's one ISL pair has them, e.islPair) has four 32G members on module
+// 16 ("show port-channel database"). They share their port-channel's load
+// evenly, except on port-channel1 of the pair, where one member carries most
+// of it: the "uneven traffic across members" peer outlier, seen from both ends.
 
 const pcMembers = 4
 
@@ -30,10 +31,11 @@ func (e *Estate) addPCMembers(inv *mds.Inventory, pc string, i int) {
 
 // pcMemberLoad runs after the port loads are set: members follow their
 // port-channel (each carries a quarter of it at a quarter of the speed). On
-// the last fabric B switch (not the noisy-neighbour ISL's), port-channel1's
-// first member carries most of the channel's traffic.
+// the ISL pair's port-channel1 (port-channel2 is the noisy-neighbour case's),
+// the first member carries most of the channel's traffic; PCUneven names the
+// far switch's end (the busy ISL's switch is ISLCase[0]).
 func (e *Estate) pcMemberLoad() {
-	if len(e.MDS) == 0 {
+	if e.islPair[0] == "" {
 		return
 	}
 	pcUtil := map[string]float64{}
@@ -42,10 +44,8 @@ func (e *Estate) pcMemberLoad() {
 			pcUtil[p.Switch+"/"+p.Port] = p.Util
 		}
 	}
-	sw := e.MDS[len(e.MDS)-1]
-	if sw == e.ISLCase[0] {
-		sw = e.MDS[len(e.MDS)-2]
-	}
+	sw := e.islPair[1]
+	uneven1 := func(s string) bool { return s == e.islPair[0] || s == e.islPair[1] }
 	e.PCUneven = [3]string{sw, "port-channel1", pcMemberName(1, 0)}
 	uneven := map[string]float64{pcMemberName(1, 0): 0.66, pcMemberName(1, 1): 0.07, pcMemberName(1, 2): 0.08, pcMemberName(1, 3): 0.06}
 	for i := range e.Ports {
@@ -57,7 +57,7 @@ func (e *Estate) pcMemberLoad() {
 		fmt.Sscanf(p.Port, "fc16/%d", &n)
 		pc := fmt.Sprintf("port-channel%d", (n-1)/pcMembers+1)
 		u := pcUtil[p.Switch+"/"+pc] * (0.96 + 0.08*frac(p.Switch+p.Port))
-		if p.Switch == sw && pc == "port-channel1" {
+		if uneven1(p.Switch) && pc == "port-channel1" {
 			u = uneven[p.Port]
 		}
 		p.Util, p.TxWait, p.Grow = u, 0, 0
@@ -67,7 +67,7 @@ func (e *Estate) pcMemberLoad() {
 	}
 	// The channel's own number is its members' average.
 	for i := range e.Ports {
-		if p := &e.Ports[i]; p.Switch == sw && p.Port == "port-channel1" {
+		if p := &e.Ports[i]; uneven1(p.Switch) && p.Port == "port-channel1" {
 			p.Util, p.TxWait = (0.66+0.07+0.08+0.06)/4, 0
 		}
 	}

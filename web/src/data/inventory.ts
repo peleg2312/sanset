@@ -26,6 +26,8 @@ export type PathRow = {
   /** Those of FIUplinks (or of the port-channel) that UCS reports not up. */
   FIUplinksDown?: string[];
   Array: string; Device: string; StorageGroups: string[] | null;
+  /** The PowerMax SRP the device draws from: set only on an array with one SRP (Unisphere does not say per group). */
+  SRP?: string;
   /** fc, ip (PowerFlex SDC, NetApp iSCSI/NVMe: no HBA, fabric or ports) or unknown (TransportWhy says why: no lanes). */
   Transport?: "fc" | "ip" | "unknown"; TransportWhy?: string;
   Platform?: Platform; FabricPolled?: boolean; LoginUnknown?: string; PFSystem?: string; PFPool?: string; PFVolume?: string; VASTCluster?: string; VASTVolume?: string; NetAppSerial?: string;
@@ -100,7 +102,8 @@ export type HostArray = { Name: string; Platform: "powermax" | "netapp" | "power
 export type DeleteCheck = { Verdict: string; Reason: string; Checked: string[]; Missing: string[]; Hold?: string[] };
 export type PFVolume = { System: string; Name: string; Pool: string; Type: string; Snapshot: boolean; SDCs: { SDC: string; IP: string; OS: string }[] | null };
 export type PVCRef = { Cluster: string; PV: string; Claim: string; Phase: string; Pods: string[] | null };
-export type PMVolume = { Unisphere: string; Array: string; Device: string; Name: string; SizeBytes: number; StorageGroups: string[] | null; /** LUN page: the masking views of its groups. */ Masking?: { Read: boolean; Views?: string[] | null } | null };
+export type PMVolume = { Unisphere: string; Array: string; Device: string; Name: string; SizeBytes: number; StorageGroups: string[] | null; /** LUN page: the masking views of its groups. */ Masking?: { Read: boolean; Views?: string[] | null } | null;
+  /** LUN page: the SRP it draws from (an array with one SRP). */ SRP?: string };
 /** The VAST block volume behind a device, with the block hosts it is mapped to (ESXi: matched to an ESXi host). */
 export type VASTVolume = { Cluster: string; Name: string; View: string; Tenant: string; State: string; SizeBytes: number; UsedBytes: number; Hosts: { Name: string; NQN: string; ESXi: boolean }[] | null };
 export type LUNDetail = LUNRow & { VAST?: VASTVolume | null; PowerFlex: PFVolume | null; PowerMax: PMVolume | null; NetApp?: NALUN | null; PVCs: PVCRef[] | null; OpenShift: boolean; DatastoreRefs: string[] | null; RDMVMRefs: string[] | null; HostRefs: string[] | null; VMRefs: string[] | null; VMCountNote?: string; Delete: DeleteCheck };

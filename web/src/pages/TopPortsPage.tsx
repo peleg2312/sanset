@@ -12,12 +12,13 @@ import { ListFilters, useListFilters } from "../components/ListFilters";
 import { Chips } from "../components/Chips";
 import { Select } from "../components/Select";
 import { SortTh } from "../components/SortTh";
-import { ArrayLink } from "../components/ArrayLink";
+import { ArrayLink, ArrayPortLink } from "../components/ArrayLink";
 import { rate } from "../components/PortTraffic";
 import { waitPct } from "./CongestionPage";
 import { Answer, type Tone } from "../components/Answer";
 import { Term } from "../components/Term";
 import { glossary } from "../glossary";
+import { fiHrefIn } from "../links";
 
 // Top ports (NDFC SAN "Performance"): busiest and most troubled ports, from the MDS counters (docs/fabric-pages.md).
 const byOpts = [
@@ -36,9 +37,9 @@ const pct = (v: number) => (v > 0 ? `${(Math.min(v, 1) * 100).toFixed(v < 0.1 ? 
 
 function Connected({ p }: { p: TopPort }) {
   const more = p.Hosts > 1 ? <span className="note"> · {num(p.Hosts)} hosts</span> : null;
-  if (p.Link === "fi") return <span title={p.WWPN}>{p.Attached}{more}</span>;
+  if (p.Link === "fi") return <span title={p.WWPN}>{fiHrefIn(p.Attached) ? <Link to={fiHrefIn(p.Attached)}>{p.Attached}</Link> : p.Attached}{more}</span>;
   if (p.Host) return <><Link to={refLink("host", p.Host)} title={p.WWPN}>{p.Attached || p.Host}</Link>{more}</>;
-  if (p.Array) return <><ArrayLink name={p.Array} title={`${arrayLabel(p.Array)} ${p.ArrayPort ?? ""}`} />{p.ArrayPort && <> <span className="cg-fe">{p.ArrayPort}</span></>}</>;
+  if (p.Array) return <><ArrayLink name={p.Array} title={`${arrayLabel(p.Array)} ${p.ArrayPort ?? ""}`} />{p.ArrayPort && <> <ArrayPortLink array={p.Array} port={p.ArrayPort} /></>}</>;
   if (p.Link === "isl") return <span className="muted">{isPortChannel(p.Port) ? "ISL port-channel" : "ISL"}</span>;
   if (p.Link === "core") return <span className="muted">core switch (NPV uplink)</span>;
   if (!p.Attached) return <span className="muted">nothing logged in</span>;

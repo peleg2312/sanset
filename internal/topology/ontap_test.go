@@ -215,19 +215,22 @@ func TestSearchEverySANObject(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct{ q, kind, ref, where string }{
 		{"SG_CL-001", "sg", "/o/pmax-sg?array=000120000001&sg=SG_CL-001", "PowerMax 000120000001"},
-		{"000120000001", "array", "/luns?array=000120000001&platform=powermax", "PowerMax · u4p-1"},
+		{"000120000001", "array", "/arrays/000120000001?platform=powermax", "PowerMax · u4p-1"},
 		{"0093C", "device", "/luns/" + pfx + "31", "PowerMax 000120000001"},
 		{"mds-a01", "switch", "/fabric/mds-a01", "Fabric A"},
 		{"mds-a01 fc11/45", "port", "/fabric/mds-a01?port=fc11%2F45", "Fabric A"},
-		{"FA-2D:4", "feport", "/fabric/mds-a01?port=fc1%2F3", "PowerMax 000120000001 · mds-a01 fc1/3"},
+		{"FA-2D:4", "feport", "/o/pmax-port?array=000120000001&port=FA-2D%3A4", "PowerMax 000120000001 · mds-a01 fc1/3"},
+		{"FA-2D:4", "port", "/fabric/mds-a01?port=fc1%2F3", ""}, // the switch port it logs in on, second
+		{"FA-2D", "director", "/o/pmax-director?array=000120000001&director=FA-2D", "PowerMax 000120000001"},
+		{"z_esx_a1_pm", "zone", "/o/mds-zone?fabric=A&name=z_esx_a1_pm&vsan=10", "Fabric A · VSAN 10"},
 		{pmTarget, "target", "/fabric/mds-a01?port=fc1%2F3", "PowerMax 000120000001 FA-2D:4 · mds-a01 fc1/3"},
 		{"500009730", "target", "/fabric/mds-a01?port=fc1%2F3", ""}, // WWPN without colons
 		{naLIF, "target", "/fabric/mds-a01?port=fc1%2F2", "NetApp ntap-11 svm_san1 lif_fc_1a · mds-a01 fc1/2"},
 		{"lif_fc_1a", "lif", "/o/netapp-lif?cluster=ntap-11&lif=lif_fc_1a&svm=svm_san1", "NetApp ntap-11 · svm_san1 · mds-a01 fc1/2"},
 		{"lif_fc_1a", "target", "/fabric/mds-a01?port=fc1%2F2", ""},
 		{"pf07-vol-orders", "pfvol", "/o/pflex-volume?system=pflex-07&volume=pf07-vol-orders", "PowerFlex pflex-07 · "},
-		{"pflex-07", "array", "/luns?array=pflex-07&platform=powerflex", "PowerFlex"},
-		{"ntap-11", "array", "/luns?array=ntap-11&platform=ontap", "NetApp cluster"},
+		{"pflex-07", "array", "/arrays/pflex-07?platform=powerflex", "PowerFlex"},
+		{"ntap-11", "array", "/arrays/ntap-11?platform=ontap", "NetApp cluster"},
 		{"svm_san1", "svm", "/o/netapp-svm?cluster=ntap-11&svm=svm_san1", "NetApp ntap-11"},
 		{"vol_esx_01", "ontap_volume", "/o/netapp-volume?cluster=ntap-11&svm=svm_san1&volume=vol_esx_01", "NetApp ntap-11 · svm_san1"},
 		{"vol_home", "ontap_volume", "/o/netapp-volume?cluster=ntap-11&svm=svm_nas&volume=vol_home", "NetApp ntap-11 · svm_nas"},

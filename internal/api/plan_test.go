@@ -50,27 +50,26 @@ func TestCheckPlan(t *testing.T) {
 	if len(rows) > 0 {
 		lunNAA = rows[0].NAA
 	}
-	out, err := s.CheckPlan(ctx, "1. Firmware on mds-a-03\n2. Firmware on mds-a-01\n3. Firmware on mds-b-01\n"+
+	out, err := s.CheckPlan(ctx, "1. Firmware on mds-a-01\n2. Firmware on mds-a-03\n3. Firmware on mds-b-01\n"+
 		"4. Reboot esx-r07-15 and esx-r07-16\n5. Remove LUN "+lunNAA+"\n6. Move SG_SQL_PRD to FA-3D\n7. Reboot all hosts in cluster vdi-a at once\n")
 	if err != nil {
 		t.Fatal(err)
 	}
 	v := func(i int) string { return out.Steps[i].Verdict }
-	if len(out.Steps) != 7 || v(0) != "stop" || v(1) != "check" || v(2) != "check" || v(3) != "check" || v(4) != "stop" || v(5) != "unknown" || v(6) != "stop" {
+	if len(out.Steps) != 7 || v(0) != "stop" || v(1) != "safe" || v(2) != "safe" || v(3) != "check" || v(4) != "stop" || v(5) != "unknown" || v(6) != "stop" {
 		for _, c := range out.Steps {
 			t.Logf("%d %s %s: %s", c.N, c.Text, c.Verdict, c.Finding)
 		}
 		t.Fatalf("verdicts wrong")
 	}
 	if out.Steps[0].VMsTotal == 0 || !strings.Contains(out.Steps[0].Finding, "vdi-a-") {
-		t.Errorf("mds-a-03 cuts esx-r07-15 (fabric B HBA logged out): %+v", out.Steps[0])
+		t.Errorf("mds-a-01 cuts esx-r07-15 (fabric B HBA logged out): %+v", out.Steps[0])
 	}
-	// Every demo switch has ISLs and HBAs zoned across switches: lanes may pass through unseen.
-	if !strings.Contains(out.Steps[1].Finding, "Transit:") || len(out.Caveats) == 0 || !strings.Contains(out.Caveats[0], "mds-a-01") {
-		t.Errorf("mds-a-01 carries ISLs: %s / %q", out.Steps[1].Finding, out.Caveats)
-	}
-	if strings.Contains(out.Steps[1].Finding, "FSPF") {
-		t.Errorf("the long transit note belongs in Caveats, once: %s", out.Steps[1].Finding)
+	// No ISLs on fabric A (docs/demo.md): nothing passes through a switch unseen.
+	for _, st := range out.Steps[:3] {
+		if strings.Contains(st.Finding, "Transit:") || strings.Contains(st.Finding, "FSPF") {
+			t.Errorf("transit on a fabric without ISLs: %s", st.Finding)
+		}
 	}
 	if !strings.Contains(out.Steps[3].Finding, "esx-r07-15") {
 		t.Errorf("host step should name the host missing a path: %s", out.Steps[3].Finding)

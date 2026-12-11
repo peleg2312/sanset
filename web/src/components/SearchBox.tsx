@@ -8,6 +8,7 @@ const kindLabel: Record<string, string> = {
   device: "PowerMax LUN", sg: "Storage group", array: "Array", switch: "Switch", port: "Switch port", feport: "Array port", target: "Target WWPN",
   pfvol: "PowerFlex volume", pfpool: "PowerFlex pool", sds: "PowerFlex SDS", svm: "NetApp SVM", ontap_volume: "NetApp volume", ontap_lun: "NetApp LUN", lif: "NetApp FC LIF", aggr: "NetApp aggregate", netapp_node: "NetApp node",
   igroup: "NetApp initiator group", pmax_ig: "PowerMax initiator group", mview: "PowerMax masking view",
+  srp: "PowerMax SRP", director: "PowerMax director", pmax_pg: "PowerMax port group", pfpd: "Protection domain", sdc: "PowerFlex SDC", zone: "Zone",
 };
 
 /** Hits that open the same page, kept once (the first, which the API ranks as the owner). */

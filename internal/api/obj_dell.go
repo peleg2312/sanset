@@ -153,21 +153,30 @@ func objHostsTable(ctx context.Context, t *topology.Snapshot, title, countLabel 
 }
 
 // vmCulprit names the busiest VM of a top-VMs table when it is well over its normal.
+// With an "IOPS on it" column (objTopVMsOn) it names the VM's share of this
+// object, and its whole load beside it, so the line never reads more IOPS
+// than the object has.
 func vmCulprit(tb ObjTable) *ObjLine {
 	if len(tb.Rows) == 0 {
 		return nil
 	}
 	r := tb.Rows[0]
-	if len(r.Cells) < 5 || r.Cells[3].Num == nil {
+	io, sh, xi := objColIdx(tb.Cols, "iops"), objColIdx(tb.Cols, "share"), objColIdx(tb.Cols, "x")
+	if io < 0 || io >= len(r.Cells) || r.Cells[io].Num == nil {
 		return nil
 	}
+	what := humanNum(*r.Cells[io].Num) + " IOPS"
+	if sh >= 0 && r.Cells[sh].Num != nil {
+		what = fmt.Sprintf("about %s IOPS on it (%s IOPS on all its disks)", humanNum(*r.Cells[sh].Num), humanNum(*r.Cells[io].Num))
+	}
 	l := ObjLine{Tone: "info", Href: r.Cells[0].Href, LinkText: "Open " + r.Cells[0].Text,
-		Text: fmt.Sprintf("Busiest VM on it: %s, %s IOPS", r.Cells[0].Text, humanNum(*r.Cells[3].Num))}
-	if x := r.Cells[4]; x.Num != nil {
+		Text: fmt.Sprintf("Busiest VM on it: %s, %s", r.Cells[0].Text, what)}
+	if xi >= 0 && xi < len(r.Cells) && r.Cells[xi].Num != nil {
+		x := r.Cells[xi]
 		l.Text += fmt.Sprintf(" (×%.1f its normal)", *x.Num)
 		if x.Tone == "crit" {
 			l.Tone = "warn"
-			l.Text = fmt.Sprintf("%s is driving it: %s IOPS, %.1f times its own normal", r.Cells[0].Text, humanNum(*r.Cells[3].Num), *x.Num)
+			l.Text = fmt.Sprintf("%s is driving it: %s, %.1f times its own normal", r.Cells[0].Text, what, *x.Num)
 		}
 	}
 	return &l

@@ -64,7 +64,13 @@ type Diagnosis struct {
 	// Layers: the VM's latency split into host, path, array and unexplained,
 	// and the layer at fault (latency_budget.go, docs/latency-budget.md).
 	Layers *LayerSplit `json:",omitempty"`
+	// Stale: one line per array or system of the VM whose numbers are past
+	// their source's stale limit (docs/freshness.md). Their steps carry
+	// DiagHop.Stale; a VM that is not slow then has no "fine" verdict, only
+	// "not known now" (review F27). Set per answer, never cached.
+	Stale []string `json:",omitempty"`
 
+	systems       []string           // the VM's arrays and PowerFlex systems (for Stale)
 	vmSeen        bool               // Aria sent latency for this VM in the last day
 	noAria        bool               // no Aria source is configured: VM latency never comes
 	ariaQuiet     time.Duration      // Aria stale: how long since it last answered (0 = fresh or unknown)
@@ -120,6 +126,10 @@ type DiagHop struct {
 	Status string // cause | suspect | confirms | ok | nodata
 	Why    string
 	Items  []DiagItem
+	// Stale: its numbers come from a source past its stale limit ("PowerMax
+	// 000197900523, numbers 25 min old (Unisphere unis04)"): the page greys
+	// the step and never ticks it.
+	Stale string `json:",omitempty"`
 }
 
 // DiagItem is one object in a hop (a switch port, an FE port, a group) with its checks.
@@ -177,6 +187,7 @@ func (s *Server) diagnose(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
+	d = s.diagStale(d)
 	if s.gameBlind {
 		d = blinded(d) // a detective game day: the evidence, not the verdict (gameday_routes.go)
 	}
@@ -315,6 +326,9 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 			}
 		}
 		if p.Array != "" {
+			if !arrays[p.Array] {
+				out.systems = append(out.systems, p.Array)
+			}
 			arrays[p.Array] = true
 			for _, g := range p.StorageGroups {
 				groups[[2]string{p.Array, g}] = true

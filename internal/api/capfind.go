@@ -41,6 +41,10 @@ type CapRow struct {
 	NAA      string   `json:",omitempty"` // datastore: head device
 	UsedBy   string   `json:",omitempty"` // what Used means when it is not plain: "array" (written on the array)
 	Trend    string   `json:",omitempty"` // pools and arrays with no runway: "new" (under minTrendDays of history) | "stale" (old numbers)
+	// FirstPool: array rows with more than one pool, the pool whose runway
+	// DaysLeft is (the array is "full" when its first pool is, whatever
+	// space the others have). "" when the array's own sum is sooner.
+	FirstPool string `json:",omitempty"`
 }
 
 type capIndex struct {
@@ -263,6 +267,9 @@ func poolRows(pools []Pool) []CapRow {
 		for _, p := range out {
 			if p.Platform == a.Platform && p.Array == a.Array && p.DaysLeft != nil && (a.DaysLeft == nil || *p.DaysLeft < *a.DaysLeft) {
 				a.DaysLeft = fp(*p.DaysLeft)
+				if a.Count > 1 {
+					a.FirstPool = p.Name
+				}
 			}
 		}
 		if *a.Growth == 0 {

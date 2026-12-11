@@ -1,5 +1,5 @@
 import "./storage.css";
-import { useMemo, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -10,6 +10,7 @@ import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { Purpose } from "../components/Purpose";
 import { FilterInput } from "../components/FilterInput";
+import { ExportCSV } from "../components/ExportCSV";
 
 const verdictWord: Record<string, string> = { empty: "Empty", not_yet: "Not yet", cannot_tell: "Cannot tell" };
 const verdictTone: Record<string, string> = { empty: "ok", not_yet: "warn", cannot_tell: "crit" };
@@ -59,7 +60,6 @@ export function DecommissionPage() {
   const d = q.data;
   const c = d.Counts;
   const cur = (TABS as readonly string[]).includes(tab) ? tab : "devices";
-  const repl = (c.replication ?? 0) + (c.snapshots ?? 0);
   return (
     <div className="ar decom">
       <Link className="ar-back" to={arrayHref(d.Name, undefined, d.Platform)}>‹ {arrayLabel(d.Name)}</Link>
@@ -84,7 +84,8 @@ export function DecommissionPage() {
         <Kpi head="ESXi hosts" n={c.hosts} sub="see its devices" go={() => set({ tab: "hosts" })} />
         <Kpi head="Masking" n={c.masks} sub={d.Platform === "powerflex" ? "SDC mappings" : d.Platform === "ontap" ? "igroup maps" : "masking views"} go={() => set({ tab: "masking" })} />
         <Kpi head="Zones" n={c.zones} sub={d.Ports.length ? `${num(d.Ports.length)} FC ports` : "no FC port"} go={() => set({ tab: "zones" })} />
-        <Kpi head="Replication" n={repl} sub={`${num(c.replication ?? 0)} pairs, ${num(c.snapshots ?? 0)} snapshot sets`} go={() => set({ tab: "replication" })} />
+        <Kpi head="Replication" n={c.replication ?? 0} sub="SRDF or SnapMirror pairs" go={() => set({ tab: "replication" })} />
+        <Kpi head="Snapshots" n={c.snapshots ?? 0} sub="snapshot sets that hold its data" go={() => set({ tab: "replication" })} />
         <Kpi head="Devices" n={c.devices} tone={c.io_busy ? "warn" : ""}
           sub={`${num(c.io_busy ?? 0)} busy · ${num(c.io_quiet ?? 0)} quiet · ${num(c.io_idle ?? 0)} idle ${d.IdleDays}d`} go={() => set({ tab: "devices" })} />
       </div>
@@ -92,14 +93,14 @@ export function DecommissionPage() {
         <section className="pn">
           <div className="ph"><h2>Not yet, by owner<span className="count">{num(c.not_yet ?? 0)}</span></h2></div>
           {d.Owners.map((o) => (
-            <details key={o.Owner} className="decom-owner" open={d.Owners.length <= 3}>
-              <summary><b>{o.Owner}</b> <span className="muted">{o.By === "name" ? "owner rule" : o.By === "use" ? "uses it" : o.By === "team" ? "team" : ""} · {num(o.Count)} to do</span></summary>
+            <details key={o.Owner} className="decom-owner" open={d.Owners.length === 1}>
+              <summary><b>{o.Owner}</b> <span className="muted">{o.By === "name" ? "owner rule · " : o.By === "use" ? "uses it · " : o.By === "team" && !/\bteam$/i.test(o.Owner) ? "team · " : ""}{num(o.Count)} to do</span></summary>
               <div className="scroll">
                 <table className="st-tbl st-1l fixed">
                   <colgroup><col style={{ width: "11%" }} /><col style={{ width: "24%" }} /><col style={{ width: "25%" }} /><col /></colgroup>
                   <thead><tr><th>What</th><th>Object</th><th>Detail</th><th>Next step</th></tr></thead>
                   <tbody>
-                    {o.Items.map((it, i) => (
+                    {o.Items.slice(0, 50).map((it, i) => (
                       <tr key={i}>
                         <td>{kindWord[it.Kind] ?? it.Kind}</td>
                         <td title={it.Object}>{it.Kind === "vm" ? <Link to={refLink("vm", it.Object)}>{it.Object}</Link> : it.Kind === "paths" ? <Link to={refLink("host", it.Object)}>{it.Object}</Link> : it.Object}</td>
@@ -110,6 +111,7 @@ export function DecommissionPage() {
                   </tbody>
                 </table>
               </div>
+              {o.Count > 50 && <div className="st-foot"><span>{num(o.Count)} to do; first 50 shown here. Every device is in the Devices tab below, with filters and Export CSV.</span></div>}
             </details>
           ))}
         </section>
@@ -123,7 +125,7 @@ export function DecommissionPage() {
           </div>
           <div className="tools"><FilterInput className="inp sm" type="search" placeholder="Filter" aria-label="Filter the list" value={f} onCommit={(v) => set({ f: v })} /></div>
         </div>
-        <div role="tabpanel" className="fadein" key={cur}><Tab d={d} tab={cur} f={f.trim().toLowerCase()} /></div>
+        <div role="tabpanel" className="fadein" key={cur}>{cur === "devices" ? <DevicePages d={d} f={f.trim().toLowerCase()} platform={platform} /> : <Tab d={d} tab={cur} f={f.trim().toLowerCase()} />}</div>
       </section>
       <p className="note">Checked: {d.Checked.join("; ") || "nothing"}. As of {fmtTime(d.At)}. SANset changes nothing.</p>
     </div>
@@ -147,6 +149,69 @@ function Kpi({ head, n, sub, tone = "", go }: { head: string; n: number | undefi
   );
 }
 
+type DevPage = { Rows: DecomResp["Devices"]; Total: number; All: number; Offset: number };
+const IO_FILTERS: [string, string][] = [["", "All"], ["busy", "Busy"], ["quiet", "Quiet"], ["idle", "Idle"], ["other", "No data or short"]];
+
+/** Every device of the array, 100 a page from the server (api/decom_devices.go), filtered by I/O and text, with Export CSV of all that match. */
+function DevicePages({ d, f, platform }: { d: DecomResp; f: string; platform: string }) {
+  const [io, setIO] = useState("");
+  const [off, setOff] = useState(0);
+  useEffect(() => setOff(0), [io, f]);
+  const path = `/api/arrays/${enc(d.Name)}/decommission/devices${qs({ platform, io, q: f })}`;
+  const q = useQuery({
+    queryKey: ["decom-devices", d.Name, platform, io, f, off],
+    queryFn: ({ signal }) => api<DevPage>(`${path}${path.includes("?") ? "&" : "?"}offset=${off}&limit=100`, signal),
+    placeholderData: (prev) => prev,
+  });
+  const c = d.Counts;
+  const count: Record<string, number | undefined> = { "": c.devices, busy: c.io_busy, quiet: c.io_quiet, idle: c.io_idle };
+  const pg = q.data;
+  return (
+    <>
+      <div className="st-foot" style={{ justifyContent: "flex-start" }}>
+        <span className="seg" role="group" aria-label="Devices by I/O">
+          {IO_FILTERS.map(([k, w]) => <button key={k} type="button" aria-pressed={io === k} onClick={() => setIO(k)}>{w}{count[k] != null ? ` ${num(count[k] ?? 0)}` : ""}</button>)}
+        </span>
+        <ExportCSV path={path} total={pg?.Total} what="devices" />
+      </div>
+      {q.isError ? <Failed error={q.error} onRetry={() => q.refetch()} /> : !pg ? <Loading what="the devices" /> : (
+        <>
+          <DeviceTable d={d} rows={pg.Rows ?? []} />
+          <div className="st-foot">
+            <span>{num(pg.Total)} devices{pg.Total !== pg.All ? ` match (of ${num(pg.All)})` : ""}; {pg.Rows?.length ? `${num(pg.Offset + 1)}–${num(pg.Offset + pg.Rows.length)} shown` : "none"}</span>
+            <span>
+              <button type="button" className="more" disabled={off === 0} onClick={() => setOff(Math.max(0, off - 100))}>Previous 100</button>{" "}
+              <button type="button" className="more" disabled={pg.Offset + (pg.Rows?.length ?? 0) >= pg.Total} onClick={() => setOff(off + 100)}>Next 100</button>
+            </span>
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+function DeviceTable({ d, rows }: { d: DecomResp; rows: DecomResp["Devices"] }) {
+  const p = d.Platform, a = d.Name;
+  return (
+    <div className="scroll"><table className="st-tbl st-1l">
+      <thead><tr><th>Device</th><th>Group</th><th className="n">Size</th><th>I/O</th><th className="n">Hosts</th><th className="n">VMs</th><th className="n">Masked</th><th>Owner</th></tr></thead>
+      <tbody>{rows.map((x) => {
+        const href = devHref(p, a, x);
+        return (
+          <tr key={x.Ref}>
+            <td>{href ? <Link to={href}>{x.Ref}</Link> : x.Ref}{x.Snapshot ? <span className="sub">snapshot</span> : null}{x.Datastores?.length ? <span className="sub">{x.Datastores.join(", ")}</span> : null}</td>
+            <td>{(x.Groups ?? []).map((g, i) => <span key={g}>{i ? ", " : ""}{groupLink(p, a, g)}</span>)}</td>
+            <td className="n">{bytes(x.Bytes)}</td>
+            <td className={x.IO === "busy" ? "warn" : x.IO === "idle" ? "" : "note"} title={x.IOScope === "group" ? "From its storage group's numbers: the array gives no per-device numbers" : undefined}>{ioWords(x, d.IdleDays)}{x.IOScope === "group" ? " (group)" : ""}</td>
+            <td className="n">{num(x.Hosts)}</td><td className="n">{num(x.VMs)}{x.PVs ? ` + ${num(x.PVs)} PV` : ""}</td><td className="n">{num(x.Masked)}</td>
+            <td>{x.Owner}</td>
+          </tr>
+        );
+      })}</tbody>
+    </table></div>
+  );
+}
+
 function Cut({ d, list }: { d: DecomResp; list: string }) {
   const n = d.Truncated?.[list];
   return n ? <div className="st-foot"><span>First 500 of {num(n)}.</span></div> : null;
@@ -155,30 +220,7 @@ function Cut({ d, list }: { d: DecomResp; list: string }) {
 function Tab({ d, tab, f }: { d: DecomResp; tab: string; f: string }) {
   const has = (...v: (string | number | undefined | null)[]) => !f || v.join(" ").toLowerCase().includes(f);
   const p = d.Platform, a = d.Name;
-  const devs = useMemo(() => d.Devices.filter((x) => has(x.Ref, x.NAA, (x.Groups ?? []).join(" "), x.Owner, x.Cluster, x.OCP)), [d, f]); // eslint-disable-line react-hooks/exhaustive-deps
   switch (tab) {
-    case "devices":
-      return (
-        <>
-          <div className="scroll"><table className="st-tbl st-1l">
-            <thead><tr><th>Device</th><th>Group</th><th className="n">Size</th><th>I/O</th><th className="n">Hosts</th><th className="n">VMs</th><th className="n">Masked</th><th>Owner</th></tr></thead>
-            <tbody>{devs.map((x) => {
-              const href = devHref(p, a, x);
-              return (
-                <tr key={x.Ref}>
-                  <td>{href ? <Link to={href}>{x.Ref}</Link> : x.Ref}{x.Snapshot ? <span className="sub">snapshot</span> : null}{x.Datastores?.length ? <span className="sub">{x.Datastores.join(", ")}</span> : null}</td>
-                  <td>{(x.Groups ?? []).map((g, i) => <span key={g}>{i ? ", " : ""}{groupLink(p, a, g)}</span>)}</td>
-                  <td className="n">{bytes(x.Bytes)}</td>
-                  <td className={x.IO === "busy" ? "warn" : x.IO === "idle" ? "" : "note"} title={x.IOScope === "group" ? "From its storage group's numbers: the array gives no per-device numbers" : undefined}>{ioWords(x, d.IdleDays)}{x.IOScope === "group" ? " (group)" : ""}</td>
-                  <td className="n">{num(x.Hosts)}</td><td className="n">{num(x.VMs)}{x.PVs ? ` + ${num(x.PVs)} PV` : ""}</td><td className="n">{num(x.Masked)}</td>
-                  <td>{x.Owner}</td>
-                </tr>
-              );
-            })}</tbody>
-          </table></div>
-          <Cut d={d} list="Devices" />
-        </>
-      );
     case "vms":
       return (<><div className="scroll"><table className="st-tbl st-1l">
         <thead><tr><th>VM</th><th>Cluster</th><th>Host</th><th>Datastores on it</th><th className="n">RDMs</th></tr></thead>

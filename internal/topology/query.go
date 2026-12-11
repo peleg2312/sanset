@@ -1084,6 +1084,9 @@ type PMVolume struct {
 	// TwinGroups are each twin's storage groups ("array/device" -> groups):
 	// their SRDF and SnapVX hold a removal too.
 	TwinGroups map[string][]string `json:",omitempty"`
+	// SRP: the pool it draws from, set by the API on an array with one SRP
+	// (api/vmsrp.go), so the LUN page names and links it. "" otherwise.
+	SRP string `json:",omitempty"`
 }
 
 // PMMasking says who a device's storage groups are masked to, for the

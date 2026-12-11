@@ -9,5 +9,6 @@ func (s *Server) arraysRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/arrays/{name}", s.array)
 	// Decommission check (decommission.go) and migration waves (migration.go).
 	mux.HandleFunc("GET /api/arrays/{name}/decommission", s.arrayDecommission)
+	mux.HandleFunc("GET /api/arrays/{name}/decommission/devices", s.arrayDecomDevices)
 	s.migrationRoutes(mux)
 }

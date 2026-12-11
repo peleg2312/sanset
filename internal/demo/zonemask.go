@@ -25,9 +25,10 @@ import (
 func (e *Estate) zoneMaskCases() {
 	e.ZoneMask = map[string]string{}
 	fabOf := map[string]string{} // wwpn -> fabric it logs in on
+	swAt := map[string]string{}  // wwpn -> switch it logs in on
 	for _, f := range e.Inputs.Fabric {
 		for _, l := range f.Logins {
-			fabOf[l.WWPN] = f.Fabric
+			fabOf[l.WWPN], swAt[l.WWPN] = f.Fabric, f.Switch
 		}
 	}
 	zonedWith := map[string]map[string]bool{}
@@ -168,16 +169,19 @@ func (e *Estate) zoneMaskCases() {
 			}
 			var tg []string
 			for _, p := range x.a.Ports {
-				if fabOf[p.WWPN] == "A" && !zonedWith[h.a][p.WWPN] {
+				if fabOf[p.WWPN] == "A" && swAt[p.WWPN] == sw && !zonedWith[h.a][p.WWPN] { // on the host's switch: no ISLs
 					tg = append(tg, p.WWPN)
 				}
 			}
-			if len(tg) < 2 {
+			if len(tg) == 0 {
 				continue
 			}
 			sort.Strings(tg)
+			if len(tg) > 2 {
+				tg = tg[:2]
+			}
 			inv.Zones = append(inv.Zones, mds.Zone{VSAN: 10, Zoneset: "zs_a",
-				Name: fmt.Sprintf("z_%s_old_%s", h.name, x.a.Array[len(x.a.Array)-4:]), Members: []string{h.a, tg[0], tg[1]}})
+				Name: fmt.Sprintf("z_%s_old_%s", h.name, x.a.Array[len(x.a.Array)-4:]), Members: append([]string{h.a}, tg...)})
 			used[h.key] = true
 			e.ZoneMask["zoned_not_masked"] = h.key + " " + x.a.Array + " fabric A"
 			break

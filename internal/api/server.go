@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,9 +39,10 @@ import (
 // Server serves the API and the UI.
 type Server struct {
 	Snaps   *Snapshots
-	Metrics *VMClient // nil: latency endpoints answer 503; Routes = MetricsRoutes()
-	noise   noiseJob  // the alert noise review (alerts.go)
-	tuner   tunerJob  // the rule tuner (tuner.go)
+	Metrics *VMClient   // nil: latency endpoints answer 503; Routes = MetricsRoutes()
+	noise   noiseJob    // the alert noise review (alerts.go)
+	tuner   tunerJob    // the rule tuner (tuner.go)
+	srpHits srpHitCache // PowerMax SRPs for search (search_srp.go)
 
 	metricsRoutes metrics.Routes      // external VictoriaMetrics, Harvest's database (Settings)
 	metricsMu     sync.Mutex          // guards metricsLive
@@ -209,6 +211,7 @@ type Server struct {
 	vmNameCache   snapCache[vmIndex]            // VM name -> its only vCenter, per snapshot (vmkey.go)
 	vmSetCache    snapCache[map[string]bool]    // every VM key of a snapshot (vmkey.go)
 	vmDetails     snapCache[*topology.VMDetail] // one VM's topology, per snapshot (vmDetail)
+	srpCache      cache[map[string][]string]    // PowerMax array -> its SRPs (vmsrp.go)
 	naCache       cache[*naSizing]
 	naExcl        []config.NetAppExclude    // Settings > NetApp in effect (settings_netapp.go)
 	lab           labState                  // game days lab mode config in effect (gamelab.go)
@@ -705,5 +708,8 @@ func (s *Server) vmDetail(t *topology.Snapshot, vc, name string) (*topology.VMDe
 	}
 	c := *d // the cached answer is shared: copy before changing the links
 	c.URL, c.HostURL = s.vcenterLink(d.VC, d.URL), s.vcenterLink(d.VC, d.HostURL)
+	if slices.ContainsFunc(d.Paths, func(p topology.PathRow) bool { return p.Platform == pmaxPlat }) {
+		c.Paths = withSRPs(d.Paths, s.arraySRPs())
+	}
 	return &c, nil
 }

@@ -58,7 +58,7 @@ const herringBusyOther = "A switch port in the other fabric runs about 74% busy:
 var fabricHostGames = []Scenario{
 	{
 		ID: "crowded-house", Title: "The crowded house", Level: "hard", Platforms: []string{"fc"}, Minutes: 25,
-		Story: "\"{{vm}} got slow at ten this morning. Its own load is the same as yesterday, and the storage team says the array is idle.\"",
+		Story: "\"{{vm}} got slow about an hour ago. Its own load is the same as always, and the storage team says the array is idle.\"",
 		Cause: "host-kavg", Accept: []string{"host-queue", "host-wide", "host-lun-qdepth"}, Where: "host",
 		Root: &Root{Kind: "host-vm", Ask: "Which VM on the same ESXi host is behind it?"},
 		Fix:  "Rein in the busy VM: put an IOPS limit on its disks in vCenter (or Storage I/O Control shares), or vMotion it to a host with room on its HBAs.",
@@ -93,7 +93,7 @@ var fabricHostGames = []Scenario{
 	},
 	{
 		ID: "midnight-copy", Title: "The midnight copy", Level: "hard", Platforms: []string{"fc"}, Minutes: 25,
-		Story: "\"Reads on {{vm}} take ages since the night shift started. Writes are a bit slow too.\"",
+		Story: "\"Reads on {{vm}} have taken ages for about an hour. Writes are a bit slow too.\"",
 		Cause: "fab-slow-drain-host", Accept: []string{"fab-overload", "fab-rxwait-host", "host-hba-one"}, Where: "host", AcceptWhere: []string{"switch"},
 		Root: &Root{Kind: "host-vm", Ask: "Which VM on the same ESXi host causes it?"},
 		Fix:  "Move the big reader off the host (vMotion), or cap its throughput (disk IOPS limit) and run its copy at a quieter time.",
@@ -196,7 +196,7 @@ var fabricHostGames = []Scenario{
 	},
 	{
 		ID: "lost-credits", Title: "Lost credits", Level: "medium", Platforms: []string{"fc"}, Minutes: 20,
-		Story: "\"{{vm}} has been sluggish since this morning, with short freezes now and then.\"",
+		Story: "\"{{vm}} has been sluggish for about an hour, with short freezes now and then.\"",
 		Cause: "fab-credit-loss", Accept: []string{"fab-slow-drain-host", "fab-crc", "fab-rxwait-host"}, Where: "switch",
 		Fix: "Replace the SFP (and clean or replace the cable) on that switch port and its far end; then watch the credit-loss counter stay at zero.",
 		Explain: "The link between the host-side switch port and the host (or its FI) loses buffer credits: the R_RDY signals that return credits get corrupted on a weak optic, so the port slowly runs out of credits until the switch resets the link's credits (credit-loss recovery), " +

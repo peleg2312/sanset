@@ -821,6 +821,9 @@ func (s *Server) lateArrays() map[string]time.Time {
 	}
 	out := map[string]time.Time{}
 	for arr, src := range f.Arrays {
+		if _, streams := f.Streams[arr]; streams {
+			continue // its own stream is fresh: its numbers are not late
+		}
 		if at, ok := late[src]; ok {
 			out[arr] = time.Time{}
 			if at != nil {

@@ -14,7 +14,7 @@ import { Select } from "../components/Select";
 import { SortTh, sortRows } from "../components/SortTh";
 import { facetOpts, matchText, type RowFilters } from "../components/listFilter";
 import { setFilters } from "../components/urlState";
-import { ArrayLink } from "../components/ArrayLink";
+import { ArrayLink, ArrayPortLink } from "../components/ArrayLink";
 import { CongestionProtection } from "./CongestionProtection";
 
 const congSort: Record<string, (p: CongestedPort) => string | number> = {
@@ -56,9 +56,9 @@ export function AttachedCell({ p }: { p: { Kind: string; Host: string; Attached:
     return <Link to={refLink("host", p.Host)}>{p.Attached}</Link>;
   }
   // The API names the array (PowerMax or NetApp) as its own field: link it to the array's front-end tab.
-  if (p.Array) return <><ArrayLink name={p.Array} tab="frontend" />{p.ArrayPort && <> <span className="cg-fe">{p.ArrayPort}</span></>}</>;
+  if (p.Array) return <><ArrayLink name={p.Array} />{p.ArrayPort && <> <ArrayPortLink array={p.Array} port={p.ArrayPort} /></>}</>;
   const pm = p.Kind === "array" ? /^PowerMax (\d{9,})(?: (.+))?$/.exec(p.Attached) : null;
-  if (pm) return <><ArrayLink name={pm[1]} />{pm[2] && <> <span className="cg-fe">{pm[2]}</span></>}</>;
+  if (pm) return <><ArrayLink name={pm[1]} />{pm[2] && <> <ArrayPortLink array={pm[1]} port={pm[2]} /></>}</>;
   // "NetApp LIF 20:03:00:a0:98:6e:00:42" is cut at laptop width: keep the last bytes, full WWPN on hover.
   return <>{p.Attached.replace(/\b(?:[0-9a-f]{2}:){7}[0-9a-f]{2}\b/i, (w) => `…${w.slice(-5)}`)}</>;
 }

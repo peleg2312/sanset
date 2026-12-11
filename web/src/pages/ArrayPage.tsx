@@ -1,5 +1,4 @@
-import { smooth } from "../base";
-import { dellPoolHref, dellUnitHref, pflexSDSHref, pmaxDirHref, pmaxPortHref } from "../dellLinks";
+import { dellPoolHref, dellUnitHref, pflexSDCHref, pflexSDSHref, pmaxDirHref, pmaxPortHref } from "../dellLinks";
 import "./storage.css";
 import { naLIFHref } from "../data/objects";
 import { ErrText } from "../components/ErrText";
@@ -12,7 +11,8 @@ import {
   type ArrayPageResp, type ArrayPlatform, type ArraySDC, type ArrayRow, type ArraysResp, type HealthDeduction, type ReplItem,
   objLink, type ObjPageResp, type ObjRow, type ObjTable,
 } from "../api";
-import { MemberCharts, ObjTableView } from "./ObjectPage";
+import { MemberCharts, ObjTableView, ObjTotals } from "./ObjectPage";
+import { RangePicker, useChartRange } from "../components/RangePicker";
 import { fmtDays } from "../format";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
@@ -28,6 +28,7 @@ import { Select } from "../components/Select";
 import { facetOpts, type RowFilters } from "../components/listFilter";
 import { unitLunsHref } from "./infraLinks";
 import { NetAppPressure } from "../components/NetAppPressure";
+import { objectHref } from "../links";
 
 // Front-end director % busy that is a warning and a problem (server: lim().DirBusyWarn / DirBusyBad defaults).
 const BUSY_WARN = 50, BUSY_BAD = 70;
@@ -238,7 +239,7 @@ const UNITS_SHOWN = 15;
 // five tiles), then the same tabs in the same order on every platform; a tab that does not apply says why.
 export function ArrayPage() {
   const { name = "" } = useParams();
-  const [{ tab, platform }, set] = useUrlState({ tab: "groups", platform: "" });
+  const [{ tab, platform, port: pickPort }, set] = useUrlState({ tab: "groups", platform: "", port: "" });
   const q = useQuery({ queryKey: ["array", name, platform], queryFn: ({ signal }) => api<ArrayPageResp>(`/api/arrays/${enc(name)}${platform ? `?platform=${enc(platform)}` : ""}`, signal), refetchInterval: 60_000 });
   // How busy its pools and front-end ports are (internal/api/obj_arrayload.go): the Capacity and Front end tabs.
   const lp = q.data?.Platform;
@@ -252,8 +253,10 @@ export function ArrayPage() {
   if (d.NotRead) return <UnreadArrayPage d={d} tab={tab} go={(k) => set({ tab: k })} />;
   const pm = d.Platform === "powermax", pf = d.Platform === "powerflex";
   const [uw, Uw] = unitWord[d.Platform];
-  const label: Record<string, string> = { groups: Uw, capacity: "Capacity", frontend: pf ? "Storage servers" : "Front end", replication: "Replication", hosts: "Hosts", changes: "Changes" };
-  const cur = (TABS as readonly string[]).includes(tab) ? tab : "groups";
+  const label: Record<string, string> = { groups: Uw, capacity: "Capacity", frontend: pf ? "Storage servers" : "Front end", nodes: "Nodes and aggregates", replication: "Replication", hosts: "Hosts", changes: "Changes" };
+  // ONTAP: its nodes and aggregates get a tab of their own (headroom, latency, consistency points, each linked).
+  const tabs: readonly string[] = d.Platform === "ontap" ? [...TABS.slice(0, 3), "nodes", ...TABS.slice(3)] : TABS;
+  const cur = tabs.includes(tab) ? tab : "groups";
   const go = (k: string) => set({ tab: k });
   const share = usedShare(d);
   const soon = d.PoolList.filter((p) => p.DaysLeft != null && p.DaysLeft < 90).length;
@@ -310,10 +313,12 @@ export function ArrayPage() {
           sub2={d.NoNAA ? `${num(d.NoNAA)} LUNs without a serial` : d.LUNs || d.Snapshots ? `${num(d.LUNs)} LUNs${snapWord(d)}` : undefined} go={() => go("hosts")} on={cur === "hosts"} />}
       </div>
 
+      {(pm || pf || d.Platform === "ontap") && <ArrayPerf name={d.Name} platform={d.Platform} />}
+
       <section className="pn ar-tabs" aria-label={`About ${title(d)}`}>
         <div className="ph tabbed">
-          <div className="tabs" role="tablist" aria-label={`About ${title(d)}`} onKeyDown={tabKeys([...TABS], cur, go)}>
-            {TABS.map((k) => (
+          <div className="tabs" role="tablist" aria-label={`About ${title(d)}`} onKeyDown={tabKeys([...tabs], cur, go)}>
+            {tabs.map((k) => (
               <button key={k} id={`ar-tab-${k}`} role="tab" type="button" aria-selected={cur === k} aria-controls="ar-panel" tabIndex={cur === k ? 0 : -1} onClick={() => go(k)}>
                 {label[k]}{counts[k] ? <span className={`ar-badge ${critTab[k] ? "b-crit" : "b-warn"}`} title={critTab[k] ? "in trouble" : "to watch"}>{num(counts[k])}</span> : null}
               </button>
@@ -324,13 +329,13 @@ export function ArrayPage() {
           <TabProblems d={d} tab={cur} ld={ld} />
           {cur === "groups" && <UnitsTab d={d} go={go} />}
           {cur === "capacity" && <CapacityTab d={d} ld={ld} />}
-          {cur === "frontend" && <><PortLoad ld={ld} platform={d.Platform} />{d.Platform !== "ontap" || ld.ports == null ? <FrontEndTab d={d} /> : <details className="ar-conn"><summary>Where each LIF logs in to the fabric ({num(d.FEPorts.length)})</summary><FrontEndTab d={d} /></details>}</>}
+          {cur === "frontend" && <><PortLoad ld={ld} platform={d.Platform} />{d.Platform !== "ontap" || ld.ports == null ? <FrontEndTab d={d} pick={pickPort} /> : <details className="ar-conn" open={!!pickPort}><summary>Where each LIF logs in to the fabric ({num(d.FEPorts.length)})</summary><FrontEndTab d={d} pick={pickPort} /></details>}</>}
+          {cur === "nodes" && <NetAppPressure cluster={d.Name} />}
           {cur === "replication" && <ReplTab d={d} />}
           {cur === "hosts" && <HostsTab d={d} />}
           {cur === "changes" && <ChangesTab d={d} />}
         </div>
       </section>
-      {d.Platform === "ontap" && <details className="ar-nodes" id="ar-nodes"><summary>Node and aggregate headroom, consistency points</summary><NetAppPressure cluster={d.Name} /></details>}
       {d.Errors.length > 0 && <p className="note warn">Partly read: <ErrText list={d.Errors} /></p>}
     </div>
   );
@@ -343,6 +348,17 @@ const vastDown = (d: ArrayPageResp) => d.FEPorts.filter((p) => !!p.State && !/^(
 export const snapWord = (d: { Snapshots?: number }) => (d.Snapshots ? ` · ${num(d.Snapshots)} snapshot${d.Snapshots === 1 ? "" : "s"}` : "");
 
 /** "2 suspended", "1 lagging", "2 suspended, 1 lagging". */
+/** The array's own load over time (audit F30): total IOPS, MB/s and read/write latency weighted by I/O,
+ *  with the usual range shaded (GET /api/obj/array, internal/api/obj_totals.go). */
+function ArrayPerf({ name, platform }: { name: string; platform: string }) {
+  const [rng, setRng] = useChartRange();
+  return <ObjTotals kind="array" params={{ platform, name }} range={rng} title="Performance"
+    note={platform === "powermax" ? "Every storage group together: reads, writes, MB/s, and response time weighted by each group's I/O. Shaded: the usual range of the 7 days before."
+      : platform === "ontap" ? "Every volume together: IOPS, MB/s, and latency weighted by each volume's IOPS. Shaded: the usual range of the 7 days before."
+      : "Every pool together: IOPS, and MB/s and latency of its volumes weighted by their IOPS. Shaded: the usual range of the 7 days before."}
+    tools={<RangePicker value={rng} onChange={setRng} />} />;
+}
+
 function replWords(d: ArrayPageResp): string {
   const bad = d.Repl.filter((r) => r.Severity !== "ok");
   const st = bad.filter(stopped).length, lag = bad.length - st;
@@ -373,7 +389,7 @@ function Reasons({ d, go }: { d: ArrayPageResp; go: (k: string) => void }) {
           <span className="muted">Why:</span>
           {rs.map((r, i) => (
             <span key={i} className="ar-reason">
-              {r.tab ? <button type="button" className={`linkish ${r.tone}`} onClick={() => r.tab === "nodes" ? document.getElementById("ar-nodes")?.scrollIntoView({ behavior: smooth() }) : go(r.tab!)}>{r.text}</button>
+              {r.tab ? <button type="button" className={`linkish ${r.tone}`} onClick={() => go(r.tab!)}>{r.text}</button>
                 : r.href ? <Link className={r.tone || undefined} to={r.href}>{r.text}</Link> : <span className={r.tone || undefined}>{r.text}</span>}
             </span>
           ))}
@@ -431,7 +447,7 @@ function UnitsTab({ d, go }: { d: ArrayPageResp; go: (k: string) => void }) {
             <tr>
               {th("id", Uw.replace(/s$/, ""), "", "")}{pool && th("pool", pool, "", "")}
               {lunCol && th("luns", "LUNs")}
-              {inv && <>{th("size", "Size")}{th("hosts", d.Platform === "powerflex" ? "SDCs" : "Hosts")}</>}{th("lat", "Write latency now")}{th("iops", "IOPS")}
+              {inv && <>{th("size", d.Platform === "powermax" ? "Provisioned" : "Size")}{th("hosts", d.Platform === "powerflex" ? "SDCs" : "Hosts")}</>}{th("lat", "Write latency now")}{th("iops", "IOPS")}
             </tr>
           </thead>
           <tbody>
@@ -459,6 +475,23 @@ function UnitsTab({ d, go }: { d: ArrayPageResp; go: (k: string) => void }) {
             })}
             {shown.length === 0 && <tr><td colSpan={7} className="note">No {uw} matches.</td></tr>}
           </tbody>
+          {rows.length > 1 && (() => {
+            // Over every matching row, not only the ones shown.
+            const sum = (f: (u: (typeof rows)[number]) => number | null | undefined) => rows.reduce((a, u) => a + (f(u) ?? 0), 0);
+            const worst = rows.reduce<number | null>((a, u) => (u.Now != null && (a == null || u.Now > a) ? u.Now : a), null);
+            const cascade = d.Platform === "powermax" ? "Sum of the rows: a device in a parent and a child group counts in both. The SRP page (Capacity) totals each device once, against its subscribed capacity." : "Sum of the rows";
+            return (
+              <tfoot>
+                <tr className="ob-total">
+                  <td><b>Total, all {num(rows.length)}</b></td>{pool && <td />}
+                  {lunCol && <td className="n"><b>{num(sum((u) => u.Volumes))}</b></td>}
+                  {inv && <><td className="n" title={cascade}><b>{bytes(sum((u) => u.Bytes))}</b></td><td /></>}
+                  <td className="n" title="The slowest row, not a sum"><small className="muted">max </small><b>{worst != null ? ms(worst) : "–"}</b></td>
+                  <td className="n" title={d.Platform === "powermax" ? "Sum of the rows: a parent group's IOPS include its children's, so cascaded groups count twice" : "Sum of the rows"}><b>{iopsShort(sum((u) => u.IOPS))}</b></td>
+                </tr>
+              </tfoot>
+            );
+          })()}
         </table>
       </div>
       <div className="st-foot">
@@ -514,7 +547,7 @@ function SwitchPortLink({ sw, port, fabric }: { sw?: string; port?: string; fabr
   );
 }
 
-function FrontEndTab({ d }: { d: ArrayPageResp }) {
+function FrontEndTab({ d, pick = "" }: { d: ArrayPageResp; pick?: string }) {
   if (d.Platform === "vast") {
     return d.FEPorts.length === 0 ? <NotHere>No CNodes or DNodes known on this cluster.</NotHere> : (
       <div className="scroll">
@@ -548,7 +581,7 @@ function FrontEndTab({ d }: { d: ArrayPageResp }) {
                 <tr key={p.Port} className={bad ? "ar-hot" : undefined}>
                   <td className="mono"><Link to={pflexSDSHref(d.Name, p.Port)}>{p.Port}</Link></td>
                   <td>{p.State ? <span className={bad ? "tag crit" : "muted"}>{p.State}</span> : <span className="muted">–</span>}</td>
-                  <td>{p.Director || <span className="muted">–</span>}</td>
+                  <td>{p.Director ? <Link to={objectHref("pd", { system: d.Name, pd: p.Director })}>{p.Director}</Link> : <span className="muted">–</span>}</td>
                   <td className="n"><Link className="more" to={`/impact${qs({ kind: "sds", value: `${d.Name}/${p.Port}` })}`}>Impact if down</Link></td>
                 </tr>
               );
@@ -586,7 +619,9 @@ function FrontEndTab({ d }: { d: ArrayPageResp }) {
           </thead>
           <tbody>
             {d.FEPorts.map((p, i) => (
-              <tr key={`${p.Port}|${p.Switch}|${p.SwPort}|${i}`} className={busyTone(p.Busy) === "crit" ? "ar-hot" : undefined}>
+              // ?port=FA-3D:4 (a link that names one port): that row is marked and scrolled to.
+              <tr key={`${p.Port}|${p.Switch}|${p.SwPort}|${i}`} className={[busyTone(p.Busy) === "crit" ? "ar-hot" : "", pick && pick === p.Port ? "ar-pick" : ""].filter(Boolean).join(" ") || undefined}
+                ref={pick && pick === p.Port ? (el) => el?.scrollIntoView({ block: "center" }) : undefined} aria-current={pick && pick === p.Port ? "true" : undefined}>
                 <td className="mono">{d.Platform === "powermax" ? <Link to={pmaxPortHref(d.Name, p.Port)}>{p.Port}</Link> : d.Platform === "ontap" && p.WWPN ? <Link to={naLIFHref(p.WWPN)}>{p.Port}</Link> : p.Port}</td>
                 <td className="mono">{d.Platform === "powermax" && p.Director ? <Link to={pmaxDirHref(d.Name, p.Director)}>{p.Director}</Link> : p.Director && d.Platform === "ontap" ? <Link to={objLink("netapp-node", { cluster: d.Name, node: p.Director })} title={`Open node ${p.Director}`}>{p.Director}</Link> : p.Director || <span className="muted">–</span>}</td>
                 {d.Platform === "powermax" ? <td className={`n ${busyTone(p.Busy)}`}>{pct(p.Busy)}</td> : <td>{p.State || <span className="muted">–</span>}</td>}
@@ -637,9 +672,9 @@ function ReplTab({ d }: { d: ArrayPageResp }) {
               return (
                 <tr key={`${r.System}|${r.Object}|${r.Group}|${i}`} className={r.Severity === "crit" ? "ar-hot" : undefined}>
                   <td><span className={`tag ${replTag[r.Severity]}`}>{r.Problem || "ok"}</span></td>
-                  <td className="mono">{r.Kind === "srdf" ? <Link to={`/luns${qs({ group: `${r.System}/${r.Object}` })}`}>{r.Object}</Link> : r.Object}
+                  <td className="mono">{r.Kind === "srdf" ? <Link to={objectHref("sg", { array: r.System, sg: r.Object })}>{r.Object}</Link> : r.Object}
                     {r.Kind === "srdf" && <span className="sub">{local ? "R1 here" : "R2 here"}{r.Group ? ` · RDF group ${r.Group}` : ""}</span>}</td>
-                  <td>{r.Kind === "srdf" && other ? <Link to={arrayHref(other)}>{arrayLabel(other)}</Link> : other || <span className="muted">–</span>}</td>
+                  <td>{r.Kind === "srdf" && other ? <Link to={arrayHref(other, undefined, "powermax")}>{arrayLabel(other)}</Link> : other || <span className="muted">–</span>}</td>
                   <td>{r.Mode || r.Schedule || <span className="muted">–</span>}</td>
                   <td className="n">{lagText(r, d.ReplSince?.[r.Object])}</td>
                   <td className="ar-what"><span title={r.Text}>{r.Text}</span></td>
@@ -658,8 +693,36 @@ const HOSTS_SHOWN = 25;
 
 function HostsTab({ d }: { d: ArrayPageResp }) {
   // PowerFlex: its hosts are its SDCs (an SDC is an ESXi host, an OpenShift node or another host).
-  if (d.Platform === "powerflex") return d.SDCs?.length ? <SDCList sdcs={d.SDCs} /> : <NotHere>No SDC is mapped to this PowerFlex system, or its SDC list was not read.</NotHere>;
-  return <HostsLists d={d} />;
+  if (d.Platform === "powerflex") return d.SDCs?.length ? <SDCList sdcs={d.SDCs} system={d.Name} /> : <NotHere>No SDC is mapped to this PowerFlex system, or its SDC list was not read.</NotHere>;
+  return <>{d.Platform === "powermax" && d.MaskingViews?.length ? <MaskingViews d={d} /> : null}<HostsLists d={d} /></>;
+}
+
+/** PowerMax: initiator groups and their masking views, each name opening its page (PG: the masking view lists its ports). */
+function MaskingViews({ d }: { d: ArrayPageResp }) {
+  const [all, setAll] = useState(false);
+  const mv = d.MaskingViews ?? [];
+  const shown = all ? mv : mv.slice(0, HOSTS_SHOWN);
+  return (
+    <div className="ar-sdcs">
+      <div className="ar-sub"><h3>Initiator groups and masking views</h3><span className="note">{num(new Set(mv.map((x) => x.IG)).size)} initiator groups, {num(mv.length)} masking views</span></div>
+      <div className="scroll">
+        <table className="st-tbl st-1l">
+          <thead><tr><th>Initiator group</th><th>Masking view</th><th>Storage group</th><th>Port group</th></tr></thead>
+          <tbody>
+            {shown.map((x) => (
+              <tr key={x.Name}>
+                <td>{objectHref("ig", { array: d.Name, ig: x.IG }) ? <Link to={objectHref("ig", { array: d.Name, ig: x.IG })}>{x.IG}</Link> : <span className="muted">–</span>}</td>
+                <td><Link to={objectHref("mview", { array: d.Name, name: x.Name })}>{x.Name}</Link></td>
+                <td>{objectHref("sg", { array: d.Name, sg: x.SG }) ? <Link to={objectHref("sg", { array: d.Name, sg: x.SG })}>{x.SG}</Link> : <span className="muted">–</span>}</td>
+                <td title="Its ports are listed on the masking view's page">{x.PG || <span className="muted">–</span>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {!all && mv.length > shown.length && <div className="st-foot"><span>{num(shown.length)} of {num(mv.length)}</span><button type="button" className="btn xs" onClick={() => setAll(true)}>Show all {num(mv.length)}</button></div>}
+    </div>
+  );
 }
 
 /** "12 ESXi, 30 OpenShift, 2 not matched", for the Hosts tile. */
@@ -672,7 +735,7 @@ function sdcSummary(sdcs: ArraySDC[]): string {
 const sdcOk = (s: string) => !s || /^connected$/i.test(s);
 
 /** PowerFlex: every SDC (the PowerFlex driver on a host) and the ESXi host or OpenShift node it is. */
-function SDCList({ sdcs }: { sdcs: ArraySDC[] }) {
+function SDCList({ sdcs, system }: { sdcs: ArraySDC[]; system: string }) {
   const [all, setAll] = useState(false);
   const shown = all ? sdcs : sdcs.slice(0, HOSTS_SHOWN);
   const none = sdcs.filter((s) => !s.Host && !s.OCPNode).length;
@@ -687,7 +750,7 @@ function SDCList({ sdcs }: { sdcs: ArraySDC[] }) {
           <tbody>
             {shown.map((s) => (
               <tr key={s.ID}>
-                <td title={s.GUID ? `GUID ${s.GUID}, id ${s.ID}` : `id ${s.ID}`}>{s.Name}{s.OS && <span className="muted"> {s.OS}</span>}</td>
+                <td title={s.GUID ? `GUID ${s.GUID}, id ${s.ID}` : `id ${s.ID}`}>{s.Name ? <Link to={pflexSDCHref(system, s.Name)}>{s.Name}</Link> : s.ID}{s.OS && <span className="muted"> {s.OS}</span>}</td>
                 <td>{s.Host ? <><Link to={`/hosts/${enc(s.VC)}/${enc(s.Host)}`}>{s.Host}</Link> <span className="muted" title={`matched by ${s.How}`}>{s.VC}</span></>
                   : s.OCPNode ? <><Link to={`/ocp${qs({ cluster: s.OCPCluster })}`} title={`OpenShift node, matched by ${s.How}`}>{s.OCPNode}</Link> <span className="muted">OpenShift {s.OCPCluster}</span></>
                   : <span className="muted" title="Not matched to an ESXi host or OpenShift node SANset reads (control device, name, IP, CSI node id or mapped volumes): another host">other host</span>}</td>

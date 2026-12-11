@@ -11,9 +11,11 @@ import { Select } from "../components/Select";
 import { Chips } from "../components/Chips";
 import { trendNote } from "../captrend";
 import { ArrayLink } from "../components/ArrayLink";
+import { EstateTrend } from "./CapacityTrend";
 import { hasPlatform, usePresent } from "../components/present";
 import { ExportCSV } from "../components/ExportCSV";
 import { ErrLine, Failed, Loading } from "../components/Status";
+import { objectHref } from "../links";
 
 // Capacity overview and search: one list over arrays, pools, storage groups, owners,
 // datastores and datastore clusters (GET /api/capacity/find), filtered, sorted and paged on the server.
@@ -40,7 +42,7 @@ export function capLink(r: CapRow): string {
   switch (r.Kind) {
     case "array": return arrayHref(r.Array, "capacity", r.Platform);
     case "pool": return `/capacity${qs({ view: "pools", platform: r.Platform, pool: `${r.Platform}/${r.Array}/${r.Name}` })}`;
-    case "group": return r.Platform === "powermax" ? `/luns${qs({ group: `${r.Array}/${r.Name}` })}` : `/capacity${qs({ view: "groups", array: r.Array, q: r.Name })}`;
+    case "group": return r.Platform === "powermax" ? objectHref("sg", { array: r.Array, sg: r.Name }) : `/capacity${qs({ view: "groups", array: r.Array, q: r.Name })}`;
     case "owner": return `/capacity${qs({ view: "groups", owner: r.Name })}`;
     case "datastore": return r.NAA ? `/luns/${enc(r.NAA)}` : `/capacity${qs({ kind: "datastore", q: r.Name })}`;
     case "dscluster": return `/capacity${qs({ kind: "datastore", vc: r.VC ?? "", parent: r.Name })}`;
@@ -105,7 +107,17 @@ function columns(warn: number) {
     }),
     c.accessor("Free", { id: "free", header: "Free", size: 90, meta: { num: true }, cell: (x) => (x.getValue() === null ? <span className="muted">–</span> : bytes(x.getValue()!) || "0") }),
     c.accessor("Growth", { id: "growth", header: "30 days", size: 90, meta: { num: true }, cell: (x) => <Growth g={x.getValue()} /> }),
-    c.accessor("DaysLeft", { id: "days", header: "Full in", size: 104, meta: { num: true }, cell: (x) => <Days d={x.getValue()} warn={warn} trend={x.row.original.Trend} /> }),
+    c.accessor("DaysLeft", {
+      id: "days", header: "Full in", size: 124, meta: { num: true, title: "Days until full at the trend. Arrays: until their first pool is full (the others may still have room)" },
+      cell: (x) => {
+        const r = x.row.original;
+        const d = <Days d={x.getValue()} warn={warn} trend={r.Trend} />;
+        // An array is "full" when its first pool is: say which, so 30 d does not read as the whole array (review O10).
+        if (r.Kind !== "array" || x.getValue() === null || r.Count <= 1) return d;
+        const pool = r.FirstPool ? `first full: ${r.FirstPool}` : `first ${poolWord[r.Platform] ?? "pool"} to fill`;
+        return <span title={`The first of its ${r.Count} pools to fill${r.FirstPool ? ` is ${r.FirstPool}` : ""}; ${bytes(r.Free ?? 0) || "0"} free on the array in all`}>{d}<span className="sub">{pool}</span></span>;
+      },
+    }),
     c.display({
       id: "count", header: "Holds", size: 110, meta: { num: true },
       cell: (x) => {
@@ -168,6 +180,7 @@ function Overview({ win, warn, platform, array, vc, onStatus }: { win: string; w
         <button type="button" className="kpi" onClick={() => onStatus("full")}><b className={o.Full ? "warn" : undefined}>{num(o.Full)}</b><div><span>{o.Full === 1 ? "pool" : "pools"} 90% or more used</span><small>{num(o.Shrinkers)} getting emptier</small></div></button>
       </div>
       )}
+      {!unread && cq.data && <EstateTrend win={win} pools={(cq.data.Pools ?? []).filter((p) => (!platform || p.Platform === platform) && (!array || p.Array === array))} />}
       {(o.Soon.length > 0 || o.Growers.length > 0) && (
         <div className="cols cap-ov">
           <section className="pn" aria-labelledby="h-soon">

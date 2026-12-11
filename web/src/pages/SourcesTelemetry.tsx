@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { ArrayLink } from "../components/ArrayLink";
 import { api, lists, num, srcName, type TelemetryState } from "../api";
 import { useUrlState } from "../components/urlState";
+import { ageText, useFreshness } from "../components/Stale";
 
 // PowerMax 10.5 telemetry intake (docs/powermax-telemetry.md): per array,
 // the setting and how the last cycle read it. Shown only when a Unisphere
@@ -26,6 +27,9 @@ export function PowerMaxTelemetry() {
     refetchInterval: 60_000, retry: false,
   });
   const d = q.data;
+  // An array read from a late Unisphere has old numbers, whatever its stream says (docs/freshness.md).
+  const fresh = useFreshness().data;
+  const oldOf = (inst: string) => { const s = fresh?.Sources.find((x) => x.Type === "unisphere" && x.Name === inst && x.Stale); return s?.AgeSeconds != null ? ageText(s.AgeSeconds) : ""; };
   if (!d || (d.Rows.length === 0 && !d.Receiver)) return null;
   const c = d.Counts ?? {};
   const rows = tel ? d.Rows.filter((r) => r.Via === tel) : d.Rows;
@@ -55,8 +59,9 @@ export function PowerMaxTelemetry() {
                 <td><ArrayLink name={r.Array} /></td>
                 <td>{r.Mode}{r.Override && <span className="muted" title="This array has its own setting"> (this array)</span>}</td>
                 <td><span className={`tag ${tag}`}>{label}</span></td>
-                <td className="n">{r.Age != null ? ageShort(r.Age) + " ago" : <span className="muted">–</span>}</td>
-                <td className="note">{r.Note}{r.Unmapped?.length ? <> Not placed: <code>{r.Unmapped.slice(0, 3).join(", ")}</code>{r.Unmapped.length > 3 ? ` and ${r.Unmapped.length - 3} more` : ""}.</> : null}</td>
+                {/* A stream seen but not used (setting poll, or Unisphere read to close a gap): its age is not the numbers' age. */}
+                <td className="n">{r.Age != null ? (r.Via === "telemetry" ? `${ageShort(r.Age)} ago` : <span className="muted" title="The array streams, but this cycle's numbers came from Unisphere">{ageShort(r.Age)} ago, not used</span>) : <span className="muted">–</span>}</td>
+                <td className="note">{r.Note}{r.Via !== "telemetry" && oldOf(r.Instance) ? <> <b>Numbers {oldOf(r.Instance)} old:</b> {srcName(r.Instance)} is late.</> : null}{r.Unmapped?.length ? <> Not placed: <code>{r.Unmapped.slice(0, 3).join(", ")}</code>{r.Unmapped.length > 3 ? ` and ${r.Unmapped.length - 3} more` : ""}.</> : null}</td>
               </tr>
             );
           })}</tbody>

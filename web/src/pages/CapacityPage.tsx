@@ -18,6 +18,7 @@ import { StaleNote } from "../components/Stale";
 import { EverySite, Purpose } from "../components/Purpose";
 import { Select } from "../components/Select";
 import { ExportCSV } from "../components/ExportCSV";
+import { objectHref, poolHref, unitHref } from "../links";
 
 const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax SRPs"], ["ontap", "ONTAP aggregates"], ["powerflex", "PowerFlex pools"], ["vast", "VAST clusters"]];
 const platformName: Record<string, string> = { powermax: "PowerMax", ontap: "ONTAP", powerflex: "PowerFlex", vast: "VAST" };
@@ -169,7 +170,7 @@ function GroupBreakdown({ p, groups }: { p: Pool; groups: ArrayGroup[] }) {
         <div className="tm rest" style={{ flex: `${Math.max(free, p.Total * 0.08)} 1 0` }}>{bytes(free)} free</div>
       </div>
       <ul className="st-grow" style={{ padding: 0 }}>
-        {[...top.map((g) => ({ k: g.Group, label: g.Group, n: g.Bytes, d: g.Devices, to: `/luns?group=${enc(`${g.Array}/${g.Group}`)}` })),
+        {[...top.map((g) => ({ k: g.Group, label: g.Group, n: g.Bytes, d: g.Devices, to: objectHref("sg", { array: g.Array, sg: g.Group }) })),
           ...(rest.length ? [{ k: "rest", label: `${rest.length} other storage groups`, n: restB, d: rest.reduce((x, g) => x + g.OwnDevices, 0), to: `/luns?array=${enc(p.Array)}` }] : [])].map((r) => (
           <li key={r.k}>
             <span><Link to={r.to}>{r.label}</Link></span>
@@ -263,7 +264,7 @@ function PoolsView() {
                     <tr key={key(p)} aria-selected={sel === p} onClick={() => setPick(key(p))}
                       style={{ cursor: "pointer", ...(sel === p ? { background: "var(--sand-2)", boxShadow: "inset 3px 0 0 var(--ink)" } : {}) }}>
                       <td><button type="button" className="linkish" style={{ textDecoration: "none" }} aria-pressed={sel === p} title={`Show ${p.Name} on ${label(p)} below`} onClick={(e) => { e.stopPropagation(); setPick(key(p)); }}><b>{label(p)}</b></button>{p.Platform !== "powermax" && <span className="muted"> {platformName[p.Platform]}</span>}</td>
-                      <td className="muted">{p.Name}</td>
+                      <td className="muted">{poolHref(p.Platform, p.Array, p.Name) ? <Link to={poolHref(p.Platform, p.Array, p.Name)} onClick={(e) => e.stopPropagation()} title={`Open pool ${p.Name}`}>{p.Name}</Link> : p.Name}</td>
                       <td className="n">{bytes(p.Used)} of {bytes(p.Total)}</td>
                       <td className="n">{p.New || p.Stale ? <span className="muted">–</span> : <>{p.GrowthPerDay > 0 ? "+" : ""}{bytes(Math.abs(p.GrowthPerDay * 30)) || "0"}{p.GrowthPerDay < 0 ? " less" : ""}</>}</td>
                       <td>
@@ -297,7 +298,7 @@ function PoolsView() {
         <div className={sel.Platform === "powermax" ? "cols" : undefined}>
           {sel.Platform === "powermax" && (
             <section className="pn">
-              <div className="ph"><h2>Storage groups<span className="count"><ArrayLink name={sel.Array} tab="capacity" platform={sel.Platform}>{label(sel)}</ArrayLink> {sel.Name}</span></h2></div>
+              <div className="ph"><h2>Storage groups<span className="count"><ArrayLink name={sel.Array} tab="capacity" platform={sel.Platform}>{label(sel)}</ArrayLink> {poolHref(sel.Platform, sel.Array, sel.Name) ? <Link to={poolHref(sel.Platform, sel.Array, sel.Name)}>{sel.Name}</Link> : sel.Name}</span></h2></div>
               <GroupBreakdown p={sel} groups={gq.data ?? []} />
             </section>
           )}
@@ -344,7 +345,7 @@ function SurgePanel() {
             {list.map((x) => (
               <tr key={x.Platform + x.Array + x.Pool}>
                 <td><ArrayLink name={x.Array} tab="capacity" platform={x.Platform} />{x.Platform !== "powermax" && <span className="note"> {platformName[x.Platform] ?? x.Platform}</span>}</td>
-                <td>{x.Pool}</td>
+                <td>{poolHref(x.Platform, x.Array, x.Pool) ? <Link to={poolHref(x.Platform, x.Array, x.Pool)}>{x.Pool}</Link> : x.Pool}</td>
                 <td className="n crit">+{bytes(x.Grew)}</td>
                 <td className="n">{bytes(x.Usual)}</td>
                 <td>
@@ -353,7 +354,7 @@ function SurgePanel() {
                       <span className="note">{Math.round(100 * x.Share)}% from </span>
                       {x.Top.map((b, i) => (
                         <span key={b.Name}>{i > 0 && ", "}
-                          {b.Kind === "sg" ? <Link to={`/luns?group=${enc(`${x.Array}/${b.Name}`)}`}>{b.Name}</Link> : b.Name} +{bytes(b.Grew)}
+                          {b.Kind === "sg" ? <Link to={objectHref("sg", { array: x.Array, sg: b.Name })}>{b.Name}</Link> : unitHref(x.Platform, x.Array, b.Name) ? <Link to={unitHref(x.Platform, x.Array, b.Name)}>{b.Name}</Link> : b.Name} +{bytes(b.Grew)}
                           {b.Claims && b.Claims.length > 0 && <span className="note" title={b.Claims.slice(0, 20).join("\n")}> ({num(b.Claims.length)} PVC{b.Claims.length > 1 ? "s" : ""}{b.Namespaces?.length ? ` in ${b.Namespaces.slice(0, 2).join(", ")}${b.Namespaces.length > 2 ? ` +${b.Namespaces.length - 2}` : ""}` : ""})</span>}
                         </span>
                       ))}

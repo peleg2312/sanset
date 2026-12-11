@@ -431,7 +431,7 @@ func objLUNVMs(ctx context.Context, s *Server, t *topology.Snapshot, q url.Value
 		return nil, err
 	}
 	p := &ObjPage{Kind: "lun-vms", KindLabel: "VMs on a LUN", Name: naa, Verdict: ObjVerdict{Tone: "info", Title: "VMs on this LUN"}}
-	p.Tables = append(p.Tables, s.objTopVMs(ctx, vms, ""))
+	p.Tables = append(p.Tables, s.objTopVMsOn(ctx, t, vms, []string{naa}, 0, false, ""))
 	return p, nil
 }
 

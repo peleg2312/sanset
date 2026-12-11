@@ -7,17 +7,29 @@ export type ObjMetric = {
   Key: string; Label: string; Unit: string; Group: string;
   Now?: number | null; Avg?: number | null; Peak?: number | null; PeakAt?: number; Normal?: number | null;
   Limit?: number | null; LimitLabel?: string; Tone?: string; Note?: string; Points?: [number, number][]; Lower?: boolean;
+  /** The object's own number (its IOPS, MB/s, rate-weighted latency): drawn in the Totals row. */
+  Total?: boolean;
+  /** The usual range: 10th and 90th percentile of the 7 days before (a band on the Totals charts). */
+  NormalLo?: number | null; NormalHi?: number | null;
 };
-export type ObjCol = { Key: string; Label: string; Unit?: string; Title?: string };
+/** A pool's space at a glance (internal/api/obj.go ObjCapacity): used of size, growth and days to full. */
+export type ObjCapacity = {
+  Used: number; Size: number; Free: number; Pct: number; Subscribed?: number; PerDay?: number | null; DaysLeft?: number | null;
+  New?: boolean; Window: string; Points?: [number, number][]; Tone?: string; Note?: string; Href?: string;
+};
+export type ObjCol = { Key: string; Label: string; Unit?: string; Title?: string; Agg?: "sum" | "max" | "none" };
 export type ObjCell = { Text?: string; Num?: number | null; Href?: string; Tone?: string; Hint?: string };
 export type ObjRow = { Cells: ObjCell[]; Tone?: string };
-export type ObjTable = { Key: string; Title: string; Note?: string; Cols: ObjCol[]; Rows: ObjRow[] | null; Total: number; Open: boolean; More?: string; Tab?: string };
+export type ObjTable = { Key: string; Title: string; Note?: string; Cols: ObjCol[]; Rows: ObjRow[] | null; Total: number; Open: boolean; More?: string; Tab?: string; Totals?: ObjCell[] };
 /** A line per member (LUN, volume, device, port, VM) of one metric (internal/api/obj_members.go). */
 export type ObjSeriesLine = { Name: string; Href?: string; Points: [number, number][]; Now: number; Avg: number; Peak: number };
 export type ObjSeriesSet = { Key: string; Title: string; Unit: string; Tab?: string; Note?: string; Lines: ObjSeriesLine[] | null; Others?: number };
 export type ObjPageResp = {
   Kind: string; KindLabel: string; Concept?: string; ConceptOf?: string; Name: string; Sub?: string; Up?: ObjLink[]; Verdict: ObjVerdict;
   Facts?: ObjFact[]; Metrics?: ObjMetric[]; Problems?: ObjLine[]; Tables?: ObjTable[]; Actions?: ObjLink[]; Notes?: string[]; Series?: ObjSeriesSet[]; Range: string;
+  Capacity?: ObjCapacity;
+  /** Its numbers come from a source past its stale limit (its array's Unisphere, its PowerFlex gateway). */
+  Stale?: { Type: string; Source: string; Object: string; AgeSeconds?: number | null; Note: string; Reason?: string };
 };
 
 /** The UI address of an object page: /o/<kind>?k=v... (empty values left out). */

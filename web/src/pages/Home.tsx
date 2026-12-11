@@ -8,6 +8,7 @@ import type { FabricHealth } from "./FabricPage";
 import { Failed, Loading, LoadingRows } from "../components/Status";
 import { Sev } from "../components/Sev";
 import { objLink } from "../data/objects";
+import { objectHref, poolHref, unitHref } from "../links";
 import { ChangeList, historyStart } from "../components/ChangeList";
 import { ageText, useFreshness } from "../components/Stale";
 import { feeds } from "../srcfeeds";
@@ -54,11 +55,12 @@ function Treemap({ e }: { e: Estate }) {
   // Arrays whose Unisphere is stale show faded, with the age in the tooltip: their IOPS is not live.
   const f = useFreshness().data;
   const oldSrc = new Map((f?.Sources ?? []).filter((x) => x.Stale && x.Type === "unisphere").map((x) => [x.Name, x]));
-  const old = (a: string) => oldSrc.get(f?.Arrays[a] ?? "");
+  const old = (a: string) => (f?.Streams?.[a] != null ? undefined : oldSrc.get(f?.Arrays[a] ?? "")); // a streaming array is live
   const arrays = [...(e.Arrays ?? [])].sort((a, b) => b.IOPS - a.IOPS);
   if (!arrays.length) return <div className="empty">No array metrics yet.</div>;
-  // Warn when the worst group is close to the slow rule: within 80% of slowMs and already past the ratio.
-  const drift = (a: ArrayHealth) => a.SlowGroups > 0 || ((a.WorstNow ?? 0) >= 0.8 * e.SlowMs && a.Ratio >= e.SlowRatio);
+  // Off normal only when the worst group is past the slow line too (latState, as everywhere else): "×5 normal" on a
+  // 1.2 ms group is noise, and 20 of 25 arrays carried it (review O11). Otherwise the tile is just its IOPS.
+  const drift = (a: ArrayHealth) => a.SlowGroups > 0 || worstOverSlow(a, e.SlowMs, e.SlowRatio);
   const off = arrays.filter(drift);
   const target = Math.max(off.length, 6);
   const big = arrays.filter((a) => !off.includes(a)).slice(0, Math.max(0, target - off.length));
@@ -74,8 +76,8 @@ function Treemap({ e }: { e: Estate }) {
           const st = a.Cause === "director" ? "crit" : drift(a) ? "warn" : "";
           const o = old(a.Array);
           return (
-            // An off-normal tile opens its worst storage group's LUNs (as Also off normal does); a calm one the heatmap.
-            <Link key={a.Array} className={`hm-arr ${st}${o ? " old" : ""}`} to={st === "crit" ? "/neighbours" : st && a.Worst ? `/luns?group=${enc(`${a.Array}/${a.Worst}`)}` : "/heatmap"}
+            // The tile names the array: it opens the array (a saturated front end on its Front end tab; an off-normal one on its worst group).
+            <Link key={a.Array} className={`hm-arr ${st}${o ? " old" : ""}`} to={st === "crit" ? objectHref("array", { name: a.Array, platform: "powermax", tab: "frontend" }) : (st && objectHref("sg", { array: a.Array, sg: a.Worst })) || objectHref("array", { name: a.Array, platform: "powermax" })}
               title={`PowerMax ${a.Array}: ${kilo(a.IOPS)} IOPS${e.ArraysAsOf?.[a.Array] ? ` as of ${fmtTime(e.ArraysAsOf[a.Array])}` : ""}. ${o ? `Stale: numbers ${ageText(o.AgeSeconds ?? 0)} old (${o.Name}). ` : ""}${st === "crit" ? `Front end ${Math.round(a.Busy ?? 0)}% busy. ` : ""}${a.Groups} storage groups${a.SlowGroups ? `, ${a.SlowGroups} slow` : ""}, worst ${a.Worst} at ${ms(a.WorstNow)}${st && knownRatio(a) ? `, ${ratio(a.Ratio)} normal` : ""}`}>
               <span className="hm-arr-t"><b>{arrayLabel(a.Array)}</b></span>
               <span className="hm-arr-s">{st === "crit" ? <em>FE {Math.round(a.Busy ?? 0)}% busy</em> : st ? <em>{tileSignal(a)}</em> : <span>normal</span>}<span className="hm-arr-io">{kilo(a.IOPS)} IOPS</span></span>
@@ -93,6 +95,9 @@ function Treemap({ e }: { e: Estate }) {
 
 // A ratio of 1 is "no normal known yet" (first weeks, or a new group): say how many groups are slow instead of "×1.0".
 const knownRatio = (a: ArrayHealth) => a.Ratio > 1.05;
+/** The array's worst storage group is over the slow line (latState "crit": past SlowMs and, with a normal, SlowRatio times it). */
+const worstOverSlow = (a: ArrayHealth, slowMs: number, slowRatio: number) =>
+  a.WorstNow != null && latState(a.WorstNow, knownRatio(a) ? a.WorstNow / a.Ratio : null, slowMs, slowRatio) === "crit";
 function tileSignal(a: ArrayHealth): string {
   return knownRatio(a) ? `${ratio(a.Ratio)} normal` : a.SlowGroups ? `${a.SlowGroups} slow group${a.SlowGroups === 1 ? "" : "s"}` : `worst ${ms(a.WorstNow)}`;
 }
@@ -334,7 +339,7 @@ export function Home() {
       case "director":
         title = <b>{arrayLabel(c.Array)}: FE directors {Math.round(c.Busy ?? 0)}% busy</b>;
         sub = `${n} slow group${n === 1 ? "" : "s"} on ${(c.Items ?? []).slice(0, 3).join(", ")}`;
-        to = "/neighbours";
+        to = c.Items?.length === 1 ? objectHref("director", { array: c.Array, director: c.Items[0] }) : objectHref("array", { name: c.Array, platform: "powermax", tab: "frontend" });
         break;
       case "writepend":
         title = <b>{arrayLabel(c.Array)}: cache write pending {Math.round(c.Pending ?? 0)}%</b>;
@@ -354,7 +359,7 @@ export function Home() {
       case "pool":
         title = <b>PowerFlex {c.Array}, pool {c.Group}{c.Rebuilding ? ": rebuilding" : ""}</b>;
         sub = `${n} volume${n === 1 ? "" : "s"} slow, ${lat}`;
-        to = `/heatmap?platform=powerflex&array=${enc(c.Array)}`;
+        to = objectHref("pool", { system: c.Array, pool: c.Group }) || `/heatmap?platform=powerflex&array=${enc(c.Array)}`;
         break;
       case "aggr": {
         // One slow volume is that volume's problem (QoS limit, its own load), not the aggregate's: name and open it.
@@ -378,7 +383,7 @@ export function Home() {
       default:
         title = <b>{c.Group}, {arrayLabel(c.Array)}</b>;
         sub = lat;
-        to = `/luns?group=${enc(`${c.Array}/${c.Group}`)}`;
+        to = objectHref("sg", { array: c.Array, sg: c.Group }) || objectHref("array", { name: c.Array, platform: "powermax" });
     }
     const late = c.Kind === "director" || c.Kind === "writepend" || c.Kind === "srdf" || c.Kind === "array" || c.Kind === "group" ? arrAsOf(c.Array) : "";
     if (late) sub = <>{sub} · <span className="warn">{late}, Unisphere late</span></>;
@@ -599,9 +604,9 @@ export function Home() {
               {/* Same rule as everywhere else: red only past the slow line, not on ratio alone. */}
               <Sev s={latState(o.NowMs, o.NormalMs, e?.SlowMs, e?.SlowRatio) === "crit" ? "crit" : "warn"} compact />
               <span className="hm-pt" title={`${o.ID}, ${o.Kind === "sg" ? arrayLabel(o.System) : o.System}: write ${ms(o.NowMs)}, ${o.NoNormal ? "normal not known yet" : `normal ${ms(o.NormalMs)}`}`}>
-                {o.Kind === "sg" ? <Link to={`/luns?group=${enc(`${o.System}/${o.ID}`)}`}><b>{o.ID}</b></Link>
-                  : o.Kind === "pflex" ? <Link to={`/luns?pfvolume=${enc(`${o.System}/${o.ID}`)}`}><b>{o.ID}</b></Link>
-                  : o.Kind === "ontap" ? <Link to={`${arrayHref(o.System, "groups", "ontap")}&uq=${enc(o.ID)}`}><b>{o.ID}</b></Link>
+                {o.Kind === "sg" ? <Link to={objectHref("sg", { array: o.System, sg: o.ID })}><b>{o.ID}</b></Link>
+                  : o.Kind === "pflex" ? <Link to={objectHref("pfvol", { system: o.System, volume: o.ID })}><b>{o.ID}</b></Link>
+                  : o.Kind === "ontap" ? <Link to={unitHref("ontap", o.System, o.ID)}><b>{o.ID}</b></Link>
                   : heatPlatform[o.Kind] ? <Link to={`/heatmap?platform=${heatPlatform[o.Kind]}&array=${enc(o.System)}`}><b>{o.ID}</b></Link> : <b>{o.ID}</b>}
                 <span className="note"> {o.Kind === "sg" ? arrayLabel(o.System) : o.System}</span>
               </span>
@@ -622,7 +627,7 @@ export function Home() {
   );
   const arrEmpty = e && !e.Arrays?.length ? "No array metrics yet" : !e && !est.isPending ? `${apiDown(est.error) ? "SANset's API is not answering" : "Metrics are not reachable"}, so array health is unknown` : undefined;
   const arraysPane = arr && (
-    <Pane id="h-arrays" title="Arrays, busiest first" note="FE busy: front end nearly full · ×N: worst group vs its normal" empty={arrEmpty}>
+    <Pane id="h-arrays" title="Arrays, busiest first" note="FE busy: front end nearly full · ×N: worst group vs its normal, shown only past the slow line" empty={arrEmpty}>
       {e ? <Treemap e={e} /> : <TileSkeleton />}
     </Pane>
   );
@@ -633,7 +638,8 @@ export function Home() {
         <ul className="hm-rows">
           {pools.slice(0, top).map((p) => (
             <li key={p.Platform + p.Array + p.Name}>
-              <span className="hm-pt"><Link to={`/capacity?pool=${enc(`${p.Platform}/${p.Array}/${p.Name}`)}`}>{arrayLabel(p.Array)}</Link> <span className="note">{p.Name}</span></span>
+              <span className="hm-pt"><Link to={objectHref("array", { name: p.Array, platform: p.Platform })}>{arrayLabel(p.Array)}</Link> {poolHref(p.Platform, p.Array, p.Name) ? <Link className="note" to={poolHref(p.Platform, p.Array, p.Name)}>{p.Name}</Link> : <span className="note">{p.Name}</span>}{" "}
+                <Link className="note" to={`/capacity?pool=${enc(`${p.Platform}/${p.Array}/${p.Name}`)}`} title="Its forecast on the Capacity page">forecast</Link></span>
               {usedOf(p) >= POOL_FULL ? <b className="hm-r crit">{Math.round(usedOf(p) * 100)}% used</b>
                 : p.DaysLeft == null ? <b className="hm-r" title="Under 7 days of history: no forecast yet">{Math.round(usedOf(p) * 100)}% used</b>
                 : <b className={`hm-r${p.DaysLeft! < 90 ? " crit" : ""}`}>{Math.round(p.DaysLeft!)} days</b>}

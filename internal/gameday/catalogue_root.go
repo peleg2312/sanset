@@ -11,7 +11,7 @@ func init() {
 var rootGames = []Scenario{
 	{
 		ID: "shared-limit", Title: "The shared limit", Level: "hard", Platforms: []string{"netapp"}, Minutes: 25,
-		Story: "\"{{vm}} has been slow since lunch. Its own load did not change at all.\"",
+		Story: "\"{{vm}} has been slow for about an hour. Its own load did not change at all.\"",
 		Cause: "na-throttle", Accept: []string{"na-neighbour", "na-lun-load"}, Where: "array",
 		Root: &Root{Kind: "volume-lun", Ask: "Which LUN in the volume uses up the limit?"},
 		Fix:  "Give the busy LUN its own QoS policy (or move it to its own volume), so it stops eating the limit the volume's LUNs share.",

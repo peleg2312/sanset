@@ -1,15 +1,16 @@
 import { RangePicker, chartWindow, rangeWords, useChartRange } from "../components/RangePicker";
 import "uplot/dist/uPlot.min.css";
 import "./objects.css";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 import { useUrlState } from "../components/urlState";
 import { useQuery } from "@tanstack/react-query";
 import uPlot from "uplot";
-import { api, num, type DefMarker, type ObjCell, type ObjMetric, type ObjPageResp, type ObjSeriesSet, type ObjTable } from "../api";
+import { api, num, type DefMarker, type ObjCapacity, type ObjCell, type ObjMetric, type ObjPageResp, type ObjSeriesSet, type ObjTable } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { fmtDateTime } from "../format";
 import { DefMarkNote, defMarkPlugin, defPlatform, useDefMarks } from "../components/DefMarks";
+import { StaleNote } from "../components/Stale";
 
 // One page for every object SANset knows that has no page of its own (NetApp volume,
 // aggregate, node, SVM; PowerMax SRP, director, port; PowerFlex pool, SDS, SDC;
@@ -134,6 +135,233 @@ function Chart({ ms, title, defs = [], win }: { ms: ObjMetric[]; title: string; 
   );
 }
 
+// ---- The Totals row (audit 2026-12-11 WP3): the object's own load, and a pool's space. ----
+// Lines from metrics marked Total (internal/api/obj.go): IOPS, MB/s and rate-weighted latency of the
+// object itself, each with its usual range (10th-90th percentile of the 7 days before) as a band and
+// its limit dashed. Drawn above the tabs on every object page, and on the array, host and incident
+// pages through ObjTotals.
+
+/** A vertical mark on a chart: an incident's start, a signal's start or end. */
+export type ChartMark = { t: number; label: string; color?: string; dash?: boolean };
+
+function markPlugin(marks: ChartMark[]): uPlot.Plugin {
+  return {
+    hooks: {
+      draw: (u) => {
+        if (!marks.length) return;
+        const ctx = u.ctx, r = devicePixelRatio;
+        const [x0, x1] = [u.scales.x.min ?? 0, u.scales.x.max ?? 0];
+        ctx.save();
+        ctx.font = `600 ${11 * r}px Inter, sans-serif`;
+        ctx.textBaseline = "top";
+        for (const m of marks) {
+          if (!(m.t >= x0 && m.t <= x1)) continue;
+          const x = Math.round(u.valToPos(m.t, "x", true));
+          ctx.strokeStyle = m.color ?? "#1e1b2e";
+          ctx.lineWidth = (m.dash ? 1 : 1.5) * r;
+          ctx.setLineDash(m.dash ? [3 * r, 3 * r] : []);
+          ctx.beginPath();
+          ctx.moveTo(x, u.bbox.top);
+          ctx.lineTo(x, u.bbox.top + u.bbox.height);
+          ctx.stroke();
+          if (m.label) {
+            const w = ctx.measureText(m.label).width + 8 * r;
+            const right = x + w + 4 * r <= u.bbox.left + u.bbox.width;
+            const lx = right ? x + 3 * r : x - w - 3 * r;
+            ctx.fillStyle = "rgba(255,255,255,.9)";
+            ctx.fillRect(lx, u.bbox.top + 2 * r, w, 15 * r);
+            ctx.fillStyle = m.color ?? "#1e1b2e";
+            ctx.fillText(m.label, lx + 4 * r, u.bbox.top + 4 * r);
+          }
+        }
+        ctx.restore();
+      },
+    },
+  };
+}
+
+const TOTAL_COLORS = ["#4b3a9c", "#e8902a", "#2f6b3a", "#cf3f1c"];
+const TOTAL_ORDER = ["iops", "mbps", "latency"];
+const totalTitle: Record<string, string> = { iops: "IOPS", mbps: "Throughput", latency: "Latency", Cache: "Cache write pending", busy: "How busy" };
+
+/** One Totals chart: a line per metric of one group, its usual range as a band, its limit dashed, marks. */
+function TotalChart({ ms, title, win, marks = [] }: { ms: ObjMetric[]; title: string; win?: [number, number]; marks?: ChartMark[] }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState<number | null>(null);
+  const unit = ms[0]?.Unit;
+  const data = useMemo(() => {
+    const ts = [...new Set(ms.flatMap((m) => (m.Points ?? []).map((p) => p[0])))].sort((a, b) => a - b);
+    const idx = new Map(ts.map((t, i) => [t, i]));
+    const cols: (number | null)[][] = ms.map((m) => {
+      const c: (number | null)[] = new Array(ts.length).fill(null);
+      for (const [t, v] of m.Points ?? []) c[idx.get(t)!] = v;
+      return c;
+    });
+    const banded = ms.map((m, i) => ({ m, i })).filter(({ m }) => m.NormalLo != null && m.NormalHi != null);
+    const bands = banded.flatMap(({ m }) => [ts.map(() => m.NormalHi!), ts.map(() => m.NormalLo!)]);
+    const lims = ms.filter((m) => m.Limit).map((m) => ts.map(() => m.Limit!));
+    return { ts, cols, banded, bands, lims };
+  }, [ms]);
+  const markKey = marks.map((m) => `${m.t}${m.label}`).join("|");
+  useEffect(() => {
+    if (!ref.current || data.ts.length < 2) return;
+    const el = ref.current;
+    const series: uPlot.Series[] = [{}];
+    ms.forEach((m, i) => series.push({ label: m.Label, stroke: TOTAL_COLORS[i % TOTAL_COLORS.length], width: 1.75 }));
+    data.banded.forEach(({ i }) => {
+      const c = TOTAL_COLORS[i % TOTAL_COLORS.length];
+      series.push({ label: "usual high", stroke: c + "55", width: 0.5 }, { label: "usual low", stroke: c + "55", width: 0.5 });
+    });
+    ms.filter((m) => m.Limit).forEach((m) => series.push({ label: m.LimitLabel ?? "limit", stroke: "#b4350f", dash: [6, 4], width: 1 }));
+    const bandBase = 1 + ms.length;
+    const bands: uPlot.Band[] = data.banded.map(({ i }, k) => ({ series: [bandBase + 2 * k, bandBase + 2 * k + 1], fill: TOTAL_COLORS[i % TOTAL_COLORS.length] + "1f" }));
+    const lo = Math.min(0, ...ms.map((m) => m.NormalLo ?? 0));
+    const hiData = Math.max(...ms.map((m) => Math.max(m.NormalHi ?? 0, m.Limit && m.Limit < 3 * (m.Peak ?? 0) ? m.Limit : 0, m.Peak ?? 0)));
+    const u = new uPlot({
+      width: el.clientWidth || 400, height: 150, series, bands, legend: { show: false },
+      axes: [{}, { size: 88, values: (_u, vs) => vs.map((v) => fmtObj(v, unit)) }],
+      cursor: { drag: { x: false, y: false } }, plugins: [markPlugin(marks)],
+      hooks: { setCursor: [(uu) => setAt(uu.cursor.idx ?? null)] },
+      scales: { ...(win ? { x: { time: true, range: (): uPlot.Range.MinMax => [win[0], win[1]] } } : {}), y: { range: (_u, _lo, hi) => [lo, Math.max(hi, hiData) > 0 ? Math.max(hi, hiData) * 1.08 : 1] } },
+    }, [data.ts, ...data.cols, ...data.bands, ...data.lims] as uPlot.AlignedData, el);
+    const ro = new ResizeObserver(() => u.setSize({ width: el.clientWidth, height: 150 }));
+    ro.observe(el);
+    return () => { ro.disconnect(); u.destroy(); };
+  }, [data, ms, unit, markKey, win?.[0], win?.[1]]);
+  if (data.ts.length < 2) return null;
+  const when = at != null && data.ts[at] != null ? data.ts[at] : null;
+  return (
+    <div className="ob-chart ob-tchart">
+      <h3>{title}{when != null && <span className="muted"> · {new Date(when * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>}</h3>
+      <ul className="ob-tleg">
+        {ms.map((m, i) => {
+          const v = when != null ? data.cols[i][at!] : m.Now;
+          return (
+            <li key={m.Key} title={m.Note || undefined}>
+              <i style={{ background: TOTAL_COLORS[i % TOTAL_COLORS.length] }} />
+              <span>{m.Label}</span>
+              <b className={when == null && (m.Tone === "crit" || m.Tone === "warn") ? m.Tone : undefined}>{fmtObj(v, m.Unit)}</b>
+              {m.NormalLo != null && m.NormalHi != null && <em>usual {fmtSpan(m.NormalLo, m.NormalHi, m.Unit)}</em>}
+              {m.Limit != null && <em>{m.LimitLabel ?? "limit"} {fmtObj(m.Limit, m.Unit)}</em>}
+            </li>
+          );
+        })}
+      </ul>
+      <div ref={ref} />
+    </div>
+  );
+}
+
+/** "175k–182k IOPS": a range with its unit once when both ends share it. */
+export function fmtSpan(lo: number, hi: number, unit?: string): string {
+  const a = fmtObj(lo, unit), b = fmtObj(hi, unit);
+  const i = a.indexOf(" "), j = b.indexOf(" ");
+  return i > 0 && j > 0 && a.slice(i) === b.slice(j) ? `${a.slice(0, i)}–${b}` : `${a}–${b}`;
+}
+
+/** A pool's space: used of size, free, growth a day, days to full; its daily used with the size dashed and the trend ahead. */
+export function CapacityPanel({ c }: { c: ObjCapacity }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const pts = c.Points ?? [];
+  useEffect(() => {
+    if (!ref.current || pts.length < 2) return;
+    const el = ref.current;
+    const ts = pts.map((p) => p[0]);
+    const used: (number | null)[] = pts.map((p) => p[1]);
+    const ahead: (number | null)[] = pts.map(() => null);
+    // The trend ahead: from the last day, at its growth a day, for up to 90 days or until full.
+    if (c.PerDay && c.PerDay > 0) {
+      const last = pts[pts.length - 1];
+      ahead[ahead.length - 1] = last[1];
+      const days = Math.min(90, Math.ceil(c.DaysLeft ?? 90));
+      for (let d = 7; d <= days; d += 7) { ts.push(last[0] + d * 86400); used.push(null); ahead.push(Math.min(c.Size, last[1] + c.PerDay * d)); }
+    }
+    const size = ts.map(() => c.Size);
+    const u = new uPlot({
+      width: el.clientWidth || 400, height: 150, legend: { show: false },
+      series: [{}, { label: "used", stroke: "#4b3a9c", width: 1.75, fill: "#4b3a9c18" }, { label: "trend", stroke: "#4b3a9c", dash: [4, 4], width: 1.25 }, { label: "size", stroke: "#b4350f", dash: [6, 4], width: 1 }],
+      axes: [{}, { size: 72, values: (_u, vs) => vs.map((v) => fmtObj(v, "bytes")) }],
+      cursor: { drag: { x: false, y: false } },
+      scales: { y: { range: (): uPlot.Range.MinMax => [0, c.Size * 1.05] } },
+    }, [ts, used, ahead, size] as uPlot.AlignedData, el);
+    const ro = new ResizeObserver(() => u.setSize({ width: el.clientWidth, height: 150 }));
+    ro.observe(el);
+    return () => { ro.disconnect(); u.destroy(); };
+  }, [c, pts]);
+  const tone = c.Tone === "crit" ? "crit" : c.Tone === "warn" ? "warn" : undefined;
+  const grow = c.PerDay == null ? null : Math.abs(c.PerDay) < 2 ** 30 ? "flat" : `${c.PerDay > 0 ? "+" : "−"}${fmtObj(Math.abs(c.PerDay), "bytes")} a day`;
+  return (
+    <div className="ob-cap">
+      <div className={`ob-captile ${tone ?? ""}`}>
+        <small>Space</small>
+        <b className={tone}>{Math.round(c.Pct)}% used</b>
+        <span className="ob-capbar" role="img" aria-label={`${Math.round(c.Pct)}% of its size used`}><i className={tone} style={{ width: `${Math.min(100, c.Pct)}%` }} /></span>
+        <span>{fmtObj(c.Used, "bytes")} of {fmtObj(c.Size, "bytes")} · <b>{fmtObj(c.Free, "bytes")} free</b></span>
+        <span>{grow == null ? (c.New ? "No trend yet (under 7 days of history)" : "No trend") : <>Growth {grow} <span className="muted">({c.Window})</span></>}</span>
+        <span>{c.DaysLeft != null ? <>Full in <b className={tone}>{num(Math.round(c.DaysLeft))} days</b></> : grow ? "Not filling" : null}</span>
+        {(c.Subscribed ?? 0) > 0 && <span title="Thin devices' full size against the pool's size">Subscribed {fmtObj(c.Subscribed, "bytes")} ({Math.round(((c.Subscribed ?? 0) / c.Size) * 100)}%)</span>}
+        {c.Note && <span className="warn">{c.Note}</span>}
+        {c.Href && <Link to={c.Href}>Forecast and what fills it</Link>}
+      </div>
+      {pts.length >= 2 && (
+        <div className="ob-chart ob-tchart">
+          <h3>Used space, daily high <span className="muted">· {c.Window}{c.PerDay && c.PerDay > 0 ? ", trend ahead dashed" : ""}; size dashed red</span></h3>
+          <div ref={ref} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The Totals row: the object's own charts by group (IOPS, MB/s, latency, then others), and its space for a pool. */
+export function TotalsRow({ ms, cap, win, marks, title = "Totals", note, tools, pick = (m) => !!m.Total }: { ms: ObjMetric[]; cap?: ObjCapacity; win?: [number, number]; marks?: ChartMark[]; title?: string; note?: string; tools?: ReactNode; pick?: (m: ObjMetric) => boolean }) {
+  const groups = new Map<string, ObjMetric[]>();
+  for (const m of ms) {
+    if (!pick(m) || !(m.Points?.length)) continue;
+    const g = `${m.Group}|${m.Unit}`;
+    groups.set(g, [...(groups.get(g) ?? []), m]);
+  }
+  const rank = (g: string) => { const i = TOTAL_ORDER.indexOf(g.split("|")[0]); return i < 0 ? 9 : i; };
+  const list = [...groups.entries()].sort((a, b) => rank(a[0]) - rank(b[0]));
+  if (!list.length && !cap) return null;
+  return (
+    <section className="pn ob-totals" aria-labelledby="ob-h-tot">
+      <div className="ph">
+        <h2 id="ob-h-tot">{title}</h2>
+        <span className="note">{note ?? "The object itself: summed over its members, latency weighted by their I/O. Shaded: its usual range (10th to 90th percentile of the 7 days before)."}</span>
+        {tools && <div className="tools">{tools}</div>}
+      </div>
+      {list.length > 0 && <div className="ob-charts ob-tcharts">{list.map(([g, l]) => <TotalChart key={g} ms={l} title={totalTitle[l[0].Group] ?? groupTitle[l[0].Group] ?? l[0].Group} win={win} marks={marks} />)}</div>}
+      {cap && <CapacityPanel c={cap} />}
+    </section>
+  );
+}
+
+/** The Totals row of an object with a page of its own (array, ESXi host) or of an incident's main object:
+ *  GET /api/obj/{kind}. With at (unix seconds) the range ends then, not now. */
+export function ObjTotals({ kind, params, range, at, marks, title, note, tools, pick, noCapacity }: { kind: string; params: Record<string, string>; range: string; at?: number; marks?: ChartMark[]; title?: string; note?: string; tools?: ReactNode; pick?: (m: ObjMetric) => boolean; noCapacity?: boolean }) {
+  const p = new URLSearchParams(params);
+  p.set("range", range);
+  if (at) p.set("at", String(at));
+  const key = p.toString();
+  const q = useQuery({
+    queryKey: ["objtotals", kind, key],
+    queryFn: ({ signal }) => api<ObjPageResp>(`/api/obj/${encodeURIComponent(kind)}?${key}`, signal),
+    refetchInterval: at ? false : 120_000, retry: false, staleTime: 60_000,
+  });
+  if (q.isPending) return <section className="pn ob-totals"><div className="ph"><h2>{title ?? "Totals"}</h2><span className="note">Loading…</span>{tools && <div className="tools">{tools}</div>}</div></section>;
+  if (q.isError) return null; // the page around it still answers; its own numbers are below
+  const secs = rangeSecsOf(range);
+  const end = at ?? Math.floor(Date.now() / 60000) * 60;
+  return <TotalsRow ms={q.data.Metrics ?? []} cap={noCapacity ? undefined : q.data.Capacity} win={secs ? [end - secs, end] : undefined} marks={marks} title={title} note={note} tools={tools} pick={pick} />;
+}
+
+/** Seconds in a range the API reads: "6h", "7d" or Go's "5400s". */
+function rangeSecsOf(r: string): number {
+  const m = /^(\d+)([smhd])$/.exec(r);
+  return m ? Number(m[1]) * ({ s: 1, m: 60, h: 3600, d: 86400 } as Record<string, number>)[m[2]] : 0;
+}
+
 function Cell({ c, unit }: { c: ObjCell; unit?: string }) {
   const body = c.Num != null ? fmtObj(c.Num, unit) : c.Text ?? "";
   const cls = c.Tone === "crit" ? "crit" : c.Tone === "warn" ? "warn" : c.Tone === "ok" ? "ok" : undefined;
@@ -188,13 +416,45 @@ function Table({ t, folded }: { t: ObjTable; folded?: boolean }) {
                 ))}
                 {!rows.length && <tr><td colSpan={t.Cols.length} className="muted">None.</td></tr>}
               </tbody>
+              {t.Totals && rows.length > 0 && <TableTotalsRow t={t} />}
             </table>
           </div>
-          {rows.length > more && <div className="st-foot"><span>{num(more)} of {num(rows.length)}</span><button type="button" className="more" onClick={() => setMore(rows.length)}>Show all {num(rows.length)}</button></div>}
-          {t.Total > (t.Rows?.length ?? 0) && <p className="note ob-tnote">Showing the first {num(t.Rows?.length ?? 0)} of {num(t.Total)}.</p>}
+          <TableCount t={t} filtered={filter ? rows.length : null} shown={Math.min(more, rows.length)} onMore={rows.length > more ? (all) => setMore(all ? rows.length : more + 50) : undefined} />
         </>
       )}
     </section>
+  );
+}
+
+/** The totals row: over ALL the table's rows (internal/api/obj_totals.go), not only the ones shown.
+ *  A latency or percent column shows its highest row, marked "max". */
+function TableTotalsRow({ t }: { t: ObjTable }) {
+  return (
+    <tfoot>
+      <tr className="ob-total">{t.Cols.map((c, i) => {
+        const x = t.Totals?.[i] ?? {};
+        if (x.Num == null) return <td key={c.Key} className={c.Unit ? "n" : undefined} title={x.Hint}>{x.Text ? <b>{x.Text}</b> : null}</td>;
+        return <td key={c.Key} className="n" title={x.Hint}>{c.Agg === "max" && <small className="muted">max </small>}<b>{fmtObj(x.Num, c.Unit)}</b></td>;
+      })}</tr>
+    </tfoot>
+  );
+}
+
+/** One count line under a table: "1,891 rows; top 10 shown", with a way to see more. */
+function TableCount({ t, filtered, shown, onMore }: { t: ObjTable; filtered: number | null; shown: number; onMore?: (all: boolean) => void }) {
+  const sent = t.Rows?.length ?? 0;
+  const total = Math.max(t.Total, sent);
+  if (total <= shown && filtered == null) return null;
+  const left = (filtered ?? sent) - shown;
+  return (
+    <div className="st-foot ob-count">
+      <span>
+        {num(total)} rows{filtered != null ? `, ${num(filtered)} match the filter` : ""}; {shown < total ? `top ${num(shown)} shown` : "all shown"}
+        {sent < total && <span className="muted"> (the busiest {num(sent)} are listed here{t.Totals ? "; the totals row counts all " + num(total) : ""})</span>}
+      </span>
+      {onMore && left > 0 && <button type="button" className="more" onClick={() => onMore(false)}>Show {num(Math.min(50, left))} more</button>}
+      {onMore && left > 50 && <button type="button" className="more" onClick={() => onMore(true)}>Show all {num(filtered ?? sent)}</button>}
+    </div>
   );
 }
 
@@ -356,9 +616,26 @@ const MEMBER_WORD: Record<string, string> = {
 };
 const tabOf = (t: ObjTable) => t.Tab || TAB_OF[t.Key] || "about";
 
-type TabDef = { key: string; label: string; crit: number; warn: number };
+/**
+ * A tab: its label, how many rows it holds (count; members, VMs and ports) and how many of them are off normal
+ * (crit, warn). The count is the real number ("Volumes 36"); flagged rows are a dot with a tooltip
+ * ("1 in trouble"), never a number next to the label, which a SAN admin reads as the count (review O6).
+ */
+type TabDef = { key: string; label: string; count?: number; crit: number; warn: number; what: string };
 
-const toneCount = (tables: ObjTable[], tone: string) => tables.reduce((n, t) => n + (t.Rows ?? []).filter((r) => r.Tone === tone || r.Cells.some((c) => c.Tone === tone)).length, 0);
+/** Rows flagged with tone: the most in one table (a tab's tables often list the same rows twice: busiest, biggest). */
+const toneCount = (tables: ObjTable[], tone: string) => tables.reduce((n, t) => Math.max(n, (t.Rows ?? []).filter((r) => r.Tone === tone || r.Cells.some((c) => c.Tone === tone)).length), 0);
+/** How many rows a table holds: the server's total (rows are capped), else the rows sent. */
+const rowCount = (t?: ObjTable) => (t ? t.Total || (t.Rows?.length ?? 0) : undefined);
+
+/** A tab's dot: red (in trouble) or amber (to watch), with the number in its tooltip. */
+function TabDot({ crit, warn, what }: { crit: number; warn: number; what: string }) {
+  if (crit <= 0 && warn <= 0) return null;
+  const tone = crit > 0 ? "crit" : "warn";
+  const n = (k: number) => `${k} ${what}${k === 1 ? "" : "s"}`;
+  const text = crit > 0 ? `${n(crit)} in trouble${warn > 0 ? `, ${warn} to watch` : ""}` : `${n(warn)} to watch`;
+  return <span className={`ob-dot b-${tone}`} title={text} aria-label={text} role="img" />;
+}
 
 /** Performance hub tab "Array ports" (/array-ports): the array-load page under the hub's tabs. */
 export function ArrayPortsPage() {
@@ -391,7 +668,7 @@ export function ObjectPage({ kindOf }: { kindOf?: string } = {}) {
   // One chart per group and unit.
   const groups = new Map<string, ObjMetric[]>();
   for (const m of ms) {
-    if (!(m.Points?.length)) continue;
+    if (!(m.Points?.length) || m.Total) continue; // totals are drawn in the Totals row
     const g = `${m.Group}|${m.Unit}`;
     groups.set(g, [...(groups.get(g) ?? []), m]);
   }
@@ -406,16 +683,19 @@ export function ObjectPage({ kindOf }: { kindOf?: string } = {}) {
   };
   const tabs: TabDef[] = [];
   const memberTables = byTab("members");
-  const add = (k: string, label: string, ts: ObjTable[], extraCrit = 0, extraWarn = 0) =>
-    tabs.push({ key: k, label, crit: toneCount(ts, "crit") + extraCrit, warn: toneCount(ts, "warn") + extraWarn });
+  const add = (k: string, label: string, ts: ObjTable[], extraCrit = 0, extraWarn = 0, count?: number, what = "row") =>
+    tabs.push({ key: k, label, count, what, crit: toneCount(ts, "crit") + extraCrit, warn: toneCount(ts, "warn") + extraWarn });
   const seriesOn = (k: string) => series.filter((x) => (x.Tab || "graphs") === k);
-  if (memberTables.length) add("members", MEMBER_WORD[memberTables[0].Key] ?? memberTables[0].Title, memberTables);
-  if (byTab("vms").length || seriesOn("vms").length) add("vms", "VMs", byTab("vms"));
-  if (byTab("ports").length || seriesOn("ports").length) add("ports", byTab("ports").every((t) => ["ports", "fcp", "lifs", "siblings"].includes(t.Key)) ? "Ports" : "Hosts and ports", byTab("ports"));
-  if (groups.size || seriesOn("graphs").length) add("graphs", "Graphs", [], ms.filter((m) => m.Tone === "crit").length, ms.filter((m) => m.Tone === "warn").length);
+  if (memberTables.length) add("members", MEMBER_WORD[memberTables[0].Key] ?? memberTables[0].Title, memberTables, 0, 0, MEMBER_WORD[memberTables[0].Key] ? rowCount(memberTables[0]) : undefined, "row");
+  const vmTables = byTab("vms");
+  if (vmTables.length || seriesOn("vms").length) add("vms", "VMs", vmTables, 0, 0, rowCount(vmTables.find((t) => t.Key === "vms")), "row");
+  const portTables = byTab("ports");
+  const onlyPorts = portTables.every((t) => ["ports", "fcp", "lifs", "siblings"].includes(t.Key));
+  if (portTables.length || seriesOn("ports").length) add("ports", onlyPorts ? "Ports" : "Hosts and ports", portTables, 0, 0, onlyPorts ? rowCount(portTables[0]) : undefined, "row");
+  if (groups.size || seriesOn("graphs").length) add("graphs", "Graphs", [], ms.filter((m) => m.Tone === "crit").length, ms.filter((m) => m.Tone === "warn").length, undefined, "number");
   const about = byTab("about");
   if ((d.Facts?.length ?? 0) || about.length || (d.Notes?.length ?? 0))
-    add("about", "About", about, (d.Facts ?? []).filter((f) => f.Tone === "crit").length, (d.Facts ?? []).filter((f) => f.Tone === "warn").length);
+    add("about", "About", about, (d.Facts ?? []).filter((f) => f.Tone === "crit").length, (d.Facts ?? []).filter((f) => f.Tone === "warn").length, undefined, "fact");
   const keys = tabs.map((t) => t.key);
   // Series for a tab that is not shown go on Graphs.
   const seriesFor = (k: string) => series.filter((x) => { const t = keys.includes(x.Tab || "graphs") ? x.Tab || "graphs" : "graphs"; return t === k; });
@@ -446,6 +726,9 @@ export function ObjectPage({ kindOf }: { kindOf?: string } = {}) {
         </div>
       </div>
 
+      {/* Old numbers (its array's Unisphere or its PowerFlex gateway past the stale limit): the same line as the array page. */}
+      {kind.startsWith("pmax-") && params.get("array") ? <StaleNote types={["unisphere"]} arrays={[params.get("array")!]} />
+        : kind.startsWith("pflex-") && params.get("system") ? <StaleNote types={["powerflex"]} systems={[params.get("system")!]} /> : null}
       <section className={`pn ob-verdict ${v.Tone}`} aria-label="Is it normal">
         <div className="ob-vrow">
           <h2><Tone t={v.Tone} /> {v.Title}</h2>
@@ -474,6 +757,8 @@ export function ObjectPage({ kindOf }: { kindOf?: string } = {}) {
         </section>
       )}
 
+      <TotalsRow ms={ms} cap={d.Capacity} win={win} />
+
       {tabs.length > 0 && (
         <section className="pn ob-tabs">
           <div className="ph tabbed">
@@ -481,7 +766,8 @@ export function ObjectPage({ kindOf }: { kindOf?: string } = {}) {
               {tabs.map((t) => (
                 <button key={t.key} id={`ob-tab-${t.key}`} role="tab" type="button" aria-selected={cur === t.key} aria-controls="ob-panel" tabIndex={cur === t.key ? 0 : -1} onClick={() => go(t.key)}>
                   {t.label}
-                  {t.crit > 0 ? <span className="ob-badge b-crit" title={`${t.crit} in trouble`}>{t.crit}</span> : t.warn > 0 ? <span className="ob-badge b-warn" title={`${t.warn} to watch`}>{t.warn}</span> : null}
+                  {t.count != null && t.count > 0 ? <span className="ob-count">{num(t.count)}</span> : null}
+                  <TabDot crit={t.crit} warn={t.warn} what={t.what} />
                 </button>
               ))}
             </div>

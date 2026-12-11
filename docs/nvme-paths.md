@@ -59,14 +59,19 @@ The build issue `nvme_powermax` says how many were linked each way.
   an inaccessible controller turns its card red. FC lanes say "NVMe/FC" next to the fabric.
 - **Host page**: "NVMe controllers" (device, adapter, target, subsystem, state).
 - **LUN page**: "NVMe paths" (each host's controllers for the namespace).
-- **NVMe paths** page (`/nvme`, under Find): subsystems by NQN with hosts, namespaces, paths and states; the paths
-  filtered by subsystem, state (not optimized, inaccessible, optimized) and transport.
+- **NVMe paths** page (`/nvme`, under Find): first the hosts without NVMe redundancy, one line each
+  ("esx-r09-02: 4 of 4 namespaces on one controller only, lost 10.51.155.11:4420"), then subsystems by NQN with
+  their array linked, hosts, namespaces, paths and states. Every path is folded until a subsystem, state or
+  transport is picked (the healthy paths are most rows and say little).
 - **Maintenance impact and Two failures**: TCP paths are not affected by fabric parts.
 
 ## API and tool
 
 - `GET /api/nvme/subsystems?q=` subsystems by NQN.
 - `GET /api/nvme/paths?nqn=&vc=&host=&naa=&state=problem|<ana>&transport=fc|tcp&limit=&offset=` paged rows.
+- `GET /api/nvme/hosts?limit=&offset=` hosts with a namespace on one usable controller or none (inaccessible and
+  persistent-loss paths are not usable), worst first: `Namespaces`, `OneCtrl`, `NoCtrl`, `Lost` (namespaces that had
+  a second controller and lost it; the rest were set up with one), `LostTargets`, `Transports`.
 - MCP tool `nvme_paths` (read-only): no filter lists subsystems, any filter lists paths.
 
 ## Demo and sansim

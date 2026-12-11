@@ -3,11 +3,12 @@ import { Link, useNavigate } from "react-router-dom";
 import { naLIFHref, objLink } from "../data/objects";
 import { dellPoolHref, pmaxPortHref } from "../dellLinks";
 import { type AluaState, anaTag, arrayLabel, arrayLink, enc, fiLink, latState, ms, ratio, shortNAA, type FEPortHealth, type FIHealth, type GroupHealth, type HopHealth, type Measure, type NALUN, type PathRow, type Platform, type PortHealth, type Target, type VMDetail, type VolumeHealth, portLink, txWaitCauseText } from "../api";
-import { boxDevices, dsName } from "../vmds";
+import { boxDevices, devNoun, dsName, isNamespace } from "../vmds";
 import { fiLane } from "../fistate";
 import { useQuery } from "@tanstack/react-query";
 import { hostAriaQ } from "../queries";
 import { copyText } from "../format";
+import { objectHref } from "../links";
 
 // The SAN path, drawn as one SVG: VM and ESXi host on the left, one lane per
 // fabric in the middle (a row per HBA: HBA, fabric interconnect, MDS port,
@@ -47,6 +48,7 @@ export type Disk = {
   pfSystem: string; pfPool: string; pfVolume: string;
   na?: NALUN; // NetApp: cluster, SVM, volume and LUN (topology, from Harvest)
   nvme?: "tcp" | "fc"; // reached over NVMe-oF (ESXi's controller list): TCP lanes have no HBA, FI or switch
+  srp?: string; // PowerMax: the SRP the device draws from (set on single-SRP arrays only)
 };
 
 export function disksOf(paths: PathRow[]): Disk[] {
@@ -55,7 +57,7 @@ export function disksOf(paths: PathRow[]): Disk[] {
     let d = by.get(p.NAA);
     if (!d) {
       d = { naa: p.NAA, via: p.Via, array: p.Array, device: p.Device || p.PFVolume || "", group: (p.StorageGroups ?? [])[0] ?? "", paths: 0, seen: 0, up: 0, fabrics: [],
-        platform: p.Platform ?? "", ip: p.WWPN === "" && p.Transport !== "unknown", noPath: p.Transport === "unknown" ? p.TransportWhy || "path type not known" : undefined, pfSystem: p.PFSystem ?? "", pfPool: p.PFPool ?? "", pfVolume: p.PFVolume ?? "", na: p.NetApp };
+        platform: p.Platform ?? "", ip: p.WWPN === "" && p.Transport !== "unknown", noPath: p.Transport === "unknown" ? p.TransportWhy || "path type not known" : undefined, pfSystem: p.PFSystem ?? "", pfPool: p.PFPool ?? "", pfVolume: p.PFVolume ?? "", na: p.NetApp, srp: p.SRP || undefined };
       by.set(p.NAA, d);
     }
     const nv = (p.NVMe ?? [])[0]?.Transport;
@@ -185,7 +187,7 @@ function feState(fe: Map<string, FEPortHealth> | undefined, array: string, port:
 /** PowerMax arrays as every page names them ("PowerMax 000120000412"). */
 const pmaxName = arrayLabel;
 /** The LUN list filtered to one storage group: the group's own page. */
-const groupLink = (array: string, group: string) => `/luns?group=${enc(gkey(array, group))}`;
+const groupLink = (array: string, group: string) => objectHref("sg", { array, sg: group }) || `/luns?group=${enc(gkey(array, group))}`;
 
 /** " against a 4-week normal of 3.0 ms", or ", no 4-week normal yet" (the first weeks after install: slow on the 5 ms mark alone). */
 export const vsNormal = (n: number | null | undefined) => (n != null ? ` against a 4-week normal of ${ms(n)}` : ", no 4-week normal yet");
@@ -409,7 +411,7 @@ export function pathProblems(vm: { Host: string }, paths: PathRow[], disks: Disk
   const seenG = new Set<string>();
   for (const d of ds) {
     if (d.seen < d.paths) {
-      out.push({ state: "crit", at: `dev:${d.naa}`, title: `LUN ${devName(d)}`, text: `is on ${d.paths - d.seen} of ${d.paths} paths the host does not see.`, link: { to: `/luns/${enc(d.naa)}`, label: "Open LUN" } });
+      out.push({ state: "crit", at: `dev:${d.naa}`, title: `${isNamespace(d) ? "Namespace" : "LUN"} ${devName(d)}`, text: `is on ${d.paths - d.seen} of ${d.paths} paths the host does not see.`, link: { to: `/luns/${enc(d.naa)}`, label: `Open ${devNoun(d)}` } });
     }
     if (d.platform === "powerflex" || d.platform === "netapp") {
       const v = diskHealth(d, hops);
@@ -417,8 +419,8 @@ export function pathProblems(vm: { Host: string }, paths: PathRow[], disks: Disk
       if (v && (st === "crit" || st === "warn")) {
         platSlow = platSlow || st === "crit";
         out.push({
-          state: st, at: `dev:${d.naa}`, title: `${d.platform === "netapp" ? "NetApp LUN" : "PowerFlex volume"} ${(hops?.Volumes ?? []).find((x) => x.NAA === d.naa)?.Name || devName(d)}`,
-          text: `writes in ${ms(v.Now)}${vsNormal(v.Normal)}.`, link: { to: `/luns/${enc(d.naa)}`, label: "Open LUN" },
+          state: st, at: `dev:${d.naa}`, title: `${d.platform === "netapp" ? `NetApp ${devNoun(d)}` : "PowerFlex volume"} ${(hops?.Volumes ?? []).find((x) => x.NAA === d.naa)?.Name || devName(d)}`,
+          text: `writes in ${ms(v.Now)}${vsNormal(v.Normal)}.`, link: { to: `/luns/${enc(d.naa)}`, label: d.platform === "netapp" ? `Open ${devNoun(d)}` : "Open LUN" },
         });
       }
       continue;
@@ -661,10 +663,11 @@ export function SanPath(props: {
       group = { label: "Storage", value: "not known", sub: "no array data", state: "unknown" };
     } else {
       const [array, g] = k.split("/");
-      group = { at: `group:${k}`, label: pmaxName(array), title: `PowerMax ${array}`, value: g || "no storage group", sub: g ? gs.sub : "LUN in no group", state: g ? gs.state : "crit", to: g ? objLink("pmax-sg", { array, sg: g }) : undefined };
+      const srp = ds.find((d) => d.srp)?.srp;
+      group = { at: `group:${k}`, label: pmaxName(array), title: `PowerMax ${array}${g ? `, storage group ${g}` : ""}${srp ? `, pool ${srp}` : ""}`, value: g || "no storage group", sub: g ? gs.sub : "LUN in no group", state: g ? gs.state : "crit", to: g ? objLink("pmax-sg", { array, sg: g }) : undefined };
     }
     // PowerMax: "device 014D6" says it is the array's device ID, not the end of the NAA (the card's title has the NAA).
-    const devLabel = (d: Disk) => (d.platform === "netapp" ? "NetApp LUN" : d.platform === "powerflex" ? "PowerFlex volume" : d.platform === "powermax" ? `PowerMax ${kind(d) === "RDM" ? "RDM" : "LUN"}${d.device ? ", device ID" : ""}` : `${kind(d)} LUN`);
+    const devLabel = (d: Disk) => (d.platform === "netapp" ? `NetApp ${devNoun(d)}` : d.platform === "powerflex" ? "PowerFlex volume" : d.platform === "powermax" ? `PowerMax ${kind(d) === "RDM" ? "RDM" : devNoun(d)}${d.device ? ", device ID" : ""}` : `${kind(d)} ${devNoun(d)}`);
     const devValue = (d: Disk) => (d.platform === "netapp" ? d.na?.LUN || vols.get(d.naa)?.Name || devName(d) : devName(d));
     right.push({
       key: k, ip: k.startsWith("pf:") || ds.every((d) => d.ip), now: gs.now,
@@ -672,7 +675,7 @@ export function SanPath(props: {
       group,
       device: one
         ? { at: `dev:${one.naa}`, label: devLabel(one), value: devValue(one), title: d0Title(one), sub: one.seen < one.paths ? "host does not see it" : one.via === "rdm" ? "raw device map" : dsName(vm, one.naa, vm.Datastore), state: devState, to: `/luns/${enc(one.naa)}` }
-        : { at: hidden[0] ? `dev:${hidden[0].naa}` : undefined, label: `${ds.length} LUNs`, value: boxDevices(ds), sub: hidden.length ? `${hidden.length} not seen by host` : "select to list", state: devState },
+        : { at: hidden[0] ? `dev:${hidden[0].naa}` : undefined, label: `${ds.length} ${ds.every(isNamespace) ? "namespaces" : "LUNs"}`, value: boxDevices(ds), sub: hidden.length ? `${hidden.length} not seen by host` : "select to list", state: devState },
     });
   }
   if (gk.length > MAXR) {
@@ -974,12 +977,13 @@ export function SanPath(props: {
   const plats = new Set(selDisks.map((d) => d.platform));
   const only = plats.size === 1 ? [...plats][0] : "";
   const groupHead = only === "netapp" ? "NetApp volume" : only === "powerflex" ? "PowerFlex pool" : only === "powermax" || !only && !plats.has("netapp") && !plats.has("powerflex") ? "Storage group" : "Group, volume or pool";
-  const devHead = only === "netapp" ? "NetApp LUN" : only === "powerflex" ? "PowerFlex volume" : "LUN";
+  const nsAll = selDisks.length > 0 && selDisks.every(isNamespace);
+  const devHead = only === "netapp" ? `NetApp ${nsAll ? "namespace" : "LUN"}` : only === "powerflex" ? "PowerFlex volume" : nsAll ? "Namespace" : "LUN";
   const fcHeads = rowsAll.length ? ([["HBA", 2], ["Fabric interconnect", 3], ["MDS switch port", 4], [only === "netapp" ? "NetApp LIF" : "Array port", 5]] as [string, number][]).filter(([, i]) => !(compact && i === 3)) : [];
   const heads: [string, number][] = [["VM", cx(0) + W / 2], ["ESXi host", cx(1) + W / 2],
     ...(fcHeads.length ? fcHeads.map(([h, i]): [string, number] => [compact && i === 2 ? "HBA and FI" : h, cx(i) + W / 2]) : [["SDC over IP", (cx(2) + ex) / 2] as [string, number]]),
     [groupHead, cx(6) + W / 2], [devHead, cx(7) + W / 2]];
-  const what = selDisk ? `LUN ${devName(selDisk)}` : `all ${disks.length} disks`;
+  const what = selDisk ? `${devNoun(selDisk)} ${devName(selDisk)}` : `all ${disks.length} disks`;
   return (
     <div ref={box} style={{ overflowX: "auto" }}>
       {/* Fits a 1180 px laptop without a sideways scroll (the LUN column was cut off); scrolls only below that. */}
@@ -1101,6 +1105,7 @@ export function PathObjects({ paths, selected }: { paths: PathRow[]; selected?: 
       add(10, `PowerFlex ${p.PFSystem}`, objLink("pflex-system", { system: p.PFSystem }));
     } else if (p.Array) {
       for (const g of p.StorageGroups ?? []) add(7, g, objLink("pmax-sg", { array: p.Array, sg: g }));
+      if (p.SRP && p.Platform === "powermax") add(9, `${p.SRP} on ${arrayLabel(p.Array)}`, dellPoolHref("powermax", p.Array, p.SRP));
       add(10, arrayLabel(p.Array), arrayLink(p.Array, p.Platform === "vast" ? "vast" : "powermax"));
     }
     if (p.NAA) add(8, p.Device || shortNAA(p.NAA), `/luns/${enc(p.NAA)}`);

@@ -17,6 +17,7 @@ import { Chips } from "../components/Chips";
 import { Select } from "../components/Select";
 import { FilterInput } from "../components/FilterInput";
 import { useSite } from "../site";
+import { objectHref } from "../links";
 
 type Range = { from?: string; to?: string; below?: string; prefix?: string };
 type Row = {
@@ -109,7 +110,7 @@ function HostLine({ h }: { h: HostRow }) {
     <Fragment>
       <tr className="adv-row" onClick={() => setOpen(!open)}>
         <td className="mono"><Link to={hostLink(h.Host)} onClick={(e) => e.stopPropagation()}>{h.Name}</Link><small className="rp-sub">{h.VC}</small></td>
-        <td>{h.Cluster || "–"}</td>
+        <td>{objectHref("cluster", { vc: h.VC, cluster: h.Cluster }) ? <Link to={objectHref("cluster", { vc: h.VC, cluster: h.Cluster })} onClick={(e) => e.stopPropagation()}>{h.Cluster}</Link> : "–"}</td>
         <td><Verdict v={h.Verdict} /></td>
         <td>{hba ? hba.have : <span className="note">{`ESXi ${h.ESXi || "unknown"}`}</span>}</td>
         <td>
@@ -285,7 +286,7 @@ export function InteropPage() {
             <tbody>
               {worst.map((x) => (
                 <tr key={x.Cluster} className="adv-row" onClick={() => set({ cluster: x.Cluster })}>
-                  <td><button type="button" className="linkish" onClick={(e) => { e.stopPropagation(); set({ cluster: x.Cluster }); }}>{x.Cluster.slice(x.VC.length + 1) || "(no cluster)"}</button><small className="rp-sub">{x.VC}</small></td>
+                  <td><button type="button" className="linkish" onClick={(e) => { e.stopPropagation(); set({ cluster: x.Cluster }); }}>{x.Cluster.slice(x.VC.length + 1) || "(no cluster)"}</button><small className="rp-sub">{x.VC}{objectHref("cluster", { vc: x.VC, cluster: x.Cluster.slice(x.VC.length + 1) }) && <> · <Link to={objectHref("cluster", { vc: x.VC, cluster: x.Cluster.slice(x.VC.length + 1) })} onClick={(e) => e.stopPropagation()} title="The cluster's own page">open</Link></>}</small></td>
                   <td className="r">{num(x.Hosts)}</td>
                   <td className={`r${x.Bad ? " crit" : ""}`}>{num(x.Bad)}</td>
                   <td className={`r${x.OffList ? " warn" : ""}`}>{num(x.OffList)}</td>

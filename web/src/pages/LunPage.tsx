@@ -19,6 +19,7 @@ import { api, ApiError, aluaLine, arrayHref, arrayLabel, arrayLink, bytes, copyT
 import { Failed } from "../components/Status";
 import { median, Spark, useStat } from "../components/Stats";
 import { kindTag } from "../components/kindTag";
+import { unusedLabel, unusedState } from "../lunuse";
 import { LogEvents } from "../components/LogEvents";
 import { PathChanges } from "../components/ChangeList";
 import { OntapEvents } from "../components/OntapEvents";
@@ -37,6 +38,7 @@ import { bpsText, sumKnown } from "../format";
 import { PageTabs } from "../components/PageTabs";
 import { LunAnswer, lunStops, type LunFacts } from "./LunAnswer";
 import { AsOfButton, TimeMachinePage, useAsOf } from "../components/TimeMachine";
+import { Crumbs } from "../components/Crumbs";
 
 const verdicts: Record<string, [string, string]> = {
   in_use: ["No, in use", "crit"],
@@ -271,7 +273,7 @@ function VmTable({ vms, h, maxIOPS, tone, hostRefs }: { vms: DeviceHealth["VMs"]
   return (
     <div className="scroll">
       <table className="st-tbl">
-        <thead><tr><th>VM</th><th>Host</th><th className="n">Read IOPS</th><th className="n" title="Write IOPS now, with a bar against the busiest VM">Write IOPS</th><th className="n" title="Write IOPS in the last 4 weeks, median">Normal</th><th className="n" title="Read plus write throughput (Aria), decimal">MB/s</th><th className="n">Write latency</th></tr></thead>
+        <thead><tr><th>VM</th><th>Host</th><th className="n" title="The VM's whole load (Aria): all its disks, not only this LUN">VM read IOPS</th><th className="n" title="The VM's write IOPS now, all its disks, with a bar against the busiest VM">VM write IOPS</th><th className="n" title="The VM's write IOPS in the last 4 weeks, median">Normal write IOPS</th><th className="n" title="Read plus write throughput (Aria), decimal: the VM's whole load">VM MB/s</th><th className="n">Write latency</th></tr></thead>
         <tbody>
           {list.map((v) => {
             const st = latState(v.Write.Now, v.Write.Normal, h.SlowMs, h.SlowRatio);
@@ -294,7 +296,9 @@ function VmTable({ vms, h, maxIOPS, tone, hostRefs }: { vms: DeviceHealth["VMs"]
           {!list.length && <tr><td colSpan={7} className="note">No VM uses it.</td></tr>}
         </tbody>
       </table>
-      {h.VMsTotal > list.length && <p className="st-foot" style={{ margin: 0 }}>Busiest {list.length} of {num(h.VMsTotal)} VMs.</p>}
+      <p className="st-foot" style={{ margin: 0 }}>
+        <span>{num(h.VMsTotal)} VMs{h.VMsTotal > list.length ? `; busiest ${num(list.length)} shown` : ""}. VM IOPS and MB/s are each VM's whole load, all its disks (Aria has no per-disk numbers), so they add up to more than this LUN when its VMs have other disks: the LUN's own numbers are under Load.</span>
+      </p>
     </div>
   );
 }
@@ -423,6 +427,9 @@ function LunPageNow() {
   const vl = volLayer(h, platform);
   const g = (platform === "powermax" ? vl : undefined) ?? [...(h?.Groups ?? [])].sort((a, b) => (b.Now ?? 0) - (a.Now ?? 0))[0] ?? vl;
   const gWord = vl && g === vl ? (platform === "netapp" ? "LUN" : platform === "powermax" ? "Device" : "Volume") : "Group";
+  // Nothing in VMware or OpenShift uses it, yet I/O is seen: a user SANset does not see. Never "Unused" then (review F28).
+  const ioState = unusedState(d.Kind, g ? g.IOPS : ps.data?.IOPS, g && g !== vl ? "group" : "lun");
+  const ioSeen = ioState === "io" || ioState === "group-io" ? (g ? g.IOPS : ps.data?.IOPS) ?? undefined : undefined;
   const gst = g ? latState(g.Now, g.Normal, h!.SlowMs, h!.SlowRatio) : "none";
   const vms = h?.VMs ?? [];
   const vNow = med(vms.flatMap((v) => (v.Write.Now == null ? [] : [v.Write.Now])));
@@ -497,7 +504,7 @@ function LunPageNow() {
     fabric: fab ? { st: fab.st, text: fab.brief ? cap(fab.brief) : `Busiest port ${fab.util ?? fab.now} busy, no errors` } : undefined,
     paths: knownLegs ? { ok: okLegs, all: knownLegs } : undefined,
     sdcs: pf ? sdcs.length : undefined,
-    users: { vms: d.VMs, hosts: d.Hosts, pvcs: pvcs.length, ds: ds.length, rdms: rdms.length, podNames: pvcs.flatMap((p) => p.Pods ?? []).join(", ") },
+    users: { vms: d.VMs, hosts: d.Hosts, pvcs: pvcs.length, ds: ds.length, rdms: rdms.length, podNames: pvcs.flatMap((p) => p.Pods ?? []).join(", "), io: ioSeen, ioGroup: ioState === "group-io" },
     remove: { title: vtitle, tone: vtone },
     hold: (d.Delete.Hold ?? []).length,
     load: g ? [g === vl ? `${kilo(g.IOPS)} IOPS` : `Storage group ${kilo(g.IOPS)} IOPS`, g === vl || h?.IOPSNormal == null ? "" : `normal ${kilo(h.IOPSNormal)}`, ioMixText(g)].filter(Boolean).join(" · ")
@@ -524,17 +531,18 @@ function LunPageNow() {
   return (
     <>
       <div className="st-head" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
+        <Crumbs steps={[{ label: "LUNs", to: "/luns" }, ...(pm ? [{ label: arrayLabel(pm.Array), to: arrayHref(pm.Array, undefined, "powermax") }] : na ? [{ label: `NetApp ${na.Cluster}`, to: arrayHref(na.Cluster, undefined, "ontap") }] : pf ? [{ label: `PowerFlex ${pf.System}`, to: arrayHref(pf.System, undefined, "powerflex") }] : []), { label: pm ? `LUN ${pm.Device}` : pf ? `Volume ${pf.Name}` : na ? `LUN ${na.LUN}` : `LUN ${dev}` }]} />
         <div><h1 className="st-title">{title}</h1><Purpose text="Who uses this LUN, why it is slow, and if you can remove it." /></div>
         <div className="st-meta">
           <span className="mono">{d.NAA}</span>
           <button type="button" className="btn xs" onClick={copy} aria-live="polite">{copied ? "Copied" : "Copy"}</button>
           <InvestigateButton req={{ Kind: "lun", Name: d.NAA }} label="Investigate" />
           <AsOfButton />
-          <span>{[ds.length ? "" : klabel, d.SizeBytes ? bytes(d.SizeBytes) : "", pm?.Name && !ds.some((x) => x.endsWith(`/${pm.Name}`)) ? pm.Name : ""].filter(Boolean).join(" · ")}</span>
+          <span>{[ds.length ? "" : unusedLabel(ioState) || klabel, d.SizeBytes ? bytes(d.SizeBytes) : "", pm?.Name && !ds.some((x) => x.endsWith(`/${pm.Name}`)) ? pm.Name : ""].filter(Boolean).join(" · ")}</span>
           {d.RDMNoHosts && <b className="crit">stale RDM, no host sees it</b>}
           {d.NotRead && <Link className="ent" to={arrayLink(d.NotRead.Array)} title={d.NotRead.Reason}><small>Array</small><b className="warn">{d.NotRead.Array} not read</b></Link>}
           {pm && <Link className="ent" to={arrayHref(pm.Array, "groups", "powermax")} title={`PowerMax ${pm.Array}: its storage groups`}><small>Array</small><b>{arrayLabel(pm.Array)}</b></Link>}
-          {pm && <Link className="ent" to={dellPoolHref("powermax", pm.Array, "")} title="The array's storage resource pool: capacity and the busiest groups"><small>SRP</small><b>pool</b></Link>}
+          {pm && <Link className="ent" to={dellPoolHref("powermax", pm.Array, pm.SRP ?? "")} title="The array's storage resource pool: capacity and the busiest groups"><small>SRP</small><b>{pm.SRP || "pool"}</b></Link>}
           {(pm?.StorageGroups ?? []).map((sg) => <Link key={sg} className="ent" to={dellUnitHref("powermax", pm!.Array, sg)} title={`Storage group ${sg}: its numbers, host I/O limit, devices and VMs`}><small>Group</small><b>{sg}</b></Link>)}
           {(pm?.Masking?.Views ?? []).slice(0, 3).map((v) => <Link key={v} className="ent" to={pmaxMViewHref(pm!.Array, v)} title={`Masking view ${v}: which hosts see this group, over which ports`}><small>Masking view</small><b>{v}</b></Link>)}
           {ds.slice(0, 2).map((x) => <Link key={x} className="ent" to={objLink("datastore", { vc: x.slice(0, x.indexOf("/")), name: refName(x) })}><small>Datastore</small><b>{refName(x)}</b></Link>)}

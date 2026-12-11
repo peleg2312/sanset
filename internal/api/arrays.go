@@ -109,6 +109,11 @@ type ArrayPage struct {
 	// SDCs: a PowerFlex system's SDCs, each with the ESXi host it was matched to.
 	SDCs   []topology.ArraySDC `json:",omitempty"`
 	Health *HealthScore        `json:",omitempty"`
+
+	// MaskingViews: a PowerMax array's masking views (storage group, port
+	// group, initiator group), so the Hosts tab links its IG and MV pages.
+	MaskingViews []ArrayMaskingView `json:",omitempty"`
+
 	// ReplSince: for each replicated group in trouble (SRDF suspended, failed
 	// or partitioned), the first sample in that state in the last 7 days
 	// (unix seconds), keyed by storage group.
@@ -242,7 +247,10 @@ func (s *Server) loadArrays(ctx context.Context, t *topology.Snapshot) (*arraySe
 		iopsQ := [][]string{
 			{"max by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios[15m]))"},
 			{"max by (system, volume) (avg_over_time(sanset_powerflex_volume_read_iops[15m]))", "max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_iops[15m]))"},
-			{"sum by (cluster, svm, volume) (" + naLUNOnce("avg_over_time", "lun_total_ops", "", "15m") + ")"}, // each LUN once: two pollers do not double it
+			// NetApp: volume total ops, each volume once (two pollers do not double it): the one
+			// IOPS definition of the SVM, aggregate and volume pages (obj_netapp.go), so the
+			// array is never below its SVM or aggregate (UX audit F58).
+			{"max by (cluster, svm, volume) (avg_over_time(volume_total_ops[15m]))"},
 			{"max by (cluster, volume) (avg_over_time(sanset_vast_volume_read_iops[15m]))", "max by (cluster, volume) (avg_over_time(sanset_vast_volume_write_iops[15m]))"},
 		}
 		var st *storedSet
@@ -311,6 +319,24 @@ func (s *Server) loadArrays(ctx context.Context, t *topology.Snapshot) (*arraySe
 			}, func() {
 				// IOPS keys match the family's: system\x00id.
 				d.iops[i], _ = s.instantAdd(ctx, f.key, iopsQ[i]...)
+				if i == 2 {
+					// A NetApp cluster with no volume_* numbers (Harvest without the
+					// volume object) falls back to its LUNs' sum, each LUN once; a
+					// cluster never mixes the two definitions.
+					lun, _ := s.instant(ctx, "sum by (cluster, svm, volume) ("+naLUNOnce("avg_over_time", "lun_total_ops", "", "15m")+")", f.key)
+					if d.iops[i] == nil {
+						d.iops[i] = map[string]float64{}
+					}
+					have := map[string]bool{}
+					for k := range d.iops[i] {
+						have[strings.SplitN(k, "\x00", 2)[0]] = true
+					}
+					for k, v := range lun {
+						if _, ok := d.iops[i][k]; !ok && !have[strings.SplitN(k, "\x00", 2)[0]] {
+							d.iops[i][k] = v
+						}
+					}
+				}
 			})
 		}
 		parallel(loads...)
@@ -719,6 +745,9 @@ func (s *Server) array(w http.ResponseWriter, r *http.Request) {
 		} else {
 			pg.SDCs = sdcs
 		}
+	}
+	if row.Platform == topology.PlatPowerMax {
+		pg.MaskingViews = arrayMaskingViews(ctx, t, row.Name)
 	}
 	writeJSON(w, pg)
 }

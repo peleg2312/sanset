@@ -65,6 +65,43 @@ up the breadcrumb to the array, down the tables to LUNs, datastores and VMs. Eve
 name on these pages is a link; nothing sends you to an unrelated list. Old links
 (`/luns?group=...`) still work.
 
+## One link helper (WP6, 2026-12-11)
+
+Every object name is built by one helper, `objectHref(kind, keys)` in `web/src/links.ts`
+(with `poolHref`, `unitHref`, `resourceHref`, `fiHrefIn` and `elemHref` for incident and
+failure elements); the server's matching helpers are `objHref`, `causePage` (report root
+causes) and `elemHref` (`internal/api/obj_links.go`, used by the root-cause walk).
+
+- A name opens its object page: storage group `pmax-sg`, SRP `pmax-srp`, director
+  `pmax-director`, FE port `pmax-port`, IG `pmax-ig`, masking view `pmax-mview`, aggregate
+  `netapp-aggr`, node `netapp-node`, volume `netapp-volume`, PowerFlex pool / PD / SDC /
+  volume `pflex-*`, ESXi cluster `vm-cluster`, vCenter `vcenter`, datastore `datastore`,
+  zone `mds-zone`, FI `/fabric/fi/<domain>/<side>`. A filtered list (`/luns?group=`,
+  `/capacity?pool=`, `/vms?cluster=`) is only a second, smaller link next to the name
+  (the LUN list's `≡`, "Its LUNs", "forecast").
+- No link when a name the page needs is empty: `objectHref` returns "" and the API's
+  `cLink` drops the Href ("–", hover "not reported"). Those pages answered 400.
+- An array port named with its array ("PowerMax 000197900745 FA-3D:4") opens the port's
+  page (`ArrayPortLink`); on platforms without a port page, the array's Front end tab
+  with `?port=` marks and scrolls to that row.
+- Report root causes link their object (an FI cause: `/fabric/fi/ucs-dc19/B`, not
+  `/arrays/ucs-dc19`). A NetApp node known only from its FC ports or LIFs has a page.
+- Search also finds SRPs (from the SRP capacity series, read in the background),
+  directors, FE ports (their page first, the MDS port second), PowerFlex protection
+  domains and SDCs, MDS zones and PowerMax port groups (a masking view that uses it).
+  Array hits open the array page, not the LUN list.
+- Navigation: a "Fabric interconnects" tab in the Fabric hub (`/fabric/fi`, by UCS
+  domain), FI names linked on the switch Connected tab, Top ports and the fabric FI table;
+  VM, host and LUN pages have a breadcrumb back to their list (and vCenter, cluster or
+  array); `/o/lun-vms?naa=` redirects to `/luns/<naa>`, `/o/array-load` to `/array-ports`
+  (under the Performance tabs); "Wall screen" under System; ONTAP arrays have a "Nodes and
+  aggregates" tab; the PowerMax Hosts tab lists initiator groups and masking views.
+- `TestLinkCheck` (internal/api/linkcheck_test.go) crawls the Link/Href fields of the
+  report, estate, problems, Array ports and every object page reached from them on a demo
+  estate and fails on any 404 or 400; it also searches SRP_1, an FA-1D port and director,
+  a PD, an SDC, a zone and a port group and opens each hit. `web/test/objecthref.test.ts`
+  checks the helper and that no page links a name only to `/luns?group=`.
+
 ## Audit 2026-12-11
 
 Every object SANset reads, whether it has a page, and where it is reached from. "Link
@@ -134,3 +171,67 @@ zoned to (internal/demo/pmax_masking.go). Both keep the zoned paths as they were
   (`unisphere.device_metrics`), first 15, with MB/s, read/write ms, group and VMs on the device, plus a members
   chart of their IOPS. Unisphere does not count I/O per device per port, so the note says these are the devices
   that use it. Without per-device numbers the table is left out and the busiest storage groups table stays.
+
+## Time windows on one page (VM page, 2026-12-11)
+
+Every panel states its own window next to its title, in plain words. The range picker (1h to 30d,
+default 6h, `?range=`) drives the charts and every panel that can read a range; a panel never shows a
+window it did not read.
+
+| Panel | Window | Follows the picker |
+|---|---|---|
+| How fast its disks answer, Where the latency comes from | the picker | yes |
+| What changed (`/api/vms/{vc}/{name}/rises?window=`) | 1h, 3h, 6h or 12h | yes, up to 12h; past that "last 12 hours (its longest; the chart shows 7 days)" |
+| Who is hurting it (`/api/contention?window=`) | 1h, 3h, 6h or 12h | yes, up to 12h, same wording |
+| Why is it slow / Is anything off on the path (diagnosis) | "now (last 15 min)" | no: a reading of now |
+| Live, 20 s | last 5 minutes from vCenter | no |
+
+Load: both checks read stored metrics only (VictoriaMetrics range queries at 5-minute steps, 144
+points per series at 12h); no source call, so the load rules in CLAUDE.md are untouched. The 6h answer
+is the default and is shared with the plain answer's check list, so the page asks once until the picker
+moves. Windows past 12h are capped because the rise and contention checks compare a before and an after
+inside the window; a week would bury a 20-minute step. Helpers: `web/src/panelwin.ts`.
+
+## Totals and capacity on every aggregate object (WP3, 2026-12-11)
+
+The UX audit (docs/review-2026-12-11-ux-audit.md, section 2.1 items 1 to 3) found that pool, controller
+and container pages charted their members but never the object itself. Now every one of them draws a
+**Totals** row above its tabs, so it shows on the default tab too:
+
+- API: a `metricSpec` with `Total: true` is the object's own number; `ObjMetric.Total` marks it in the
+  answer and `NormalLo`/`NormalHi` carry its usual range (10th and 90th percentile of the same 7 days
+  the normal is the median of; no extra query). Sums are one `sum(max by (...) (...))` series; latency
+  is weighted by rate with `wavgQ` (`sum(lat * rate) / sum(rate)`), so VictoriaMetrics answers one line
+  for a pool of 2,000 volumes. One range query per line plus one for its normal; nothing is asked of a
+  source. The demo's fake store reads the same weighted shape (internal/demo/weighted.go).
+- Pools carry `ObjPage.Capacity`: used of size (%), free, growth a day, days to full and the daily high
+  history, from the same cached 90-day trend as the Capacity page (`objCapPool`), so the numbers agree;
+  its link opens that pool's forecast (`/capacity?view=pools&pool=...`), as does the SRP and pool
+  "Capacity" action. The SRP's Space chart has its size as the limit line.
+- UI: `TotalsRow` in web/src/pages/ObjectPage.tsx draws one chart per group (IOPS, throughput,
+  latency, then others), a line per metric, its usual range shaded, limits dashed, and the capacity tile
+  and chart (size dashed red, the trend ahead dashed). Totals are left off the Graphs tab's group charts
+  (they would repeat). `ObjTotals` fetches the same answer for pages outside `/o/`.
+
+| Page | Totals row | Source of the lines |
+|---|---|---|
+| NetApp aggregate | read/write IOPS, MB/s, IOPS-weighted read/write latency; capacity tile, growth and full-in facts | its volumes (Harvest volume perf) |
+| NetApp node | same | every volume on the node (`node` label) |
+| NetApp volume | read/write IOPS, MB/s, read/write latency | the volume |
+| PowerMax SRP | IOPS, MB/s (SRP HostIOs/HostMBs); read/write response time weighted by each group's reads or writes (one-SRP arrays); capacity | Unisphere SRP and storage group |
+| PowerMax director | IOPS, MB/s (FEDirector HostIOs/HostMBs), its ports' response time weighted by their I/O | Unisphere |
+| PowerMax FE port | IOPS, MB/s, response time (read/write where the release sends them) | Unisphere FEPort |
+| PowerMax storage group | reads, writes, MB/s, read/write response time | Unisphere |
+| PowerFlex pool, PD, system | read/write IOPS (pool counters), MB/s and IOPS-weighted latency of its volumes; pool capacity | PowerFlex |
+| vSphere cluster | read/write IOPS, MB/s, IOPS-weighted latency of its VMs (up to 600 VMs; past that a note) | Aria or vCenter |
+| Array page (`/api/obj/array?platform=&name=`) | "Performance" block: the above per platform, PowerMax adds cache write pending | as above |
+| ESXi host page (`/api/obj/esx-host?vc=&host=`) | "Performance" block: its HBAs together | Aria or vCenter |
+| Incident detail | the main object over the incident ±2 h (`at=` ends the range then), totals plus latency and busy, red start mark, dashed signal starts | the object's kind |
+| Capacity Overview | used space over the trend window, per platform and the estate, size and trend ahead | the `/api/capacity` answer the page already reads |
+
+`TestObjTotals` (internal/api/obj_totals_test.go, quick tier) checks over a small demo estate that each
+of these kinds answers IOPS, MB/s and latency totals with history and a normal band, a capacity tile on
+pools, and Up links.
+
+Not done here: SDS and SDC totals (no per-SDS or per-SDC rate is collected yet), OpenShift PVC IOPS
+(F73), MDS switch, FI and fabric totals (F131), and port speed or RAID facts (F75, F98).

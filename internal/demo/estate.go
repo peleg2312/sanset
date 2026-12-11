@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -68,6 +69,7 @@ type Estate struct {
 	hbaMixed   string                         // "vc/cluster" whose hosts run two HBA driver/firmware versions
 	NAVols     []NAVol                        // every ONTAP volume Harvest reports (sizes for right-sizing)
 	ISLCase    [3]string                      // the busy ISL's switch, its greedy host and a slowed host (noisy neighbours)
+	islPair    [2]string                      // the demo's only ISL: between these two fabric B switches (neighbours.go)
 	PortNorm   PortNorm                       // ports planted off their hour-of-week normal (portnorms.go)
 	PCUneven   [3]string                      // the uneven port-channel: switch, port-channel, the member carrying the load (portchannel.go)
 	FIs        []FIInfo                       // UCS fabric interconnects: uplink loads, errors, faults (fi.go)
@@ -82,15 +84,19 @@ type Estate struct {
 	// Young names objects created recently: no samples 30 days ago (idle.go).
 	Young map[string]bool
 
-	pfInv      *powerflex.Inventory // the ESXi PowerFlex system (datastores and case RDMs)
-	pfSDC      map[string]string    // vc/host -> SDC id
-	naLIFs     [2][]string          // ONTAP FC LIF WWPNs per fabric
-	naPortLIF  [2][2]string         // two more LIFs per fabric (lif_fc_x4, x5, home nodes 07 and 08) for the one-busy-port case alone
-	naFabLIF   [2]string            // one more LIF per fabric, for the NetApp fabric case alone
-	naSmartLIF [2][]string          // smart zoning case: 8 LIFs per fabric in one zone with the HBA, on its own switch
+	pfInv      *powerflex.Inventory   // the ESXi PowerFlex system (datastores and case RDMs)
+	pfSDC      map[string]string      // vc/host -> SDC id
+	naLIFs     [2][]string            // ONTAP FC LIF WWPNs per fabric
+	naPortLIF  [2][2]string           // two more LIFs per fabric (lif_fc_x4, x5, home nodes 07 and 08) for the one-busy-port case alone
+	naFabLIF   [2]string              // one more LIF per fabric, for the NetApp fabric case alone
+	naSmartLIF [2][]string            // smart zoning case: 8 LIFs per fabric in one zone with the HBA, on its own switch
+	naSw       [2]string              // the switch per fabric the ONTAP LIFs log in on (that of the NA-SQL hosts)
+	naMoreLIF  [2][]string            // the LIFs of naLIFsAt not in naLIFs (lif_fc_x6 and up)
+	naLIFsAt   [2]map[string][]string // fabric -> switch -> the ESXi LIFs logged in there (naLIFs on naSw, a pair more on each other switch of its site)
 	fab        map[string]*mds.Inventory
 	swOf       map[string]string   // host WWPN -> switch it logs in to
 	fiSite     map[string]int      // UCS domain -> site index
+	fiSw       map[string]int      // UCS domain -> index of its switch among its site's switches (fiSwitch)
 	fiHosts    map[string][]string // UCS domain -> its hosts (vc/host)
 
 	// DegradedFlow: the flow whose path is slow on its own (pathlatency.go); -1 none.
@@ -232,7 +238,7 @@ func frac(s string) float64 { return float64(h32(s)%10000) / 10000 }
 
 // Build makes the estate. It is deterministic for a given scale.
 func Build(sc Scale) *Estate {
-	e := &Estate{SRPHot: map[string]float64{}, WPHot: map[string]float64{}, RDFSHot: map[string]float64{}, fiSite: map[string]int{}, fiHosts: map[string][]string{}}
+	e := &Estate{SRPHot: map[string]float64{}, WPHot: map[string]float64{}, RDFSHot: map[string]float64{}, fiSite: map[string]int{}, fiSw: map[string]int{}, fiHosts: map[string][]string{}}
 	const perCluster = 16
 	nClusters := (sc.Hosts + perCluster - 1) / perCluster
 	totalWeight := 0
@@ -326,6 +332,29 @@ func Build(sc Scale) *Estate {
 		}
 		arrayPorts[id] = pp
 	}
+	// No ISLs: an array of a three-switch site gets a second port on the two
+	// switches its first four left with one (FA-2D:6/7, FA-3D:6/7), so every
+	// host is zoned to two of its array's ports on its own switch.
+	for a, id := range e.Arrays {
+		pp := arrayPorts[id]
+		for f := 0; f < 2; f++ {
+			ss := siteSwitches(swNames[f], e.siteIdx(id))
+			if len(ss) != 3 {
+				continue
+			}
+			for k := 4; k < 6; k++ {
+				dir := "FA-" + []string{"2D", "3D"}[k-4]
+				w := fmt.Sprintf("50:00:09:73:%02x:%02x:%02x:%02x", a, f, k, 6+f)
+				sw := ss[(a+k-3)%len(ss)]
+				p := login(sw, w, 10+10*f)
+				pid := fmt.Sprintf("%s:%d", dir, 6+f)
+				arrIdx[id].Ports = append(arrIdx[id].Ports, unisphere.Port{ID: pid, WWPN: w})
+				e.FE = append(e.FE, FEInfo{Array: id, ID: pid, Director: dir, Busy: 12 + 30*frac(pid+id)})
+				pp[f] = append(pp[f], fePort{w, sw, p})
+			}
+		}
+		arrayPorts[id] = pp
+	}
 	// UCS domains: one per 8 clusters.
 	ucsDom := map[string]*ucs.Inventory{}
 
@@ -386,6 +415,12 @@ func Build(sc Scale) *Estate {
 
 	vmCount := map[string]int{}
 	hostSeq := 0
+	// UCS domains: up to 8 clusters each (fewer in a small estate, so its
+	// hosts still spread over its site's switches), never across sites (a new
+	// domain starts at a site's first cluster).
+	perDom := min(8, max(1, nClusters/12))
+	domN, domClusters, domSite := 0, 0, -1
+	siteDoms := map[int]int{}
 	clusterSeq := map[string]int{}
 	vmsLeft := sc.VMs
 	for c := 0; c < nClusters; c++ {
@@ -468,10 +503,16 @@ func Build(sc Scale) *Estate {
 		for i := 0; i < int(h32(cluster+"o")%3) && plat == ""; i++ {
 			clusterLUNs = append(clusterLUNs, newDev(array, sg, 500<<30, ""))
 		}
-		dom := fmt.Sprintf("ucs-dc%d", c/8+1)
+		if s := vcSite(vc); domN == 0 || domClusters == perDom || s != domSite {
+			domN, domClusters, domSite = domN+1, 0, s
+		}
+		domClusters++
+		dom := fmt.Sprintf("ucs-dc%d", domN)
 		if ucsDom[dom] == nil {
 			ucsDom[dom] = &ucs.Inventory{Domain: dom, Source: "ucs-central", Version: "2.0(1q)", Collected: time.Now()}
 			e.fiSite[dom] = vcSite(vc)
+			e.fiSw[dom] = siteDoms[domSite] // the site's domains take its switches in turn
+			siteDoms[domSite]++
 			for _, side := range []string{"A", "B"} {
 				for p := 1; p <= 8; p++ {
 					ucsDom[dom].Uplinks = append(ucsDom[dom].Uplinks, ucs.Uplink{FI: side, Port: fmt.Sprintf("1/%d", 24+p), State: "up", PortChannel: map[string]string{"A": "10", "B": "20"}[side]})
@@ -494,8 +535,9 @@ func Build(sc Scale) *Estate {
 				if name == faultHost && f == 1 {
 					continue
 				}
-				ss := siteSwitches(swNames[f], vcSite(vc)) // its own site's fabric
-				sw := ss[hostSeq%len(ss)]
+				// The vHBA logs in on the switch its FI's port-channel lands on
+				// (NPV): every zone keeps initiator and target on one switch.
+				sw := e.fiSwitch(swNames[f], dom)
 				hp := login(sw, wwpn, 10+10*f)
 				e.swOf[wwpn] = sw
 				// Fault: one HBA logged in but zoned nowhere.
@@ -509,13 +551,30 @@ func Build(sc Scale) *Estate {
 				if plat == "powerflex" { // FC still zoned to the cluster's old array (boot LUNs, migration)
 					array = e.arrayFor(c, vc)
 				}
-				ap := arrayPorts[array][f]
-				t := (hostSeq + k/2) % 2
+				// The array's ports on the host's switch (no ISLs: docs/demo.md):
+				// two of them where it has more, taken in turn.
+				var ap []fePort
+				for _, x := range arrayPorts[array][f] {
+					if x.sw == sw {
+						ap = append(ap, x)
+					}
+				}
+				if len(ap) == 0 { // no port on this switch (an array of another site): any of its fabric
+					ap = arrayPorts[array][f]
+				}
+				if len(ap) > 2 {
+					t := (hostSeq + k/2) % (len(ap) / 2)
+					ap = ap[t*2 : t*2+2]
+				}
+				members := []string{wwpn}
+				for _, x := range ap {
+					members = append(members, x.wwpn)
+				}
 				fab[sw].Zones = append(fab[sw].Zones, mds.Zone{VSAN: 10 + 10*f, Zoneset: "zs_" + strings.ToLower(fab[sw].Fabric),
 					Name:    fmt.Sprintf("z_%s_hba%d_%s", name, k, array[len(array)-4:]),
-					Members: []string{wwpn, ap[t*2].wwpn, ap[t*2+1].wwpn}})
+					Members: members})
 				if analyticsSwitch(sw) {
-					for _, tp := range ap[t*2 : t*2+2] {
+					for _, tp := range ap {
 						key := wwpn + tp.wwpn
 						e.Flows = append(e.Flows, FlowInfo{Switch: sw, Fabric: fab[sw].Fabric, Port: hp, VSAN: 10 + 10*f,
 							Init: fcids[wwpn], Tgt: fcids[tp.wwpn], Array: array, Group: g.Name, Key: key, IOPS: 150 + 900*frac(key+"io")})
@@ -587,19 +646,50 @@ func Build(sc Scale) *Estate {
 	}
 	e.DataDiskVC = dataDisks(e)
 	// ONTAP FC LIFs: two per fabric, logged in after every other port so the
-	// rest of the fabric keeps its ports and FCIDs.
+	// rest of the fabric keeps its ports and FCIDs. All on the switch the
+	// NetApp hosts (NA-SQL) log in on, so their zones need no ISL; the ONTAP
+	// diagnosis cases pick hosts on it too (e.naSw, cases.go).
 	for f := 0; f < 2; f++ {
+		e.naSw[f] = swNames[f][0]
+		for _, z := range naZones {
+			if z.f == f {
+				e.naSw[f] = z.sw
+				break
+			}
+		}
 		for k := 0; k < 2; k++ {
 			wwpn := fmt.Sprintf("20:%02x:00:a0:98:6e:%02x:%02x", 1+k, 0x10*f, 0x40+k)
-			login(swNames[f][(2+k)%3], wwpn, 10+10*f) // maof's switches: the NetApp hosts are there
+			login(e.naSw[f], wwpn, 10+10*f)
 			e.naLIFs[f] = append(e.naLIFs[f], wwpn)
 		}
 		for k := 0; k < 2; k++ {
 			e.naPortLIF[f][k] = fmt.Sprintf("20:%02x:00:a0:98:6e:%02x:%02x", 4+k, 0x10*f, 0x44+k)
-			login(swNames[f][(2+k)%3], e.naPortLIF[f][k], 10+10*f)
+			login(e.naSw[f], e.naPortLIF[f][k], 10+10*f)
 		}
 		e.naFabLIF[f] = fmt.Sprintf("20:03:00:a0:98:6e:%02x:42", 0x10*f)
-		login(swNames[f][1], e.naFabLIF[f], 10+10*f) // at maof too
+		login(e.naSw[f], e.naFabLIF[f], 10+10*f)
+		// The cluster is cabled to every switch of its site (no ISLs): a
+		// pair of LIFs on each other one, for the ONTAP cases' hosts there.
+		e.naLIFsAt[f] = map[string][]string{e.naSw[f]: e.naLIFs[f]}
+		j := 0
+		for si := range Sites {
+			ss := siteSwitches(swNames[f], si)
+			if !slices.Contains(ss, e.naSw[f]) {
+				continue
+			}
+			for _, sw := range ss {
+				if sw == e.naSw[f] {
+					continue
+				}
+				for k := 0; k < 2; k++ {
+					wwpn := fmt.Sprintf("20:%02x:00:a0:98:6e:%02x:%02x", 6+j, 0x10*f, 0x46+j)
+					login(sw, wwpn, 10+10*f)
+					e.naLIFsAt[f][sw] = append(e.naLIFsAt[f][sw], wwpn)
+					e.naMoreLIF[f] = append(e.naMoreLIF[f], wwpn)
+					j++
+				}
+			}
+		}
 	}
 	for _, z := range naZones {
 		e.zoneNetApp(z.host, z.wwpn, z.sw, z.k, z.f)
@@ -617,14 +707,23 @@ func Build(sc Scale) *Estate {
 	for _, inv := range invs {
 		e.Inputs.PowerMax = append(e.Inputs.PowerMax, inv)
 	}
-	// Two ISLs (port channels) per switch to the fabric's other switches.
-	for _, n := range e.MDS {
+	// No ISL mesh: the site has none (FIs in NPV, every zone on one switch).
+	// One pair is kept for the busy-ISL noisy-neighbour case alone
+	// (neighbours.go, docs/demo.md): mds-b-01 and mds-b-02, joined by
+	// port-channel1 and port-channel2, "show topology" read on every switch.
+	e.islPair = [2]string{swNames[1][0], swNames[1][1]}
+	for j, n := range e.islPair {
+		peer := e.islPair[1-j]
 		for i := 1; i <= 2; i++ {
 			pc := fmt.Sprintf("port-channel%d", i)
 			fab[n].Ports = append(fab[n].Ports, mds.Port{Name: pc, VSAN: 1, State: "up", Mode: "E", Speed: "128G"})
 			e.Ports = append(e.Ports, PortInfo{Switch: n, Fabric: fab[n].Fabric, Port: pc})
 			e.addPCMembers(fab[n], pc, i)
+			fab[n].ISLs = append(fab[n].ISLs, mds.ISLPeer{Port: pc, VSAN: 20, PeerPort: pc, PeerDomain: swDomain[peer], PeerName: peer})
 		}
+	}
+	for _, n := range e.MDS {
+		fab[n].ISLsRead = true
 	}
 	// FI uplinks: an F port-channel per FI, after every other port (fi.go).
 	loginOn := func(sw, port, wwpn string, vsan int) {
@@ -782,18 +881,15 @@ func (e *Estate) hotspots(portOf map[string]int) {
 				if pi, ok := portOf[w]; ok && e.Ports[pi].Fabric == "A" {
 					e.Ports[pi].TxWait, e.Ports[pi].CreditLoss = 0.17, 0
 					// The switch's buffers fill with frames for the slow host: it
-					// holds credits back from the array ports and on one ISL
-					// (victims and spreading, docs/congestion.md).
+					// holds credits back from the array ports (victims,
+					// docs/congestion.md; no ISL to spread to on fabric A).
 					sw, n := e.Ports[pi].Switch, 0
 					for j := range e.Ports {
 						q := &e.Ports[j]
 						if q.Switch != sw {
 							continue
 						}
-						switch {
-						case q.Port == "port-channel1":
-							q.RxWait = 0.08
-						case strings.HasPrefix(q.Port, "fc9/") && n < 2:
+						if strings.HasPrefix(q.Port, "fc9/") && n < 2 {
 							q.RxWait = 0.04
 							n++
 						}
@@ -829,7 +925,7 @@ func (e *Estate) hotspots(portOf map[string]int) {
 	e.wearingOptics()
 	// One VM per root cause the diagnosis tells apart.
 	flowHot := e.cases(portOf)
-	e.islCase()
+	e.islCase(portOf)
 	for _, g := range e.Groups {
 		gHot[g.Array+"/"+g.Name] = g.Hot
 	}
@@ -856,7 +952,7 @@ func (e *Estate) hotspots(portOf map[string]int) {
 
 // zoneNetApp zones one host HBA with the ONTAP LIFs of its fabric.
 func (e *Estate) zoneNetApp(host, wwpn, sw string, k, f int) {
-	e.zoneLIFs(host, wwpn, sw, k, f, e.naLIFs[f])
+	e.zoneLIFs(host, wwpn, sw, k, f, e.naLIFsAt[f][sw])
 }
 
 // loginTarget logs an array port (an ONTAP LIF) in on sw after the estate is built:

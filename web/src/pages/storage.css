@@ -366,6 +366,8 @@ a.vml-kpi.crit:hover, a.vml-kpi.warn:hover, a.vml-kpi[aria-current="true"] { col
 .ar-list .ar-name { font-weight: 600; }
 .ar-list td.n .sub { font-size: 11.5px; }
 .ar tr.ar-hot td:first-child { box-shadow: inset 3px 0 0 var(--critical); }
+.ar tr.ar-pick td { background: var(--sand-2, rgba(75, 58, 156, .08)); }
+.ar tr.ar-pick td:first-child { box-shadow: inset 3px 0 0 var(--fabric-a, #4b3a9c); }
 .ar-used { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .ar-used .sub { display: inline !important; font-size: 12px; }
 .ar-bar { display: inline-block; width: 64px; height: 6px; border-radius: 3px; background: var(--line-2); overflow: hidden; flex: none; }
@@ -585,3 +587,6 @@ td.rc-step { white-space: normal; }
 /* Definition changes (DefChangesPage): the dismiss controls. */
 .dc-act { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .dc-act .inp { min-width: 120px; flex: 1 1 120px; }
+/* A totals row over all the rows of a list (UX audit WP7) */
+.st-tbl tfoot td { border-top: 2px solid var(--line, #d8cfc2); background: var(--sand-2, #f3ece2); }
+.st-tbl tfoot small { font-weight: 400; }

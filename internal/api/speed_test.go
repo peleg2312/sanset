@@ -134,6 +134,7 @@ var speedFills = map[string]string{
 	"GET /api/advisories/docs/{id}":                 "/api/advisories/docs/{advdoc}",
 	"GET /api/system/upgrade/check":                 "/api/system/upgrade/check?size=1000",
 	"GET /api/arrays/{name}/decommission":           "/api/arrays/{array}/decommission",
+	"GET /api/arrays/{name}/decommission/devices":   "/api/arrays/{array}/decommission/devices",
 	"GET /api/hosts/{vc}/{name}/paths/io":           "/api/hosts/{hvc}/{host}/paths/io?range=1h",
 	"GET /api/hosts/{vc}/{name}/paths/live":         "/api/hosts/{hvc}/{host}/paths/live",
 	"GET /api/migrations/{id}":                      "/api/migrations/{migration}",

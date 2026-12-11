@@ -61,8 +61,7 @@ func (e *Estate) fiFabric(doms map[string]*ucs.Inventory, swNames [2][]string, n
 		fmt.Sscanf(dom, "ucs-dc%d", &k)
 		pcOf := map[string]string{"A": "10", "B": "20"}
 		for f, side := range []string{"A", "B"} {
-			ss := siteSwitches(swNames[f], e.fiSite[dom])
-			sw := ss[n%len(ss)]
+			sw := e.fiSwitch(swNames[f], dom) // where its vHBAs log in too
 			mi := e.fab[sw]
 			vsan := 10 + 10*f
 			pcName := fmt.Sprintf("port-channel%d", 100+k)

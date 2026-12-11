@@ -3,6 +3,7 @@ import "./fabric.css";
 import "./incidents.css";
 import { Link, useParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { ObjTotals, type ChartMark } from "./ObjectPage";
 import { api, serialsShort, elemLink, elemName, fmtWhen, minutes, num, qs, refLink, refName, type IncidentDetail, type IncidentRow, type IncidentsResp, type IncidentSignal } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { Purpose } from "../components/Purpose";
@@ -45,12 +46,28 @@ export function span(r: { Start: string; End?: string; Open: boolean; Minutes: n
   return `${start} to ${fmtWhen(r.End!)} · ${minutes(Math.max(r.Minutes, Math.round((end - Date.parse(r.Start)) / 60000)))}`;
 }
 
-export function blast(r: { VMs: number; Hosts: number; PVs: number }): string {
+export function blast(r: { VMs: number; Hosts: number; PVs: number; StaleVMs?: number }): string {
   const p: string[] = [];
   if (r.VMs) p.push(`${num(r.VMs)} VM${r.VMs === 1 ? "" : "s"}`);
   if (r.Hosts) p.push(`${num(r.Hosts)} host${r.Hosts === 1 ? "" : "s"}`);
   if (r.PVs) p.push(`${num(r.PVs)} PV${r.PVs === 1 ? "" : "s"}`);
+  // A stale source hits nothing: its VMs' numbers are old. Said as such, never as a blast radius.
+  if (!p.length && r.StaleVMs) return `numbers old for ${num(r.StaleVMs)} VM${r.StaleVMs === 1 ? "" : "s"}`;
   return p.join(", ") || "nothing mapped";
+}
+
+/** "of 2,270 reachable": the VMs behind the incident's element, when more than the affected ones. */
+export function reach(r: { VMs: number; ReachVMs?: number }): string {
+  return r.ReachVMs && r.ReachVMs > r.VMs ? `of ${num(r.ReachVMs)} reachable` : "";
+}
+
+/** The object page of an array target port named "PowerMax 000197900745 FA-3D:4" or "NetApp ntap-01 svm/lif". */
+function targetLink(name: string): string | undefined {
+  const pm = /^PowerMax (\S+) (\S+)$/.exec(name);
+  if (pm) return `/o/pmax-port${qs({ array: pm[1], port: pm[2] })}`;
+  const na = /^NetApp (\S+) ([^/\s]+)\/(\S+)$/.exec(name);
+  if (na) return `/o/netapp-lif${qs({ cluster: na[1], svm: na[2], lif: na[3] })}`;
+  return undefined;
 }
 
 function Row({ r }: { r: IncidentRow }) {
@@ -61,7 +78,7 @@ function Row({ r }: { r: IncidentRow }) {
       <td className="inc-t"><Link to={`/incidents/${r.ID}`} title={serialsShort(r.Title)}><b>{serialsShort(r.Title)}</b></Link>{r.Practice && <span className="inc-practice" title={`On test objects during a game day by ${r.Practice}: a drill, not a real problem`}>practice</span>}<span className="sub">{r.ID}</span></td>
       <td className="inc-where-c"><Elem el={r.Element} quiet /></td>
       <td className="inc-when">{fmtWhen(r.Start)}<span className="sub">{r.Open ? `going on, ${minutes(r.Minutes)}` : `lasted ${minutes(r.Minutes)}`}</span></td>
-      <td className="n inc-blast">{blast(r)}</td>
+      <td className="n inc-blast">{blast(r)}{reach(r) && <span className="sub" title="VMs whose storage runs through its element; the number above is the VMs its signals are about">{reach(r)}</span>}</td>
       <td className="n">{num(r.Signals)}</td>
     </tr>
   );
@@ -130,7 +147,7 @@ export function IncidentsPage() {
         <ul className="fz-expl">
           <li>Signals: SANset's root causes, objects far off their normal, new setup-check findings, stale sources and Grafana alerts.</li>
           <li>Signals that start within 15 minutes of each other and share a part of the SAN path (host, port, storage group, director, pool, or the array or switch one of them is about) become one incident. Nothing joins an incident 90 minutes after it started.</li>
-          <li><b>Where</b> is the lowest part of the path all its signals share. <b>Blast radius</b> counts the VMs, hosts and OpenShift volumes whose storage runs through it.</li>
+          <li><b>Where</b> is the lowest part of the path all its signals share. <b>Blast radius</b> counts the VMs, hosts and OpenShift volumes its signals are about (busy directors: the VMs behind them); "of N reachable" is everything whose storage runs through its element. A stale source hits no VM: it says whose numbers are old.</li>
           <li>An incident closes 10 minutes after its last signal ends. A signal that comes back within 15 minutes reopens it.</li>
           <li>Each closed incident is remembered by its structure. <b>Seen before</b> finds past ones built the same way; <b>Close out</b> records what fixed it, and two with one fix make a runbook draft.</li>
         </ul>
@@ -149,7 +166,9 @@ function allVMs(d: IncidentDetail): string | undefined {
   const sgs = el.startsWith("sg:") ? [el] : el.startsWith("srdf:") ? [...new Set(d.Members.flatMap((x) => x.Subjects ?? []).filter((x) => x.startsWith("sg:")))] : [];
   if (sgs.length) return `/vms${qs({ group: sgs.map((x) => x.slice(3)).sort().join(",") })}`;
   if (el.startsWith("director:")) return `/vms${qs({ director: el.slice(9) })}`;
-  if (el.startsWith("cluster:") || el.startsWith("vcenter:")) return elemLink(el);
+  // The VM list cut to the cluster or vCenter (the element's own link opens its object page).
+  if (el.startsWith("cluster:")) { const [vc, ...c] = el.slice(8).split("/"); return `/vms${qs({ vc, cluster: c.join("/") })}`; }
+  if (el.startsWith("vcenter:")) return `/vms${qs({ vc: el.slice(8) })}`;
   return undefined;
 }
 
@@ -163,7 +182,11 @@ function destName(to: string): string {
 /** One plain sentence for someone who is not a SAN expert: how big, still going or not. */
 function plain(d: IncidentDetail, active: number): string {
   const [kind] = elemName(d.Element);
-  const what = d.Blast.VMs + d.Blast.Hosts + d.Blast.PVs === 0 ? "No VM or volume is known to use this part" : `${blast(d.Blast)} use storage through this ${kind === "PowerMax" || kind === "NetApp" || kind === "PowerFlex" ? "array" : /^.[a-z]/.test(kind) ? kind[0].toLowerCase() + kind.slice(1) : kind}`;
+  const part = kind === "PowerMax" || kind === "NetApp" || kind === "PowerFlex" ? "array" : /^.[a-z]/.test(kind) ? kind[0].toLowerCase() + kind.slice(1) : kind;
+  const what = d.Blast.VMs + d.Blast.Hosts + d.Blast.PVs === 0
+    ? (d.Blast.StaleVMs ? `No VM is hit; the numbers of ${num(d.Blast.StaleVMs)} VMs are old until the source answers` : "No VM or volume is known to use this part")
+    : d.Blast.ReachVMs && d.Blast.ReachVMs > d.Blast.VMs ? `Its signals are about ${blast(d.Blast)}, of ${num(d.Blast.ReachVMs)} VMs that use storage through this ${part}`
+      : `${blast(d.Blast)} use storage through this ${part}`;
   const n = d.Members.length + (d.Dropped ?? 0);
   const state = !d.Open ? "It is over." : !active ? "No signal is active now; it closes 10 minutes after the last one ends."
     : n === 1 ? "It is still going on." : `${num(active)} of ${num(n)} signals are still active.`;
@@ -225,6 +248,50 @@ function changesFor(el: string): string {
 }
 
 // One incident: what, where, how big, and its signals in time order.
+/** The object an incident is on, as an object page (/api/obj/{kind}); null when it has none with charts. */
+export function incidentObj(el: string): { kind: string; params: Record<string, string> } | null {
+  const i = el.indexOf(":");
+  const k = el.slice(0, i), v = el.slice(i + 1);
+  const [a, ...rest] = v.split("/");
+  const r = rest.join("/");
+  switch (k) {
+    case "sg": return { kind: "pmax-sg", params: { array: a, sg: r } };
+    case "director": return { kind: "pmax-director", params: { array: a, director: r } };
+    case "aggr": return { kind: "netapp-aggr", params: { cluster: a, aggr: r } };
+    case "navol": return rest.length >= 2 ? { kind: "netapp-volume", params: { cluster: a, svm: rest[0], volume: rest.slice(1).join("/") } } : null;
+    case "pfpool": return { kind: "pflex-pool", params: { system: a, pool: r } };
+    case "pfsystem": return { kind: "pflex-system", params: { system: a } };
+    case "pfvol": return { kind: "pflex-volume", params: { system: a, volume: r } };
+    case "array": return { kind: "array", params: { platform: "powermax", name: a } };
+    case "ontap": return { kind: "array", params: { platform: "ontap", name: a } };
+    case "cluster": return { kind: "vm-cluster", params: { vc: a, cluster: r } };
+    case "host": return { kind: "esx-host", params: { vc: a, host: r } };
+  }
+  return null;
+}
+
+/** The incident's main object over its window and 2 hours each side (audit F9): its totals (or latency
+ *  and how busy it is), the usual range shaded, a mark where it started (and ended), ticks where each signal began. */
+function IncidentChart({ d }: { d: IncidentDetail }) {
+  const o = incidentObj(d.Element);
+  if (!o) return null;
+  const start = Math.floor(Date.parse(d.Start) / 1000);
+  const now = Math.floor(Date.now() / 60000) * 60;
+  const end = d.End ? Math.min(now, Math.floor(Date.parse(d.End) / 1000) + 7200) : now;
+  const from = start - 7200;
+  const secs = Math.max(3600, Math.min(30 * 86400, Math.ceil((end - from) / 60) * 60));
+  const marks: ChartMark[] = [{ t: start, label: "started", color: "#cf3f1c" }];
+  if (d.End) marks.push({ t: Math.floor(Date.parse(d.End) / 1000), label: "ended", color: "#2f6b3a" });
+  for (const m of d.Members) {
+    const t = Math.floor(Date.parse(m.Start) / 1000);
+    if (t > start + 60 && !marks.some((x) => Math.abs(x.t - t) < 120)) marks.push({ t, label: "", color: "#8a5a00", dash: true });
+  }
+  return <ObjTotals kind={o.kind} params={o.params} range={`${secs}s`} at={end < now - 120 ? end : undefined} marks={marks}
+    title={`${elemName(d.Element).join(" ")} over the incident`}
+    note="From 2 hours before it started. Red: it started; dashed: another signal began. Shaded: the usual range of the 7 days before."
+    pick={(m) => !!m.Total || m.Group === "busy" || m.Group === "latency"} noCapacity />;
+}
+
 export function IncidentPage() {
   const { id = "" } = useParams();
   const q = useQuery({ queryKey: ["incident", id], queryFn: ({ signal }) => api<IncidentDetail>(`/api/incidents/${encodeURIComponent(id)}`, signal), refetchInterval: 60_000 });
@@ -250,6 +317,11 @@ export function IncidentPage() {
           <div className="ph"><h2>Where</h2></div>
           <div className="pb">
             <p className="inc-where"><Elem el={d.Element} /></p>
+            {/* An array-side switch port: what logs in there (FLOGI), linked to its page. */}
+            {Object.entries(d.Attached ?? {}).slice(0, 4).map(([port, name]) => {
+              const to = targetLink(name);
+              return <p key={port} className="sub">{port !== d.Element && <><Elem el={port} quiet />: </>}attached: {to ? <Link to={to}>{name}</Link> : name}</p>;
+            })}
             {up.length > 0 && <p className="sub">On the path: <OnPath els={up} under={elemName(d.Element).join(" ")} /></p>}
             <p className="inc-say">{plain(d, active)}</p>
             {d.Blast.VMs > 0 && <IncidentLayer id={d.ID} />}
@@ -262,11 +334,13 @@ export function IncidentPage() {
           </div>
         </section>
         <section className="pn">
-          <div className="ph"><h2>Blast radius</h2><span className="note">{blast(d.Blast)}</span></div>
+          <div className="ph"><h2>Blast radius</h2><span className="note">{d.Blast.VMs + d.Blast.Hosts + d.Blast.PVs ? `affected: ${blast(d.Blast)}` : blast(d.Blast)}{reach(d.Blast) ? ` · ${reach(d.Blast)} through this element` : ""}</span></div>
           <div className="pb">
-            {d.Blast.VMs + d.Blast.Hosts + d.Blast.PVs === 0 ? <p className="sub">No VM, host or OpenShift volume maps to this element.</p> : (
+            {d.Blast.VMs + d.Blast.Hosts + d.Blast.PVs === 0 ? <p className="sub">{d.Blast.StaleVMs ? `A source's numbers are old for ${num(d.Blast.StaleVMs)} VMs: they are not known to be hit, only not measured now.` : "No VM, host or OpenShift volume maps to this element."}</p> : (
               <>
-                <Chips title="VMs" refs={d.Blast.SampleVMs} kind="vm" total={d.Blast.VMs} more={allVMs(d)} />
+                {reach(d.Blast) && <p className="sub">The VMs its signals are about. {num(d.Blast.ReachVMs!)} VMs{d.Blast.ReachHosts ? ` on ${num(d.Blast.ReachHosts)} hosts` : ""} use storage through {elemName(d.Element)[1]}: reachable, not all affected.</p>}
+                {/* The list link names the element's whole VM list: only when that is the affected set. */}
+                <Chips title="VMs" refs={d.Blast.SampleVMs} kind="vm" total={d.Blast.VMs} more={reach(d.Blast) ? undefined : allVMs(d)} />
                 <Chips title="Hosts" refs={d.Blast.SampleHosts} kind="host" total={d.Blast.Hosts} />
                 <Chips title="OpenShift volumes" refs={d.Blast.SamplePVs} kind="pv" total={d.Blast.PVs} />
               </>
@@ -274,6 +348,7 @@ export function IncidentPage() {
           </div>
         </section>
       </div>
+      <IncidentChart d={d} />
       {d.Blast.VMs > 0 && <RankCauses incident={d.ID} />}
       <section className="pn">
         <div className="ph"><h2>Signals<span className="count">{num(d.Members.length + (d.Dropped ?? 0))}</span></h2><span className="note">Oldest first</span></div>

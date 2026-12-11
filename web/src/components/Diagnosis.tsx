@@ -1,4 +1,5 @@
 import { diagnosisQ } from "../queries";
+import { NOW_WINDOW } from "../panelwin";
 import { ErrText } from "./ErrText";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -184,6 +185,7 @@ export function Diagnosis({ vc, name, risk }: { vc: string; name: string; risk?:
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [showFine, setShowFine] = useState(false);
   const [showUnread, setShowUnread] = useState(false);
+  const [showOld, setShowOld] = useState(false);
   if (q.isPending) {
     return (
       <section className="pn diag" aria-labelledby="diag-h" aria-busy="true">
@@ -201,19 +203,20 @@ export function Diagnosis({ vc, name, risk }: { vc: string; name: string; risk?:
   const next = v.Next ?? [];
   // One message, one tone: a VM that is not slow but has a path risk gets an amber box, not a green one.
   const atRisk = !!risk || d.PathsDown > 0;
-  // Not slow, but its array has no numbers yet: not green.
-  const vcls = v.State === "cause" ? "crit" : atRisk ? "warn" : v.State === "clean" && !d.ArrayUnread ? "ok" : "info";
+  // Not slow, but its array has no numbers yet, or old ones (its Unisphere not answering): not green.
+  const stale = d.Stale ?? [];
+  const vcls = v.State === "cause" ? "crit" : atRisk ? "warn" : v.State === "clean" && !d.ArrayUnread && !stale.length ? "ok" : "info";
   // Steps with no numbers (no Aria, no switch, array not polled yet) are never "fine" or "fast": their own line.
   const folds = stepFolds(d.Hops, atRisk);
-  const { fine, unread } = folds;
-  const notable = d.Hops.filter((h) => !fine.includes(h) && !unread.includes(h));
+  const { fine, unread, old } = folds;
+  const notable = d.Hops.filter((h) => !fine.includes(h) && !unread.includes(h) && !old.includes(h));
   // "Not slow now": the write and read numbers are already in the tiles above, so keep only what they do not say (a 24 h peak).
   const clean = v.State === "clean";
-  const detail = clean
+  const detail = clean && stale.length ? "" : clean
     ? v.Detail.replace(/^Write .*?\((?:normally [^)]*|normal not known yet)\), read .*?\((?:normally [^)]*|normal not known yet)\)\.\s*/, "").trim() || (d.ArrayUnread ? d.ArrayWhy || "Its array's latency is not measured yet: the first array pull lands within minutes of a start." : !risk && !atRisk && notable.length === 0 && unread.length === 0 ? (d.VM.WriteNormal == null ? "Nothing is slow. Its normal is not known yet: under 3 days of history." : "Every step is within its 4-week normal.") : "")
     : oneParen(v.Detail);
   const row = (h: DiagHop) => {
-    const t = stepTag[h.Status];
+    const t = h.Stale && (h.Status === "ok" || h.Status === "confirms") ? { cls: "nd", text: "Old numbers", mark: "?" } : stepTag[h.Status];
     const isOpen = open[h.Key] ?? false;
     const items = h.Items ?? [];
     const toggle = () => setOpen({ ...open, [h.Key]: !isOpen });
@@ -221,7 +224,7 @@ export function Diagnosis({ vc, name, risk }: { vc: string; name: string; risk?:
       <>
         <span className="smk" aria-hidden="true">{t.mark}</span>
         <span className="slay"><Plain text={h.Layer} /></span>
-        <span className="swhy" title={why(h.Why)}>{why(h.Why)}</span>
+        <span className="swhy" title={h.Stale ? `${h.Stale}. ${why(h.Why)}` : why(h.Why)}>{h.Stale ? <><b>Old numbers:</b> {h.Stale}. {why(h.Why)}</> : why(h.Why)}</span>
       </>
     );
     return (
@@ -244,12 +247,13 @@ export function Diagnosis({ vc, name, risk }: { vc: string; name: string; risk?:
     <section className="pn diag" aria-labelledby="diag-h" id="why">
       <div className="ph">
         <h2 id="diag-h">{d.VM.Slow ? "Why is it slow" : "Is anything off on the path"}</h2>
-        <span className="note">last 15 minutes{d.VM.SlowRead ? ", slow on reads" : ""}</span>
+        <span className="note" title="The diagnosis reads the last 15 minutes: it does not follow the chart's range">{NOW_WINDOW}{d.VM.SlowRead ? ", slow on reads" : ""}</span>
       </div>
       <div className="pb">
         <div className={`verdict ${vcls}`}>
           {/* Not slow but at risk: the risk is the headline, "not slow" a short lead-in. */}
-          <h3>{risk && clean ? risk.title : <Plain text={v.Title} />}</h3>
+          <h3>{risk && clean ? risk.title : clean && stale.length ? "? Not known now: its storage numbers are old" : <Plain text={v.Title} />}</h3>
+          {clean && stale.length > 0 && <p className="pd">{stale.join("; ")}. The steps fed by it are not ticked until it answers.</p>}
           {detail && !(risk && clean) && <p><Plain text={detail} /></p>}
           {risk ? (
             <p className="pd">
@@ -294,6 +298,21 @@ export function Diagnosis({ vc, name, risk }: { vc: string; name: string; risk?:
           {fine.length > 0 && (
             <li className={`vmp-x${showFine ? " open" : ""}`} inert={!showFine}>
               <div><ul className="steps">{fine.map(row)}</ul></div>
+            </li>
+          )}
+          {old.length > 0 && (
+            <li className="step nd">
+              <button type="button" className="srow fold" aria-expanded={showOld} onClick={() => setShowOld(!showOld)}>
+                <span className="smk" aria-hidden="true">?</span>
+                <span className="slay">{folds.oldLabel}</span>
+                <span className="swhy">{fineSummary(old.map((h) => h.Layer))}</span>
+                <span className="chev" aria-hidden="true" />
+              </button>
+            </li>
+          )}
+          {old.length > 0 && (
+            <li className={`vmp-x${showOld ? " open" : ""}`} inert={!showOld}>
+              <div><ul className="steps">{old.map(row)}</ul></div>
             </li>
           )}
           {unread.length > 0 && (

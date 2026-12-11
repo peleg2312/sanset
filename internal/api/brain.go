@@ -534,7 +534,9 @@ func (s *Server) brainRelated(w http.ResponseWriter, r *http.Request) {
 	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 && n <= 20 {
 		limit = n
 	}
-	hits := rt.Search(q, []string{"knowledge", "rules", "skill"}, limit)
+	// Matched on the cause and the objects: a note that shares only generic
+	// storage words with the page (LUN, volume, host) is not about it.
+	hits := rt.SearchRelated(q, []string{"knowledge", "rules", "skill"}, limit)
 	// Weak matches are noise next to a verdict: keep hits that match at
 	// least half of the best one's score.
 	var keep []brain.Hit

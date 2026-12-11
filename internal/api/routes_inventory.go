@@ -39,6 +39,10 @@ func (s *Server) inventoryRoutes(mux *http.ServeMux) {
 				hits = append(arraySearchHits(set, r.URL.Query().Get("q"), hits), hits...)
 			}
 		}
+		if err == nil {
+			// PowerMax SRPs: not in the topology, named by their capacity series (search_srp.go).
+			hits = append(s.srpSearchHits(r.URL.Query().Get("q")), hits...)
+		}
 		more := len(hits) > limit
 		if more {
 			hits = hits[:limit]
@@ -125,5 +129,16 @@ func (s *Server) inventoryRoutes(mux *http.ServeMux) {
 		rows, total, err := t.NVMePaths(r.Context(), topology.NVMeFilter{NQN: q.Get("nqn"), VC: q.Get("vc"), Host: q.Get("host"), NAA: q.Get("naa"),
 			State: q.Get("state"), Transport: q.Get("transport")}, p.Limit, p.Offset)
 		return list(rows, total), err
+	}))
+	// Hosts whose NVMe namespaces are on one usable controller or none (docs/nvme-paths.md).
+	mux.HandleFunc("GET /api/nvme/hosts", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		rows, err := t.NVMeHosts(r.Context())
+		if err != nil {
+			return nil, err
+		}
+		p := page(r)
+		total := len(rows)
+		off := min(p.Offset, total)
+		return list(rows[off:min(off+p.Limit, total)], total), nil
 	}))
 }

@@ -28,6 +28,9 @@ import { PathIOCard } from "../components/PathIO";
 import { HostVMs } from "./HostVMs";
 import { congestionCauseText, objLink } from "../api";
 import { AsOfButton, TimeMachinePage, useAsOf } from "../components/TimeMachine";
+import { ObjTotals } from "./ObjectPage";
+import { RangePicker, useChartRange } from "../components/RangePicker";
+import { Crumbs } from "../components/Crumbs";
 
 const HOST_PURPOSE = "One ESXi host: its HBAs, both fabrics, its VMs, and if it is safe to reboot.";
 
@@ -115,6 +118,15 @@ export function HostPage() {
   return <HostPageNow />;
 }
 
+/** The host's own load over time (audit F51): its HBAs together, IOPS, MB/s and latency weighted by
+ *  each HBA's I/O, with the usual range shaded (GET /api/obj/esx-host, internal/api/obj_totals.go). */
+function HostPerf({ vc, name }: { vc: string; name: string }) {
+  const [rng, setRng] = useChartRange();
+  return <ObjTotals kind="esx-host" params={{ vc, host: name }} range={rng} title="Performance"
+    note="Its HBAs together (Aria or vCenter): every LUN and VM on the host. Shaded: the usual range of the 7 days before."
+    tools={<RangePicker value={rng} onChange={setRng} />} />;
+}
+
 function HostPageNow() {
   const { vc = "", name = "" } = useParams();
   const [allVMs, setAllVMs] = useState(false);
@@ -193,6 +205,7 @@ function HostPageNow() {
 
   return (
     <>
+      <Crumbs steps={[{ label: "Hosts and VMs", to: "/vms?view=hosts" }, { label: d.VC, to: objLink("vcenter", { name: d.VC }), title: "vCenter" }, ...(d.Cluster ? [{ label: d.Cluster, to: objLink("vm-cluster", { vc: d.VC, cluster: d.Cluster }), title: "Cluster" }] : []), { label: d.Name }]} />
       <div className="pagehead hst">
         <div>
           <div className="ttl">
@@ -220,7 +233,8 @@ function HostPageNow() {
       <HostAnswer name={d.Name} known={knownFabric} hbas={hops.length} working={working.length} fabrics={[...fabrics].sort()} lost={lost}
         unknown={unknownHBAs.length} unknownWhy={unknownHBAs[0]?.hop.LoginUnknown ?? ""} blind={blind} used={d.UsedLUNs} luns={d.LUNs} vms={vms.length} fcVMs={fcVMs} broken={broken.map((x) => x.short)}
         ports={states.filter((x) => x.hop.Switch).map((x) => portHealth(x.hop, oq.data, cq.data, fq.data))} portsRead={!!(oq.data && cq.data)} issues={issues.length} />
-      <PathStrip label="This host's storage path, simply" stops={hostStops(d.Name, d.FI, hops.map((h) => ({ fabric: h.Fabric, ok: hbaState(h).ok, sw: h.Switch, unknown: hbaState(h).unknown })), arrays.map((a) => ({ name: a.Name, label: arrayName(a), luns: a.LUNs })), blind)} />
+      <PathStrip label="This host's storage path, simply" stops={hostStops(d.Name, d.FI, hops.map((h) => ({ fabric: h.Fabric, ok: hbaState(h).ok, sw: h.Switch, unknown: hbaState(h).unknown })), arrays.map((a) => ({ name: a.Name, label: arrayName(a), luns: a.LUNs, platform: a.Platform })), blind)} />
+      <HostPerf vc={d.VC} name={d.Name} />
       <PageTabs label="About this host" first={broken.length || blind ? "paths" : "vms"} tabs={[
         { key: "vms", label: "VMs and datastores", ids: ["h-vms"], node: <>
           <HostVMs vc={d.VC} vms={vms} />

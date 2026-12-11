@@ -51,7 +51,7 @@ func TestCapFindRows(t *testing.T) {
 		t.Fatalf("first row %+v", all.Rows[0])
 	}
 	arr := byName(all, "000120000560")
-	if arr == nil || arr.Kind != "array" || arr.Size != 200 || *arr.Used != 90 || *arr.Free != 110 || arr.Count != 2 || *arr.DaysLeft != 20 {
+	if arr == nil || arr.Kind != "array" || arr.Size != 200 || *arr.Used != 90 || *arr.Free != 110 || arr.Count != 2 || *arr.DaysLeft != 20 || arr.FirstPool != "SRP_1" {
 		t.Fatalf("array row %+v", arr)
 	}
 	if na := byName(all, "ds-na-01"); na == nil || na.Used == nil || *na.Used != 15 || na.Platform != "ontap" {

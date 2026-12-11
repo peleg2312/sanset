@@ -65,6 +65,8 @@ export type CapRow = {
   Kind: CapKind; Platform: string; Name: string; Array: string; VC?: string; Parent?: string;
   Size: number; Used: number | null; Free: number | null; Pct: number | null; Growth: number | null; DaysLeft: number | null;
   Count: number; VMs?: number; NAA?: string; UsedBy?: string; Trend?: "new" | "stale";
+  /** Array rows with more than one pool: the pool DaysLeft is for (the array's first pool to fill). */
+  FirstPool?: string;
 };
 export type CapFind = { Rows: CapRow[]; Total: number; Kinds: Partial<Record<CapKind, number>>; Errors?: string[] };
 export type CapOverview = {

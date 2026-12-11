@@ -18,7 +18,7 @@ import { Diagnosis, causeLabel, useDiagnosis, type PathRisk } from "../component
 import { hopsQ, vmQ } from "../queries";
 import "./vm.css";
 import { AsOfButton, TimeMachinePage, useAsOf } from "../components/TimeMachine";
-import { dsLabel, homeDisk } from "../vmds";
+import { devNoun, dsLabel, homeDisk, isNamespace } from "../vmds";
 import { PathChanges, historyStart, usePathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
 import { PathStrip } from "../components/Answer";
@@ -33,6 +33,7 @@ import { LiveChecks, type LiveItem } from "../components/LiveCheck";
 import type { Diagnosis as DiagnosisData, DiagItem } from "../api";
 import { objLink } from "../api";
 import { maxShort, maxWhat } from "../format";
+import { Crumbs } from "../components/Crumbs";
 
 
 // The VM page, top to bottom: who it is and its numbers at a glance, why it
@@ -107,6 +108,8 @@ function VmPageNow() {
         : all.problems.length ? { cls: "warn", text: `${all.problems.length} to look at` }
           // No Aria latency (VM not in Aria, renamed, its vCenter not mapped): never "Healthy".
           : hops?.Write.Now == null && hops?.Read?.Now == null ? { cls: "pending", text: noAria ? "No latency: no Aria" : "No latency yet" }
+          // Its array's numbers are old (Unisphere not answering): "?", never "Healthy" on them.
+          : dg.data?.Stale?.length ? { cls: "pending", text: "? Array numbers old" }
           : { cls: "ok", text: "Healthy" };
   // The home datastore's own device (a VM on several datastores has several datastore disks).
   const ds = homeDisk(d, disks);
@@ -141,6 +144,7 @@ function VmPageNow() {
 
   return (
     <>
+      <Crumbs steps={[{ label: "Hosts and VMs", to: "/vms" }, { label: vc, to: objLink("vcenter", { name: vc }), title: "vCenter" }, ...(d.Cluster ? [{ label: d.Cluster, to: objLink("vm-cluster", { vc, cluster: d.Cluster }), title: "Cluster" }] : []), { label: d.Name }]} />
       <header className="vmhead">
         <div className="vmtitle">
           <h1>{d.Name}</h1>
@@ -159,7 +163,7 @@ function VmPageNow() {
           <Link to={objLink("vcenter", { name: vc })} title="vCenter">{vc}</Link>
           {d.Cluster && <><span aria-hidden="true">·</span><Link to={objLink("vm-cluster", { vc, cluster: d.Cluster })} title="vSphere cluster">{d.Cluster}</Link></>}
           {d.Host && <><span aria-hidden="true">·</span><Link to={`/hosts/${enc(vc)}/${enc(d.Host)}`}>{d.Host}</Link></>}
-          {d.Datastore && <><span aria-hidden="true">·</span><Link to={objLink("datastore", { vc, name: d.Datastore })} title="Open the datastore">{d.Datastore}</Link>{ds && <Link className="muted" to={`/luns/${enc(ds.naa)}`} title="Open its LUN">LUN</Link>}{d.DatastoreSize > 0 && <span className="muted">{bytes(d.DatastoreSize)}</span>}</>}
+          {d.Datastore && <><span aria-hidden="true">·</span><Link to={objLink("datastore", { vc, name: d.Datastore })} title="Open the datastore">{d.Datastore}</Link>{ds && <Link className="muted" to={`/luns/${enc(ds.naa)}`} title={`Open its ${devNoun(ds)}`}>{devNoun(ds)}</Link>}{d.DatastoreSize > 0 && <span className="muted">{bytes(d.DatastoreSize)}</span>}</>}
           {twins.length > 0 && <><span aria-hidden="true">·</span><span className="vm-twins">Same name in {twins.map((h, i) => <span key={h.Ref}>{i ? ", " : ""}<Link to={hitLink(h)}>{h.Where || h.Ref.split("/")[0]}</Link></span>)}: is this the right VM?</span></>}
         </p>
       </header>
@@ -179,7 +183,7 @@ function VmPageNow() {
       {/* Live, 20 s: only where a vcenter source has this VM. */}
       <VmLive vc={vc} name={name} />
       {/* What changed: when it began and what rose with it. */}
-      <VmRises vc={vc} name={name} />
+      <VmRises vc={vc} name={name} range={range} />
 
       {/* Since when: the chart, with its usual range shaded, before any detail. */}
       <section className="pn vmp" aria-labelledby="lat-h">
@@ -210,7 +214,7 @@ function VmPageNow() {
           {tab === "why" && (
             <>
               <Diagnosis vc={vc} name={name} risk={risk} />
-              {dg.data?.VM.Slow && <WhoIsHurting q={{ kind: "vm", vc, name }} cause={verdict?.State === "cause" ? verdict.Case : undefined} />}
+              {dg.data?.VM.Slow && <WhoIsHurting q={{ kind: "vm", vc, name }} range={range} cause={verdict?.State === "cause" ? verdict.Case : undefined} />}
               {dg.data && <DiagBrain d={dg.data} host={d.Host} />}
             </>
           )}
@@ -499,7 +503,7 @@ function DiskTable({ vm, tabs, disks, selected, hops, onSelect, filter: urlFilte
   const one = plats.size === 1 ? [...plats][0] : "";
   const groupHead = one === "netapp" ? "NetApp volume" : one === "powerflex" ? "PowerFlex pool" : one === "powermax" ? "Storage group" : "Storage group or pool";
   const pmOwn = disks.some((x) => x.platform === "powermax" && vols.get(x.naa)?.Platform === "powermax");
-  const per = [plats.has("powermax") && (pmOwn ? "per device" : "per storage group"), (plats.has("netapp") || plats.has("powerflex")) && `per ${plats.has("netapp") ? "LUN" : "volume"}`].filter(Boolean).join(", ") || "per disk";
+  const per = [plats.has("powermax") && (pmOwn ? "per device" : "per storage group"), (plats.has("netapp") || plats.has("powerflex")) && `per ${plats.has("netapp") ? (disks.filter((x) => x.platform === "netapp").every(isNamespace) ? "namespace" : disks.some((x) => x.platform === "netapp" && isNamespace(x)) ? "LUN or namespace" : "LUN") : "volume"}`].filter(Boolean).join(", ") || "per disk";
   const alua = (naa: string) => aluaLine(vm.PathCounts?.find((c) => c.NAA === naa));
   const lat = (v: number | null | undefined, st: string) => <span className={st === "crit" ? "crit" : st === "warn" ? "warn" : undefined}>{ms(v)}</span>;
   return (
@@ -543,7 +547,7 @@ function DiskTable({ vm, tabs, disks, selected, hops, onSelect, filter: urlFilte
               }
               return (
                 <tr key={x.naa} aria-selected={disks.length > 1 && selected === x.naa} className={blind ? "hot" : undefined}>
-                  <td><Link className="mono" to={`/luns/${enc(x.naa)}`} title={x.naa}>{x.device && name === x.device ? <>device {name}</> : name}</Link><span className="sub">{x.via === "rdm" ? "RDM" : dsLabel(vm, x.naa)}{name !== shortNAA(x.naa) && <> · <span className="mono" title={`The NAA ESXi shows: ${x.naa}. The array's device ID (${name}) is a different number.`}>NAA {shortNAA(x.naa)}</span></>}</span></td>
+                  <td><Link className="mono" to={`/luns/${enc(x.naa)}`} title={x.naa}>{x.device && name === x.device ? <>device {name}</> : name}</Link><span className="sub">{x.via === "rdm" ? "RDM" : dsLabel(vm, x.naa)}{name !== shortNAA(x.naa) && <> · <span className="mono" title={`The ${isNamespace(x) ? "namespace ID" : "NAA"} ESXi shows: ${x.naa}. The array's ${isNamespace(x) ? "name" : "device ID"} (${name}) is a different ${isNamespace(x) ? "name" : "number"}.`}>{isNamespace(x) ? "ID" : "NAA"} {shortNAA(x.naa)}</span></>}</span></td>
                   <td><b className="sg">{where}</b><span className="sub">{arrayOf(x, vols) ? <Link to={arrayLink(arrayOf(x, vols))}>{sub}</Link> : sub}</span></td>
                   <td className="n" title={h ? `${h.label}, normal ${ms(h.Normal)}` : undefined}>{lat(h?.Now, st)}</td>
                   <td className="n">{ms(h?.Read)}</td>
@@ -653,7 +657,10 @@ function DiagBrain({ d, host }: { d: DiagnosisData; host: string }) {
   const notable = d.Hops.filter((h) => h.Status === "cause" || h.Status === "suspect");
   const names = notable.flatMap((h) => (h.Items ?? []).filter((i) => i.Status === "bad" || i.Status === "warn").slice(0, 3).flatMap((i) => [i.Name, groupArray(i)]));
   const off = v.State === "cause" || notable.length > 0;
-  const q = off ? notesQuery([v.Title, v.Case, causeLabel(v.Layer), host, ...names]) : "";
+  // Matched on the cause and the objects: the case's own words ("na-throttle" -> "throttle"), where it is, the host
+  // and the objects the steps blame. Not the verdict's sentence: its everyday words ("holds the LUN back") matched
+  // "Runbook: remove a LUN" (add the device back). The server drops notes that share only generic words (LUN, volume, host).
+  const q = off ? notesQuery([v.Case, v.Case?.replace(/-/g, " "), causeLabel(v.Layer), host, ...names]) : "";
   // The storage group on the path: the worst one the diagnosis lists.
   const g = [...(d.Hops.find((h) => h.Key === "group")?.Items ?? [])].sort(badFirst)[0];
   const ga = g ? groupArray(g) : "";

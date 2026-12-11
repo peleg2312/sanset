@@ -10,6 +10,7 @@ import { hasPlatform, usePresent } from "../components/present";
 import { FilterInput } from "../components/FilterInput";
 import { SortTh } from "../components/SortTh";
 import { ArrayLink } from "../components/ArrayLink";
+import { objectHref, unitHref } from "../links";
 
 const PAGE = 10;
 const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax"], ["powerflex", "PowerFlex"], ["netapp", "NetApp"]];
@@ -107,7 +108,8 @@ export function IdleStorage() {
                 <tr key={it.Platform + it.Array + it.Where + it.Name}>
                   <td title={`${it.Name}, highest ${it.PeakIOPS.toFixed(2)} IOPS in ${d.Days} days`}>
                     {it.Ref ? <Link to={refLink("lun", it.Ref)}><b>{it.Name}</b></Link>
-                      : it.Platform === "powermax" && it.Kind === "group" ? <Link to={`/luns${qs({ group: `${it.Array}/${it.Name}` })}`} title="Show its LUNs"><b>{it.Name}</b></Link>
+                      : it.Platform === "powermax" && it.Kind === "group" ? <Link to={objectHref("sg", { array: it.Array, sg: it.Name })} title="Open the storage group"><b>{it.Name}</b></Link>
+                      : it.Platform !== "powermax" && it.Kind === "volume" && unitHref(it.Platform, it.Array, it.Where && it.Platform === "netapp" ? `${it.Where}/${it.Name}` : it.Name) ? <Link to={unitHref(it.Platform, it.Array, it.Where && it.Platform === "netapp" ? `${it.Where}/${it.Name}` : it.Name)} title="Open the volume"><b>{it.Name}</b></Link>
                       : <b>{it.Name}</b>}
                     <span className="sub">{platName[it.Platform]} {it.Kind === "lun" ? "LUN" : kindWord[it.Kind]?.toLowerCase()}{it.Kind === "group" && it.Devices > 1 ? `, ${num(it.Devices)} LUNs` : ""}</span>
                   </td>
