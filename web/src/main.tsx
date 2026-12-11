@@ -5,6 +5,8 @@ import "@fontsource/inter/700.css";
 import "@fontsource/sora/600.css";
 import "@fontsource/sora/700.css";
 import "./styles.css";
+import "./theme.css";
+import "./theme";
 import "./pages/home.css";
 import "./pages/vm.css";
 import "./pages/storage.css";
@@ -87,6 +89,7 @@ const FIPage = page(pages.FIPage, "FIPage");
 const TopPortsPage = page(pages.TopPortsPage, "TopPortsPage");
 const FabricMapPage = page(pages.FabricMapPage, "FabricMapPage");
 const SwitchInventoryPage = page(pages.SwitchInventoryPage, "SwitchInventoryPage");
+const WallPage = page(pages.WallPage, "WallPage");
 
 const qc = new QueryClient({
   defaultOptions: {
@@ -107,6 +110,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
       <AuthGate>
         <BrowserRouter basename={basename}>
           <Routes>
+            <Route path="wall" element={<WallPage />} />
             <Route element={<Layout />}>
               <Route index element={<Home />} />
               <Route path="ask" element={<AskPage />} />

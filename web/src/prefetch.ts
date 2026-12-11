@@ -63,6 +63,7 @@ export const pages = {
   TopPortsPage: once(() => import("./pages/TopPortsPage")),
   FabricMapPage: once(() => import("./pages/FabricMapPage")),
   SwitchInventoryPage: once(() => import("./pages/SwitchInventoryPage")),
+  WallPage: once(() => import("./pages/WallPage")),
 };
 
 const dec = (s: string) => {
