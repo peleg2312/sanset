@@ -9,7 +9,7 @@ import { Link } from "react-router-dom";
 import { api, enc, num } from "../api";
 import { hhmm } from "./ChangeChart";
 
-type Change = { What: string; Kind: string; VC?: string; VM?: string; Host?: string; Now: number; Normal: number; Since: number; Sample?: string; Usual?: number; IsUsual?: boolean };
+type Change = { What: string; Kind: string; VC?: string; VM?: string; Host?: string; Now: number; Normal: number; Since: number; Sample?: string; Usual?: number; IsUsual?: boolean; Object?: string; Before?: string; After?: string };
 export type Band = { Lo: [number, number][]; Hi: [number, number][] };
 type Resp = { VC: string; VM: string; Host: string; Began?: number; Changes: Change[]; Timeline?: { Start: number; End: number; Step: number; Latency: [number, number][]; Load?: [number, number][]; LoadName?: string; Since?: number; LatencyUsual?: Band; LoadUsual?: Band }; UsualLoadNewHurt?: boolean };
 
@@ -26,6 +26,7 @@ function Line({ c, vc }: { c: Change; vc: string }) {
   const x = c.Normal > 0 ? c.Now / c.Normal : 0;
   const times = x >= 2 ? `, ${x >= 10 ? num(Math.round(x)) : x.toFixed(1)}×` : "";
   const unit = c.Kind === "latency" || c.What.endsWith(" ms") ? " ms" : c.What === "MB/s" ? " MB/s" : c.What === "IOPS" ? " IOPS" : c.What.endsWith("%") ? "%" : "";
+  if (c.Kind === "config") return <li className="vr-cfg"><b>Setting changed at {hhmm(c.Since)}</b>: {c.What}{c.Object ? <> on <b>{c.Object}</b></> : null}{c.Before || c.After ? <>: {c.Before ? <><span className="muted">{c.Before}</span> → </> : null}<b className="crit">{c.After}</b></> : null}</li>;
   if (c.Kind === "log") return <li><b>ESXi log on <Link to={`/events?host=${enc(c.Host!)}`}>{c.Host}</Link></b>: {f(c.Now)} storage lines per 15 min since <b>{hhmm(c.Since)}</b>, normal {f(c.Normal)}{c.Sample ? <> · <span className="mono muted">{c.Sample}</span></> : null}</li>;
   const label = c.Kind === "latency" ? "Its latency" : c.Kind === "host" ? `In ESXi: ${c.What.replace(/ %$/, "")}` : c.Kind === "hba" ? `HBA ${c.What.replace(/ ms$/, "")} on ${c.Host}` : c.Kind === "array" ? `Array ${c.Host}: ${c.What.replace(/ ms$/, "")}` : c.Kind === "load" ? "Its own load" : c.Kind === "neighbour"
     ? <>Neighbour <Link to={`/vms/${enc(vc)}/${enc(c.VM!)}`}>{c.VM}</Link></> : portLabel(c.What);

@@ -102,6 +102,10 @@ func (m *Metrics) esxSeries(name, q string) ([]gen, bool) {
 					}
 					f = m.E.hostFabLUN(ex.VC, hn, n, name, f) // queue depth, cases_hostfab.go
 					f0 := f
+					if name == "sanset_esx_lun_queue_depth" { // a setting: it holds still
+						out = append(out, gen{labels: with(l, "naa", n), f: func(float64) float64 { return f0 }})
+						continue
+					}
 					out = append(out, gen{labels: with(l, "naa", n), f: func(t float64) float64 { return f0 * wobble(key, t) }})
 				}
 			}

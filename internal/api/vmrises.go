@@ -318,6 +318,10 @@ func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topo
 			}
 		}
 	}
+	// Settings that changed: QoS, host I/O limits, queue depth, the path.
+	for _, c := range s.vmConfigChanges(ctx, t, vm, start, end, step) {
+		add(c, nil)
+	}
 	// Usual at this hour: the same hours on earlier days, for every rise.
 	var fns []func()
 	for _, r := range usual {
@@ -342,6 +346,12 @@ func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topo
 	out.UsualLoadNewHurt = loadUsual && latNew
 	// Usual rises last: what is new reads first.
 	slices.SortStableFunc(out.Changes, func(a, b LoadChange) int {
+		if (a.Kind == "config") != (b.Kind == "config") { // what someone changed reads first
+			if a.Kind == "config" {
+				return -1
+			}
+			return 1
+		}
 		if a.IsUsual != b.IsUsual {
 			if a.IsUsual {
 				return 1
