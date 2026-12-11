@@ -60,6 +60,19 @@ const columns = [
   }),
 ] as never[];
 
+/** Single points, one per line, each with the VMs it alone cuts off. */
+function Singles({ es, vms }: { es: PairElem[] | null | undefined; vms: number[] | null | undefined }) {
+  return (
+    <ul className="fp-singles">
+      {(es ?? []).map((e, i) => {
+        const to = elemHref(e);
+        const n = vms?.[i];
+        return <li key={e.Kind + e.Value}>{to ? <Link to={to}>{e.Label}</Link> : e.Label}<span className="note"> {kindLabel[e.Kind] ?? e.Kind}{n != null ? ` · cuts ${num(n)} VM${n === 1 ? "" : "s"}` : ""}</span></li>;
+      })}
+    </ul>
+  );
+}
+
 function Units({ es }: { es: PairElem[] | null | undefined }) {
   return <>{(es ?? []).map((e, i) => { const to = elemHref(e); return <span key={e.Kind + e.Value}>{i > 0 && " + "}{to ? <Link to={to}>{e.Label}</Link> : e.Label}</span>; })}</>;
 }
@@ -85,7 +98,7 @@ function ClusterTable({ d, set, off }: { d: PairsResp; set: (kv: { coff: number 
               <td><Link to={`/vms${qs({ view: "hosts", vc: c.VC, cluster: c.Cluster })}`}>{c.Cluster || "no cluster"}</Link> <span className="note">{c.VC}</span></td>
               <td className="n">{num(c.Hosts)}</td>
               <td className="n">{c.OneAwayHosts ? <b className="crit" title={`${num(c.OneAwayVMs)} VMs`}>{num(c.OneAwayHosts)}</b> : 0}</td>
-              <td>{c.OneAwayHosts ? <Units es={c.Singles} /> : <span className="muted">none</span>}</td>
+              <td>{c.OneAwayHosts ? <Singles es={c.Singles} vms={c.SingleVMs} /> : <span className="muted">none</span>}</td>
               <td className="n">{num(c.TwoAwayHosts)}</td>
               <td>{c.WorstPair ? <Units es={c.WorstPair} /> : <span className="muted">none</span>}</td>
               <td className="n">{num(c.WorstPairVMs)}</td>
@@ -108,8 +121,11 @@ function ClusterTable({ d, set, off }: { d: PairsResp; set: (kv: { coff: number 
 
 export function FailurePairsPage() {
   const { site } = useSite();
-  const [f, set] = useUrlState({ q: "", array: "", vc: "", kind: "", nohba: "", sort: "", coff: 0 });
-  const params = useMemo(() => ({ q: f.q, kind: f.kind, nohba: f.nohba, sort: f.sort }), [f.q, f.kind, f.nohba, f.sort]);
+  // One-HBA pairs ("fabric A + any one HBA of the host") are obvious and crowd out the switch and FI pairs:
+  // hidden unless asked for (hba=1) or the One HBA part is picked.
+  const [f, set] = useUrlState({ q: "", array: "", vc: "", kind: "", hba: "", sort: "", coff: 0 });
+  const nohba = f.hba === "1" || f.kind.split(",").includes("hba") ? "" : "1";
+  const params = useMemo(() => ({ q: f.q, kind: f.kind, nohba, sort: f.sort }), [f.q, f.kind, nohba, f.sort]);
   const sum = useQuery({
     queryKey: ["pairs-sum", site, params, f.coff],
     queryFn: ({ signal }) => api<PairsResp>(`/api/impact/pairs${qs({ ...params, limit: 1, coffset: f.coff, climit: 15 })}`, signal),
@@ -117,7 +133,7 @@ export function FailurePairsPage() {
   });
   const url = useMemo(() => (offset: number, limit: number) => `/api/impact/pairs${qs({ ...params, offset, limit, climit: 0 })}`, [params]);
   const d = sum.data;
-  const active = !!(f.q || f.kind || f.nohba);
+  const active = !!(f.q || f.kind || f.hba);
   const top = d?.Rows?.[0];
   if (sum.isError && !d) return <Failed error={sum.error} onRetry={() => sum.refetch()} />;
   return (
@@ -140,9 +156,9 @@ export function FailurePairsPage() {
       )}
       {d && <ClusterTable d={d} set={set} off={d.ClusterOffset} />}
       <section className="pn">
-        <ListFilters f={f} set={set} clear={["kind", "nohba"]} placeholder="Switch, FI, array or port">
+        <ListFilters f={f} set={set} clear={["kind", "hba"]} placeholder="Switch, FI, array or port">
           <Chips label="Part" value={f.kind} onChange={(v) => set({ kind: v })} options={kindChips.map((k) => ({ value: k, label: kindLabel[k] }))} />
-          <Chips label="HBA" value={f.nohba} onChange={(v) => set({ nohba: v })} options={[{ value: "1", label: "Without one-HBA pairs" }]} />
+          <Chips label="HBA" value={f.hba} onChange={(v) => set({ hba: v })} options={[{ value: "1", label: "With one-HBA pairs" }]} />
         </ListFilters>
       </section>
       <section className="pn pb st-1l">
@@ -154,8 +170,8 @@ export function FailurePairsPage() {
           onSort={(v) => set({ sort: v === "-vms" ? "" : v })}
           sortable={{ vms: "-vms", pvs: "-pvs", hosts: "-hosts" }}
           label="pairs"
-          note="Most VMs cut off first. A pair counts only VMs that need both to fail."
-          onClear={active ? () => set({ q: "", kind: "", nohba: "" }) : undefined}
+          note={`Most VMs cut off first. A pair counts only VMs that need both to fail.${nohba ? " One-HBA pairs hidden." : ""}`}
+          onClear={active ? () => set({ q: "", kind: "", hba: "" }) : undefined}
           rowHeight={50}
           fit
           uniform

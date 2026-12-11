@@ -851,6 +851,12 @@ func impactPlain(kind, value string, m map[string]any) string {
 		more += fmt.Sprintf(" %s paths were judged by zoning alone (no masking view known).", commas(note))
 	}
 	more += pfPlain(m)
+	// The surviving side over its limit (impact_survivor.go): paths are kept, the load is not carried.
+	if sv, ok := m["Survivor"].(map[string]any); ok {
+		if h, _ := sv["Headline"].(string); h != "" {
+			more += " Check first: " + h + " with the moved load, so VMs keep a path but slow down."
+		}
+	}
 	if lose == 0 && red == 0 {
 		if _, isl := m["Transit"].(map[string]any); isl {
 			return fmt.Sprintf("No VM's HBA or array port is on %s.", what) + more

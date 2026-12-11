@@ -126,4 +126,15 @@ func (s *Server) inventoryRoutes(mux *http.ServeMux) {
 			State: q.Get("state"), Transport: q.Get("transport")}, p.Limit, p.Offset)
 		return list(rows, total), err
 	}))
+	// Hosts whose NVMe namespaces are on one usable controller or none (docs/nvme-paths.md).
+	mux.HandleFunc("GET /api/nvme/hosts", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+		rows, err := t.NVMeHosts(r.Context())
+		if err != nil {
+			return nil, err
+		}
+		p := page(r)
+		total := len(rows)
+		off := min(p.Offset, total)
+		return list(rows[off:min(off+p.Limit, total)], total), nil
+	}))
 }

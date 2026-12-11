@@ -191,6 +191,8 @@ export type PairVM = { VC: string; Name: string; Host: string; Cluster: string }
 export type FailurePair = { A: PairElem; B: PairElem; Site?: string; VMs: number; Hosts: number; PVs: number; Clusters: number;
   SampleVMs: PairVM[] | null; SampleHosts: string[] | null; TopClusters: { VC: string; Cluster: string; VMs: number }[] | null; Note?: string };
 export type ClusterRisk = { VC: string; Cluster: string; Site?: string; Hosts: number; VMs: number; OneAwayHosts: number; OneAwayVMs: number; Singles?: PairElem[] | null;
+  /** Per entry of Singles: the cluster's VMs it alone cuts off. */
+  SingleVMs?: number[] | null;
   TwoAwayHosts: number; TwoAwayVMs: number; Pairs: number; WorstPair?: PairElem[] | null; WorstPairVMs: number };
 export type PairsResp = { Rows: FailurePair[]; Total: number; Offset: number; Limit: number; Clusters: ClusterRisk[]; ClustersTotal: number; ClusterOffset: number; ClusterLimit: number;
   OneAwayHosts: number; TwoAwayHosts: number; Devices: number; Families: number; NotJudged: number; Millis: number; Notes: string[] | null; Kinds: string[]; Site: string };
