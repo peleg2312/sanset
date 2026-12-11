@@ -103,6 +103,11 @@ type PathRow struct {
 	// Array, Device and StorageGroups: the PowerMax device behind the LUN, if Unisphere knows it.
 	Array, Device string
 	StorageGroups []string
+	// SRP: the PowerMax storage resource pool the device draws from. Not in
+	// the topology (Unisphere's group list does not say which SRP a group
+	// uses): the API sets it when the array has exactly one SRP with
+	// capacity numbers (api/vmsrp.go), the usual case. "" otherwise.
+	SRP string `json:",omitempty"`
 	// Platform behind the device: powermax, powerflex, netapp, or "" (not known).
 	// PowerFlex is reached over IP by the ESXi SDC, never through the FC fabric:
 	// its rows carry no WWPN and no fabric hop, one row per device.

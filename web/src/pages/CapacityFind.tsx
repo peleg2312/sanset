@@ -105,7 +105,17 @@ function columns(warn: number) {
     }),
     c.accessor("Free", { id: "free", header: "Free", size: 90, meta: { num: true }, cell: (x) => (x.getValue() === null ? <span className="muted">–</span> : bytes(x.getValue()!) || "0") }),
     c.accessor("Growth", { id: "growth", header: "30 days", size: 90, meta: { num: true }, cell: (x) => <Growth g={x.getValue()} /> }),
-    c.accessor("DaysLeft", { id: "days", header: "Full in", size: 104, meta: { num: true }, cell: (x) => <Days d={x.getValue()} warn={warn} trend={x.row.original.Trend} /> }),
+    c.accessor("DaysLeft", {
+      id: "days", header: "Full in", size: 124, meta: { num: true, title: "Days until full at the trend. Arrays: until their first pool is full (the others may still have room)" },
+      cell: (x) => {
+        const r = x.row.original;
+        const d = <Days d={x.getValue()} warn={warn} trend={r.Trend} />;
+        // An array is "full" when its first pool is: say which, so 30 d does not read as the whole array (review O10).
+        if (r.Kind !== "array" || x.getValue() === null || r.Count <= 1) return d;
+        const pool = r.FirstPool ? `first full: ${r.FirstPool}` : `first ${poolWord[r.Platform] ?? "pool"} to fill`;
+        return <span title={`The first of its ${r.Count} pools to fill${r.FirstPool ? ` is ${r.FirstPool}` : ""}; ${bytes(r.Free ?? 0) || "0"} free on the array in all`}>{d}<span className="sub">{pool}</span></span>;
+      },
+    }),
     c.display({
       id: "count", header: "Holds", size: 110, meta: { num: true },
       cell: (x) => {

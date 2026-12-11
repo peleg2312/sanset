@@ -71,6 +71,10 @@
 .ob-badge { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 6px; border-radius: 9px; font: 700 11.5px/18px Inter, sans-serif; text-align: center; color: #fff; }
 .tabs .ob-badge.b-crit { background: var(--critical); color: #fff; }
 .tabs .ob-badge.b-warn { background: var(--warning); color: #fff; }
+.tabs .ob-count { margin-left: 6px; font: 500 12px Inter, sans-serif; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.tabs .ob-dot { display: inline-block; width: 8px; height: 8px; margin-left: 6px; border-radius: 50%; vertical-align: 1px; cursor: help; }
+.tabs .ob-dot.b-crit { background: var(--critical); }
+.tabs .ob-dot.b-warn { background: var(--warning); }
 .ob-tabs .tabs { padding: 4px 12px 0; }
 .ob-panel { display: flex; flex-direction: column; gap: 4px; padding-bottom: 6px; }
 .ob-panel .pn { box-shadow: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; margin: 0; }

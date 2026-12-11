@@ -26,6 +26,8 @@ export type PathRow = {
   /** Those of FIUplinks (or of the port-channel) that UCS reports not up. */
   FIUplinksDown?: string[];
   Array: string; Device: string; StorageGroups: string[] | null;
+  /** The PowerMax SRP the device draws from: set only on an array with one SRP (Unisphere does not say per group). */
+  SRP?: string;
   /** fc, ip (PowerFlex SDC, NetApp iSCSI/NVMe: no HBA, fabric or ports) or unknown (TransportWhy says why: no lanes). */
   Transport?: "fc" | "ip" | "unknown"; TransportWhy?: string;
   Platform?: Platform; FabricPolled?: boolean; LoginUnknown?: string; PFSystem?: string; PFPool?: string; PFVolume?: string; VASTCluster?: string; VASTVolume?: string; NetAppSerial?: string;

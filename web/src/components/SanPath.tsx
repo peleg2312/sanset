@@ -47,6 +47,7 @@ export type Disk = {
   pfSystem: string; pfPool: string; pfVolume: string;
   na?: NALUN; // NetApp: cluster, SVM, volume and LUN (topology, from Harvest)
   nvme?: "tcp" | "fc"; // reached over NVMe-oF (ESXi's controller list): TCP lanes have no HBA, FI or switch
+  srp?: string; // PowerMax: the SRP the device draws from (set on single-SRP arrays only)
 };
 
 export function disksOf(paths: PathRow[]): Disk[] {
@@ -55,7 +56,7 @@ export function disksOf(paths: PathRow[]): Disk[] {
     let d = by.get(p.NAA);
     if (!d) {
       d = { naa: p.NAA, via: p.Via, array: p.Array, device: p.Device || p.PFVolume || "", group: (p.StorageGroups ?? [])[0] ?? "", paths: 0, seen: 0, up: 0, fabrics: [],
-        platform: p.Platform ?? "", ip: p.WWPN === "" && p.Transport !== "unknown", noPath: p.Transport === "unknown" ? p.TransportWhy || "path type not known" : undefined, pfSystem: p.PFSystem ?? "", pfPool: p.PFPool ?? "", pfVolume: p.PFVolume ?? "", na: p.NetApp };
+        platform: p.Platform ?? "", ip: p.WWPN === "" && p.Transport !== "unknown", noPath: p.Transport === "unknown" ? p.TransportWhy || "path type not known" : undefined, pfSystem: p.PFSystem ?? "", pfPool: p.PFPool ?? "", pfVolume: p.PFVolume ?? "", na: p.NetApp, srp: p.SRP || undefined };
       by.set(p.NAA, d);
     }
     const nv = (p.NVMe ?? [])[0]?.Transport;
@@ -661,7 +662,8 @@ export function SanPath(props: {
       group = { label: "Storage", value: "not known", sub: "no array data", state: "unknown" };
     } else {
       const [array, g] = k.split("/");
-      group = { at: `group:${k}`, label: pmaxName(array), title: `PowerMax ${array}`, value: g || "no storage group", sub: g ? gs.sub : "LUN in no group", state: g ? gs.state : "crit", to: g ? objLink("pmax-sg", { array, sg: g }) : undefined };
+      const srp = ds.find((d) => d.srp)?.srp;
+      group = { at: `group:${k}`, label: pmaxName(array), title: `PowerMax ${array}${g ? `, storage group ${g}` : ""}${srp ? `, pool ${srp}` : ""}`, value: g || "no storage group", sub: g ? gs.sub : "LUN in no group", state: g ? gs.state : "crit", to: g ? objLink("pmax-sg", { array, sg: g }) : undefined };
     }
     // PowerMax: "device 014D6" says it is the array's device ID, not the end of the NAA (the card's title has the NAA).
     const devLabel = (d: Disk) => (d.platform === "netapp" ? "NetApp LUN" : d.platform === "powerflex" ? "PowerFlex volume" : d.platform === "powermax" ? `PowerMax ${kind(d) === "RDM" ? "RDM" : "LUN"}${d.device ? ", device ID" : ""}` : `${kind(d)} LUN`);
@@ -1101,6 +1103,7 @@ export function PathObjects({ paths, selected }: { paths: PathRow[]; selected?: 
       add(10, `PowerFlex ${p.PFSystem}`, objLink("pflex-system", { system: p.PFSystem }));
     } else if (p.Array) {
       for (const g of p.StorageGroups ?? []) add(7, g, objLink("pmax-sg", { array: p.Array, sg: g }));
+      if (p.SRP && p.Platform === "powermax") add(9, `${p.SRP} on ${arrayLabel(p.Array)}`, dellPoolHref("powermax", p.Array, p.SRP));
       add(10, arrayLabel(p.Array), arrayLink(p.Array, p.Platform === "vast" ? "vast" : "powermax"));
     }
     if (p.NAA) add(8, p.Device || shortNAA(p.NAA), `/luns/${enc(p.NAA)}`);

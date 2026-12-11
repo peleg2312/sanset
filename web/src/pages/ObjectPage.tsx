@@ -356,9 +356,26 @@ const MEMBER_WORD: Record<string, string> = {
 };
 const tabOf = (t: ObjTable) => t.Tab || TAB_OF[t.Key] || "about";
 
-type TabDef = { key: string; label: string; crit: number; warn: number };
+/**
+ * A tab: its label, how many rows it holds (count; members, VMs and ports) and how many of them are off normal
+ * (crit, warn). The count is the real number ("Volumes 36"); flagged rows are a dot with a tooltip
+ * ("1 in trouble"), never a number next to the label, which a SAN admin reads as the count (review O6).
+ */
+type TabDef = { key: string; label: string; count?: number; crit: number; warn: number; what: string };
 
-const toneCount = (tables: ObjTable[], tone: string) => tables.reduce((n, t) => n + (t.Rows ?? []).filter((r) => r.Tone === tone || r.Cells.some((c) => c.Tone === tone)).length, 0);
+/** Rows flagged with tone: the most in one table (a tab's tables often list the same rows twice: busiest, biggest). */
+const toneCount = (tables: ObjTable[], tone: string) => tables.reduce((n, t) => Math.max(n, (t.Rows ?? []).filter((r) => r.Tone === tone || r.Cells.some((c) => c.Tone === tone)).length), 0);
+/** How many rows a table holds: the server's total (rows are capped), else the rows sent. */
+const rowCount = (t?: ObjTable) => (t ? t.Total || (t.Rows?.length ?? 0) : undefined);
+
+/** A tab's dot: red (in trouble) or amber (to watch), with the number in its tooltip. */
+function TabDot({ crit, warn, what }: { crit: number; warn: number; what: string }) {
+  if (crit <= 0 && warn <= 0) return null;
+  const tone = crit > 0 ? "crit" : "warn";
+  const n = (k: number) => `${k} ${what}${k === 1 ? "" : "s"}`;
+  const text = crit > 0 ? `${n(crit)} in trouble${warn > 0 ? `, ${warn} to watch` : ""}` : `${n(warn)} to watch`;
+  return <span className={`ob-dot b-${tone}`} title={text} aria-label={text} role="img" />;
+}
 
 /** Performance hub tab "Array ports" (/array-ports): the array-load page under the hub's tabs. */
 export function ArrayPortsPage() {
@@ -406,16 +423,19 @@ export function ObjectPage({ kindOf }: { kindOf?: string } = {}) {
   };
   const tabs: TabDef[] = [];
   const memberTables = byTab("members");
-  const add = (k: string, label: string, ts: ObjTable[], extraCrit = 0, extraWarn = 0) =>
-    tabs.push({ key: k, label, crit: toneCount(ts, "crit") + extraCrit, warn: toneCount(ts, "warn") + extraWarn });
+  const add = (k: string, label: string, ts: ObjTable[], extraCrit = 0, extraWarn = 0, count?: number, what = "row") =>
+    tabs.push({ key: k, label, count, what, crit: toneCount(ts, "crit") + extraCrit, warn: toneCount(ts, "warn") + extraWarn });
   const seriesOn = (k: string) => series.filter((x) => (x.Tab || "graphs") === k);
-  if (memberTables.length) add("members", MEMBER_WORD[memberTables[0].Key] ?? memberTables[0].Title, memberTables);
-  if (byTab("vms").length || seriesOn("vms").length) add("vms", "VMs", byTab("vms"));
-  if (byTab("ports").length || seriesOn("ports").length) add("ports", byTab("ports").every((t) => ["ports", "fcp", "lifs", "siblings"].includes(t.Key)) ? "Ports" : "Hosts and ports", byTab("ports"));
-  if (groups.size || seriesOn("graphs").length) add("graphs", "Graphs", [], ms.filter((m) => m.Tone === "crit").length, ms.filter((m) => m.Tone === "warn").length);
+  if (memberTables.length) add("members", MEMBER_WORD[memberTables[0].Key] ?? memberTables[0].Title, memberTables, 0, 0, MEMBER_WORD[memberTables[0].Key] ? rowCount(memberTables[0]) : undefined, "row");
+  const vmTables = byTab("vms");
+  if (vmTables.length || seriesOn("vms").length) add("vms", "VMs", vmTables, 0, 0, rowCount(vmTables.find((t) => t.Key === "vms")), "row");
+  const portTables = byTab("ports");
+  const onlyPorts = portTables.every((t) => ["ports", "fcp", "lifs", "siblings"].includes(t.Key));
+  if (portTables.length || seriesOn("ports").length) add("ports", onlyPorts ? "Ports" : "Hosts and ports", portTables, 0, 0, onlyPorts ? rowCount(portTables[0]) : undefined, "row");
+  if (groups.size || seriesOn("graphs").length) add("graphs", "Graphs", [], ms.filter((m) => m.Tone === "crit").length, ms.filter((m) => m.Tone === "warn").length, undefined, "number");
   const about = byTab("about");
   if ((d.Facts?.length ?? 0) || about.length || (d.Notes?.length ?? 0))
-    add("about", "About", about, (d.Facts ?? []).filter((f) => f.Tone === "crit").length, (d.Facts ?? []).filter((f) => f.Tone === "warn").length);
+    add("about", "About", about, (d.Facts ?? []).filter((f) => f.Tone === "crit").length, (d.Facts ?? []).filter((f) => f.Tone === "warn").length, undefined, "fact");
   const keys = tabs.map((t) => t.key);
   // Series for a tab that is not shown go on Graphs.
   const seriesFor = (k: string) => series.filter((x) => { const t = keys.includes(x.Tab || "graphs") ? x.Tab || "graphs" : "graphs"; return t === k; });
@@ -481,7 +501,8 @@ export function ObjectPage({ kindOf }: { kindOf?: string } = {}) {
               {tabs.map((t) => (
                 <button key={t.key} id={`ob-tab-${t.key}`} role="tab" type="button" aria-selected={cur === t.key} aria-controls="ob-panel" tabIndex={cur === t.key ? 0 : -1} onClick={() => go(t.key)}>
                   {t.label}
-                  {t.crit > 0 ? <span className="ob-badge b-crit" title={`${t.crit} in trouble`}>{t.crit}</span> : t.warn > 0 ? <span className="ob-badge b-warn" title={`${t.warn} to watch`}>{t.warn}</span> : null}
+                  {t.count != null && t.count > 0 ? <span className="ob-count">{num(t.count)}</span> : null}
+                  <TabDot crit={t.crit} warn={t.warn} what={t.what} />
                 </button>
               ))}
             </div>

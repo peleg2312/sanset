@@ -57,8 +57,9 @@ function Treemap({ e }: { e: Estate }) {
   const old = (a: string) => oldSrc.get(f?.Arrays[a] ?? "");
   const arrays = [...(e.Arrays ?? [])].sort((a, b) => b.IOPS - a.IOPS);
   if (!arrays.length) return <div className="empty">No array metrics yet.</div>;
-  // Warn when the worst group is close to the slow rule: within 80% of slowMs and already past the ratio.
-  const drift = (a: ArrayHealth) => a.SlowGroups > 0 || ((a.WorstNow ?? 0) >= 0.8 * e.SlowMs && a.Ratio >= e.SlowRatio);
+  // Off normal only when the worst group is past the slow line too (latState, as everywhere else): "×5 normal" on a
+  // 1.2 ms group is noise, and 20 of 25 arrays carried it (review O11). Otherwise the tile is just its IOPS.
+  const drift = (a: ArrayHealth) => a.SlowGroups > 0 || worstOverSlow(a, e.SlowMs, e.SlowRatio);
   const off = arrays.filter(drift);
   const target = Math.max(off.length, 6);
   const big = arrays.filter((a) => !off.includes(a)).slice(0, Math.max(0, target - off.length));
@@ -93,6 +94,9 @@ function Treemap({ e }: { e: Estate }) {
 
 // A ratio of 1 is "no normal known yet" (first weeks, or a new group): say how many groups are slow instead of "×1.0".
 const knownRatio = (a: ArrayHealth) => a.Ratio > 1.05;
+/** The array's worst storage group is over the slow line (latState "crit": past SlowMs and, with a normal, SlowRatio times it). */
+const worstOverSlow = (a: ArrayHealth, slowMs: number, slowRatio: number) =>
+  a.WorstNow != null && latState(a.WorstNow, knownRatio(a) ? a.WorstNow / a.Ratio : null, slowMs, slowRatio) === "crit";
 function tileSignal(a: ArrayHealth): string {
   return knownRatio(a) ? `${ratio(a.Ratio)} normal` : a.SlowGroups ? `${a.SlowGroups} slow group${a.SlowGroups === 1 ? "" : "s"}` : `worst ${ms(a.WorstNow)}`;
 }
@@ -622,7 +626,7 @@ export function Home() {
   );
   const arrEmpty = e && !e.Arrays?.length ? "No array metrics yet" : !e && !est.isPending ? `${apiDown(est.error) ? "SANset's API is not answering" : "Metrics are not reachable"}, so array health is unknown` : undefined;
   const arraysPane = arr && (
-    <Pane id="h-arrays" title="Arrays, busiest first" note="FE busy: front end nearly full · ×N: worst group vs its normal" empty={arrEmpty}>
+    <Pane id="h-arrays" title="Arrays, busiest first" note="FE busy: front end nearly full · ×N: worst group vs its normal, shown only past the slow line" empty={arrEmpty}>
       {e ? <Treemap e={e} /> : <TileSkeleton />}
     </Pane>
   );
