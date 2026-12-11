@@ -407,8 +407,15 @@ FROM switch_ports p JOIN switches s ON s.name = p.switch ORDER BY p.switch, p.po
 	for _, r := range w.read(`SELECT array, pg, min(name) FROM pmax_mviews WHERE pg <> '' GROUP BY array, pg ORDER BY 1, 2`, 3) {
 		w.searchAt("pmax_pg", objPage("pmax-mview", "array", r[0], "name", r[2]), r[1], "port group "+r[2], "PowerMax "+r[0]+" · port group, in masking view "+r[2])
 	}
-	// MDS zones (active zone sets).
-	for _, r := range w.read(`SELECT fabric, COALESCE(vsan,0), site, name FROM zones ORDER BY fabric, vsan, name`, 4) {
+	// MDS zones (active zone sets). With NetApp clusters left out (Settings >
+	// NetApp), a zone whose NetApp target (OUI 00:a0:98) is no longer known
+	// leads only to the excluded cluster: it is left out of search too.
+	zoneSQL := `SELECT fabric, COALESCE(vsan,0), site, name FROM zones ORDER BY fabric, vsan, name`
+	if len(w.read(`SELECT 1 FROM meta WHERE key = '`+MetaNetAppExcluded+`'`, 1)) > 0 {
+		zoneSQL = `SELECT fabric, COALESCE(vsan,0), site, name FROM zones z WHERE NOT EXISTS (SELECT 1 FROM zone_members m
+  WHERE m.zone_id = z.id AND substr(lower(m.wwpn), 7, 8) = '00:a0:98' AND m.wwpn NOT IN (SELECT wwpn FROM ontap_lifs)) ORDER BY fabric, vsan, name`
+	}
+	for _, r := range w.read(zoneSQL, 4) {
 		place := "Fabric " + r[0] + " · VSAN " + r[1]
 		if r[2] != "" {
 			place += " · " + r[2]
