@@ -50,8 +50,10 @@ type LoadChange struct {
 	Sample       string `json:",omitempty"` // a log line, for Kind log
 	// Usual: the highest the same hours reached on earlier days (usual.go);
 	// IsUsual: Now is within it, a daily or weekly routine, not a change.
-	Usual   *float64 `json:",omitempty"`
-	IsUsual bool     `json:",omitempty"`
+	// Kind config: a setting changed on Object, from Before to After.
+	Object, Before, After string   `json:",omitempty"`
+	Usual                 *float64 `json:",omitempty"`
+	IsUsual               bool     `json:",omitempty"`
 }
 
 // LoadTimeline is the chart under "What changed": the port and the VM

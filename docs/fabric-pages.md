@@ -122,6 +122,13 @@ switch command.
   host-side switch ports (busy, TxWait, CRC) and the host's storage log
   lines. A rise = the last run of 5-minute points above 1.5x the first
   half's median and a floor per kind.
+- "What changed" also lists settings someone changed in the window, first,
+  as before -> after with the time SANset first saw it (vmconfig.go): NetApp
+  QoS policy group put on, taken off or swapped on the VM's LUN or volume
+  (qos_workload_labels, with the policy's limit) plus ONTAP's QoS throttle
+  delay; PowerMax host I/O limit on its storage groups; ESXi device queue
+  depth of its LUNs on its host (a step over 20%); inventory changes on its
+  path (/api/changes).
 - "Slow drain" is TxWait on a link that is not full. A full link with TxWait
   is a "busy link" (congestion API `txWaitCause`; host page and path view
   say the same).
