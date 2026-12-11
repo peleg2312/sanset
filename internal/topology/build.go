@@ -275,7 +275,7 @@ CREATE INDEX ocp_pvs_ontap ON ocp_pvs(ontap_volume);
 CREATE TABLE ocp_pods (pv INTEGER NOT NULL, pod TEXT NOT NULL, PRIMARY KEY (pv, pod)) WITHOUT ROWID;
 -- Data problems found while building (dangling names, conflicts, stale RDMs).
 CREATE TABLE issues (kind TEXT NOT NULL, vc TEXT, object TEXT NOT NULL, detail TEXT NOT NULL);
-` + vastSchema + unreadSchema + changesSchema + checksSchema + versionsSchema + configsSchema + sitesSchema + `
+` + vastSchema + nvmeSchema + unreadSchema + changesSchema + checksSchema + versionsSchema + configsSchema + sitesSchema + `
 -- place: where the object lives (vCenter, array, cluster), shown with the hit.
 CREATE VIRTUAL TABLE search USING fts5(kind UNINDEXED, ref UNINDEXED, name, extra, place UNINDEXED, tokenize = 'unicode61 tokenchars ''-_.:''');
 `
@@ -293,6 +293,7 @@ type Stats struct {
 	ONTAPNoNAA                                      int // NetApp LUNs without a serial (KindNoNAA rows)
 	VASTVolumes, VASTLinked, VASTPVs, VASTPVsLinked int // VAST block volumes, and those linked to a host's eui.* device
 	ONTAPNamespaces, ONTAPNSLinked                  int // NVMe namespaces, and those linked to an ESXi eui.* device
+	NVMeCtrls, NVMePaths, PowerMaxNVMe              int // ESXi NVMe controllers, their namespace paths, PowerMax devices linked to an NVMe namespace
 	VHBAs                                           int
 	Changes                                         int // changes recorded against the previous snapshot
 	ChangesTook                                     time.Duration
@@ -846,6 +847,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 		}
 	}
 
+	buildNVMe(w, &st, exports, hostID, lunID)
 	buildFabric(w, &st, in.Fabric, hostWWPNs, hostName, switchSites(in, hostWWPNs, hostName), at, in.mdsUnread())
 	buildConfigs(w, in.Configs, in.Fabric)
 	buildUCS(w, &st, in.UCS)
@@ -872,6 +874,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	buildVAST(w, &st, in.VAST, lunID)
 	ethernetLanes(w, &st) // after the igroups and the masking are in
 	vastLanes(w)          // NVMe/TCP: no fabric
+	nvmeLanes(w, &st)     // ESXi NVMe controllers: TCP lanes without HBA, FC on the controllers' HBAs
 	linkVASTPVs(w, &st)   // VAST CSI PVs to their volume, view and quota
 	buildUnread(w, in, lunID)
 	linkTridentEconomy(w)
@@ -884,6 +887,7 @@ WHERE wwpn NOT IN (SELECT wwpn FROM pmax_ports UNION SELECT wwpn FROM ontap_lifs
 	addSites(w, exports, in)
 	addLUNText(w)
 	searchRows(w)
+	nvmeSearch(w)
 	w.minQD = in.MinQueueDepth
 	buildVersions(w, exports, in)
 	buildPortMonitor(w, in.Configs, in.Fabric, in.PortMonitor) // after addSites: twins within a site
@@ -1794,6 +1798,7 @@ const tridentLUNs = `SELECT n.lun_id FROM ontap_luns n JOIN ocp_pvs o ON o.ontap
 func addArrayOnlyDevices(w *writer, st *Stats, invs []*unisphere.Inventory, lunID map[string]int64) map[string]bool {
 	var naas []string
 	seen := map[string]bool{}
+	var nvIx pmaxNVMeIndex // a device NVMe hosts see (nvme.go) is not array-only
 	for _, inv := range invs {
 		for _, a := range inv.Arrays {
 			for _, v := range a.Volumes {
@@ -1802,6 +1807,12 @@ func addArrayOnlyDevices(w *writer, st *Stats, invs []*unisphere.Inventory, lunI
 				}
 				seen[v.NAA] = true
 				if _, ok := lunID[v.NAA]; !ok {
+					if nvIx == nil {
+						nvIx = newPmaxNVMeIndex(lunID)
+					}
+					if _, form := pmaxNVMeLUN(v, a.Array, lunID, nvIx); form != "" {
+						continue
+					}
 					naas = append(naas, v.NAA)
 				}
 			}
@@ -1858,6 +1869,8 @@ func buildPowerMax(w *writer, st *Stats, invs []*unisphere.Inventory, lunID map[
 	sort.Slice(invs, func(i, j int) bool { return invs[i].Source < invs[j].Source })
 	id := int64(0)
 	seen := map[string]int64{} // array/device -> row id: an array two Unisphere servers report is stored once
+	var nvIx pmaxNVMeIndex     // NVMe namespaces by device id (nvme.go), built when first needed
+	nvForms := map[string]int{}
 	// Devices with their own identity first, then those that borrow another
 	// device's (SRDF/Metro R2, migration target): where two devices share an
 	// NAA, readers take the lowest row id, so the LUN's device is the one the
@@ -1883,6 +1896,16 @@ func buildPowerMax(w *writer, st *Stats, invs []*unisphere.Inventory, lunID map[
 						if !arrayOnly[v.NAA] {
 							st.PowerMaxLinked++
 						}
+					} else if !borrowed {
+						if nvIx == nil {
+							nvIx = newPmaxNVMeIndex(lunID)
+						}
+						if l, form := pmaxNVMeLUN(v, a.Array, lunID, nvIx); form != "" {
+							lun = l
+							st.PowerMaxLinked++
+							st.PowerMaxNVMe++
+							nvForms[form]++
+						}
 					}
 					w.exec("INSERT OR IGNORE INTO pmax_volumes(id,source,array,dev_id,name,naa,size_bytes,lun_id,alloc_bytes,sgs_sig) VALUES(?,?,?,?,?,?,?,?,?,?)",
 						id, inv.Source, a.Array, v.ID, nullable(v.Name), nullable(v.NAA), v.SizeBytes, lun, v.AllocBytes, sig(v.SGs))
@@ -1893,6 +1916,10 @@ func buildPowerMax(w *writer, st *Stats, invs []*unisphere.Inventory, lunID map[
 				}
 			}
 		}
+	}
+	if st.PowerMaxNVMe > 0 {
+		w.issue("nvme_powermax", "", "", fmt.Sprintf("%d PowerMax devices linked to an ESXi NVMe namespace (by nguid %d, by device id and serial %d)",
+			st.PowerMaxNVMe, nvForms["nguid"], nvForms["device id and serial"]))
 	}
 	for _, inv := range invs {
 		for _, a := range inv.Arrays {

@@ -58,6 +58,9 @@ type Host struct {
 	// Rollouts page. Field names are a guess: docs/rollouts.md.
 	Build     string `json:"build,omitempty"`
 	HBADriver string `json:"hba_driver,omitempty"`
+	// NVMe: the NVMe-oF controllers the host is connected to and their
+	// namespaces (nvme.go); nil when the export has none.
+	NVMe []NVMeCtrl `json:"-"`
 }
 
 // VM is one virtual machine. Its datastore keys are read in vmds.go.
@@ -367,7 +370,7 @@ func Parse(b []byte, fallbackVC string) (*Export, error) {
 	}
 	for name, h := range e.ESX {
 		h.PWWNs = normAll(splitWWPNs(h.PWWNs), NormWWPN)
-		h.LUNs = normAll(h.LUNs, device)
+		h.LUNs = normAll(append(h.LUNs, nvmeDevices(h.NVMe)...), device)
 		h.alignMP()
 		if len(h.PWWNs) == 0 {
 			h.PWWNs = nil
@@ -1121,7 +1124,7 @@ func cutNote(s string) string {
 	if i := strings.IndexAny(s, " ("); i >= 16 && isHex(strings.NewReplacer(":", "", "-", "").Replace(s[:i])) {
 		s = s[:i] // a bare id with a note: "6000...42 (LUN 300)"
 	}
-	if !(strings.HasPrefix(s, "naa.") || strings.HasPrefix(s, "eui.") || strings.HasPrefix(s, "vml.")) {
+	if !(strings.HasPrefix(s, "naa.") || strings.HasPrefix(s, "eui.") || strings.HasPrefix(s, "vml.") || strings.HasPrefix(s, "uuid.")) {
 		return s
 	}
 	if i := strings.IndexAny(s, " (["); i > 0 {
@@ -1292,7 +1295,7 @@ func bareHexID(s string) bool {
 }
 
 // idPrefixes start the device ids ESXi prints.
-var idPrefixes = []string{"naa.", "eui.", "t10.", "vml.", "mpx."}
+var idPrefixes = []string{"naa.", "eui.", "t10.", "vml.", "mpx.", "uuid."}
 
 func hasIDPrefix(s string) bool {
 	for _, p := range idPrefixes {

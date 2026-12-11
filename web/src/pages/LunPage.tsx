@@ -1,4 +1,5 @@
 import { dellPoolHref, dellUnitHref } from "../dellLinks";
+import { NvmePaths } from "../components/NvmePaths";
 import { WhoIsHurting } from "../components/Analysis";
 import { InvestigateButton } from "../components/InvestigateButton";
 import { lunHealthQ, lunQ, objLatencyQ } from "../queries";
@@ -542,6 +543,7 @@ function LunPageNow() {
       <LoadBlock naa={d.NAA} h={h} kind={ds.length ? "datastore" : rdms.length ? "rdm" : "other"} vmRefs={rdms.length && !ds.length ? d.RDMVMRefs : d.VMRefs} />
       <TargetPorts ports={h?.TargetPorts} notes={h?.PortNotes} />
       <PathLatencyBlock lun={d.NAA} />
+      <NvmePaths params={{ naa: d.NAA }} show={["host", "subsystem"]} title="NVMe paths" note="Each host's NVMe controllers for this namespace. NVMe/TCP paths have no HBA, FI or switch." />
       {removeFirst && removal}
 
       <ObjLatency naa={d.NAA} />

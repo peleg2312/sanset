@@ -66,6 +66,11 @@ and RDMs on NetApp, reached over FC through the ONTAP LIFs; cluster `PF-APP`
 (VMs `pf-app-NNN`) has its datastores on PowerFlex, drawn as an IP lane (the
 ESXi SDC) instead of HBAs and switch ports.
 
+NVMe-oF (`internal/demo/nvme.go`, docs/nvme-paths.md): cluster `WEB-PROD` reaches four PowerMax devices
+(`NVT_01`-`NVT_04`) over NVMe/TCP (vmhba64, two controllers each, one host's second one inaccessible); cluster
+`NA-SQL` reaches two ONTAP namespaces (`NVF_01`, `NVF_02`, subsystem `ss_esx_nvme`) over NVMe/FC. Every fourth VM
+of those clusters lives on them. See the NVMe paths page.
+
 Reclaim cases (`internal/demo/reclaim.go`): two devices in no storage group, an orphan in SG_EXCH_02 (SRDF
 suspended), an orphan with an OpenShift PV, an unmapped PowerFlex volume and its snapshot, a PowerFlex volume ESXi sees with no SDC mapping
 (`vol_lost_mapping`), a PowerFlex volume bound in two OpenShift clusters (a restore PV), and two datastores

@@ -262,6 +262,9 @@ func mergeHost(k, d Host) Host {
 		k.HBAs = d.HBAs
 	}
 	k.ITs = d.ITs
+	if len(k.NVMe) == 0 {
+		k.NVMe = d.NVMe
+	}
 	byNAA := make(map[string]PathInfo, len(d.LUNs))
 	for i, n := range d.LUNs {
 		if p := d.PathOf(i); p.Known() {

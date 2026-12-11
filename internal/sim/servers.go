@@ -429,6 +429,9 @@ func (e *Estate) unisphereBase(idx int) http.Handler {
 			}
 			list = append(list, map[string]any{"id": d.ID, "wwn": strings.TrimPrefix(d.NAA, "naa."), "effective_wwn": strings.TrimPrefix(d.NAA, "naa."),
 				"cap_gb": float64(d.SizeBytes) / (1 << 30), "allocated_percent": float64(5 + fnvIdx(d.NAA, 76)), "storage_groups": sgs})
+			if g := e.NVMeTCP[d.NAA]; g != "" && e.Uni105(idx) { // 10.5: the NVMe namespace id (assumed attribute, docs/nvme-paths.md)
+				list[len(list)-1].(map[string]any)["nguid"] = strings.ToUpper(g)
+			}
 		}
 		e.uniStringSizes(idx, list)
 		writeJSON(w, map[string]any{"count": len(list), "volumes": list})

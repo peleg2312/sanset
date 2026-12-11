@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,6 +35,10 @@ var (
 	dsProps        = []string{"name", "parent", "summary.capacity", "summary.freeSpace", "summary.type", "summary.url", "info"}
 	viewTypes      = []string{"VirtualMachine", "HostSystem", "Datastore", "ComputeResource", "StoragePod", "Datacenter"}
 )
+
+// hostNVMeProp is asked too when the vCenter's API is 7.0 or later (the
+// property is 7.0+; an older vCenter would refuse the whole filter).
+const hostNVMeProp = "config.storageDevice.nvmeTopology"
 
 // Defaults of the hidden tuning (config: vcenter.*).
 const (
@@ -101,7 +106,25 @@ type Host struct {
 	HBAs                     []HBA
 	LUNs                     []LUN
 	MP                       []MPLun
-	storageRead              bool
+	// NVMe: the NVMe-oF controllers the host is connected to (nvmeTopology, vSphere 7.0+).
+	NVMe        []NVMeCtrl
+	storageRead bool
+}
+
+// NVMeCtrl is one connected NVMe controller and the namespaces it serves.
+type NVMeCtrl struct {
+	Adapter   string // the adapter's key (key-vim.host.TcpHba-vmhba65) or device
+	Transport string // HostNvmeTransportType: fibreChannel, tcp, rdma, pcie, loopback
+	SubNQN    string
+	Name      string // "<subnqn>#<vmhba>#<address>" on NVMe-oF
+	Number    int32
+	NS        []NVMeNS
+}
+
+// NVMeNS is one namespace of a controller: the device ESXi lists and its id.
+type NVMeNS struct {
+	Name string // eui.*, uuid.* (the device's canonical name)
+	ID   int32
 }
 
 // Datastore is one datastore.
@@ -178,6 +201,9 @@ func (iv *inventory) begin(ctx context.Context, v *vim25.Client, gen int) error 
 		{Type: "Datacenter", PathSet: []string{"name"}},
 	}
 	heavy := []types.PropertySpec{{Type: "HostSystem", PathSet: hostHeavyProps}}
+	if apiAtLeast(sc.About.ApiVersion, 7) {
+		heavy[0].PathSet = append(append([]string(nil), hostHeavyProps...), hostNVMeProp)
+	}
 	for i, set := range [][]types.PropertySpec{light, heavy} {
 		pc, err := methods.CreatePropertyCollector(ctx, v, &types.CreatePropertyCollector{This: sc.PropertyCollector})
 		if err != nil {
@@ -560,6 +586,30 @@ func (h *Host) set(c types.PropertyChange, pathNames bool) {
 			}
 			h.LUNs = append(h.LUNs, x)
 		}
+	case hostNVMeProp:
+		h.NVMe, h.storageRead = nil, true
+		var t *types.HostNvmeTopology
+		switch x := c.Val.(type) {
+		case types.HostNvmeTopology:
+			t = &x
+		case *types.HostNvmeTopology:
+			t = x
+		}
+		if t == nil {
+			return
+		}
+		for _, a := range t.Adapter {
+			for _, k := range a.ConnectedController {
+				x := NVMeCtrl{Adapter: k.AssociatedAdapter, Transport: k.TransportType, SubNQN: k.Subnqn, Name: k.Name, Number: k.ControllerNumber}
+				if x.Adapter == "" {
+					x.Adapter = a.Adapter
+				}
+				for _, n := range k.AttachedNamespace {
+					x.NS = append(x.NS, NVMeNS{Name: n.Name, ID: n.Id})
+				}
+				h.NVMe = append(h.NVMe, x)
+			}
+		}
 	case "config.storageDevice.multipathInfo":
 		h.MP, h.storageRead = nil, true
 		var mi *types.HostMultipathInfo
@@ -603,7 +653,8 @@ func (h *Host) set(c types.PropertyChange, pathNames bool) {
 			}
 			for _, p := range l.Path {
 				x := Path{State: intern(pathState(p.PathState, p.State)), Adapter: intern(p.Adapter)}
-				if pathNames {
+				_, tcp := p.Transport.(*types.HostTcpTargetTransport)
+				if pathNames || tcp { // NVMe/TCP: the name carries the target address (nvme.go)
 					x.Name = p.Name
 				}
 				if t, ok := p.Transport.(*types.HostFibreChannelTargetTransport); ok {
@@ -678,4 +729,11 @@ func WWN(n int64) string {
 		fmt.Fprintf(&b, "%02x", byte(u>>(8*uint(i))))
 	}
 	return b.String()
+}
+
+// apiAtLeast says an API version string ("8.0.3.0") is at least major.
+func apiAtLeast(v string, major int) bool {
+	m, _, _ := strings.Cut(strings.TrimSpace(v), ".")
+	n, err := strconv.Atoi(m)
+	return err == nil && n >= major
 }

@@ -36,6 +36,7 @@ export const sections: Section[] = [
       { path: "/vms", label: "Hosts and VMs", icon: "vms", purpose: "Find a VM or ESXi host and see its disks, latency and paths.", needs: ["VMware"] },
       { path: "/luns", label: "LUNs", icon: "luns", purpose: "Find a LUN: who uses it, how fast it is, and if you can remove it.", needs: ["VMware", "PowerMax", "PowerFlex", "NetApp"] },
       { path: "/arrays", label: "Arrays", icon: "arrays", purpose: "Every PowerMax, PowerFlex and NetApp system: its groups, capacity, front end, replication and hosts.", needs: ["PowerMax", "PowerFlex", "NetApp"] },
+      { path: "/nvme", label: "NVMe paths", icon: "luns", purpose: "NVMe/FC and NVMe/TCP subsystems ESXi hosts connect to, their namespaces and the state of each path.", needs: ["VMware"] },
       { path: "/ocp", label: "OpenShift volumes", icon: "ocp", purpose: "Find an OpenShift volume (PVC), the storage behind it, and claims nearly full or barely used.", needs: ["OpenShift"] },
     ],
   },

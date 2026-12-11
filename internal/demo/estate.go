@@ -653,6 +653,7 @@ func Build(sc Scale) *Estate {
 	e.Inputs.EMS = e.EMSEvents(time.Now())
 	e.pfNodes()
 	e.finCase()
+	e.nvmeCases() // NVMe/TCP to PowerMax and NVMe/FC to ONTAP (nvme.go)
 	for _, a := range e.Arrays {
 		t := float64(400+int(h32(a)%600)) * (1 << 40)
 		used := t * (0.45 + 0.45*frac(a+"u"))

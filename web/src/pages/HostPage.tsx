@@ -1,4 +1,5 @@
 import { fiQ, hostPortsQ, hostQ } from "../queries";
+import { NvmePaths } from "../components/NvmePaths";
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQueries, useQuery } from "@tanstack/react-query";
@@ -264,6 +265,7 @@ function HostPageNow() {
             </div>
           )}
         </section>
+      <NvmePaths params={{ vc, host: name }} show={["device", "subsystem"]} title="NVMe controllers" />
       <div className="cols hst-cols">
         <section className="pn" aria-labelledby="h-before">
           <div className="ph"><h2 id="h-before">Before maintenance</h2></div>

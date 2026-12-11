@@ -112,6 +112,10 @@ func linkNamespaces(w *writer, st *Stats, inv *ontap.Inventory, lunID map[string
 				lun, form = id, f.Form
 				break
 			}
+			if id, ok := lunID["uuid."+f.Hex]; ok && len(f.Hex) == 32 { // ESXi 8 lists some namespaces as uuid.<hex>
+				lun, form = id, f.Form+", uuid. id"
+				break
+			}
 			if id, ok := lunID["naa."+f.Hex]; ok && len(f.Hex) == 32 {
 				lun, form = id, f.Form+", bare id"
 				break

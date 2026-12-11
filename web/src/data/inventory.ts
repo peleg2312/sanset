@@ -33,7 +33,35 @@ export type PathRow = {
   /** PowerMax masking read: the device's port groups for this HBA. Targets then holds only their ports;
    * Unmasked the zoned ports outside them (no I/O of this device). Empty Targets + Unmasked: no path. */
   PortGroups?: string[]; Unmasked?: Target[]; ReportingNodes?: string[];
+  /** NVMe-oF controllers this host reaches the namespace through (ESXi's own list; docs/nvme-paths.md).
+   * TCP rows have WWPN "" (no HBA, FI or switch); FC rows only the controllers of this HBA. */
+  NVMe?: NVMePath[];
 };
+/** ANA state of an NVMe path: optimized, non-optimized, inaccessible, persistent-loss, change, or "" (not given). */
+export type NVMePath = {
+  Adapter: string; Transport: "fc" | "tcp" | "rdma" | ""; SubNQN: string; Controller?: string; Number: number;
+  /** TCP/RDMA ip:port; FC the array port WWPN. */
+  Address?: string; HostWWPN?: string; NSID: number; ANA: string;
+  /** What the NQN names: ONTAP subsystem, PowerMax serial, PowerFlex system id. */
+  Subsystem?: string; Vendor?: string;
+};
+export type NVMeSubsystem = {
+  NQN: string; Vendor: string; ID: string; Array: string; Transports: string[] | null;
+  Hosts: number; Namespaces: number; Paths: number; Optimized: number; NonOpt: number; Down: number; NoState: number; Unlinked: number;
+};
+export type NVMeRow = NVMePath & { VC: string; Host: string; Cluster: string; NAA: string; Platform: Platform; Array: string };
+/** Short words for an ANA state and its tag class. */
+export function anaTag(s: string): [string, string] {
+  switch (s) {
+    case "optimized": return ["optimized", "ok"];
+    case "non-optimized": return ["non-optimized", "info"];
+    case "inaccessible": return ["inaccessible", "crit"];
+    case "persistent-loss": return ["lost", "crit"];
+    case "change": return ["changing", "warn"];
+    default: return ["state not given", "info"];
+  }
+}
+export const nvmeTransport = (t: string): string => (t === "tcp" ? "NVMe/TCP" : t === "fc" ? "NVMe/FC" : t === "rdma" ? "NVMe/RDMA" : "NVMe");
 export type NALUN = { Cluster: string; SVM: string; Volume: string; LUN: string; Node: string; SizeBytes: number; Aggr: string; NVMe?: boolean };
 /** NetApp path state of one LIF for one LUN: "not known" when the LUN's node or the LIF's node is not in Harvest. */
 export type AluaState = "optimized" | "non-optimized" | "not known";

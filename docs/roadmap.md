@@ -73,6 +73,8 @@ Every feature works without a model and lists its site assumptions in its doc.
 - Two-failure sweep (N-2): every pair of failure units that cuts VMs and PVs off their storage, ranked, and per ESXi cluster
   the hosts one failure from an outage (/api/impact/pairs, MCP `failure_pairs`, Plan a change > Two failures, docs/failure-pairs.md).
 
+- NVMe/FC and NVMe/TCP paths (idea N9): ESXi NVMe controllers and namespaces from vCenter nvmeTopology and kuparashit, ANA state per path, PowerMax devices linked by Unisphere 10.5 nguid (else device id and serial), ONTAP namespaces by eui or uuid; TCP lanes skip FI and MDS so fabric failures and the two-failure sweep ignore them; SAN path NVMe lanes, host and LUN sections, NVMe paths page, search by NQN, `/api/nvme/subsystems`, `/api/nvme/paths`, MCP `nvme_paths` (docs/nvme-paths.md).
+
 - 2026-12-08, research shortlist built:
   - PR 110: incidents + Grafana webhook (C3, docs/incidents.md), Ask returns tables and charts (C4, docs/ask-tables.md),
     alert drafts with 30-day backtest (C13, docs/alert-drafts.md), hour-of-week anomalies (C11, docs/anomaly.md),
