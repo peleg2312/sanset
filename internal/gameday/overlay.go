@@ -13,6 +13,11 @@ import (
 	"github.com/peleg2312/sanset/internal/metrics"
 )
 
+// SimLead: a simulated problem began this long before the game started, so
+// every chart shows the numbers rise (before and after) instead of one point
+// at the right edge, and the player can see what changed and when.
+const SimLead = time.Hour
+
 // Overlay answers queries from Base with a simulated game's numbers laid
 // over them from Start on. It is only ever used by the player's own
 // practice view: nothing it answers is stored or shown to anyone else.
