@@ -12,6 +12,7 @@ import { FilterInput } from "../components/FilterInput";
 import { SortTh } from "../components/SortTh";
 import { CloseOut, ObjectNotes, RunbookDrafts, SeenBefore } from "../components/Memory";
 import { InvestigateButton } from "../components/InvestigateButton";
+import { CopyTicket } from "../components/CopyTicket";
 import { RankCauses } from "../components/RankCauses";
 import { IncidentLayer } from "../components/LatencyBudget";
 
@@ -254,6 +255,7 @@ export function IncidentPage() {
             {d.Blast.VMs > 0 && <IncidentLayer id={d.ID} />}
             <div className="inc-next">
               <InvestigateButton req={{ Incident: d.ID }} label="Investigate" />
+              <CopyTicket kind="incident" id={d.ID} />
               {to && <Link className="btn xs" to={to}>{destName(to)}</Link>}
               {changesFor(d.Element) && <Link className="btn xs" to={changesFor(d.Element)} title="Changes on this element in the 24 hours before now: zoning, masking, logins, LUNs">What changed, 24 h</Link>}
             </div>

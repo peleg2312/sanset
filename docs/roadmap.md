@@ -38,6 +38,10 @@ Every feature works without a model and lists its site assumptions in its doc.
 
 ### Research ideas 2026-12-10
 
+- Weekly and monthly report (M8): `/report?period=week|month`, the last 7 or 30 days against the period before: capacity growth and runway by owner, VM-hours and storage group hours over the slow floor (worst groups and arrays), incidents opened and closed with top causes, check findings new and problems fixed, source availability (15-minute samples), changes by kind; printable, Markdown and CSV, cached per hour, MCP `daily_report` `period` (docs/report.md "Week and month").
+
+- Ticket hand-off (M9): "Copy as ticket" on incidents, setup checks (whole check or one finding), the VM page and investigations: title and plain-text body from `api.ticket` templates with {placeholders} (Settings > Tickets) and JSON `sanset.ticket/v1`, copy or download; `GET /api/ticket`, MCP `make_ticket`; no call to any ticket system (docs/tickets.md).
+
 - Per-path latency from SAN Analytics (idea 8): every 15 min one ITL pull query per analytics switch (no clear/differential, field sets by NX-OS release, port by port past 20000 rows, NVMe ITN views), differences summed per path (host HBA x array port) with ECT, DAL, I/O size, outstanding I/Os, errors and the 9.2(2) write delay split; slowest ITLs kept; imbalanced path (2x its siblings) = path problem; API `/api/paths/latency`, MCP `path_latency`, `PathLatency()` for the latency budget, VM/host/LUN pages and Fabric > Path latency (docs/path-latency.md).
 
 - Slow-drain protection coverage (idea 6): per switch DIRL, FPIN sent, portguard, slowport monitor and drop timeouts from the NX-OS release and daily config copy; per host HBA whether it acts on FPIN (ESXi and driver version table); 30-day repeat offenders ranked by stalls x VMs, unprotected first. Congestion > Protection, `/api/fabric/slowdrain`, MCP `slow_drain_coverage` (docs/slow-drain-protection.md).

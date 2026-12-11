@@ -215,6 +215,7 @@ type Server struct {
 	paused      []config.Source      // disabled sources (Sources page shows them paused)
 	reportCache cache[*Report]       // the daily report, per day and snapshot (10 minutes)
 	briefCache  cache[*Brief]        // the morning brief, per window and snapshot (5 minutes)
+	periodCache cache[*PeriodReport] // the weekly and monthly report, per period, hour and snapshot (report_period.go)
 	emsCache    cache[[]ontap.Event] // ONTAP EMS events, per window (ontapevents.go)
 	wiCache     cache[*WhatIfResp]   // what-if scenarios, per scenario and snapshot (whatif.go)
 

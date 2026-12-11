@@ -1,4 +1,5 @@
 import { GameLabTab, type GameLabSetting } from "./SettingsGameLab";
+import { TicketTab, type TicketSetting } from "./SettingsTicket";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { urlScheme, withScheme } from "./sourceurl";
 import { createPortal } from "react-dom";
@@ -45,9 +46,10 @@ export type Settings = {
   auth: AuthView; brain: BrainSetting; expiries: Expiry[]; golden: GoldenRule[]; golden_defaults: GoldenRule[];
   netapp_exclude?: NetAppExclude[];
   game_lab?: GameLabSetting;
+  ticket?: TicketSetting;
 };
 type Expiry = { name: string; kind?: string; ends: string; note?: string };
-type Section = "sources" | "sites" | "thresholds" | "owners" | "golden" | "ai" | "metrics" | "auth" | "brain" | "expiries" | "netapp_exclude" | "game_lab";
+type Section = "sources" | "sites" | "thresholds" | "owners" | "golden" | "ai" | "metrics" | "auth" | "brain" | "expiries" | "netapp_exclude" | "game_lab" | "ticket";
 type ThKey = "slow_ms" | "slow_ratio" | "port_warn" | "port_bad" | "txwait_warn" | "txwait_bad" | "fe_busy_warn" | "fe_busy_bad"
   | "dir_busy_warn" | "dir_busy_bad" | "queue_warn" | "queue_bad" | "io_limit_warn" | "io_limit_bad" | "iops_jump"
   | "anomaly_z" | "learn_days" | "surge_tb" | "surge_pct" | "pvc_full_pct" | "pvc_empty_pct" | "pvc_empty_gib";
@@ -68,6 +70,7 @@ const TABS: { id: string; label: string; purpose: string }[] = [
   { id: "gamelab", label: "Game lab", purpose: "Whether lab game days may change lab systems themselves, and when they undo." },
   { id: "thresholds", label: "Thresholds", purpose: "When SANset calls a VM, port or director slow or busy." },
   { id: "owners", label: "Owners", purpose: "Who owns each storage group or pool on the Capacity page." },
+  { id: "tickets", label: "Tickets", purpose: "How \"Copy as ticket\" words a ticket, so it fits your ticket system." },
   { id: "dates", label: "End dates", purpose: "Licences and support contracts to warn about before they end." },
   { id: "golden", label: "Golden rules", purpose: "Switch config sections that every MDS switch (or every switch of one fabric) must have alike." },
   { id: "metrics", label: "Metrics", purpose: "Built-in or external VictoriaMetrics, and where Harvest comes from. Applies live." },
@@ -183,6 +186,7 @@ export function SettingsPage() {
         {tab === "netapp" && <NetAppTab exclude={s.netapp_exclude ?? []} ro={ro} save={(v) => save("netapp_exclude", v)} reset={resetLink("netapp_exclude")} Bar={SaveBar} />}
         {tab === "thresholds" && <ThresholdsTab s={s} ro={ro} save={(v) => save("thresholds", v)} reset={resetLink("thresholds")} />}
         {tab === "owners" && <OwnersTab s={s} ro={ro} save={(v) => save("owners", v)} reset={resetLink("owners")} />}
+        {tab === "tickets" && s.ticket && <TicketTab v={s.ticket} ro={ro} save={(v) => save("ticket", v)} reset={resetLink("ticket")} Bar={SaveBar} />}
         {tab === "dates" && <DatesTab s={s} ro={ro} save={(v) => save("expiries", v)} reset={resetLink("expiries")} />}
         {tab === "golden" && <GoldenTab s={s} ro={ro} save={(v) => save("golden", v)} reset={resetLink("golden")} />}
         {tab === "metrics" && <MetricsTab v={s.metrics} ro={ro} demo={s.demo} save={(v) => save("metrics", v)} reset={resetLink("metrics")} />}

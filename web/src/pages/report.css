@@ -137,3 +137,5 @@ a.hs-badge b { font: 700 14px Inter, sans-serif; }
 .dr-now { margin: 4px 0 10px; font-size: 14px; }
 .dr-now a { color: inherit; }
 .dr-now b { color: var(--critical); }
+.dr-prev { font-size: 11.5px; color: var(--muted); font-weight: 400; }
+.dr-head .ss-chips { margin-right: 4px; }

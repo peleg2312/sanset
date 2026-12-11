@@ -272,3 +272,7 @@
 .set-gl-test .inp { max-width: 320px; }
 .set-gl-ok { color: #2f6f3e; }
 .set-gl-btns { display: flex; gap: 8px; justify-content: flex-end; }
+.set-tk { display: flex; flex-direction: column; gap: 10px; }
+.set-tk label { display: flex; flex-direction: column; gap: 4px; font-weight: 500; }
+.set-tk-body { font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; resize: vertical; }
+.set-tk code { font-size: 12px; }

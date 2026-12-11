@@ -75,3 +75,31 @@ latency, IOPS, pools and profile columns stay empty and About says so.
 Assumptions to check on site: the PowerFlex profile sums `sanset_powerflex_volume_*` by `system`; NetApp sums
 Harvest's `lun_read_ops`/`lun_write_ops`/`lun_read_data`/`lun_write_data` by `cluster` (the same metrics
 the diagnosis reads for I/O mix).
+
+## Week and month
+
+`/report?period=week` or `period=month` (API `GET /api/report?period=week|month`, `format=md` or `format=csv`,
+MCP `daily_report` with `period`). A manager summary of the last 7 or 30 days (to the start of this hour), every
+number next to the same length of time before it ("was ..."). Printable with the day's print CSS. Sections:
+
+| Section | What | From |
+|---|---|---|
+| Capacity by owner | used, growth over the period and the period before, runway; owners growing fastest | the storage group allocated-capacity metric at three points (now, one and two periods back), shared out to owners by the Capacity page's owner rules (`api.owners`); runway: the fullest pool on the owner's arrays (PowerFlex: its own pool) from the 90-day forecast |
+| Time spent slow | VM-hours slow, VMs slow an hour or more, storage group hours slow; worst arrays (group-hours), storage groups and VMs | one instant read per series and period: `sum_over_time((avg_over_time(m[1h]) >= bool slow_ms)[7d:1h])` for `sanset_vm_write_latency_ms` and the PowerMax storage group write response time |
+| Incidents | opened, closed, open now; top causes (the leading signal's kind: busy FE directors, a Grafana alert by name, a stale source...), the period's incidents with how long they lasted | the incident store |
+| SAN health checks | findings first seen in the period and still open (ignored, snoozed, in maintenance left out; the first build's findings are the estate as found), problems raised and fixed | topology findings and the `problem` rows of the change history (a grouped row counts its number) |
+| Sources availability | average availability, sources under 99%, least available sources with their longest gap | `sanset_source_last_success_timestamp` every 15 minutes over both periods: fresh when within the type's stale limit (`api.stale_after`) |
+| What changed | changes by kind, the latest changes made to the SAN (versions, switch config, zoning, masking, LUNs, storage groups, datastores, hosts, UCS, PowerFlex) | the change history |
+
+CSV: the counts first (section, measure, this period, previous, unit), then each table under a line naming it.
+
+Cost: eight VictoriaMetrics reads (four slow-hour instants, one capacity range of three points, one availability
+range of 5,760 points per source for a month) plus topology reads. The answer is cached 10 minutes per period, hour
+and snapshot, so a warm read is a few ms; on the demo estate (2,400 VMs) a cold week takes about 0.2 s.
+
+Limits: closed incidents are kept 30 days, so a month has no previous-month incident numbers (the section says so).
+Slow hours are PowerMax groups and VMs (PowerFlex and NetApp volumes not yet). An hour is slow on its average write
+latency over the floor (`api.thresholds.slow_ms`), not against the 4-week normal. Availability samples are 15 minutes
+apart: a gap shorter than that may not show.
+
+Nothing is sent anywhere; a mail job someone else runs can fetch `?period=week&format=md`.

@@ -10,6 +10,7 @@ import { ErrLine, Failed, Loading, LoadingRows } from "../components/Status";
 import { Purpose } from "../components/Purpose";
 import { Sev } from "../components/Sev";
 import { InvestigateButton } from "../components/InvestigateButton";
+import { CopyTicket } from "../components/CopyTicket";
 import { ArrayLink } from "../components/ArrayLink";
 import { blast, Elem, sev } from "./IncidentsPage";
 
@@ -208,6 +209,7 @@ export function InvestigationPage() {
             {" · "}{d.Model ? `model ${d.Model}, ${num(d.Calls ?? 0)} tool calls` : "SANset's rules only"}
           </p>
         </div>
+        {!running(d.State) && <div className="st-act"><CopyTicket kind="investigation" id={d.ID} /></div>}
       </div>
       {running(d.State) && (
         <section className="pn">

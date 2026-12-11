@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { api, ApiError, arrayHref, changeRefLink, fmtDateTime, fmtTime, localDate, num, qs, type CheckIgnore, type CheckRow, type ChecksResp, type Finding, type Page, type TriageResp } from "../api";
 import { MaintPanel, TriageActions, TriageBadges } from "../components/Triage";
+import { CopyTicket } from "../components/CopyTicket";
 import { useUrlState } from "../components/urlState";
 import { ListFilters } from "../components/ListFilters";
 import { Select } from "../components/Select";
@@ -248,6 +249,7 @@ function CheckDetail({ c }: { c: CheckRow }) {
             )}
             {(c.Open + c.Ignored) > PAGE && <input className="inp" type="search" placeholder="Filter" aria-label="Filter findings" value={text} onChange={(e) => setText(e.target.value)} style={{ width: 200 }} />}
             {!canEdit && st.data?.why && <span className="note">{st.data.why}</span>}
+            {view === "open" && c.Open > 0 && <CopyTicket kind="check" id={c.ID} />}
           </div>
           {err && <div className="note crit" role="alert">{err}</div>}
           {f.isPending ? <LoadingRows what="findings" rows={Math.min(6, Math.max(1, ignored ? c.Ignored : c.Open))} /> : f.isError && !f.data ? <ErrLine onRetry={() => void f.refetch()}>Could not load the findings: {(f.error as Error).message}</ErrLine> : rows.length === 0 ? <div className="empty">{ignored ? "Nothing ignored." : view === "muted" ? "Nothing snoozed or in maintenance." : "No open findings."}</div> : (
@@ -301,6 +303,7 @@ function FindingRow({ fd, canEdit, canTriage, onError, busy, onIgnore, onUnignor
         <td className="ck-state">
           <TriageBadges st={fd.Triage} />
           {fd.Key && <TriageActions k={fd.Key} st={fd.Triage} canEdit={canTriage} onError={onError} />}
+          <CopyTicket kind="check" id={fd.Check} object={fd.Object} label="Ticket" />
         </td>
       )}
       <td>
