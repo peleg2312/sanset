@@ -74,3 +74,14 @@ export type CapOverview = {
   /** Arrays and clusters sources list but SANset could not read: not in Arrays, not zero capacity. */
   NotRead?: number;
 };
+/** Performance headroom (GET /api/capacity/headroom, docs/headroom.md). Busy: the busiest daily p95 of the last 7 days. */
+export type HeadroomRow = {
+  Platform: string; Kind: "director" | "port" | "node" | "aggr" | "pool"; Array: string; Name: string; Unit: string;
+  Busy: number; Limit: number; Left: number; GrowthPerMonth: number | null; DaysLeft: number | null; New?: boolean;
+  Hosts?: number; MoreHosts?: number | null; State: "ok" | "warn" | "bad"; Daily?: number[];
+};
+export type HeadroomArray = { Platform: string; Array: string; Hosts: number; MoreHosts?: number | null; Limiting?: string; DaysLeft?: number | null; Soonest?: string; Over: number };
+export type Headroom = {
+  Window: string; Rows: HeadroomRow[]; Total: number; Kinds: Record<string, number>; Arrays: HeadroomArray[] | null;
+  Limits: Record<string, number>; Errors?: string[]; NotRead?: string[]; Text?: string[];
+};

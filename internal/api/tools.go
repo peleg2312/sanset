@@ -1177,6 +1177,67 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "perf_headroom", Title: "Performance headroom (FE directors, ports, nodes, pools)",
+		Uses: []string{config.TypeUnisphere, config.TypePowerFlex},
+		Description: "Performance headroom next to space: every PowerMax front-end director and port (busy %), ONTAP node and aggregate " +
+			"(% of ONTAP's optimal point, Harvest headroom) and PowerFlex pool (worst SDS disk write latency, ms): busy at the busy hour " +
+			"(highest daily p95 of the last 7 days) against the limit (Settings > Thresholds warning levels), what is left, the days until " +
+			"a rising trend crosses the limit, and room for how many more average hosts. Arrays lists, per array, what limits it first. " +
+			"Soonest first. Text is one line per array.",
+		Schema: obj(map[string]any{
+			"window":   pEnum("history used for the trend, default 90d", "30d", "90d"),
+			"kind":     pStr("comma list of director, port, node, aggr, pool; empty = all"),
+			"platform": pEnum("only this platform", "powermax", "ontap", "powerflex"),
+			"array":    pStr("one PowerMax serial (or its last digits), ONTAP cluster or PowerFlex system"),
+			"state":    pEnum("bad = over the limit now, warn = trend crosses it within 90 days, risk = either", "bad", "warn", "risk", "ok"),
+			"limit":    pInt("rows, default 30"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := url.Values{"limit": {strconv.Itoa(a.num("limit", 30, 200))}}
+			for _, k := range []string{"window", "kind", "platform", "array", "state"} {
+				if v := a.str(k); v != "" {
+					q.Set(k, v)
+				}
+			}
+			v, err := s.get(ctx, "/api/capacity/headroom", q)
+			if err != nil {
+				return nil, err
+			}
+			if m, ok := v.(map[string]any); ok {
+				if l, ok := m["Rows"].([]any); ok {
+					for _, r := range l {
+						if rm, ok := r.(map[string]any); ok {
+							delete(rm, "Daily") // a point per day: too long for a model
+						}
+					}
+				}
+			}
+			return v, nil
+		},
+	},
+	{
+		Name: "recurring_patterns", Title: "Recurring busy hours (heatmap)",
+		Uses: []string{config.TypeUnisphere, config.TypePowerFlex},
+		Description: "Storage groups, volumes, pools and FE ports whose write latency is high at the same hour of the week in at least 3 " +
+			"of the last 4 weeks (\"every day 01:00-04:00\", \"every Sunday 02:00-04:00\"): routine jobs such as backups, not incidents. " +
+			"Each has the weeks seen, the peak and the row's usual latency, and a guess (backup window, morning start) where usual. " +
+			"Use it before calling a nightly slowdown an incident.",
+		Schema: obj(map[string]any{
+			"platform": pEnum("only this platform", "powermax", "ontap", "ontap_lun", "powerflex", "vast"),
+			"array":    pStr("one PowerMax serial (or its last digits), ONTAP cluster or PowerFlex system"),
+			"limit":    pInt("patterns, default 20"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := url.Values{"limit": {strconv.Itoa(a.num("limit", 20, 200))}}
+			for _, k := range []string{"platform", "array"} {
+				if v := a.str(k); v != "" {
+					q.Set(k, v)
+				}
+			}
+			return s.get(ctx, "/api/heatmap/patterns", q)
+		},
+	},
+	{
 		Name: "pvc_fullness", Title: "OpenShift PVCs full or barely used",
 		Uses:        []string{config.TypeOCP},
 		Description: "OpenShift claims whose filesystem is nearly full (pvc_full_pct, an application problem the array cannot see) or big and barely used (reclaim hint), from each cluster's Prometheus. Clusters lists the clusters that report it.",

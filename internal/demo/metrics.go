@@ -582,6 +582,9 @@ func (m *Metrics) series(name, q string) []gen {
 			seen[p.Array+id] = true
 			out = append(out, gen{labels: map[string]string{"array": p.Array, "id": id, "instance": "unis01"}, f: func(t float64) float64 {
 				busy := math.Min(98, p.Busy*wobble(p.Array+id, t)+p.Hot*m.ramp(t))
+				if dir && !(p.Array == tunArr && id == tunDir) { // headroom trends (fetrend.go)
+					busy = math.Max(2, busy+m.feGrowth(p.Array, id, t))
+				}
 				if x, ok := m.pmaxDeepFE(name, p.Array, t); ok { // queues full, director not busy (cases_pmax_deep.go)
 					return x
 				}

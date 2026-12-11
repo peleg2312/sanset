@@ -22,6 +22,12 @@ type heatSource struct {
 	// BaseKind is the stored baseline's kind (sg, pflex) whose system and id
 	// match this source's rows; "" computes the 28-day median.
 	BaseKind string
+	// Kind of row: "" groups and volumes (the default view), "pool" (SRP,
+	// PowerFlex pool, aggregate) or "port" (PowerMax front-end port).
+	Kind string
+	// Post is appended to the latency and baseline queries (" / 1000": µs to ms
+	// in PromQL, where Scale stays 1).
+	Post string
 }
 
 func (src heatSource) key(l map[string]string) string {
@@ -46,13 +52,21 @@ func (src heatSource) iopsQuery(by, win string) string {
 // heatSources: PowerMax storage groups (Unisphere), ONTAP volumes (Harvest
 // RestPerf, latency in microseconds) and PowerFlex volumes.
 var heatSources = []heatSource{
-	{"powermax", `sanset_powermax_storage_group_write_response_time`, 1, `sanset_powermax_storage_group_host_ios`, []string{"array", "id"}, "sg"},
-	{"ontap", `volume_write_latency`, 0.001, `volume_total_ops`, []string{"cluster", "svm", "volume"}, ""}, // stored ONTAP normals are per LUN
+	{"powermax", `sanset_powermax_storage_group_write_response_time`, 1, `sanset_powermax_storage_group_host_ios`, []string{"array", "id"}, "sg", "", ""},
+	{"ontap", `volume_write_latency`, 0.001, `volume_total_ops`, []string{"cluster", "svm", "volume"}, "", "", ""}, // stored ONTAP normals are per LUN
 	// NetApp LUNs too (Gilad: LUNs and volumes): Harvest RestPerf Lun, in
 	// microseconds; rows "svm/volume/lun" (platform ontap_lun).
-	{"ontap_lun", `lun_avg_write_latency`, 0.001, `lun_total_ops`, []string{"cluster", "svm", "volume", "lun"}, ""},
-	{"powerflex", `sanset_powerflex_volume_write_latency_ms`, 1, `{__name__=~"sanset_powerflex_volume_(read|write)_iops"}`, []string{"system", "volume"}, "pflex"},
-	{"vast", `sanset_vast_volume_write_latency_ms`, 1, `{__name__=~"sanset_vast_volume_(read|write)_iops"}`, []string{"cluster", "volume"}, "vast"},
+	{"ontap_lun", `lun_avg_write_latency`, 0.001, `lun_total_ops`, []string{"cluster", "svm", "volume", "lun"}, "", "", ""},
+	{"powerflex", `sanset_powerflex_volume_write_latency_ms`, 1, `{__name__=~"sanset_powerflex_volume_(read|write)_iops"}`, []string{"system", "volume"}, "pflex", "", ""},
+	{"vast", `sanset_vast_volume_write_latency_ms`, 1, `{__name__=~"sanset_vast_volume_(read|write)_iops"}`, []string{"cluster", "volume"}, "vast", "", ""},
+	// Pools and front-end ports (the mockup's other row types; ?kind=pool|port).
+	// SRP response time (Unisphere SRP category), the worst SDS disk of a
+	// PowerFlex pool (PowerFlex reports no pool latency), an aggregate's
+	// latency from Harvest's HeadroomAggr template (µs), FE port response time.
+	{"powermax", `sanset_powermax_srp_response_time`, 1, `sanset_powermax_srp_host_ios`, []string{"array", "id"}, "", "pool", ""},
+	{"powerflex", `sanset_powerflex_sds_disk_write_latency_ms`, 1, `{__name__=~"sanset_powerflex_pool_(read|write)_iops"}`, []string{"system", "pool"}, "", "pool", ""},
+	{"ontap", `headroom_aggr_current_latency`, 1, `headroom_aggr_current_ops`, []string{"cluster", "aggr"}, "", "pool", " / 1000"},
+	{"powermax", `sanset_powermax_fe_port_response_time`, 1, `sanset_powermax_fe_port_host_ios`, []string{"array", "id"}, "", "port", ""},
 }
 
 // heatRanges: time range -> cell size.
@@ -65,6 +79,7 @@ var heatRanges = map[string][2]time.Duration{
 // HeatRow is one storage group, volume or pool.
 type HeatRow struct {
 	Platform, Array, Name string
+	Kind                  string     `json:",omitempty"` // "" group or volume, pool, port; wp mode: array, group
 	Latency               []*float64 // ms per cell, nil = no sample
 	IOPS                  []*float64
 	Baseline              *float64 // 4-week median write latency, ms
@@ -95,6 +110,10 @@ type heatmapResp struct {
 	// Silent: rows (every page) that had numbers earlier in the window and none
 	// in the last two cells (source stopped): "all within normal" is not known for them.
 	Silent int
+	// Mode "wp": cells are PowerMax write pending in % (Unit), not latency.
+	Mode  string   `json:",omitempty"`
+	Unit  string   `json:",omitempty"`
+	Notes []string `json:",omitempty"`
 }
 
 // heatOffMs: a cell under this is never "far off normal" (the page's rule).
@@ -121,20 +140,20 @@ func (s *Server) heatmap(w http.ResponseWriter, r *http.Request) {
 	if q.Get("limit") == "" {
 		p.Limit = 15
 	}
+	if q.Get("mode") == "wp" {
+		s.heatmapWP(w, rng, array, p.Offset, p.Limit)
+		return
+	}
+	kind := q.Get("kind") // "" groups and volumes, pool, port, all
 	// One answer per range, every platform: a platform filter reads it too.
 	// Long ranges change one cell at a time, so they stay fresh longer.
-	all, err := s.heatCache.getTTL(rng, heatTTL[rng], func() (*heatmapResp, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		resp := s.loadHeatmap(ctx, rng, "", time.Now())
-		if len(resp.Rows) == 0 && len(resp.Errors) > 0 {
-			return nil, errors.New(strings.Join(resp.Errors, "; "))
-		}
-		return resp, nil
-	})
+	all, err := s.heatAll(rng)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return
+	}
+	if kind != "all" {
+		all = &heatmapResp{Range: all.Range, Cell: all.Cell, Cells: all.Cells, Errors: all.Errors, Rows: heatKind(all.Rows, kind)}
 	}
 	if platform != "" {
 		all = &heatmapResp{Range: all.Range, Cell: all.Cell, Cells: all.Cells, Errors: all.Errors, Rows: heatPlatform(all.Rows, platform)}
@@ -145,8 +164,32 @@ func (s *Server) heatmap(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, pickRows(all, by, minIOPS, p.Offset, p.Limit))
 }
 
+// heatAll is the cached answer of one range: every platform and row kind.
+func (s *Server) heatAll(rng string) (*heatmapResp, error) {
+	return s.heatCache.getTTL(rng, heatTTL[rng], func() (*heatmapResp, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		resp := s.loadHeatmap(ctx, rng, "", time.Now())
+		if len(resp.Rows) == 0 && len(resp.Errors) > 0 {
+			return nil, errors.New(strings.Join(resp.Errors, "; "))
+		}
+		return resp, nil
+	})
+}
+
 // heatTTL: how long a range's answer is fresh (the 24-hour one uses cacheTTL).
 var heatTTL = map[string]time.Duration{"24h": cacheTTL, "7d": 15 * time.Minute, "30d": time.Hour}
+
+// heatKind keeps one kind of row ("" groups and volumes, "pool", "port"). It copies.
+func heatKind(rows []HeatRow, kind string) []HeatRow {
+	out := []HeatRow{}
+	for _, r := range rows {
+		if r.Kind == kind {
+			out = append(out, r)
+		}
+	}
+	return out
+}
 
 // heatPlatform keeps one platform's rows. It copies: the cached answer is shared.
 func heatPlatform(rows []HeatRow, platform string) []HeatRow {
@@ -180,7 +223,8 @@ func heatArray(rows []HeatRow, array string) []HeatRow {
 // four weeks) are kept and go after every row with a ratio, by latency.
 // It copies: the cached answer is shared.
 func pickRows(all *heatmapResp, by string, minIOPS float64, offset, limit int) *heatmapResp {
-	out := &heatmapResp{Range: all.Range, Cell: all.Cell, Cells: all.Cells, Errors: all.Errors, Rows: []HeatRow{}, RatioFloorMs: ratioFloorMs}
+	out := &heatmapResp{Range: all.Range, Cell: all.Cell, Cells: all.Cells, Errors: all.Errors, Rows: []HeatRow{}, RatioFloorMs: ratioFloorMs,
+		Mode: all.Mode, Unit: all.Unit, Notes: all.Notes}
 	var rows []HeatRow
 	for _, r := range all.Rows {
 		c := r
@@ -304,14 +348,14 @@ func (s *Server) loadHeatmap(ctx context.Context, rng, platform string, now time
 		// A cell at t covers [t, t+cell): the query evaluates at its end.
 		loads = append(loads,
 			func() {
-				p.lat, p.errs[0] = s.Metrics.QueryRange(ctx, fmt.Sprintf("max by (%s) (max_over_time(%s[%s]))", by, src.Latency, win), start.Add(cell), end.Add(cell), cell)
+				p.lat, p.errs[0] = s.Metrics.QueryRange(ctx, fmt.Sprintf("max by (%s) (max_over_time(%s[%s]))%s", by, src.Latency, win, src.Post), start.Add(cell), end.Add(cell), cell)
 			},
 			func() {
 				p.iops, p.errs[1] = s.Metrics.QueryRange(ctx, src.iopsQuery(by, win), start.Add(cell), end.Add(cell), cell)
 			})
 		if p.norms == nil {
 			loads = append(loads, func() {
-				p.base, p.errs[2] = s.Metrics.QueryRange(ctx, norm28(fmt.Sprintf("max by (%s) (quantile_over_time(0.5, %s[28d]))", by, src.Latency)), end, end, time.Hour)
+				p.base, p.errs[2] = s.Metrics.QueryRange(ctx, "("+norm28(fmt.Sprintf("max by (%s) (quantile_over_time(0.5, %s[28d]))", by, src.Latency))+")"+src.Post, end, end, time.Hour)
 			})
 		}
 	}
@@ -322,7 +366,7 @@ func (s *Server) loadHeatmap(ctx context.Context, rng, platform string, now time
 		}
 		p := &parts[i]
 		if err := errors.Join(p.errs[:]...); err != nil {
-			resp.Errors = append(resp.Errors, fmt.Sprintf("%s: %v", src.Platform, err))
+			resp.Errors = append(resp.Errors, fmt.Sprintf("%s: %v", strings.TrimSpace(src.Platform+" "+src.Kind), err))
 			continue
 		}
 		rows := heatRows(src, src.key, p.lat, p.iops, p.base, idx, len(resp.Cells), cell)
@@ -352,7 +396,7 @@ func heatRows(src heatSource, key func(map[string]string) string, lat, iops, bas
 			names = append(names, l[b])
 		}
 		names = append(names, l[src.By[len(src.By)-1]])
-		r := &HeatRow{Platform: src.Platform, Array: l[src.By[0]], Name: strings.Join(names, "/"), Latency: make([]*float64, n), IOPS: make([]*float64, n)}
+		r := &HeatRow{Platform: src.Platform, Kind: src.Kind, Array: l[src.By[0]], Name: strings.Join(names, "/"), Latency: make([]*float64, n), IOPS: make([]*float64, n)}
 		rows[k] = r
 		order = append(order, k)
 		return r

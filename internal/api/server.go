@@ -139,6 +139,9 @@ type Server struct {
 
 	capFindCache cache[*capIndex] // capacity search rows per window and snapshot (capfind.go)
 
+	headCache    cache[*headroomResp]     // performance headroom per window (headroom.go)
+	heatPatCache cache[*heatPatternsResp] // recurring heatmap patterns, hourly (heatpatterns.go)
+
 	heatCache  cache[*heatmapResp]
 	srcCache   cache[*sourcesResp]
 	freshCache cache[*freshnessResp]
