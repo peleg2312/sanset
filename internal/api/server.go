@@ -189,6 +189,8 @@ type Server struct {
 	islCache      cache[*islLive]               // ISL load for the fabric map (fabricmap.go)
 	portHistCache cache[*PortHistory]           // one port's traffic per range (topports.go)
 	topCache      cache[*topSet]                // every port's numbers per window (topports.go)
+	portOffCache  cache[*portOffResp]           // ports off their hour-of-week normal (portnormals.go)
+	portNormCache cache[*portNormalSet]         // their normals, per hour (portnormals.go)
 	naSeenCache   cache[bool]                   // Harvest numbers in the store (present.go)
 	vmNameCache   snapCache[vmIndex]            // VM name -> its only vCenter, per snapshot (vmkey.go)
 	vmSetCache    snapCache[map[string]bool]    // every VM key of a snapshot (vmkey.go)

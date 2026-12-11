@@ -62,6 +62,7 @@ var warmPhases = [][]string{
 		"/api/fabric/health",
 		"/api/flows?range=6h&offset=0&limit=25",
 		"/api/fabric/congestion",
+		"/api/fabric/port-normals?offset=0&limit=100", // ports off their hour-of-week normal: 13 reads, normals hourly (portnormals.go)
 		"/api/fabric/optics",
 		"/api/fabric/optics/forecast", // optics trend: 6 range reads, hourly (opticsforecast.go)
 		"/api/decay?limit=50",         // slowly getting worse: ~19 weekly reads, ~20 s at full scale, hourly (decay.go)

@@ -68,6 +68,7 @@ type Estate struct {
 	hbaMixed   string                         // "vc/cluster" whose hosts run two HBA driver/firmware versions
 	NAVols     []NAVol                        // every ONTAP volume Harvest reports (sizes for right-sizing)
 	ISLCase    [3]string                      // the busy ISL's switch, its greedy host and a slowed host (noisy neighbours)
+	PortNorm   PortNorm                       // ports planted off their hour-of-week normal (portnorms.go)
 	PCUneven   [3]string                      // the uneven port-channel: switch, port-channel, the member carrying the load (portchannel.go)
 	FIs        []FIInfo                       // UCS fabric interconnects: uplink loads, errors, faults (fi.go)
 	HostFab    map[string]*HostFabCase        // vc/host -> its host-side case's Aria numbers (cases_hostfab.go)
@@ -140,6 +141,7 @@ type GroupInfo struct {
 type FEInfo struct {
 	Array, ID, Director string
 	Busy, Hot           float64 // % busy normally, extra % during the incident
+	MBSurge             float64 // MB/s multiplier during the incident (0 = 1; portnorms.go)
 }
 
 // Scenario is one demo VM and what the diagnosis should find for it.
@@ -173,6 +175,8 @@ type PortInfo struct {
 	// optic's Tx (-5.6 dBm) or temperature (62 °C) now.
 	RxSlope, TxSlope, TempSlope float64
 	CRCRise                     float64 // CRC errors per hour now, grown from none 3 weeks ago
+	Surge                       float64 // traffic multiplier during the incident (0 = 1; portnorms.go)
+	Daily                       bool    // a daily backup around this time of day (portnorms.go)
 }
 
 // SRPInfo is one PowerMax pool for the capacity page.
@@ -654,6 +658,7 @@ func Build(sc Scale) *Estate {
 	e.Inputs.EMS = e.EMSEvents(time.Now())
 	e.pfNodes()
 	e.finCase()
+	e.portNormCases() // ports off their hour-of-week normal (portnorms.go)
 	for _, a := range e.Arrays {
 		t := float64(400+int(h32(a)%600)) * (1 << 40)
 		used := t * (0.45 + 0.45*frac(a+"u"))
