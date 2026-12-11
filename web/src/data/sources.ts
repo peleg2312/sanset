@@ -31,3 +31,12 @@ export type SourceAge = {
   LateVCs?: Record<string, number>;
 };
 export type Freshness = { Now: number; StaleCount: number; Sources: SourceAge[]; Arrays: Record<string, string>; PowerFlex: Record<string, string>; Aria?: Record<string, string>; Error: string };
+/** PowerMax 10.5 telemetry intake per array (/api/powermax/telemetry, docs/powermax-telemetry.md). */
+export type TelemetryRow = {
+  Instance: string; Array: string;
+  /** The setting: poll, telemetry or auto; Override: the array has its own. */
+  Mode: string; Override: boolean;
+  /** How the last cycle read it: telemetry, poll, fallback, waiting; "" = not read yet. */
+  Via: string; Age?: number; Ucode?: string; Note?: string; Unmapped?: string[];
+};
+export type TelemetryState = { Receiver?: boolean; Listen?: string; Counts: Record<string, number>; Rows: TelemetryRow[]; Help: string; Error?: string };

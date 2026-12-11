@@ -14,6 +14,7 @@ import "./home.css";
 import { Purpose } from "../components/Purpose";
 import { feeds } from "../srcfeeds";
 import { feedsMayBeOld, groupByReason, pausedNote, srcState } from "../srcstate";
+import { PowerMaxTelemetry } from "./SourcesTelemetry";
 
 const typeName = SOURCE_TYPES;
 const how: Record<string, string> = {
@@ -307,6 +308,7 @@ export function SourcesPage() {
         {byType.length === 0 && all.length > 0 && <div className="empty">{status === "stale" ? "No source has stale numbers now." : status ? `No source is ${status} now.` : "No sources match."} <button type="button" className="linkish" onClick={() => set({ status: "", open: "" })}>Show all</button></div>}
       </section>
       <Drift all={all} show={show} />
+      <PowerMaxTelemetry />
       <EndDates />
       <details className="pn pn-fold">
         <summary><h2>What each system needs</h2><span className="note">versions, accounts, ports</span></summary>

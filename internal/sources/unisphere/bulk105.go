@@ -500,6 +500,9 @@ func (c *Client) probe105(ctx context.Context, rec *probe.Recorder, ver Version,
 		path = "per category (bulk_perf: off)"
 	}
 	rec.R.Note(a+" performance path", "array "+a+": "+path)
+	if m := c.src.Unisphere.PerfSourceFor(a); m != "poll" { // PowerMax telemetry (docs/powermax-telemetry.md)
+		rec.R.Note(a+" perf source", "array "+a+": perf_source "+m+": the collector takes the array's OpenTelemetry stream when it comes; the probe does not listen for it")
+	}
 	if !c.FPINOn() {
 		rec.R.Note(a+" fpin", "array "+a+": FPIN events not read (needs Unisphere 10.5 REST; version "+ver.Version+")")
 		return

@@ -423,6 +423,9 @@ func (m *Metrics) series(name, q string) []gen {
 	if g, ok := m.fpinSeries(name); ok { // FPIN notices from the arrays (fpin.go)
 		return g
 	}
+	if g, ok := m.telemetrySeries(name); ok { // PowerMax 10.5 telemetry intake (telemetry.go)
+		return g
+	}
 	switch name {
 	case "sanset_baseline_write_latency_ms":
 		return m.baselines()

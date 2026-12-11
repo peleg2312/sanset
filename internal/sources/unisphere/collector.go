@@ -61,6 +61,8 @@ type Collector struct {
 	regAt               map[string]time.Time            // array -> when its performance registration was last asked (perf3.go)
 	notReg              map[string]bool                 // array -> its last registration answer said not registered
 	repSt               map[string]repStatus            // array -> last whole replication read (represult.go)
+	// Tel: the array telemetry streams (telemetry.go); nil = no receiver, every array polled.
+	Tel *Telemetry
 }
 
 // Serves says whether this Unisphere's last inventory had the array. known
@@ -187,7 +189,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		return col.finish(r, t0, c0, firstErr)
 	}
 
+	refilled := false
 	if t := col.refill.Swap(nil); t != nil {
+		refilled = true
 		for _, a := range col.arrays {
 			col.refillDevices(a, *t)
 			for _, cat := range src.Unisphere.Categories {
@@ -227,6 +231,10 @@ arrays:
 		// Unisphere 10.5: the categories of this array in one bulk call
 		// (bulk105.go); whatever it did not carry is read the old way below.
 		var pre map[string]CategoryMetrics
+		// PowerMax 10.5 telemetry (telcycle.go): the categories the array's
+		// own stream carried are not asked of Unisphere at all.
+		tel := col.telemetryPlan(a, now, refilled)
+		r.State = append(r.State, col.telemetryState(a, tel, now, labels)...)
 		if !busy && suspect != a && col.c.BulkOn() {
 			var want []string
 			if col.rep[a].HasAsync() && !slices.Contains(src.Unisphere.Categories, "RDFA") {
@@ -238,12 +246,23 @@ arrays:
 				}
 			}
 			want = append(want, src.Unisphere.Categories...)
+			want = slices.DeleteFunc(want, func(c string) bool { _, ok := tel.pre[c]; return ok })
 			var berr error
 			pre, berr = col.bulkRead(ctx, a, col.planBulk(a, now, want))
 			note(a, berr)
 		}
-		col.c.notePath(a, len(pre) > 0)
-		r.State = append(r.State, metrics.NewSample("sanset_powermax_bulk_perf", b2f(len(pre) > 0), now, labels...))
+		bulkUsed := len(pre) > 0
+		col.c.notePath(a, bulkUsed)
+		if len(tel.pre) > 0 {
+			col.c.bulkInfo.Store(a, "telemetry (10.5 stream)")
+			if pre == nil {
+				pre = map[string]CategoryMetrics{}
+			}
+			for c, m := range tel.pre {
+				pre[c] = m
+			}
+		}
+		r.State = append(r.State, metrics.NewSample("sanset_powermax_bulk_perf", b2f(bulkUsed), now, labels...))
 		// SRDF/A lag: one RDFA call on arrays with an asynchronous group.
 		// Best effort: a failure never fails the cycle.
 		if col.rep[a].HasAsync() && !slices.Contains(src.Unisphere.Categories, "RDFA") {
@@ -319,6 +338,10 @@ arrays:
 			if msg != "" {
 				timeouts = append(timeouts, msg)
 				continue
+			}
+			if _, fromStream := tel.pre[cat]; fromStream && m.Instances() == 0 {
+				done++
+				continue // the stream has nothing newer yet: window and last values stay
 			}
 			stepped := cat == "StorageGroup" && col.slow[key] != nil && col.slow[key].parts > 1
 			if stepped && err == nil && m.Instances() == 0 {

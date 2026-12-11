@@ -187,6 +187,8 @@ type Collector struct {
 	vcLive vcLive              // vcenter sources, for live reads of one VM (vcenter.go)
 	// vcCover: VMs with vCenter numbers; Aria's same numbers are not stored (vcenter.go)
 	vcCover vcCover
+	// tel: PowerMax 10.5 telemetry streams (telemetry.go); nil when collector.telemetry is off.
+	tel *unisphere.Telemetry
 }
 
 // ariaHosts returns the kuparashit ESXi hosts (aria hosts.go).
@@ -305,6 +307,9 @@ func New(cfg *config.Config, sink metrics.Sink) (*Collector, error) {
 		srcs: config.Enabled(cfg.Sources), names: sourceNames(cfg.Sources), all: cfg.Sources, siteRules: cfg.SiteRules(), th: cfg.API.Thresholds, reload: make(chan struct{}, 1),
 		live: liveMetrics{tee: tee, routes: &metrics.Routes{}}}
 	c.applyMetrics(cfg)
+	if cfg.Collector.Telemetry.On() {
+		c.tel = unisphere.NewTelemetry(cfg.Collector.Telemetry.ArrayAttribute)
+	}
 	c.brain = brain.NewSyncer(filepath.Join(filepath.Dir(cfg.Collector.TopologyPath), "brain.json"), cfg.Brain)
 	// No GitLab token: the access key comes from the session key (brain.Key).
 	c.brain.SharedKeyFile = cfg.API.Auth.SessionKeyFile
@@ -371,6 +376,7 @@ func (c *Collector) Run(ctx context.Context) error {
 	}
 	srv := &http.Server{Addr: c.cfg.Collector.Listen, Handler: c.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
 	defer serveUntil(ctx, srv, 5*time.Second)()
+	defer c.serveTelemetry(ctx)()
 
 	elect := c.cfg.Collector.Election == nil || *c.cfg.Collector.Election
 	if _, err := os.Stat("/var/run/secrets/kubernetes.io/serviceaccount/token"); err != nil && c.cfg.Collector.Election == nil {
@@ -857,6 +863,7 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 			return nil, nil, err
 		}
 		col := unisphere.NewCollector(cl)
+		col.Tel = c.tel // nil without a receiver: every array polled
 		c.od.setPMax(src.Name, cl, col.Serves)
 		col.Dir = c.cfg.Collector.InventoryDir // devices and storage groups for the topology
 		seed := c.seeder(src, col.SeedLastEnd, "array")
@@ -1283,6 +1290,9 @@ func (c *Collector) Handler() http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(metrics.SourcesNow())
 	})
+	// PowerMax telemetry: pushes a standby proxied here, and the hub's view (telemetry.go).
+	mux.HandleFunc("POST /v1/metrics", c.otlpMetrics)
+	mux.HandleFunc("GET /status/telemetry", c.telemetryStatus)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		c.mu.RLock()
 		defer c.mu.RUnlock()

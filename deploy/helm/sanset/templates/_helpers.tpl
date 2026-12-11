@@ -223,6 +223,13 @@ url_map:
       "configmap" (ternary (printf "%s-memory" $n) "" .Values.api.memory.enabled)))
   "sources" (list)
   "metrics" (dict "harvest" (include "sanset.harvestRead" . | fromJson)) -}}
+{{- if .Values.telemetry.enabled }}
+{{- $_ := set $defaults.collector "telemetry" (dict "listen" (printf ":%d" (int .Values.telemetry.port)) "token_file" (printf "/etc/sanset/secrets/%s" .Values.telemetry.tokenKey)) }}
+{{- if .Values.telemetry.tlsSecret }}
+{{- $_ := set $defaults.collector.telemetry "tls_cert_file" "/etc/sanset/telemetry-tls/tls.crt" }}
+{{- $_ := set $defaults.collector.telemetry "tls_key_file" "/etc/sanset/telemetry-tls/tls.key" }}
+{{- end }}
+{{- end }}
 {{- if .Values.victorialogs.enabled }}
 {{- $_ := set $defaults.api "events" (dict "url" (printf "http://%s-vlogs:9428" $n) "max_lines" (int .Values.victorialogs.maxLines)) }}
 {{- end }}

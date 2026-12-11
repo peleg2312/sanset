@@ -456,6 +456,26 @@ harvest:
     limits: {cpu: "1", memory: 768Mi}
 
 # Ingress allow-lists between the components (k3s enforces NetworkPolicy).
+# PowerMax 10.5 telemetry intake (docs/powermax-telemetry.md): the collector
+# takes the arrays' OpenTelemetry (OTLP/HTTP) metric stream on this port.
+# The storage team points each array at <node>:<nodePort>/v1/metrics with the
+# bearer token; SANset changes nothing on the arrays. Choose per Unisphere
+# source in Settings > Sources (poll, telemetry, auto). Off: every array polled
+# and no Service or port is opened.
+telemetry:
+  enabled: false
+  port: 4318
+  # Key of credentials.existingSecret holding the bearer token the arrays send.
+  tokenKey: telemetry-token
+  # A kubernetes.io/tls Secret: serve HTTPS. Empty: plain HTTP.
+  tlsSecret: ""
+  service:
+    type: NodePort
+    nodePort: 0          # 0: Kubernetes picks one (30000-32767)
+    loadBalancerIP: ""
+  # Who may push: CIDRs of the arrays' management ports (NetworkPolicy). Empty: any address.
+  allowFrom: []
+
 networkPolicy:
   enabled: true
 

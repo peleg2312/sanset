@@ -131,7 +131,7 @@ func main() {
 	add("aria", "aria-01", "")
 	add("aria", "aria-02", "")
 	for i := 1; i <= 5; i++ {
-		add("unisphere", fmt.Sprintf("unis%02d", i), "")
+		add("unisphere", fmt.Sprintf("unis%02d", i), e.TelemetryYAML(fmt.Sprintf("unis%02d", i))) // PowerMax telemetry setting (demo/telemetry.go)
 	}
 	for _, sw := range e.MDS {
 		add("mds", sw, fmt.Sprintf(", mds: {fabric: %s}", strings.ToUpper(sw[4:5])))

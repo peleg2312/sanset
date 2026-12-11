@@ -1497,6 +1497,33 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "powermax_telemetry", Title: "Where each PowerMax array's numbers come from",
+		Description: "Per PowerMax array: the setting (poll = Unisphere REST, telemetry = the array's own OpenTelemetry stream, auto) and how the last " +
+			"5-minute cycle read it: telemetry, poll, fallback (the stream stopped for over two intervals, Unisphere read instead with no gap) or " +
+			"waiting (telemetry chosen, nothing usable received yet). With the age of the last push and metric names SANset could not place. " +
+			"PowerMaxOS 10.5 can stream; older arrays always poll.",
+		Schema: obj(map[string]any{"array": pStr("PowerMax array serial (filter)"), "via": pEnum("only rows read this way", "telemetry", "poll", "fallback", "waiting")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			v, err := s.get(ctx, "/api/powermax/telemetry", url.Values{})
+			if err != nil {
+				return nil, err
+			}
+			var resp telemetryResp
+			if b, err := json.Marshal(v); err != nil || json.Unmarshal(b, &resp) != nil {
+				return v, nil
+			}
+			arr, via := strings.TrimLeft(a.str("array"), "0"), a.str("via")
+			rows := resp.Rows[:0:0]
+			for _, r := range resp.Rows {
+				if (arr == "" || strings.TrimLeft(r.Array, "0") == arr) && (via == "" || r.Via == via) {
+					rows = append(rows, r)
+				}
+			}
+			resp.Rows = rows
+			return resp, nil
+		},
+	},
+	{
 		Name: "new_log_patterns", Title: "New log patterns since yesterday",
 		Description: "Log templates (Drain) that are new in the last 24 hours or at least 5x their usual daily rate over the 7 days before, " +
 			"per source type, at most 20, new first. Each has its counts (from SANset) and sample lines; Label and Why, when present, were " +
