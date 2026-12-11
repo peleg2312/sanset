@@ -48,6 +48,55 @@ with `TZ=Asia/Jerusalem`; the wasm demo smoke takes a fake clock with
 `FAKE_NOW=2026-12-09T00:05:00+02:00 web/demo/smoke.sh` (web/demo/fakeclock.mjs
 shifts `Date`, which the Go wasm clock reads).
 
+## Speed check over every route
+
+Every GET route the api registers, timed on the full-size demo estate (36,180 VMs):
+
+    go test ./internal/api -run TestSpeedEveryRoute -v -timeout 30m     # about 40 s; skipped under -short
+    SANSET_SPEED_ONLY='xlsx|port-load' go test ./internal/api -run TestSpeedEveryRoute -v   # only matching routes
+    SANSET_SPEED_SMALL=1 go test ./internal/api -run TestSpeedEveryRoute -v               # 2,400 VMs, a few seconds
+
+`internal/api/speed_test.go`:
+
+- **Routes from the router, not a hand list.** It walks the api's `http.ServeMux` (its routing tree) and takes
+  every `GET` pattern: about 157, 154 timed. `TestRouteMuxPatterns` (in `-short` too) checks the walk finds every
+  route the source registers and that every fill names a real route. A new route with path parameters fails the
+  check until it has a URL in `speedFills` (or a reason in `speedSkip`).
+- **Real targets.** `pickTargets` asks the api for one real object of each kind: the slowest VM (vc/name), a host,
+  a LUN with its array and storage group, a switch and one of its ports, an FI, a zone, a SAN Analytics flow, an
+  incident, a check with findings, a workload fingerprint, a health score, a runbook, a change plan, an OpenShift PV,
+  a brain file, an advisory document. In-process it first saves one simulated game day run and one investigation
+  (memory only), so their pages have an id too. Query parameters follow the UI (`speedFills`; a list route without
+  parameters is asked as the warm pass asks it, `warmPaths`).
+- **Warm, then timed.** The api's own warm pass runs first (as after a topology swap). Each URL is asked once to
+  warm, then twice; the faster counts (four more tries when over budget: other tests share the cores). The table
+  is sorted by time, slowest first, with the **first** answer after the warm pass beside it: a slow first answer
+  is logged (`slow first answer (not warmed by the api)`), and is a candidate for `warm.go`.
+- **Budgets.** 300 ms for every page (`speedBudget`). Own budgets (`speedExceptions`): the estate workbook
+  (`/api/export/estate.xlsx`) 4 s and one sheet as CSV 3 s (downloads), `/metrics` 1 s (Grafana's scrape).
+  Skipped (`speedSkip`): `/` (the UI files), the two live streams (`/api/vms/{vc}/{name}/live`, `/api/brain/live`),
+  and `/api/system/upgrade/parts/{id}` (an upload in progress only). Allowed other codes (`speedCodes`):
+  upgrade check 404 while UI upgrades are off, a running simulated game's check 403, `/readyz` 503 while warming.
+- **Same answers.** `TestSpeedFixesSameAnswers` (small demo estate) checks the speed fixes changed no answer:
+  port load with the impact answer cached equals the cold one; the game day replay's looks in parallel equal them
+  one by one; the performance profile kept per hour equals a fresh read.
+
+The metrics are the demo's fake VictoriaMetrics over HTTP (encoded and decoded as in production), the collector
+the demo's on-demand server. At full scale `scripts/fullscale-smoke.sh` runs the same check against the running
+api (`SANSET_SPEED_URL=$SANSET_API`, after its own list of main pages; `SMOKE_ROUTES=0` leaves it out). Over HTTP
+it only reads: game day runs and investigations are timed only when the estate has one.
+
+Measured Dec 11 2026, 4 shared cores, full-size demo estate (warm answer; first answer after the warm pass):
+
+| Route | Before | After |
+| --- | --- | --- |
+| `/api/fingerprints` | first 4.35 s (not warmed) | first 0 ms (warm pass) |
+| `/api/rollouts` | first 14 ms here, 1.2 s on the demo with a week of history (not warmed) | warm pass |
+| `/api/export/estate.xlsx` | 6.8 s every click | 1.9 s; 5.2 s the first in an hour |
+| `/api/gameday/replay` | 1.25 s | 0.46 s first, 0 ms repeated |
+| `/api/fabric/port-load` | 0.47 s | 0.47 s first, 12 ms repeated |
+| every other page | < 250 ms | < 110 ms (slowest: LUN load, VM budget, VM array view) |
+
 ## Full-scale estate in about a minute
 
     scripts/fullscale.sh up            # make fullscale-up

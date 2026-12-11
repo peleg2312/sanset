@@ -217,6 +217,7 @@ type Server struct {
 	briefCache  cache[*Brief]        // the morning brief, per window and snapshot (5 minutes)
 	emsCache    cache[[]ontap.Event] // ONTAP EMS events, per window (ontapevents.go)
 	wiCache     cache[*WhatIfResp]   // what-if scenarios, per scenario and snapshot (whatif.go)
+	replayCache cache[[]gamePoint]   // game day replays, per snapshot, VM and window (gameday_routes.go)
 
 	// WhatIfExamples are ready scenarios on the What if page (the demo's presets).
 	WhatIfExamples []WhatIfExample

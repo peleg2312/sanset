@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/peleg2312/sanset/internal/topology"
 )
@@ -240,7 +241,12 @@ func (s *Server) loadPortLoad(ctx context.Context, t *topology.Snapshot, sw, por
 			if ref.val == "" || strings.HasSuffix(ref.val, "/") || len(vms) >= portLoadVMCap {
 				continue
 			}
-			im, err := t.Impact(ctx, ref.kind, ref.val)
+			// The impact answer is per snapshot: shared with /api/impact (impCache).
+			im, err := s.impCache.get(t, ref.kind+"|"+ref.val, func() (*topology.Impact, error) {
+				ictx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+				defer cancel()
+				return t.Impact(ictx, ref.kind, ref.val)
+			})
 			if err != nil || im == nil {
 				continue
 			}
