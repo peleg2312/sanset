@@ -26,6 +26,9 @@ type blip struct {
 }
 
 var history = []pastChange{
+	// The WEB-PROD migration's waves (migration.go): before each, its VMs were on the old array.
+	{4 * 24 * time.Hour, func(e *Estate) { migUndo(e, 1) }},
+	{2 * 24 * time.Hour, func(e *Estate) { migUndo(e, 2) }},
 	// ora-prod-db71's datastore was grown a week ago.
 	{6 * 24 * time.Hour, func(e *Estate) {
 		vc, x, vm := e.vm("ora-prod-db71")

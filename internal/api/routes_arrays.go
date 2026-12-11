@@ -7,4 +7,7 @@ import "net/http"
 func (s *Server) arraysRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/arrays", s.arrays)
 	mux.HandleFunc("GET /api/arrays/{name}", s.array)
+	// Decommission check (decommission.go) and migration waves (migration.go).
+	mux.HandleFunc("GET /api/arrays/{name}/decommission", s.arrayDecommission)
+	s.migrationRoutes(mux)
 }

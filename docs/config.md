@@ -212,6 +212,9 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `api.tuner.decisions[].by` | | Who (written by the page). |
 | `api.tuner.decisions[].at` | | When, RFC 3339. |
 | `api.tuner.decisions[].note` | | Optional reason. |
+| `api.decommission` | | Array decommission check ([docs/decommission.md](decommission.md)). |
+| `api.decommission.idle_days` | 30 | Days every device of the array must have had no I/O before the array is called empty (at most 90). |
+| `api.decommission.idle_iops` | 1 | Under this many IOPS at every sample counts as no I/O. |
 | `api.optics_forecast` | | Optics trend forecast ([docs/optics.md](optics.md), Forecast). |
 | `api.optics_forecast.days` | 30 | Days of Rx/Tx power and temperature fitted per port (at most 90). |
 | `api.optics_forecast.min_days` | 14 | History a port needs before it is judged. |

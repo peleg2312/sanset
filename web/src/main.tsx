@@ -83,6 +83,9 @@ const AlertsPage = page(pages.AlertsPage, "AlertsPage");
 const TunerPage = page(pages.TunerPage, "TunerPage");
 const ArrayList = page(pages.ArrayPage, "ArrayList");
 const ArrayPage = page(pages.ArrayPage, "ArrayPage");
+const DecommissionPage = page(pages.DecommissionPage, "DecommissionPage");
+const MigrationList = page(pages.MigrationPage, "MigrationList");
+const MigrationPage = page(pages.MigrationPage, "MigrationPage");
 const FIPage = page(pages.FIPage, "FIPage");
 const TopPortsPage = page(pages.TopPortsPage, "TopPortsPage");
 const FabricMapPage = page(pages.FabricMapPage, "FabricMapPage");
@@ -123,6 +126,9 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="o/:kind" element={<ObjectPage />} />
               <Route path="arrays" element={<ArrayList />} />
               <Route path="arrays/:name" element={<ArrayPage />} />
+              <Route path="arrays/:name/decommission" element={<DecommissionPage />} />
+              <Route path="migrations" element={<MigrationList />} />
+              <Route path="migrations/:id" element={<MigrationPage />} />
               <Route path="fabric" element={<FabricList />} />
               <Route path="fabric/:name" element={<SwitchPage />} />
               <Route path="fabric/fi/:domain/:side" element={<FIPage />} />

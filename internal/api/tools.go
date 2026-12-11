@@ -1246,6 +1246,54 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "array_decommission", Title: "Can this array be decommissioned",
+		Description: "For one PowerMax array (serial), NetApp cluster, PowerFlex system or VAST cluster: everything still on it " +
+			"(VMs by datastore and RDM, OpenShift PVs, ESXi hosts that see its devices, masking views, igroup maps or SDC mappings, zones " +
+			"with its ports and who is in them, SRDF and SnapMirror pairs, snapshots, live ESXi paths) and each device's days since its last I/O. " +
+			"Verdict: empty only when nothing is presented, zoned or replicated and every device had no I/O for the configured days; else " +
+			"not_yet with a list grouped by owner and the next step for each, or cannot_tell with the data SANset could not read (Missing).",
+		Schema: obj(map[string]any{
+			"array":    pStr("array serial, NetApp cluster, PowerFlex system or VAST cluster"),
+			"platform": pEnum("platform, when the name is in two", "powermax", "netapp", "powerflex", "vast"),
+		}, "array"),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := url.Values{}
+			if p := a.str("platform"); p != "" {
+				q.Set("platform", p)
+			}
+			return s.get(ctx, "/api/arrays/"+url.PathEscape(a.str("array"))+"/decommission", q)
+		},
+	},
+	{
+		Name: "migration_status", Title: "Storage migration progress",
+		Description: "Migrations the team named in SANset (old arrays to new arrays). Without migration: the list with counts. With one (id or name): " +
+			"VMs still on the old arrays, moved, split across both, or gone, per cluster and owner; progress per day from the topology history; " +
+			"for moved VMs their path health on the new array (paths, both fabrics) and latency before vs after the move (same VM, same hours " +
+			"of the week, median and p95) with the layer at fault when slower; OpenShift PVs on old and new.",
+		Schema: obj(map[string]any{
+			"migration": pStr("migration id or name; empty lists them"),
+			"show":      pEnum("which VMs", "all", "old", "moved", "split", "gone", "slower", "paths"),
+			"cluster":   pStr("only this vSphere cluster (vc/cluster or cluster)"), "query": pStr("VM, host or owner filter"),
+			"limit": pInt("rows, default 25, at most 100"), "offset": pInt("rows to skip"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			id := a.str("migration")
+			if id == "" {
+				return s.get(ctx, "/api/migrations", nil)
+			}
+			q := pageArgs(a, 25)
+			for _, k := range []string{"show", "cluster"} {
+				if v := a.str(k); v != "" {
+					q.Set(k, v)
+				}
+			}
+			if v := a.str("query"); v != "" {
+				q.Set("q", v)
+			}
+			return s.get(ctx, "/api/migrations/"+url.PathEscape(id), q)
+		},
+	},
+	{
 		Name: "ontap_events", Title: "ONTAP events (EMS)",
 		Description: "Storage events ONTAP logged (EMS, through Harvest), newest first, active ones on top: LUN or volume offline, volume full, " +
 			"aggregate and disk faults, FC port or LIF down, ransomware protection (arw), SnapMirror, NVMe namespace. Bookend events show when they cleared. " +

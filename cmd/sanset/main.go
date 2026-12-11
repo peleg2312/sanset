@@ -628,6 +628,16 @@ func runAPI(ctx context.Context, args []string) error {
 			games = cm
 		}
 		s.Games = &api.GameBook{Store: games}
+		// Migrations (docs/migration.md): <release>-migrations, or migrations.json next to the overlay.
+		var migs api.SettingsStore = &api.FileStore{Path: filepath.Join(filepath.Dir(st.File), "migrations.json")}
+		if st.ConfigMap != "" {
+			cm, err := api.InClusterConfigMap(st.Namespace, strings.TrimSuffix(st.ConfigMap, "-settings")+"-migrations", "migrations.json")
+			if err != nil {
+				return err
+			}
+			migs = cm
+		}
+		s.SetMigrations(&api.MigrationBook{Store: migs})
 	}
 	incDone := make(chan struct{})
 	if cfg.API.Incidents.Disabled {

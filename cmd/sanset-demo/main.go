@@ -76,6 +76,14 @@ func main() {
 			log.Fatal(err)
 		}
 	}
+	// The migration tracker's sample (docs/migration.md): migrations.json next to settings.yaml.
+	if sm, ok := e.SampleMigration(now); ok {
+		b, _ := json.Marshal(map[string]any{"migrations": []map[string]any{{"ID": "demo-web", "Name": sm.Name, "By": "demo", "Created": sm.Created,
+			"Old": []map[string]string{{"Platform": "powermax", "Name": sm.Old}}, "New": []map[string]string{{"Platform": "powermax", "Name": sm.New}}}}})
+		if err := os.WriteFile(filepath.Join(*out, "migrations.json"), b, 0o644); err != nil {
+			log.Fatal(err)
+		}
+	}
 	var srcs []demo.Source
 	var cfg strings.Builder
 	cfg.WriteString("metrics: {harvest: {same_db: true}}\n") // the demo serves Harvest's metrics itself

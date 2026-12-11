@@ -541,3 +541,30 @@ td.rc-step { white-space: normal; }
 .dc-sub { display: block; color: var(--muted); }
 .dc-th { margin-top: 8px; font-size: 13px; }
 .dc-pager { display: flex; gap: 8px; align-items: center; }
+/* Decommission check (DecommissionPage, docs/decommission.md) */
+.callout.decom-verdict { color: var(--ink); background: #fff; border: 1px solid var(--line); gap: 8px 12px; padding: 12px 16px; }
+.callout.decom-verdict.warn { background: #fbf4e6; border-color: #ead7ad; box-shadow: inset 3px 0 0 var(--warning, #8a5a00); }
+.callout.decom-verdict span { color: var(--ink-2); font-size: 14px; }
+.decom-list { margin: 0; padding: 10px 16px 12px 32px; font-size: 13.5px; }
+.decom-owner { border-top: 1px solid var(--line-2); }
+.decom-owner > summary { cursor: pointer; padding: 9px 14px; }
+.decom-owner > summary .muted { margin-left: 6px; font-size: 13px; }
+.decom-next { color: var(--ink); }
+.decom td .sub { display: block; color: var(--muted); font-size: 12px; }
+/* Migration wave tracker (MigrationPage, docs/migration.md) */
+.mg td .sub { display: block; color: var(--muted); font-size: 12px; }
+.mg td .sub.crit, .mg td.crit .sub.mg-layer { color: var(--critical); }
+.mg tr.mg-slow td:first-child { box-shadow: inset 3px 0 0 var(--critical); }
+.mg-form { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: flex-start; }
+.mg-pick { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; min-width: 240px; }
+.mg-pick select, .mg-pick input { font: inherit; font-weight: 400; }
+.mg-go { flex-basis: 100%; display: flex; gap: 12px; align-items: center; }
+.mg-pager { display: flex; gap: 8px; margin-left: auto; }
+.mg-bar { display: inline-block; width: 70px; height: 7px; border-radius: 4px; background: var(--line-2); vertical-align: middle; overflow: hidden; }
+.mg-bar i { display: block; height: 100%; background: #3d8a55; }
+.mg-chart { width: 100%; height: 120px; display: block; }
+.mg-chart .mg-ax { font-size: 10px; fill: var(--muted); }
+.mg-moved { fill: #3d8a55; background: #3d8a55; }
+.mg-split { fill: var(--critical, #cf3f1c); background: var(--critical, #cf3f1c); }
+.mg-old { fill: #d8cbb8; background: #d8cbb8; }
+.mg-k { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 4px 0 10px; vertical-align: -1px; }

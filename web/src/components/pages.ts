@@ -78,6 +78,7 @@ export const sections: Section[] = [
       { path: "/interop", hub: "changes", label: "Interop", icon: "interop", purpose: "Is each host's HBA driver, firmware, ESXi build and UCS release on the vendors' lists for the arrays and switches it uses? And where do they differ inside a cluster?", needs: ["VMware", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS"] },
       { path: "/impact", hub: "plan", label: "Maintenance impact", icon: "impact", purpose: "What stops if a switch, FI, port, array, host or SDS goes down.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
       { path: "/failure-pairs", hub: "plan", label: "Two failures", icon: "impact", purpose: "Which two parts failing together cut VMs off their storage, and which clusters are one failure from an outage.", needs: ["VMware", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS"] },
+      { path: "/migrations", hub: "plan", label: "Migrations", icon: "arrays", purpose: "Moving off old arrays: which VMs and OpenShift volumes moved, which are left, and which got slower after the move.", needs: ["VMware", "PowerMax", "PowerFlex", "NetApp"] },
       { path: "/gameday", label: "Game days", icon: "gameday", purpose: "Practise storage problems: simulated (only you see them) or for real on test gear with filled-in commands. Find the cause, score points." },
     ],
   },
