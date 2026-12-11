@@ -31,7 +31,12 @@ func (s *Server) groupMetric(key string) (map[string]float64, error) {
 			return s.instant(ctx, q("max by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios[15m]))"), gk)
 		}
 		if key == "mbps" {
-			return s.instant(ctx, q("max by (array, id) (avg_over_time(sanset_powermax_storage_group_host_mbs[15m])) * 1048576"), gk)
+			// MB/s to bytes in Go: the same number from every metrics store (the demo's reads no arithmetic).
+			m, err := s.instant(ctx, q("max by (array, id) (avg_over_time(sanset_powermax_storage_group_host_mbs[15m]))"), gk)
+			for k, v := range m {
+				m[k] = v * (1 << 20)
+			}
+			return m, err
 		}
 		return s.instant(ctx, q("max by (array, id) (avg_over_time(sanset_powermax_storage_group_write_response_time[15m]))"), gk)
 	})
@@ -93,19 +98,34 @@ func (s *Server) lunMetric(key string) (map[string]float64, error) {
 		}
 		switch base {
 		case "mbps":
-			// bytes per second: NetApp and PowerFlex read + write, PowerMax the device's total
+			// bytes per second: NetApp, PowerFlex and VAST read + write, PowerMax the device's total (MB/s).
+			// Sums and units in Go, not in the query: the same number from every metrics store.
+			sumOf := func(k func(map[string]string) string, scale float64, qs ...string) (map[string]float64, error) {
+				out := map[string]float64{}
+				var err error
+				for _, q := range qs {
+					v, e := instant(ctx, q, k)
+					if e != nil {
+						err = e
+					}
+					for key, x := range v {
+						out[key] += x * scale
+					}
+				}
+				return out, err
+			}
 			parallel(
 				func() {
-					na, naErr = instant(ctx, "max by ("+naLUNBy+") ("+naOne("lun_read_data", "avg_over_time", "[15m]")+" + "+naOne("lun_write_data", "avg_over_time", "[15m]")+")", nak)
+					na, naErr = sumOf(nak, 1, "max by ("+naLUNBy+") "+naOne("lun_read_data", "avg_over_time", "[15m]"), "max by ("+naLUNBy+") "+naOne("lun_write_data", "avg_over_time", "[15m]"))
 				},
 				func() {
-					pf, pfErr = instant(ctx, "max by (system, volume) (avg_over_time(sanset_powerflex_volume_read_bytes_per_second[15m]) + avg_over_time(sanset_powerflex_volume_write_bytes_per_second[15m]))", pfk)
+					pf, pfErr = sumOf(pfk, 1, "max by (system, volume) (avg_over_time(sanset_powerflex_volume_read_bytes_per_second[15m]))", "max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_bytes_per_second[15m]))")
 				},
 				func() {
-					pm, pmErr = instant(ctx, "max by (naa) (avg_over_time(sanset_powermax_device_host_mbs[15m])) * 1048576", pmk)
+					pm, pmErr = sumOf(pmk, 1<<20, "max by (naa) (avg_over_time(sanset_powermax_device_host_mbs[15m]))")
 				},
 				func() {
-					vs, vsErr = instant(ctx, "max by (cluster, volume) (avg_over_time(sanset_vast_volume_read_bytes_per_second[15m]) + avg_over_time(sanset_vast_volume_write_bytes_per_second[15m]))", vsk)
+					vs, vsErr = sumOf(vsk, 1, "max by (cluster, volume) (avg_over_time(sanset_vast_volume_read_bytes_per_second[15m]))", "max by (cluster, volume) (avg_over_time(sanset_vast_volume_write_bytes_per_second[15m]))")
 				})
 		case "iops":
 			parallel(

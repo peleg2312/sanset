@@ -38,6 +38,8 @@ func (m *Metrics) headroomSeries(name, q string) ([]gen, bool) {
 		kind = "opt"
 	case strings.HasSuffix(name, "_confidence_factor"):
 		kind = "conf"
+	case strings.HasSuffix(name, "_optimal_point_utilization"):
+		kind = "optu" // the demo's used % is already of the optimal point: current / 100 * 100
 	case strings.HasSuffix(name, "_current_utilization"):
 	default:
 		return nil, true // other headroom counters: not read by SANset
@@ -54,6 +56,8 @@ func (m *Metrics) headroomSeries(name, q string) ([]gen, bool) {
 				return opt
 			case "conf":
 				return 3
+			case "optu":
+				return 100
 			}
 			return used(t)
 		}

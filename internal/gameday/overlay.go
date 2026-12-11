@@ -13,6 +13,11 @@ import (
 	"github.com/peleg2312/sanset/internal/metrics"
 )
 
+// SimLead: a simulated problem began this long before the game started, so
+// every chart shows the numbers rise (before and after) instead of one point
+// at the right edge, and the player can see what changed and when.
+const SimLead = time.Hour
+
 // Overlay answers queries from Base with a simulated game's numbers laid
 // over them from Start on. It is only ever used by the player's own
 // practice view: nothing it answers is stored or shown to anyone else.
@@ -64,6 +69,7 @@ func (o *Overlay) apply(q string, ser []metrics.Series, start, end time.Time, st
 	}
 	slices.SortStableFunc(rules, func(a, b Rule) int { return strings.Index(q, b.Metric) - strings.Index(q, a.Metric) })
 	for _, r := range rules {
+		r.Value *= counterScale(q, r.Metric)
 		qOK := queryHas(q, r.Query)
 		if !qOK && len(r.Labels) == 0 {
 			continue
@@ -102,6 +108,42 @@ func (o *Overlay) apply(q string, ser []metrics.Series, start, end time.Time, st
 		}
 	}
 	return ser
+}
+
+// counterScale: a counter rule's value (a _total metric) is its increase
+// over 15 minutes, as the catalogue gives it. A query that reads the counter
+// over another window gets it in that window's terms: increase(m[5m]) a third,
+// rate(m[..]) per second. Without this the port chart's 5-minute TxWait read
+// three times the switch page's 15-minute figure.
+func counterScale(q, metric string) float64 {
+	if !strings.HasSuffix(metric, "_total") {
+		return 1
+	}
+	i := strings.Index(q, metric)
+	if i < 0 {
+		return 1
+	}
+	head := strings.TrimRight(q[:i], " ")
+	rest := q[i:]
+	o, c := strings.Index(rest, "["), strings.Index(rest, "]")
+	if o < 0 || c < o {
+		return 1
+	}
+	w := rest[o+1 : c]
+	if j := strings.Index(w, ":"); j >= 0 { // a subquery [w:step]
+		w = w[:j]
+	}
+	d, err := time.ParseDuration(w)
+	if err != nil || d <= 0 || d > time.Hour {
+		return 1 // a week's increase is a trend: the game's minutes are not spread over it
+	}
+	switch {
+	case strings.HasSuffix(head, "irate("), strings.HasSuffix(head, "rate("):
+		return 1 / 900.0
+	case strings.HasSuffix(head, "increase("):
+		return d.Seconds() / 900
+	}
+	return 1
 }
 
 // ruleHits says whether rule r rewrites a series with labels l. A series

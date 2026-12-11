@@ -154,8 +154,8 @@ func TestLoadSpec(t *testing.T) {
 	}{
 		{"powermax device", pm, true, true, "Unisphere", "lun", false, false, true},
 		{"powermax group", pm, false, true, "Unisphere", "group", true, false, true},
-		{"powerflex", &topology.LUNDetail{PowerFlex: &topology.PFVolume{System: "pf1", Name: "v1"}}, false, true, "PowerFlex", "lun", true, true, true},
-		{"netapp lun", &topology.LUNDetail{NetApp: &topology.NALUN{Cluster: "c", SVM: "s", Volume: "v", LUN: "l"}}, false, true, "Harvest", "lun", true, true, true},
+		{"powerflex", &topology.LUNDetail{PowerFlex: &topology.PFVolume{System: "pf1", Name: "v1"}}, false, true, "PowerFlex", "lun", true, true, false},              // total = read + write in Go
+		{"netapp lun", &topology.LUNDetail{NetApp: &topology.NALUN{Cluster: "c", SVM: "s", Volume: "v", LUN: "l"}}, false, true, "Harvest", "lun", true, true, false}, // total = read + write in Go
 		{"netapp volume only", &topology.LUNDetail{NetApp: &topology.NALUN{Cluster: "c", SVM: "s", Volume: "v"}}, false, false, "", "", false, false, false},
 		{"no array", &topology.LUNDetail{}, false, false, "", "", false, false, false},
 	}
@@ -169,10 +169,11 @@ func TestLoadSpec(t *testing.T) {
 			t.Errorf("%s: split %v/%v total %v", c.name, sp.rIOPS != nil, sp.rBps != nil, sp.bps != nil)
 		}
 	}
-	// Decimal-free unit math: PowerMax MB/s is binary megabytes, read as bytes.
+	// PowerMax MB/s is binary megabytes, scaled to bytes in Go (a store that
+	// ignores PromQL arithmetic showed "190 B/s" at 24k IOPS).
 	sp, _ := loadSpecOf(pm, true)
-	if q := sp.bps(func(m string) string { return m + sp.sel }); !strings.Contains(q, "* 1048576") {
-		t.Errorf("powermax MB/s not scaled to bytes: %s", q)
+	if sp.bpsScale != 1<<20 {
+		t.Errorf("powermax MB/s not scaled to bytes: %v", sp.bpsScale)
 	}
 }
 

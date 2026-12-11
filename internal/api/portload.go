@@ -12,6 +12,7 @@ package api
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"maps"
 	"net/http"
 	"slices"
@@ -32,6 +33,31 @@ type PortLoad struct {
 	HostsTotal  int          // hosts logged in through the port (or its port-channel)
 	VMs         []LoadVM     // the busiest VMs of those hosts, both fabrics together
 	Notes       []string     `json:",omitempty"`
+	// What changed in the last hours: the port's busy % and TxWait, and the
+	// busiest VMs' MB/s, each with when it rose and its normal before.
+	Changes  []LoadChange  `json:",omitempty"`
+	Timeline *LoadTimeline `json:",omitempty"`
+}
+
+// LoadChange is one number that rose: Now against Normal (the median
+// before it rose), since Since (unix seconds).
+type LoadChange struct {
+	What, Kind   string // Kind: busy | txwait | vm
+	VC, VM, Host string `json:",omitempty"`
+	Now, Normal  float64
+	Since        int64
+	Sample       string `json:",omitempty"` // a log line, for Kind log
+}
+
+// LoadTimeline is the chart under "What changed": the port and the VM
+// that rose most, over the last hours.
+type LoadTimeline struct {
+	Start, End   int64
+	Step         int
+	Busy, TxWait [][2]float64
+	VM           string       `json:",omitempty"`
+	VMMBps       [][2]float64 `json:",omitempty"`
+	Since        int64        `json:",omitempty"`
 }
 
 // PortMember is one member of the port's port-channel.
@@ -291,8 +317,115 @@ func (s *Server) loadPortLoad(ctx context.Context, t *topology.Snapshot, sw, por
 	if len(out.Hosts) > portLoadHosts {
 		out.Hosts = out.Hosts[:portLoadHosts]
 	}
+	s.portLoadChanges(ctx, out, sw, port)
 	if out.FI != "" {
 		out.Notes = append(out.Notes, "Behind a UCS fabric interconnect: every host below shares this link. Its own HBA numbers show who sends or reads the most.")
 	}
 	return out, nil
+}
+
+// portLoadWindow: how far back "What changed" looks.
+const portLoadWindow = 6 * time.Hour
+
+// portLoadChanges fills Changes and Timeline: the port's own lines and the
+// busiest VMs' MB/s over the last hours, and when each rose.
+func (s *Server) portLoadChanges(ctx context.Context, out *PortLoad, sw, port string) {
+	h, err := s.loadPortHistory(ctx, sw, port, portLoadWindow, portHistEnd(evalAt(ctx), portHistStep(portLoadWindow)))
+	if err != nil || h == nil {
+		return
+	}
+	tl := &LoadTimeline{Start: h.Start, End: h.End, Step: h.Step, Busy: h.Util, TxWait: h.TxWait}
+	if since, normal, now, ok := riseOf(h.Util, 15); ok {
+		out.Changes = append(out.Changes, LoadChange{What: "Port busy %", Kind: "busy", Now: now, Normal: normal, Since: since})
+	}
+	if since, normal, now, ok := riseOf(h.TxWait, 1); ok {
+		out.Changes = append(out.Changes, LoadChange{What: "TxWait %", Kind: "txwait", Now: now, Normal: normal, Since: since})
+	}
+	// The busiest VMs' MB/s over the same window.
+	top := out.VMs[:min(len(out.VMs), 5)]
+	if len(top) > 0 {
+		names := make([]string, 0, len(top))
+		for _, v := range top {
+			names = append(names, v.VM)
+		}
+		sel := `{vm=~` + metricRE(names) + `}`
+		step := time.Duration(h.Step) * time.Second
+		start, end := time.Unix(h.Start, 0), time.Unix(h.End, 0)
+		sum := map[string]map[float64]float64{}
+		for _, m := range []string{"sanset_vm_read_kbps", "sanset_vm_write_kbps"} {
+			ser, err := s.Metrics.QueryRange(ctx, "max by (vc, vm) (avg_over_time("+m+sel+fmt.Sprintf("[%ds]))", h.Step), start, end, step)
+			if err != nil {
+				continue
+			}
+			for _, x := range ser {
+				k := x.Labels["vc"] + "/" + x.Labels["vm"]
+				if sum[k] == nil {
+					sum[k] = map[float64]float64{}
+				}
+				for _, p := range x.Points {
+					sum[k][p[0]] += p[1] / 1024
+				}
+			}
+		}
+		var best float64
+		for _, v := range top {
+			byT := sum[v.VC+"/"+v.VM]
+			if len(byT) == 0 {
+				continue
+			}
+			pts := make([][2]float64, 0, len(byT))
+			for t, x := range byT {
+				pts = append(pts, [2]float64{t, round2(x)})
+			}
+			slices.SortFunc(pts, func(a, b [2]float64) int { return cmp.Compare(a[0], b[0]) })
+			since, normal, now, ok := riseOf(pts, 20)
+			if !ok {
+				continue
+			}
+			out.Changes = append(out.Changes, LoadChange{What: "MB/s", Kind: "vm", VC: v.VC, VM: v.VM, Host: v.Host, Now: now, Normal: normal, Since: since})
+			if now-normal > best {
+				best, tl.VM, tl.VMMBps, tl.Since = now-normal, v.VM, pts, since
+			}
+		}
+	}
+	if tl.Since == 0 {
+		for _, c := range out.Changes {
+			if tl.Since == 0 || c.Since < tl.Since {
+				tl.Since = c.Since
+			}
+		}
+	}
+	out.Timeline = tl
+}
+
+// riseOf finds the last rise in pts: the run of points at the end that sit
+// above the normal before them (1.5x and at least floor more). since is the
+// run's first point, normal the median before it, now the last value. ok is
+// false when the end is not high or it was high the whole window.
+func riseOf(pts [][2]float64, floor float64) (since int64, normal, now float64, ok bool) {
+	if len(pts) < 6 {
+		return 0, 0, 0, false
+	}
+	vals := make([]float64, 0, len(pts)/2)
+	for _, p := range pts[:len(pts)/2] {
+		vals = append(vals, p[1])
+	}
+	base := median(vals)
+	high := func(v float64) bool { return v > base*1.5 && v >= base+floor }
+	now = pts[len(pts)-1][1]
+	if !high(now) {
+		return 0, 0, 0, false
+	}
+	i := len(pts) - 1
+	for i > 0 && high(pts[i-1][1]) {
+		i--
+	}
+	if i == 0 {
+		return 0, 0, 0, false
+	}
+	before := make([]float64, 0, i)
+	for _, p := range pts[:i] {
+		before = append(before, p[1])
+	}
+	return int64(pts[i][0]), round2(median(before)), now, true
 }
