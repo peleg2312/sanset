@@ -41,6 +41,30 @@ cause, and the pages that showed it.
 The player is always the signed-in user who starts the game. Ticking "Game master" lets you set it up for a colleague instead: the master sees the commands and the answer, the
 player sees only the complaint under My games.
 
+## The page (web/src/pages/GamedayPage.tsx, web/src/gdtext.ts)
+
+- **One tab, one player.** Every API call carries `X-Sanset-Client: <id>`, made once per browser tab
+  (`web/src/practice.ts`, sessionStorage). With sign-in off the API keys games by it, so two tabs (or two people) can
+  play at once and My games lists only the tab's own runs (the page also drops a run that names another client).
+- **Busy.** When a start answers 409, the page says whose game is in the way and since when (the 409 may carry `run`,
+  `start`, `player`, flat or under `blocking`; without them the API's own words), links to that game, and can
+  "Start mine when it ends" (tries again every 20 s while the page is open).
+- **Belongs to someone else.** When a practice-view read answers 403 "this game belongs to X", the red bar says so and
+  the tab stops sending the practice id: it shows the normal SANset, and says it does.
+- **Red bar:** the case number, the clock (m:ss elapsed) and the time against par.
+- **Case cards** fill `{{vars}}` with neutral words ("the VM", "its host"), never "…".
+- **Answer form:** numbered questions. Causes grouped by layer and platform (VM and ESXi host, UCS FI, SAN fabric,
+  IP network, NetApp, PowerMax, PowerFlex) with a filter box; the server's `group` or `layer` on a cause wins over the
+  code prefix. The root question stands out with its choices listed (filter past 8). Fix choices grouped by where the
+  fix is done (the server's `group`/`platform` wins over the words). The clock says "elapsed (m:ss)" and minutes left.
+- **Detective, explained:** "What Detective mode hides, and what is real" under the switch and on the ticket: SANset's
+  verdict, suspect step, candidates and explaining notes are hidden; every number, chart, path, log and setting stays;
+  in a simulated game the problem's numbers on the test objects (and what shares them) are made up, the rest is real.
+- **Reveal:** a simulated game's walkthrough says its numbers were simulated and the "Open it" links now show real
+  numbers; "Play this case again" restarts it on the same VM to follow the steps with the problem on the pages.
+- **Lab:** a case whose wait text names an inventory read (zoning, path policy, UCS, topology build) tells the master
+  to start the clock after the next inventory sync.
+
 ## Rules for the commands
 
 - ONTAP: admin privilege only, same syntax on ONTAP 9.8 to 9.16 (`qos policy-group create
