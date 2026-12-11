@@ -304,6 +304,8 @@ func (a *Agent) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/k3s", a.handleK3s)
 	mux.HandleFunc("POST /v1/prune", a.handlePrune)
 	mux.HandleFunc("GET /v1/node", a.handleNode)
+	mux.HandleFunc("GET /v1/backups", a.handleBackups)
+	mux.HandleFunc("POST /v1/backups/{id}/restore", a.handleRestore)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if a.allow != nil && !a.allow.allowed(r.Context(), r.RemoteAddr) {
 			a.Log.Warn("refused a caller outside the allow-list", "remote", r.RemoteAddr, "path", r.URL.Path)

@@ -7,7 +7,8 @@ One bundle per version. Nothing on the sources changes; SANset only reads them.
 
 ## Before
 1. Read the release notes of the new bundle for value changes.
-2. Save what Helm does not hold:
+2. Save what Helm does not hold (the upgrade agent does this by itself, with every state ConfigMap:
+   docs/upgrades.md "Settings backups"; Settings > System lists and restores them):
    ```
    kubectl -n sanset get cm sanset-settings -o yaml > settings-backup.yaml   # Settings screen
    helm -n sanset get values sanset > values-backup.yaml

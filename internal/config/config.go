@@ -90,6 +90,8 @@ type API struct {
 	// Expiries: licences, support contracts and other end dates to warn
 	// about (docs/expiry.md), next to the source certificates SANset sees.
 	Expiries []Expiry `yaml:"expiries,omitempty"`
+	// ClusterCerts: SANset's own certificates (k3s, agent, vmauth, ingress) to watch (docs/expiry.md).
+	ClusterCerts ClusterCerts `yaml:"cluster_certs,omitempty"`
 	// GoldenRules: config sections every MDS switch (of one fabric, or of
 	// both) must have alike (docs/config-backup.md). Empty: the built-in rules.
 	GoldenRules []GoldenRule `yaml:"golden_rules"`

@@ -155,6 +155,7 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 		base.API.Triage = demo.Triage(e, fs, time.Now())
 	}
 	base.API.Expiries = demo.Expiries(time.Now())
+	base.API.ClusterCerts.Demo = true // made-up k3s certificates (docs/expiry.md)
 	s.SetTriage(base.API.Triage)
 	s.SetExpiries(base.API.Expiries)
 	// The team brain: a built-in sample repository and in-process fake MCP servers.
