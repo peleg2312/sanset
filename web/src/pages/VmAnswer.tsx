@@ -139,7 +139,7 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
   const checks: Check[] = [];
   checks.push({
     k: "speed", label: "Speed now", tone: hopsPending ? "pending" : vmSt,
-    text: hopsPending ? "checking…" : w?.Now != null ? <>Disks answer in {speed}</> : noAria ? "No speed data: Aria is not set up" : ariaDown || "Aria has no samples for it (powered off, a template, or just added)",
+    text: hopsPending ? "checking…" : w?.Now != null ? <>Disks answer{/^(reads|writes) /.test(speed) ? ": " : " in "}{speed}</> : noAria ? "No speed data: Aria is not set up" : ariaDown || "Aria has no samples for it (powered off, a template, or just added)",
     onOpen: () => open("why"), open: "Why",
   });
   const peak = dg?.VM.WritePeak;
