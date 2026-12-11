@@ -55,6 +55,12 @@ func TestDemoWalk(t *testing.T) {
 
 // TestDemoWalkBadDay: thousands of slow VMs (the thresholds lowered so a
 // quarter of the estate counts slow) stay under 2 s.
+//
+// SlowMs is 1.0, not 1.6: at 1.6 the count followed the hour of day (8,000
+// at 09:00 and 16:00, under 3,500 from 12:00 to 14:00, where the demo's VM
+// latency is lower and few VMs reach 1.6 ms), and TestMain pins 14:00, so
+// the test always saw 3,192. At 1.0 every hour gives the walk's 8,000 cap
+// (walkMaxVMs).
 func TestDemoWalkBadDay(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds a demo estate")
@@ -72,7 +78,7 @@ func TestDemoWalkBadDay(t *testing.T) {
 	old := *lim()
 	defer SetThresholds(old)
 	th := old
-	th.SlowMs, th.SlowRatio = 1.6, 1.01
+	th.SlowMs, th.SlowRatio = 1.0, 1.01
 	SetThresholds(th)
 	srv := &Server{Snaps: snaps, Metrics: &VMClient{Direct: dm}}
 	h := srv.Handler()

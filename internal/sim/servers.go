@@ -93,8 +93,8 @@ func (e *Estate) ariaBase(idx int) http.Handler {
 		if e.ariaRefuseLogin(w, idx) {
 			return
 		}
-		e.ariaLogin(idx)
-		writeJSON(w, map[string]any{"token": "sim-token", "validity": time.Now().Add(6 * time.Hour).UnixMilli()})
+		tok := e.ariaLogin(idx)
+		writeJSON(w, map[string]any{"token": tok, "validity": time.Now().Add(6 * time.Hour).UnixMilli()})
 	})
 	mux.HandleFunc("POST /suite-api/api/auth/token/release", func(w http.ResponseWriter, r *http.Request) {})
 	ident := func(kind, value string) map[string]any {
