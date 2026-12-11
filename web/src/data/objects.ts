@@ -7,6 +7,15 @@ export type ObjMetric = {
   Key: string; Label: string; Unit: string; Group: string;
   Now?: number | null; Avg?: number | null; Peak?: number | null; PeakAt?: number; Normal?: number | null;
   Limit?: number | null; LimitLabel?: string; Tone?: string; Note?: string; Points?: [number, number][]; Lower?: boolean;
+  /** The object's own number (its IOPS, MB/s, rate-weighted latency): drawn in the Totals row. */
+  Total?: boolean;
+  /** The usual range: 10th and 90th percentile of the 7 days before (a band on the Totals charts). */
+  NormalLo?: number | null; NormalHi?: number | null;
+};
+/** A pool's space at a glance (internal/api/obj.go ObjCapacity): used of size, growth and days to full. */
+export type ObjCapacity = {
+  Used: number; Size: number; Free: number; Pct: number; Subscribed?: number; PerDay?: number | null; DaysLeft?: number | null;
+  New?: boolean; Window: string; Points?: [number, number][]; Tone?: string; Note?: string; Href?: string;
 };
 export type ObjCol = { Key: string; Label: string; Unit?: string; Title?: string };
 export type ObjCell = { Text?: string; Num?: number | null; Href?: string; Tone?: string; Hint?: string };
@@ -18,6 +27,7 @@ export type ObjSeriesSet = { Key: string; Title: string; Unit: string; Tab?: str
 export type ObjPageResp = {
   Kind: string; KindLabel: string; Concept?: string; ConceptOf?: string; Name: string; Sub?: string; Up?: ObjLink[]; Verdict: ObjVerdict;
   Facts?: ObjFact[]; Metrics?: ObjMetric[]; Problems?: ObjLine[]; Tables?: ObjTable[]; Actions?: ObjLink[]; Notes?: string[]; Series?: ObjSeriesSet[]; Range: string;
+  Capacity?: ObjCapacity;
 };
 
 /** The UI address of an object page: /o/<kind>?k=v... (empty values left out). */

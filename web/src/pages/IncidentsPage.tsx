@@ -3,6 +3,7 @@ import "./fabric.css";
 import "./incidents.css";
 import { Link, useParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { ObjTotals, type ChartMark } from "./ObjectPage";
 import { api, serialsShort, elemLink, elemName, fmtWhen, minutes, num, qs, refLink, refName, type IncidentDetail, type IncidentRow, type IncidentsResp, type IncidentSignal } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { Purpose } from "../components/Purpose";
@@ -225,6 +226,50 @@ function changesFor(el: string): string {
 }
 
 // One incident: what, where, how big, and its signals in time order.
+/** The object an incident is on, as an object page (/api/obj/{kind}); null when it has none with charts. */
+export function incidentObj(el: string): { kind: string; params: Record<string, string> } | null {
+  const i = el.indexOf(":");
+  const k = el.slice(0, i), v = el.slice(i + 1);
+  const [a, ...rest] = v.split("/");
+  const r = rest.join("/");
+  switch (k) {
+    case "sg": return { kind: "pmax-sg", params: { array: a, sg: r } };
+    case "director": return { kind: "pmax-director", params: { array: a, director: r } };
+    case "aggr": return { kind: "netapp-aggr", params: { cluster: a, aggr: r } };
+    case "navol": return rest.length >= 2 ? { kind: "netapp-volume", params: { cluster: a, svm: rest[0], volume: rest.slice(1).join("/") } } : null;
+    case "pfpool": return { kind: "pflex-pool", params: { system: a, pool: r } };
+    case "pfsystem": return { kind: "pflex-system", params: { system: a } };
+    case "pfvol": return { kind: "pflex-volume", params: { system: a, volume: r } };
+    case "array": return { kind: "array", params: { platform: "powermax", name: a } };
+    case "ontap": return { kind: "array", params: { platform: "ontap", name: a } };
+    case "cluster": return { kind: "vm-cluster", params: { vc: a, cluster: r } };
+    case "host": return { kind: "esx-host", params: { vc: a, host: r } };
+  }
+  return null;
+}
+
+/** The incident's main object over its window and 2 hours each side (audit F9): its totals (or latency
+ *  and how busy it is), the usual range shaded, a mark where it started (and ended), ticks where each signal began. */
+function IncidentChart({ d }: { d: IncidentDetail }) {
+  const o = incidentObj(d.Element);
+  if (!o) return null;
+  const start = Math.floor(Date.parse(d.Start) / 1000);
+  const now = Math.floor(Date.now() / 60000) * 60;
+  const end = d.End ? Math.min(now, Math.floor(Date.parse(d.End) / 1000) + 7200) : now;
+  const from = start - 7200;
+  const secs = Math.max(3600, Math.min(30 * 86400, Math.ceil((end - from) / 60) * 60));
+  const marks: ChartMark[] = [{ t: start, label: "started", color: "#cf3f1c" }];
+  if (d.End) marks.push({ t: Math.floor(Date.parse(d.End) / 1000), label: "ended", color: "#2f6b3a" });
+  for (const m of d.Members) {
+    const t = Math.floor(Date.parse(m.Start) / 1000);
+    if (t > start + 60 && !marks.some((x) => Math.abs(x.t - t) < 120)) marks.push({ t, label: "", color: "#8a5a00", dash: true });
+  }
+  return <ObjTotals kind={o.kind} params={o.params} range={`${secs}s`} at={end < now - 120 ? end : undefined} marks={marks}
+    title={`${elemName(d.Element).join(" ")} over the incident`}
+    note="From 2 hours before it started. Red: it started; dashed: another signal began. Shaded: the usual range of the 7 days before."
+    pick={(m) => !!m.Total || m.Group === "busy" || m.Group === "latency"} noCapacity />;
+}
+
 export function IncidentPage() {
   const { id = "" } = useParams();
   const q = useQuery({ queryKey: ["incident", id], queryFn: ({ signal }) => api<IncidentDetail>(`/api/incidents/${encodeURIComponent(id)}`, signal), refetchInterval: 60_000 });
@@ -274,6 +319,7 @@ export function IncidentPage() {
           </div>
         </section>
       </div>
+      <IncidentChart d={d} />
       {d.Blast.VMs > 0 && <RankCauses incident={d.ID} />}
       <section className="pn">
         <div className="ph"><h2>Signals<span className="count">{num(d.Members.length + (d.Dropped ?? 0))}</span></h2><span className="note">Oldest first</span></div>

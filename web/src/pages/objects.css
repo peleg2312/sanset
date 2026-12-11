@@ -108,3 +108,27 @@
 .ob-heat-key { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 0; font-size: 12px; color: var(--ink-2); }
 .ob-heat-key i { display: inline-block; width: 14px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; border: 1px solid #e3d8ca; }
 .ob-tbl td a, .ob td a { text-decoration: underline; text-decoration-color: #c9bcae; text-underline-offset: 2px; }
+
+/* The Totals row (WP3): the object's own load and a pool's space, above the tabs. */
+.ob-totals .ph .note { font-size: 12px; }
+.ob-tcharts { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+.ob-tleg { list-style: none; margin: 0 0 4px; padding: 0; display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 12px; color: var(--ink-2); }
+.ob-tleg li { display: inline-flex; align-items: baseline; gap: 5px; }
+.ob-tleg i { width: 10px; height: 3px; border-radius: 2px; display: inline-block; align-self: center; }
+.ob-tleg b { color: var(--ink); font-weight: 600; }
+.ob-tleg b.crit { color: var(--critical-ink); }
+.ob-tleg b.warn { color: var(--warning); }
+.ob-tleg em { font-style: normal; color: var(--ink-3, #8a8496); }
+.ob-cap { display: grid; grid-template-columns: minmax(220px, 280px) 1fr; gap: 14px; padding: 0 16px 14px; align-items: start; }
+.ob-captile { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 3px; background: #fff; font-size: 13px; }
+.ob-captile.crit { border-color: #f2c9bb; box-shadow: inset 3px 0 0 var(--critical); }
+.ob-captile.warn { border-color: #eed9ad; box-shadow: inset 3px 0 0 #d9a441; }
+.ob-captile small { font-size: 12.5px; color: var(--ink-2); }
+.ob-captile > b { font: 700 20px Sora, sans-serif; color: var(--ink); }
+.ob-captile b.crit { color: var(--critical-ink); }
+.ob-captile b.warn { color: var(--warning); }
+.ob-capbar { display: block; height: 6px; border-radius: 3px; background: #efe6da; overflow: hidden; margin: 2px 0 4px; }
+.ob-capbar i { display: block; height: 100%; background: #4b3a9c; }
+.ob-capbar i.warn { background: #d9a441; }
+.ob-capbar i.crit { background: var(--critical); }
+@media (max-width: 760px) { .ob-cap { grid-template-columns: 1fr; } }

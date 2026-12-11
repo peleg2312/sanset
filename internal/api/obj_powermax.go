@@ -76,14 +76,14 @@ func objPmaxSG(ctx context.Context, s *Server, t *topology.Snapshot, q url.Value
 	limMBs, hasLimMBs := s.instant1(ctx, "max(last_over_time(sanset_powermax_sg_host_io_limit_mbs"+lsel+"[3h]))")
 	th := lim()
 	specs := []metricSpec{
-		{Key: "wrt", Label: "Write response time", Unit: "ms", Group: "latency", Q: "max(sanset_powermax_storage_group_write_response_time" + sel + ")", Warn: th.SlowMs, Bad: 4 * th.SlowMs},
-		{Key: "rrt", Label: "Read response time", Unit: "ms", Group: "latency", Q: "max(sanset_powermax_storage_group_read_response_time" + sel + ")", Warn: th.SlowMs, Bad: 4 * th.SlowMs},
+		{Key: "wrt", Label: "Write response time", Unit: "ms", Group: "latency", Total: true, Q: "max(sanset_powermax_storage_group_write_response_time" + sel + ")", Warn: th.SlowMs, Bad: 4 * th.SlowMs},
+		{Key: "rrt", Label: "Read response time", Unit: "ms", Group: "latency", Total: true, Q: "max(sanset_powermax_storage_group_read_response_time" + sel + ")", Warn: th.SlowMs, Bad: 4 * th.SlowMs},
 		{Key: "ios", Label: "IOPS", Unit: "iops", Group: "iops", Q: "max(sanset_powermax_storage_group_host_ios" + sel + ")", Limit: limIOPS, LimitLabel: "host I/O limit"},
-		{Key: "mbs", Label: "Throughput", Unit: "MB/s", Group: "mbps", Q: "max(sanset_powermax_storage_group_host_mbs" + sel + ")", Limit: limMBs, LimitLabel: "host I/O limit"},
+		{Key: "mbs", Label: "Throughput", Unit: "MB/s", Group: "mbps", Total: true, Q: "max(sanset_powermax_storage_group_host_mbs" + sel + ")", Limit: limMBs, LimitLabel: "host I/O limit"},
 		{Key: "over", Label: "Time over its host I/O limit", Unit: "%", Group: "qos", Q: "max(sanset_powermax_storage_group_host_io_limit_percent_time_exceeded" + sel + ")",
 			Warn: th.IOLimitWarn, Bad: th.IOLimitBad, Note: "PowerMax delays I/O on purpose while the group is over its limit"},
-		{Key: "reads", Label: "Reads per second", Unit: "iops", Group: "iops", Q: "max(sanset_powermax_storage_group_host_reads" + sel + ")"},
-		{Key: "writes", Label: "Writes per second", Unit: "iops", Group: "iops", Q: "max(sanset_powermax_storage_group_host_writes" + sel + ")"},
+		{Key: "reads", Label: "Reads per second", Unit: "iops", Group: "iops", Total: true, Q: "max(sanset_powermax_storage_group_host_reads" + sel + ")"},
+		{Key: "writes", Label: "Writes per second", Unit: "iops", Group: "iops", Total: true, Q: "max(sanset_powermax_storage_group_host_writes" + sel + ")"},
 		{Key: "hit", Label: "Read cache hits", Unit: "%", Group: "Cache", Q: "max(sanset_powermax_storage_group_read_hit_percent" + sel + ")", Lower: true, Warn: 50, Bad: 20},
 		{Key: "paced", Label: "Write pacing delay", Unit: "ms", Group: "latency", Q: "max(sanset_powermax_storage_group_write_paced_delay" + sel + ")", Warn: 1, Bad: 5, Note: "SRDF/A or write pending pacing slows the group's writes"},
 	}
@@ -395,6 +395,12 @@ func objPmaxSRP(ctx context.Context, s *Server, t *topology.Snapshot, q url.Valu
 		{Key: "usedb", Label: "Used space", Unit: "bytes", Group: "space", Q: "max(sanset_powermax_srp_used_bytes" + sel + ")", NoNormal: true},
 		{Key: "rt", Label: "Response time", Unit: "ms", Group: "latency", Q: "max(sanset_powermax_srp_response_time" + psel + ")", Warn: lim().SlowMs, Bad: 4 * lim().SlowMs},
 		{Key: "wp", Label: "Cache write pending", Unit: "%", Group: "Cache", Q: "max(sanset_powermax_array_percent_cache_wp{array=" + promQ(a) + "})", Warn: 60, Bad: 80, Note: "array-wide"},
+		{Key: "t_ios", Label: "IOPS", Unit: "iops", Group: "iops", Total: true, Q: "max(sanset_powermax_srp_host_ios" + psel + ")"},
+		{Key: "t_mbs", Label: "MB/s", Unit: "MB/s", Group: "mbps", Total: true, Q: "max(sanset_powermax_srp_host_mbs" + psel + ")"},
+	}
+	if len(srps) <= 1 {
+		// One SRP holds every group: its read and write side are the array's groups', weighted by their I/O.
+		specs = append(specs, pmaxGroupTotals("{array="+promQ(a)+"}", false)...)
 	}
 	p := &ObjPage{Kind: "pmax-srp", KindLabel: "PowerMax storage resource pool", Name: srp, Sub: "On " + arrayName(a)}
 	p.Up = []ObjLink{{Kind: "PowerMax", Name: arrayName(a), Href: arrHref(pmaxPlat, a)}}
@@ -405,8 +411,17 @@ func objPmaxSRP(ctx context.Context, s *Server, t *topology.Snapshot, q url.Valu
 			return nil, errObjNotFound
 		}
 	}
-	f, probs := capFacts(s.objCapPool(pmaxPlat, a, srp))
+	cp := s.objCapPool(pmaxPlat, a, srp)
+	f, probs := capFacts(cp)
 	p.Facts, p.Problems = append(p.Facts, f...), append(p.Problems, probs...)
+	p.Capacity = objCapacityOf(cp)
+	if c := p.Capacity; c != nil {
+		for i := range p.Metrics { // the Space chart's limit line: the pool's size
+			if p.Metrics[i].Key == "usedb" && p.Metrics[i].Limit == nil {
+				p.Metrics[i].Limit, p.Metrics[i].LimitLabel = fp(c.Size), "size"
+			}
+		}
+	}
 	if len(srps) > 1 {
 		var other []string
 		for _, x := range srps {
@@ -427,8 +442,38 @@ func objPmaxSRP(ctx context.Context, s *Server, t *topology.Snapshot, q url.Valu
 		tb.Rows, bySize.Rows = tb.Rows[:200], bySize.Rows[:200]
 	}
 	p.Tables = append(p.Tables, tb, bySize)
-	p.Actions = []ObjLink{{Name: "Capacity", Href: "/capacity"}, {Name: "Array page", Href: arrHref(pmaxPlat, a)}}
+	p.Actions = []ObjLink{{Name: "Capacity", Href: capHref(p.Capacity)}, {Name: "Array page", Href: arrHref(pmaxPlat, a)}}
 	return p, nil
+}
+
+// capHref is a pool's forecast on the Capacity page, or the Capacity page.
+func capHref(c *ObjCapacity) string {
+	if c != nil && c.Href != "" {
+		return c.Href
+	}
+	return "/capacity"
+}
+
+// pmaxGroupTotals are a set of storage groups' read and write response time,
+// each weighted by the group's reads or writes per second (sel picks the
+// groups' series, by array and id), and with all, their IOPS and MB/s summed.
+func pmaxGroupTotals(sel string, all bool) []metricSpec {
+	by := func(m string) string { return "max by (array, id) (sanset_powermax_storage_group_" + m + sel + ")" }
+	th := lim()
+	out := []metricSpec{
+		{Key: "t_rrt", Label: "Read response time", Unit: "ms", Group: "latency", Total: true, Warn: th.SlowMs, Bad: 4 * th.SlowMs,
+			Q: wavgQ(by("read_response_time"), by("host_reads"))},
+		{Key: "t_wrt", Label: "Write response time", Unit: "ms", Group: "latency", Total: true, Warn: th.SlowMs, Bad: 4 * th.SlowMs,
+			Q: wavgQ(by("write_response_time"), by("host_writes"))},
+	}
+	if all {
+		out = append([]metricSpec{
+			{Key: "t_reads", Label: "Reads per second", Unit: "iops", Group: "iops", Total: true, Q: "sum(" + by("host_reads") + ")"},
+			{Key: "t_writes", Label: "Writes per second", Unit: "iops", Group: "iops", Total: true, Q: "sum(" + by("host_writes") + ")"},
+			{Key: "t_mbs", Label: "MB/s", Unit: "MB/s", Group: "mbps", Total: true, Q: "sum(" + by("host_mbs") + ")"},
+		}, out...)
+	}
+	return out
 }
 
 func objPmaxDirector(ctx context.Context, s *Server, t *topology.Snapshot, q url.Values, rng time.Duration) (*ObjPage, error) {
@@ -443,6 +488,12 @@ func objPmaxDirector(ctx context.Context, s *Server, t *topology.Snapshot, q url
 		{Key: "queue", Label: "Queue depth used", Unit: "%", Group: "busy", Q: "max(sanset_powermax_fe_director_queue_depth_utilization" + sel + ")", Warn: th.QueueWarn, Bad: th.QueueBad},
 		{Key: "bebusy", Label: "Back-end % busy", Unit: "%", Group: "busy", Q: "max(sanset_powermax_be_director_percent_busy" + sel + ")", Warn: 70, Bad: 85},
 		{Key: "rdfbusy", Label: "SRDF % busy", Unit: "%", Group: "busy", Q: "max(sanset_powermax_rdf_director_percent_busy" + sel + ")", Warn: 70, Bad: 85},
+		{Key: "t_ios", Label: "IOPS", Unit: "iops", Group: "iops", Total: true, Q: "max(sanset_powermax_fe_director_host_ios" + sel + ")"},
+		{Key: "t_mbs", Label: "MB/s", Unit: "MB/s", Group: "mbps", Total: true, Q: "max(sanset_powermax_fe_director_host_mbs" + sel + ")"},
+		// Its ports' response time, weighted by each port's I/O (a director has no response time of its own).
+		{Key: "t_rt", Label: "Response time (its ports)", Unit: "ms", Group: "latency", Total: true, Warn: 2, Bad: 5,
+			Q: wavgQ("max by (array, id) (sanset_powermax_fe_port_response_time{array="+promQ(a)+",id=~"+promQ(regexp.QuoteMeta(dir)+":.*")+"})",
+				"max by (array, id) (sanset_powermax_fe_port_host_ios{array="+promQ(a)+",id=~"+promQ(regexp.QuoteMeta(dir)+":.*")+"})")},
 	}
 	p := &ObjPage{Kind: "pmax-director", KindLabel: "PowerMax director", Name: dir, Sub: "On " + arrayName(a)}
 	p.Up = s.pmaxUp(ctx, a)
@@ -529,9 +580,11 @@ func objPmaxPort(ctx context.Context, s *Server, t *topology.Snapshot, q url.Val
 	th := lim()
 	specs := []metricSpec{
 		{Key: "busy", Label: "% busy", Unit: "%", Group: "busy", Q: "max(sanset_powermax_fe_port_percent_busy" + sel + ")", Warn: th.FEBusyWarn, Bad: th.FEBusyBad, Limit: 100, LimitLabel: "full"},
-		{Key: "ios", Label: "IOPS", Unit: "iops", Group: "iops", Q: "max(sanset_powermax_fe_port_host_ios" + sel + ")"},
-		{Key: "mbs", Label: "Throughput", Unit: "MB/s", Group: "mbps", Q: "max(sanset_powermax_fe_port_host_mbs" + sel + ")"},
-		{Key: "rt", Label: "Response time", Unit: "ms", Group: "latency", Q: "max(sanset_powermax_fe_port_response_time" + sel + ")", Warn: 2, Bad: 5},
+		{Key: "ios", Label: "IOPS", Unit: "iops", Group: "iops", Total: true, Q: "max(sanset_powermax_fe_port_host_ios" + sel + ")"},
+		{Key: "mbs", Label: "Throughput", Unit: "MB/s", Group: "mbps", Total: true, Q: "max(sanset_powermax_fe_port_host_mbs" + sel + ")"},
+		{Key: "rt", Label: "Response time", Unit: "ms", Group: "latency", Total: true, Q: "max(sanset_powermax_fe_port_response_time" + sel + ")", Warn: 2, Bad: 5},
+		{Key: "rrt", Label: "Read response time", Unit: "ms", Group: "latency", Total: true, Q: "max(sanset_powermax_fe_port_read_response_time" + sel + ")", Warn: 2, Bad: 5},
+		{Key: "wrt", Label: "Write response time", Unit: "ms", Group: "latency", Total: true, Q: "max(sanset_powermax_fe_port_write_response_time" + sel + ")", Warn: 2, Bad: 5},
 		{Key: "size", Label: "Average I/O size", Unit: "KB", Group: "I/O size", Q: "max(sanset_powermax_fe_port_avg_io_size" + sel + ")", NoNormal: true},
 	}
 	p := &ObjPage{Kind: "pmax-port", KindLabel: "PowerMax front-end port", Name: port, Sub: "On " + arrayName(a)}

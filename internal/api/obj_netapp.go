@@ -288,8 +288,8 @@ func naVolSpecs(sel string, qos naQoS) []metricSpec {
 		Q: "(" + v("volume_total_ops") + " or (" + v("volume_read_ops") + " + " + v("volume_write_ops") + "))"}
 	// Bytes per second, read and write apart: a sum in the query is fine for VictoriaMetrics, but each
 	// tile is one series so the page's own unit scaling (Scale) does the MB.
-	mbs := metricSpec{Key: "rmbps", Label: "Read MB/s", Unit: "MB/s", Group: "mbps", Q: v("volume_read_data"), Scale: 1.0 / 1048576}
-	wmbs := metricSpec{Key: "wmbps", Label: "Write MB/s", Unit: "MB/s", Group: "mbps", Q: v("volume_write_data"), Scale: 1.0 / 1048576}
+	mbs := metricSpec{Key: "rmbps", Label: "Read MB/s", Unit: "MB/s", Group: "mbps", Total: true, Q: v("volume_read_data"), Scale: 1.0 / 1048576}
+	wmbs := metricSpec{Key: "wmbps", Label: "Write MB/s", Unit: "MB/s", Group: "mbps", Total: true, Q: v("volume_write_data"), Scale: 1.0 / 1048576}
 	if pg := qos.Policies[qos.Volume]; qos.Volume != "" {
 		if pg.MaxIOPS > 0 {
 			iops.Limit, iops.LimitLabel = pg.MaxIOPS, "QoS max"
@@ -301,16 +301,46 @@ func naVolSpecs(sel string, qos naQoS) []metricSpec {
 	}
 	return []metricSpec{
 		{Key: "lat", Label: "Latency", Unit: "ms", Group: "latency", Q: v("volume_avg_latency") + " / 1000", Warn: 5, Bad: 20},
-		{Key: "wlat", Label: "Write latency", Unit: "ms", Group: "latency", Q: v("volume_write_latency") + " / 1000", Warn: 5, Bad: 20},
-		{Key: "rlat", Label: "Read latency", Unit: "ms", Group: "latency", Q: v("volume_read_latency") + " / 1000", Warn: 5, Bad: 20},
+		{Key: "wlat", Label: "Write latency", Unit: "ms", Group: "latency", Total: true, Q: v("volume_write_latency") + " / 1000", Warn: 5, Bad: 20},
+		{Key: "rlat", Label: "Read latency", Unit: "ms", Group: "latency", Total: true, Q: v("volume_read_latency") + " / 1000", Warn: 5, Bad: 20},
 		iops,
-		{Key: "riops", Label: "Read IOPS", Unit: "iops", Group: "iops", Q: v("volume_read_ops")},
-		{Key: "wiops", Label: "Write IOPS", Unit: "iops", Group: "iops", Q: v("volume_write_ops")},
+		{Key: "riops", Label: "Read IOPS", Unit: "iops", Group: "iops", Total: true, Q: v("volume_read_ops")},
+		{Key: "wiops", Label: "Write IOPS", Unit: "iops", Group: "iops", Total: true, Q: v("volume_write_ops")},
 		mbs, wmbs,
 		{Key: "throttle", Label: "Waiting in QoS (throttle)", Unit: "ms", Group: "qos", Warn: 0.5, Bad: 2,
 			Q:    `max(avg_over_time({__name__=~"qos_detail_resource_latency|qos_detail_volume_resource_latency",` + strings.TrimPrefix(strings.Split(sel, " or ")[0], "{") + `,resource=~"(?i)throttle"}[5m])) / 1000`,
 			Note: "time ONTAP holds each I/O back on purpose to keep it under its QoS max"},
 	}
+}
+
+// naTotalSpecs are the Totals row of a set of ONTAP volumes (an aggregate's,
+// a node's, a cluster's): read and write IOPS and MB/s summed, read and write
+// latency weighted by each volume's read or write IOPS (a busy slow volume
+// counts, an idle slow one does not). sel picks the volumes.
+func naTotalSpecs(sel string) []metricSpec {
+	by := func(m string) string { return "max by (svm, vserver, volume) (" + m + sel + ")" }
+	sum := func(m string) string { return "sum(" + by(m) + ")" }
+	return []metricSpec{
+		{Key: "t_riops", Label: "Read IOPS", Unit: "iops", Group: "iops", Total: true, Q: sum("volume_read_ops")},
+		{Key: "t_wiops", Label: "Write IOPS", Unit: "iops", Group: "iops", Total: true, Q: sum("volume_write_ops")},
+		{Key: "t_rmbps", Label: "Read MB/s", Unit: "MB/s", Group: "mbps", Total: true, Q: sum("volume_read_data"), Scale: 1.0 / 1048576},
+		{Key: "t_wmbps", Label: "Write MB/s", Unit: "MB/s", Group: "mbps", Total: true, Q: sum("volume_write_data"), Scale: 1.0 / 1048576},
+		{Key: "t_rlat", Label: "Read latency", Unit: "ms", Group: "latency", Total: true, Warn: 5, Bad: 20,
+			Q: "(" + wavgQ(by("volume_read_latency"), by("volume_read_ops")) + ") / 1000"},
+		{Key: "t_wlat", Label: "Write latency", Unit: "ms", Group: "latency", Total: true, Warn: 5, Bad: 20,
+			Q: "(" + wavgQ(by("volume_write_latency"), by("volume_write_ops")) + ") / 1000"},
+	}
+}
+
+// growthText is a growth a day in words: "+1.2 TB a day (90 days)".
+func growthText(perDay float64, window string) string {
+	switch {
+	case perDay >= 1<<30:
+		return "+" + objBytes(perDay) + " a day (" + window + ")"
+	case perDay <= -(1 << 30):
+		return "-" + objBytes(-perDay) + " a day (" + window + ")"
+	}
+	return "flat (" + window + ")"
 }
 
 func metricOf(ms []ObjMetric, key string) *ObjMetric {
@@ -696,6 +726,7 @@ func objNetAppAggr(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 				Q: "sum(max by (svm, vserver, volume) (volume_total_ops" + vsel + "))"},
 			metricSpec{Key: "lat", Label: "Worst volume latency", Unit: "ms", Group: "latency", Warn: 5, Bad: 20,
 				Q: "max(volume_avg_latency" + vsel + ") / 1000"})
+		specs = append(specs, naTotalSpecs(vsel)...)
 	}
 	if node != "" {
 		nl := "{cluster=" + strconv.Quote(cluster) + ",node=" + strconv.Quote(node) + "}"
@@ -705,6 +736,13 @@ func objNetAppAggr(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 				Q: `sum(wafl_cp_count{cluster=` + strconv.Quote(cluster) + `,node=` + strconv.Quote(node) + `,metric=~".*back_to_back.*"})`})
 	}
 	p.Metrics = s.objMetrics(ctx, specs, rng)
+	p.Capacity = objCapacityOf(s.objCapPool("ontap", cluster, aggr))
+	if c := p.Capacity; c != nil && c.PerDay != nil {
+		p.Facts = append(p.Facts, ObjFact{Label: "Growth", Value: growthText(*c.PerDay, c.Window)})
+	}
+	if c := p.Capacity; c != nil && c.DaysLeft != nil {
+		p.Facts = append(p.Facts, ObjFact{Label: "Full in", Value: fmt.Sprintf("%.0f days", *c.DaysLeft), Tone: c.Tone})
+	}
 	if tot, ok := s.objOne(ctx, "max(last_over_time(aggr_space_total"+al+"[2h]))"); ok {
 		p.Facts = append(p.Facts, ObjFact{Label: "Size", Value: objBytes(tot)})
 		if u, ok := s.objOne(ctx, "max(last_over_time(aggr_space_used"+al+"[2h]))"); ok {
@@ -938,6 +976,8 @@ func objNetAppNode(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 			Q: `sum(wafl_cp_count{cluster=` + strconv.Quote(cluster) + `,node=` + strconv.Quote(node) + `,metric=~".*back_to_back.*"})`},
 		{Key: "fcp", Label: "Busiest FC port", Unit: "%", Group: "fcp", Warn: 70, Bad: 90, Q: "max(fcp_util_percent" + nl + ")"},
 	}
+	// The node's own load: every volume it serves (Harvest's volume perf carries the node).
+	specs = append(specs, naTotalSpecs(nl)...)
 	p.Metrics = s.objMetrics(ctx, specs, rng)
 	for _, l := range s.objLabels(ctx, "last_over_time(node_labels"+nl+"[2h])") {
 		for _, k := range []string{"ha_partner", "partner", "model", "version", "serial", "location"} {
