@@ -12,7 +12,8 @@ import {
   type ArrayPageResp, type ArrayPlatform, type ArraySDC, type ArrayRow, type ArraysResp, type HealthDeduction, type ReplItem,
   objLink, type ObjPageResp, type ObjRow, type ObjTable,
 } from "../api";
-import { MemberCharts, ObjTableView } from "./ObjectPage";
+import { MemberCharts, ObjTableView, ObjTotals } from "./ObjectPage";
+import { RangePicker, useChartRange } from "../components/RangePicker";
 import { fmtDays } from "../format";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
@@ -310,6 +311,8 @@ export function ArrayPage() {
           sub2={d.NoNAA ? `${num(d.NoNAA)} LUNs without a serial` : d.LUNs || d.Snapshots ? `${num(d.LUNs)} LUNs${snapWord(d)}` : undefined} go={() => go("hosts")} on={cur === "hosts"} />}
       </div>
 
+      {(pm || pf || d.Platform === "ontap") && <ArrayPerf name={d.Name} platform={d.Platform} />}
+
       <section className="pn ar-tabs" aria-label={`About ${title(d)}`}>
         <div className="ph tabbed">
           <div className="tabs" role="tablist" aria-label={`About ${title(d)}`} onKeyDown={tabKeys([...TABS], cur, go)}>
@@ -343,6 +346,17 @@ const vastDown = (d: ArrayPageResp) => d.FEPorts.filter((p) => !!p.State && !/^(
 export const snapWord = (d: { Snapshots?: number }) => (d.Snapshots ? ` · ${num(d.Snapshots)} snapshot${d.Snapshots === 1 ? "" : "s"}` : "");
 
 /** "2 suspended", "1 lagging", "2 suspended, 1 lagging". */
+/** The array's own load over time (audit F30): total IOPS, MB/s and read/write latency weighted by I/O,
+ *  with the usual range shaded (GET /api/obj/array, internal/api/obj_totals.go). */
+function ArrayPerf({ name, platform }: { name: string; platform: string }) {
+  const [rng, setRng] = useChartRange();
+  return <ObjTotals kind="array" params={{ platform, name }} range={rng} title="Performance"
+    note={platform === "powermax" ? "Every storage group together: reads, writes, MB/s, and response time weighted by each group's I/O. Shaded: the usual range of the 7 days before."
+      : platform === "ontap" ? "Every volume together: IOPS, MB/s, and latency weighted by each volume's IOPS. Shaded: the usual range of the 7 days before."
+      : "Every pool together: IOPS, and MB/s and latency of its volumes weighted by their IOPS. Shaded: the usual range of the 7 days before."}
+    tools={<RangePicker value={rng} onChange={setRng} />} />;
+}
+
 function replWords(d: ArrayPageResp): string {
   const bad = d.Repl.filter((r) => r.Severity !== "ok");
   const st = bad.filter(stopped).length, lag = bad.length - st;

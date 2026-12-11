@@ -153,6 +153,24 @@ func (s *Server) objFold(ctx context.Context, q string, rng time.Duration, key, 
 	return out
 }
 
+// vmTotalSpecs are the Totals row of a set of VMs (sel names them): read and
+// write IOPS and MB/s summed, read and write latency weighted by each VM's
+// read or write IOPS (Aria or vCenter, the VMs' whole load: datastores and RDMs).
+func vmTotalSpecs(sel string) []metricSpec {
+	by := func(m string) string { return "max by (vc, vm) (sanset_vm_" + m + sel + ")" }
+	th := lim()
+	return []metricSpec{
+		{Key: "t_riops", Label: "Read IOPS", Unit: "iops", Group: "iops", Total: true, Q: "sum(" + by("read_iops") + ")"},
+		{Key: "t_wiops", Label: "Write IOPS", Unit: "iops", Group: "iops", Total: true, Q: "sum(" + by("write_iops") + ")"},
+		{Key: "t_rmbps", Label: "Read MB/s", Unit: "MB/s", Group: "mbps", Total: true, Q: "sum(" + by("read_kbps") + ")", Scale: 1.0 / 1024},
+		{Key: "t_wmbps", Label: "Write MB/s", Unit: "MB/s", Group: "mbps", Total: true, Q: "sum(" + by("write_kbps") + ")", Scale: 1.0 / 1024},
+		{Key: "t_rlat", Label: "Read latency", Unit: "ms", Group: "latency", Total: true, Warn: th.SlowMs, Bad: 4 * th.SlowMs,
+			Q: wavgQ(by("read_latency_ms"), by("read_iops"))},
+		{Key: "t_wlat", Label: "Write latency", Unit: "ms", Group: "latency", Total: true, Warn: th.SlowMs, Bad: 4 * th.SlowMs,
+			Q: wavgQ(by("write_latency_ms"), by("write_iops"))},
+	}
+}
+
 // vmSel is a selector for these VMs of one or more vCenters (at most 600 names).
 func objVMSel(vms []objVM) string {
 	vcs, names := map[string]bool{}, map[string]bool{}
@@ -536,7 +554,20 @@ func objVMCluster(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 	}
 	if len(vms) > 0 {
 		sel = objVMSel(vms)
-		p.Metrics = s.objFold(ctx, "max by (vc, vm) (sanset_vm_write_latency_ms"+sel+")", rng, "vm_w", "VMs' write latency (Aria)", "ms", "latency")
+		var tot []ObjMetric
+		parallel(
+			func() {
+				p.Metrics = s.objFold(ctx, "max by (vc, vm) (sanset_vm_write_latency_ms"+sel+")", rng, "vm_w", "VMs' write latency (Aria)", "ms", "latency")
+			},
+			func() {
+				if len(vms) <= 600 { // objVMSel names them; past that it is the whole vCenter
+					tot = s.objMetrics(ctx, vmTotalSpecs(sel), rng)
+				}
+			})
+		p.Metrics = append(tot, p.Metrics...)
+		if len(vms) > 600 {
+			p.Notes = append(p.Notes, fmt.Sprintf("Cluster totals are left out: its %d VMs are more than one query names (600).", len(vms)))
+		}
 	}
 	slow, lat, _ := s.slowVMs(ctx, sel, 5000)
 	var mine [][2]string

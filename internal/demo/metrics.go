@@ -127,6 +127,9 @@ var reMinOffset = regexp.MustCompile(` offset (\d+)s\b`)
 
 // query is the answer to one range query: the matching series and their points.
 func (m *Metrics) query(q string, start, end float64, step time.Duration) []metrics.Series {
+	if lat, rate, ok := weightedParts(q); ok {
+		return m.weighted(lat, rate, start, end, step) // a rate-weighted latency (weighted.go)
+	}
 	// [28d], or any median: the normal (the noisy-neighbour page asks for a 7-day one).
 	normal := strings.Contains(q, "[28d]") || strings.Contains(q, "quantile_over_time(0.5")
 	// "max_over_time(...[24h])" or a "[24h:15m]" subquery: the worst point of the last day.
@@ -1114,6 +1117,9 @@ var naNodes = []string{"ntap-01-01", "ntap-01-02", "ntap-01-03", "ntap-01-04", "
 // diagnosis. Like the flows, ratios the API computes in PromQL (latency in
 // µs / 1000, headroom current / optimal * 100) are answered already computed.
 func (m *Metrics) platformSeries(name, q string) []gen {
+	if g, ok := m.totalsSeries(name); ok { // SRP, director and port I/O (totals.go)
+		return g
+	}
 	if g, ok := m.naObjSeries(name); ok { // volume perf and QoS (netapp_obj.go)
 		return g
 	}

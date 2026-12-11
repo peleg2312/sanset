@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -74,6 +75,30 @@ type ObjMetric struct {
 	Note       string       `json:",omitempty"` // why the tone, or what it means
 	Points     [][2]float64 `json:",omitempty"`
 	Lower      bool         `json:",omitempty"` // lower is worse (free space, headroom left)
+	// Total: a number of the object itself (its IOPS, MB/s, read or write
+	// latency weighted by rate), drawn in the page's Totals row above the tabs.
+	Total bool `json:",omitempty"`
+	// NormalLo and NormalHi: the usual range, the 10th and 90th percentile of
+	// the same 7 days the normal is the median of (drawn as a band).
+	NormalLo *float64 `json:",omitempty"`
+	NormalHi *float64 `json:",omitempty"`
+}
+
+// ObjCapacity is a pool's space at a glance (aggregate, SRP, PowerFlex pool):
+// used of size, free, growth a day and days to full, with its daily history,
+// from the same numbers and trend as the Capacity page (capacity.go).
+type ObjCapacity struct {
+	Used, Size, Free float64
+	Pct              float64      // used as a percent of size
+	Subscribed       float64      `json:",omitempty"` // thin devices' full size (PowerMax)
+	PerDay           *float64     `json:",omitempty"` // growth, bytes a day (least squares over Window)
+	DaysLeft         *float64     `json:",omitempty"` // nil: not growing, or no trend yet (New)
+	New              bool         `json:",omitempty"` // under 7 days of history
+	Window           string       // the trend window, "90 days"
+	Points           [][2]float64 `json:",omitempty"` // [unix day, highest used that day]
+	Tone             string       `json:",omitempty"`
+	Note             string       `json:",omitempty"`
+	Href             string       `json:",omitempty"` // the pool's forecast on the Capacity page
 }
 
 // ObjCol is one table column. Unit "" is text; a unit makes the column numeric.
@@ -127,6 +152,7 @@ type ObjPage struct {
 	Actions   []ObjLink      `json:",omitempty"` // other pages about it (impact, LUN list, array tab)
 	Notes     []string       `json:",omitempty"` // what SANset cannot see here
 	Series    []ObjSeriesSet `json:",omitempty"` // a line per member (obj_members.go)
+	Capacity  *ObjCapacity   `json:",omitempty"` // pools: space, growth and days to full
 	Range     string
 }
 
@@ -165,6 +191,11 @@ func (s *Server) objRoutes(mux *http.ServeMux) {
 		// The snap wrapper gives 10 s; an object page runs a few dozen small queries.
 		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 		defer cancel()
+		// at=<unix seconds>: the range ends then, not now (an incident's
+		// window, web/src/components/ObjTotals.tsx). Never in the future.
+		if at, err := strconv.ParseInt(q.Get("at"), 10, 64); err == nil && at > 0 && at < time.Now().Unix() {
+			ctx = withEvalAt(ctx, time.Unix(at, 0))
+		}
 		p, err := b(ctx, s, t, q, rng)
 		if err != nil {
 			return nil, err
@@ -230,6 +261,18 @@ type metricSpec struct {
 	// by point (headroom used = current / optimal point): no arithmetic in
 	// the PromQL, so every metrics store (and the demo) answers alike.
 	Of string
+	// Total: the object's own number, drawn in the Totals row (ObjMetric.Total).
+	Total bool
+}
+
+// wavgQ is the latency of a set of members weighted by their rate: the sum
+// of latency times rate over the sum of rate, one series computed by the
+// metrics store (so a pool of 2,000 volumes answers one line, not 2,000).
+// lat and rate must answer one series per member with the same labels
+// (wrap both in the same "max by (...)"). The demo's fake store knows this
+// exact shape (internal/demo/weighted.go).
+func wavgQ(lat, rate string) string {
+	return "sum(" + lat + " * " + rate + ") / sum(" + rate + ")"
 }
 
 // objMetrics reads every spec over rng (history, now, average, peak) and its
@@ -251,7 +294,7 @@ func (s *Server) objMetrics(ctx context.Context, specs []metricSpec, rng time.Du
 			if sc == 0 {
 				sc = 1
 			}
-			m := ObjMetric{Key: sp.Key, Label: sp.Label, Unit: sp.Unit, Group: sp.Group, Note: sp.Note, LimitLabel: sp.LimitLabel, Lower: sp.Lower}
+			m := ObjMetric{Key: sp.Key, Label: sp.Label, Unit: sp.Unit, Group: sp.Group, Note: sp.Note, LimitLabel: sp.LimitLabel, Lower: sp.Lower, Total: sp.Total}
 			if sp.Limit > 0 {
 				m.Limit = fp(sp.Limit)
 			}
@@ -278,8 +321,12 @@ func (s *Server) objMetrics(ctx context.Context, specs []metricSpec, rng time.Du
 			if have[i] && !sp.NoNormal {
 				nend := end.Add(-rng)
 				if ns, err := s.objRange(ctx, sp, nend.Add(-7*24*time.Hour), nend, time.Hour); err == nil {
-					if v := objMedian(merge(ns, sc)); v != nil {
+					npts := merge(ns, sc)
+					if v := objMedian(npts); v != nil {
 						m.Normal = v
+						if sp.Total {
+							m.NormalLo, m.NormalHi = objQuantile(npts, 0.1), objQuantile(npts, 0.9)
+						}
 					}
 				}
 			}
@@ -399,6 +446,43 @@ func objMedian(pts [][2]float64) *float64 {
 	}
 	sort.Float64s(v)
 	return fp(v[len(v)/2])
+}
+
+// objQuantile is the q-th quantile (0..1) of the values, nil under 3 points.
+func objQuantile(pts [][2]float64, q float64) *float64 {
+	if len(pts) < 3 {
+		return nil
+	}
+	v := make([]float64, len(pts))
+	for i, p := range pts {
+		v[i] = p[1]
+	}
+	sort.Float64s(v)
+	return fp(v[min(len(v)-1, int(q*float64(len(v))))])
+}
+
+// objCapacityOf is a pool's capacity tile from its Capacity page entry, nil
+// when the pool has no size. href is the pool's forecast.
+func objCapacityOf(p *Pool) *ObjCapacity {
+	if p == nil || p.Total <= 0 {
+		return nil
+	}
+	c := &ObjCapacity{Used: p.Used, Size: p.Total, Free: max(0, p.Total-p.Used), Pct: p.Used / p.Total * 100,
+		Subscribed: p.Subscribed, DaysLeft: p.DaysLeft, New: p.New, Window: "90 days", Points: p.History,
+		Href: "/capacity?" + url.Values{"view": {"pools"}, "pool": {p.Platform + "/" + p.Array + "/" + p.Name}}.Encode()}
+	if !p.New && !p.Stale {
+		c.PerDay = fp(p.GrowthPerDay)
+	}
+	switch {
+	case c.Pct >= 90 || (c.DaysLeft != nil && *c.DaysLeft < 30):
+		c.Tone = "crit"
+	case c.Pct >= 80 || (c.DaysLeft != nil && *c.DaysLeft < 90):
+		c.Tone = "warn"
+	default:
+		c.Tone = "ok"
+	}
+	c.Note = p.oldNote()
+	return c
 }
 
 // metricTone: crit/warn by the spec's limits, the limit itself, or far over its normal.

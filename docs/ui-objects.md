@@ -154,3 +154,47 @@ points per series at 12h); no source call, so the load rules in CLAUDE.md are un
 is the default and is shared with the plain answer's check list, so the page asks once until the picker
 moves. Windows past 12h are capped because the rise and contention checks compare a before and an after
 inside the window; a week would bury a 20-minute step. Helpers: `web/src/panelwin.ts`.
+
+## Totals and capacity on every aggregate object (WP3, 2026-12-11)
+
+The UX audit (docs/review-2026-12-11-ux-audit.md, section 2.1 items 1 to 3) found that pool, controller
+and container pages charted their members but never the object itself. Now every one of them draws a
+**Totals** row above its tabs, so it shows on the default tab too:
+
+- API: a `metricSpec` with `Total: true` is the object's own number; `ObjMetric.Total` marks it in the
+  answer and `NormalLo`/`NormalHi` carry its usual range (10th and 90th percentile of the same 7 days
+  the normal is the median of; no extra query). Sums are one `sum(max by (...) (...))` series; latency
+  is weighted by rate with `wavgQ` (`sum(lat * rate) / sum(rate)`), so VictoriaMetrics answers one line
+  for a pool of 2,000 volumes. One range query per line plus one for its normal; nothing is asked of a
+  source. The demo's fake store reads the same weighted shape (internal/demo/weighted.go).
+- Pools carry `ObjPage.Capacity`: used of size (%), free, growth a day, days to full and the daily high
+  history, from the same cached 90-day trend as the Capacity page (`objCapPool`), so the numbers agree;
+  its link opens that pool's forecast (`/capacity?view=pools&pool=...`), as does the SRP and pool
+  "Capacity" action. The SRP's Space chart has its size as the limit line.
+- UI: `TotalsRow` in web/src/pages/ObjectPage.tsx draws one chart per group (IOPS, throughput,
+  latency, then others), a line per metric, its usual range shaded, limits dashed, and the capacity tile
+  and chart (size dashed red, the trend ahead dashed). Totals are left off the Graphs tab's group charts
+  (they would repeat). `ObjTotals` fetches the same answer for pages outside `/o/`.
+
+| Page | Totals row | Source of the lines |
+|---|---|---|
+| NetApp aggregate | read/write IOPS, MB/s, IOPS-weighted read/write latency; capacity tile, growth and full-in facts | its volumes (Harvest volume perf) |
+| NetApp node | same | every volume on the node (`node` label) |
+| NetApp volume | read/write IOPS, MB/s, read/write latency | the volume |
+| PowerMax SRP | IOPS, MB/s (SRP HostIOs/HostMBs); read/write response time weighted by each group's reads or writes (one-SRP arrays); capacity | Unisphere SRP and storage group |
+| PowerMax director | IOPS, MB/s (FEDirector HostIOs/HostMBs), its ports' response time weighted by their I/O | Unisphere |
+| PowerMax FE port | IOPS, MB/s, response time (read/write where the release sends them) | Unisphere FEPort |
+| PowerMax storage group | reads, writes, MB/s, read/write response time | Unisphere |
+| PowerFlex pool, PD, system | read/write IOPS (pool counters), MB/s and IOPS-weighted latency of its volumes; pool capacity | PowerFlex |
+| vSphere cluster | read/write IOPS, MB/s, IOPS-weighted latency of its VMs (up to 600 VMs; past that a note) | Aria or vCenter |
+| Array page (`/api/obj/array?platform=&name=`) | "Performance" block: the above per platform, PowerMax adds cache write pending | as above |
+| ESXi host page (`/api/obj/esx-host?vc=&host=`) | "Performance" block: its HBAs together | Aria or vCenter |
+| Incident detail | the main object over the incident ±2 h (`at=` ends the range then), totals plus latency and busy, red start mark, dashed signal starts | the object's kind |
+| Capacity Overview | used space over the trend window, per platform and the estate, size and trend ahead | the `/api/capacity` answer the page already reads |
+
+`TestObjTotals` (internal/api/obj_totals_test.go, quick tier) checks over a small demo estate that each
+of these kinds answers IOPS, MB/s and latency totals with history and a normal band, a capacity tile on
+pools, and Up links.
+
+Not done here: SDS and SDC totals (no per-SDS or per-SDC rate is collected yet), OpenShift PVC IOPS
+(F73), MDS switch, FI and fabric totals (F131), and port speed or RAID facts (F75, F98).

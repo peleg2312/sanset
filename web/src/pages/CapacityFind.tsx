@@ -11,6 +11,7 @@ import { Select } from "../components/Select";
 import { Chips } from "../components/Chips";
 import { trendNote } from "../captrend";
 import { ArrayLink } from "../components/ArrayLink";
+import { EstateTrend } from "./CapacityTrend";
 import { hasPlatform, usePresent } from "../components/present";
 import { ExportCSV } from "../components/ExportCSV";
 import { ErrLine, Failed, Loading } from "../components/Status";
@@ -178,6 +179,7 @@ function Overview({ win, warn, platform, array, vc, onStatus }: { win: string; w
         <button type="button" className="kpi" onClick={() => onStatus("full")}><b className={o.Full ? "warn" : undefined}>{num(o.Full)}</b><div><span>{o.Full === 1 ? "pool" : "pools"} 90% or more used</span><small>{num(o.Shrinkers)} getting emptier</small></div></button>
       </div>
       )}
+      {!unread && cq.data && <EstateTrend win={win} pools={(cq.data.Pools ?? []).filter((p) => (!platform || p.Platform === platform) && (!array || p.Array === array))} />}
       {(o.Soon.length > 0 || o.Growers.length > 0) && (
         <div className="cols cap-ov">
           <section className="pn" aria-labelledby="h-soon">
