@@ -114,3 +114,23 @@ Demo: NetApp ESXi LUNs get one FC igroup per ESXi cluster and LUN maps reported 
 LUN's node and its HA partner (internal/demo/netapp_igroups.go); every PowerMax array
 gets masking views per storage group and cluster, port groups of the ports those HBAs are
 zoned to (internal/demo/pmax_masking.go). Both keep the zoned paths as they were.
+
+## PowerMax service level and busiest devices (2026-12-11)
+
+- Service level per storage group: read in the same hourly Unisphere call as the host I/O limits
+  (`v1/systems/{id}/storage-groups?select=id,host_io_limit_io_sec,host_io_limit_mb_sec,service_level`), so no new call.
+  Series `sanset_powermax_storage_group_slo_info{array,id,slo}` = 1, re-emitted every cycle.
+  ASSUMPTION to check with `sanset probe` on site: the enhanced list calls the field `service_level`
+  (the classic API calls it `slo`). The parser also takes `slo`, `serviceLevel`, `sloId` and a nested `{name}`.
+  A Unisphere that refuses the field drops it from the select; if neither limits nor levels come back the call is
+  skipped for an hour.
+- Expected response time per level (Dell H17108, arrays without SCM drives, an average target, not a limit):
+  Diamond 0.6 ms, Platinum 0.8, Gold 1, Silver 3.6, Bronze 7.2, Optimized none.
+  The storage group page shows the level as a fact and a problem line when the group's average response time
+  (reads and writes weighted by rate) is at least twice the target and 1 ms over it (crit at 4x and 3 ms over).
+  Group tables have a Service level column and tone the write ms cell on the same rule.
+- Director and front-end port pages: "Busiest devices through it" = devices of the storage groups masked through
+  the port groups holding its ports (child groups included), ranked by their own IOPS from the per-device pull
+  (`unisphere.device_metrics`), first 15, with MB/s, read/write ms, group and VMs on the device, plus a members
+  chart of their IOPS. Unisphere does not count I/O per device per port, so the note says these are the devices
+  that use it. Without per-device numbers the table is left out and the busiest storage groups table stays.
