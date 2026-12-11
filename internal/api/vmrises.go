@@ -25,7 +25,10 @@ type VMRises struct {
 	Window       string
 	Began        int64        `json:",omitempty"` // when the VM's latency rose (unix)
 	Changes      []LoadChange // biggest first within each kind; Kind latency | load | neighbour | port-busy | port-txwait | port-crc
-	Timeline     *VMTimeline  `json:",omitempty"`
+	// UsualLoadNewHurt: the load that rose is usual at this hour, but the
+	// latency it brings is not (something else changed, or it no longer fits).
+	UsualLoadNewHurt bool        `json:",omitempty"`
+	Timeline         *VMTimeline `json:",omitempty"`
 }
 
 // VMTimeline: the VM's latency and the load that rose most, over the window.
@@ -36,6 +39,9 @@ type VMTimeline struct {
 	Load       [][2]float64 `json:",omitempty"`
 	LoadName   string       `json:",omitempty"` // "app-1181 MB/s"
 	Since      int64        `json:",omitempty"`
+	// The same hours on earlier days (usual.go): the latency's and the load's.
+	LatencyUsual *UsualBand `json:",omitempty"`
+	LoadUsual    *UsualBand `json:",omitempty"`
 }
 
 const vmRisesNeighbours = 400
@@ -68,6 +74,22 @@ func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topo
 	start := end.Add(-portLoadWindow)
 	tl := &VMTimeline{Start: start.Unix(), End: end.Unix(), Step: int(step.Seconds())}
 	win := fmt.Sprintf("[%ds]", int(step.Seconds()))
+	// usual: per change, the expressions that read the same hours on earlier days.
+	type usualReq struct {
+		exprs  []string
+		useMax bool
+		scale  float64
+		floor  float64
+		band   *UsualBand
+	}
+	usual := map[int]*usualReq{} // by index in out.Changes
+	add := func(c LoadChange, r *usualReq) {
+		out.Changes = append(out.Changes, c)
+		if r != nil {
+			usual[len(out.Changes)-1] = r
+		}
+	}
+	avgOff := func(metric, sel string) string { return "max(avg_over_time(" + metric + sel + win + usualOff + "))" }
 	// series runs one range query by (vc, vm) and returns points per "vc/vm".
 	series := func(metric, sel string) map[string][][2]float64 {
 		ser, err := s.Metrics.QueryRange(ctx, "max by (vc, vm) (avg_over_time("+metric+sel+win+"))", start, end, step)
@@ -110,7 +132,8 @@ func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topo
 	slices.SortFunc(tl.Latency, func(x, y [2]float64) int { return cmp.Compare(x[0], y[0]) })
 	if since, normal, now, ok := riseOf(tl.Latency, 2); ok {
 		out.Began = since
-		out.Changes = append(out.Changes, LoadChange{What: "latency ms", Kind: "latency", VC: vm.VC, VM: vm.Name, Now: now, Normal: normal, Since: since})
+		add(LoadChange{What: "latency ms", Kind: "latency", VC: vm.VC, VM: vm.Name, Now: now, Normal: normal, Since: since},
+			&usualReq{exprs: []string{avgOff("sanset_vm_read_latency_ms", one), avgOff("sanset_vm_write_latency_ms", one)}, useMax: true, scale: 1, floor: 2})
 	}
 	// The host's HBAs: one slower than the others is the HBA or its link.
 	if vm.Host != "" {
@@ -122,7 +145,9 @@ func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topo
 			for _, x := range ser {
 				if since, normal, now, ok := riseOf(x.Points, 2); ok {
 					what := strings.TrimSuffix(strings.TrimPrefix(m, "sanset_esx_hba_"), "_ms")
-					out.Changes = append(out.Changes, LoadChange{What: cmp.Or(x.Labels["hba"], x.Labels["wwpn"]) + " " + strings.ReplaceAll(what, "_", " ") + " ms", Kind: "hba", Host: vm.Host, Now: now, Normal: normal, Since: since})
+					hsel := `{vc=` + pql(vm.VC) + `,host=` + pql(vm.Host) + `,hba=` + pql(x.Labels["hba"]) + `}`
+					add(LoadChange{What: cmp.Or(x.Labels["hba"], x.Labels["wwpn"]) + " " + strings.ReplaceAll(what, "_", " ") + " ms", Kind: "hba", Host: vm.Host, Now: now, Normal: normal, Since: since},
+						&usualReq{exprs: []string{avgOff(m, hsel)}, useMax: true, scale: 1, floor: 2})
 				}
 			}
 		}
@@ -134,7 +159,8 @@ func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topo
 	}{{"sanset_vm_cpu_ready_pct", "CPU ready %", 3}, {"sanset_vm_outstanding_io", "outstanding I/O (queued in ESXi)", 8}} {
 		if pts := series(x.metric, one)[self]; len(pts) > 0 {
 			if since, normal, now, ok := riseOf(pts, x.floor); ok {
-				out.Changes = append(out.Changes, LoadChange{What: x.what, Kind: "host", VC: vm.VC, VM: vm.Name, Host: vm.Host, Now: now, Normal: normal, Since: since})
+				add(LoadChange{What: x.what, Kind: "host", VC: vm.VC, VM: vm.Name, Host: vm.Host, Now: now, Normal: normal, Since: since},
+					&usualReq{exprs: []string{avgOff(x.metric, one)}, useMax: true, scale: 1, floor: x.floor})
 			}
 		}
 	}
@@ -163,7 +189,7 @@ func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topo
 					continue
 				}
 				if since, normal, now, ok := riseOf(fs[0].Points, 2); ok {
-					out.Changes = append(out.Changes, LoadChange{What: o.Label + " " + q.what, Kind: "array", Host: o.System, Now: now, Normal: normal, Since: since})
+					add(LoadChange{What: o.Label + " " + q.what, Kind: "array", Host: o.System, Now: now, Normal: normal, Since: since}, nil)
 					break objLoop
 				}
 			}
@@ -197,7 +223,7 @@ func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topo
 					since, normal, now, ok = riseOf(pts[:len(pts)-1], 2)
 				}
 				if ok {
-					out.Changes = append(out.Changes, LoadChange{What: "storage log lines per 15 min", Kind: "log", Host: vm.Host, Now: now, Normal: normal, Since: since, Sample: clip(last, 120)})
+					add(LoadChange{What: "storage log lines per 15 min", Kind: "log", Host: vm.Host, Now: now, Normal: normal, Since: since, Sample: clip(last, 120)}, nil)
 				}
 			}
 		}
@@ -225,6 +251,7 @@ func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topo
 		c    LoadChange
 		pts  [][2]float64
 		rise float64
+		u    *usualReq
 	}
 	var mbs, ios []cand
 	for _, n := range names {
@@ -235,12 +262,16 @@ func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topo
 		}
 		if pts := sum(rk[k], wk[k], 1.0/1024); len(pts) > 0 {
 			if since, normal, now, ok := riseOf(pts, 20); ok {
-				mbs = append(mbs, cand{LoadChange{What: "MB/s", Kind: kind, VC: vm.VC, VM: n, Host: vm.Host, Now: now, Normal: normal, Since: since}, pts, now - normal})
+				vsel := `{vc=` + pql(vm.VC) + `,vm=` + pql(n) + `}`
+				mbs = append(mbs, cand{LoadChange{What: "MB/s", Kind: kind, VC: vm.VC, VM: n, Host: vm.Host, Now: now, Normal: normal, Since: since}, pts, now - normal,
+					&usualReq{exprs: []string{avgOff("sanset_vm_read_kbps", vsel), avgOff("sanset_vm_write_kbps", vsel)}, scale: 1.0 / 1024, floor: 20}})
 			}
 		}
 		if pts := sum(ri[k], wi[k], 1); len(pts) > 0 {
 			if since, normal, now, ok := riseOf(pts, 500); ok {
-				ios = append(ios, cand{LoadChange{What: "IOPS", Kind: kind, VC: vm.VC, VM: n, Host: vm.Host, Now: now, Normal: normal, Since: since}, pts, now - normal})
+				vsel := `{vc=` + pql(vm.VC) + `,vm=` + pql(n) + `}`
+				ios = append(ios, cand{LoadChange{What: "IOPS", Kind: kind, VC: vm.VC, VM: n, Host: vm.Host, Now: now, Normal: normal, Since: since}, pts, now - normal,
+					&usualReq{exprs: []string{avgOff("sanset_vm_read_iops", vsel), avgOff("sanset_vm_write_iops", vsel)}, scale: 1, floor: 500}})
 			}
 		}
 	}
@@ -250,7 +281,7 @@ func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topo
 	var best *cand
 	for _, l := range [][]cand{mbs, ios} {
 		for i := range l[:min(len(l), 3)] {
-			out.Changes = append(out.Changes, l[i].c)
+			add(l[i].c, l[i].u)
 			if best == nil || l[i].c.What == "MB/s" && best.c.What != "MB/s" && l[i].c.Kind == "neighbour" {
 				best = &l[i]
 			}
@@ -268,6 +299,7 @@ func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topo
 		}
 		seen[k] = true
 		h, err := s.loadPortHistory(ctx, p.Switch, p.SwitchPort, portLoadWindow, end)
+		psel := `{instance=` + pql(p.Switch) + `,port=` + pql(p.SwitchPort) + `}`
 		if err != nil || h == nil {
 			continue
 		}
@@ -275,12 +307,49 @@ func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topo
 			kind, what string
 			pts        [][2]float64
 			floor      float64
-		}{{"port-busy", "busy %", h.Util, 15}, {"port-txwait", "TxWait %", h.TxWait, 1}, {"port-crc", "CRC errors per 5 min", h.CRC, 5}} {
+			usual      string
+			scale      float64
+		}{{"port-busy", "busy %", h.Util, 15, avgOff("sanset_mds_port_utilization_ratio", psel), 100},
+			{"port-txwait", "TxWait %", h.TxWait, 1, "max(increase(sanset_mds_port_txwait_total" + psel + win + usualOff + "))", 2.5e-6 / step.Seconds() * 100},
+			{"port-crc", "CRC errors per 5 min", h.CRC, 5, "max(increase(sanset_mds_port_crc_errors_total" + psel + win + usualOff + "))", 1}} {
 			if since, normal, now, ok := riseOf(x.pts, x.floor); ok {
-				out.Changes = append(out.Changes, LoadChange{What: p.Switch + " " + p.SwitchPort + " " + x.what, Kind: x.kind, Host: p.Fabric, Now: now, Normal: normal, Since: since})
+				add(LoadChange{What: p.Switch + " " + p.SwitchPort + " " + x.what, Kind: x.kind, Host: p.Fabric, Now: now, Normal: normal, Since: since},
+					&usualReq{exprs: []string{x.usual}, useMax: true, scale: x.scale, floor: x.floor})
 			}
 		}
 	}
+	// Usual at this hour: the same hours on earlier days, for every rise.
+	var fns []func()
+	for _, r := range usual {
+		fns = append(fns, func() { r.band = s.usualAt(ctx, r.exprs, r.useMax, r.scale, start, end, step) })
+	}
+	parallel(fns...)
+	loadUsual, latNew := false, false
+	for i, r := range usual {
+		c := &out.Changes[i]
+		judgeUsual(c, r.band, r.floor)
+		switch {
+		case c.Kind == "latency":
+			tl.LatencyUsual = r.band
+			latNew = !c.IsUsual
+		case c.Kind == "load" || c.Kind == "neighbour":
+			loadUsual = loadUsual || c.IsUsual
+			if best != nil && c.VM == best.c.VM && c.What == best.c.What {
+				tl.LoadUsual = r.band
+			}
+		}
+	}
+	out.UsualLoadNewHurt = loadUsual && latNew
+	// Usual rises last: what is new reads first.
+	slices.SortStableFunc(out.Changes, func(a, b LoadChange) int {
+		if a.IsUsual != b.IsUsual {
+			if a.IsUsual {
+				return 1
+			}
+			return -1
+		}
+		return 0
+	})
 	if tl.Since == 0 {
 		tl.Since = out.Began
 	}

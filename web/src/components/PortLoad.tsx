@@ -16,7 +16,7 @@ export type PortLoadResp = {
   HostsTotal: number;
   VMs: { VC: string; VM: string; Host: string; MBps: number; IOPS: number }[];
   Notes?: string[];
-  Changes?: { What: string; Kind: string; VC?: string; VM?: string; Host?: string; Now: number; Normal: number; Since: number }[];
+  Changes?: { What: string; Kind: string; VC?: string; VM?: string; Host?: string; Now: number; Normal: number; Since: number; Usual?: number; IsUsual?: boolean }[];
   Timeline?: Timeline;
 };
 
@@ -26,7 +26,8 @@ function ChangeLine({ c }: { c: NonNullable<PortLoadResp["Changes"]>[number] }) 
   const f = (v: number) => (c.Kind === "vm" ? mb(v) : pct(v).replace("%", ""));
   const name = c.Kind === "vm" ? <><Link to={`/vms/${enc(c.VC!)}/${enc(c.VM!)}`}>{c.VM}</Link> <span className="muted">({c.Host})</span></> : c.Kind === "busy" ? "Port busy" : "Port TxWait";
   const x = c.Normal > 0 ? c.Now / c.Normal : 0;
-  return <li><b>{name}</b>: {f(c.Now)}{unit} since <b>{hhmm(c.Since)}</b>, normal {f(c.Normal)}{unit} <span className="crit">(+{f(c.Now - c.Normal)}{unit}{x >= 2 ? `, ${x >= 10 ? Math.round(x) : x.toFixed(1)}×` : ""})</span></li>;
+  if (c.IsUsual) return <li className="muted"><b>{name}</b>: {f(c.Now)}{unit} since {hhmm(c.Since)}: <b>usual at this hour</b> (earlier days up to {f(c.Usual ?? 0)}{unit})</li>;
+  return <li><b>{name}</b>: {f(c.Now)}{unit} since <b>{hhmm(c.Since)}</b>, normal {f(c.Normal)}{unit} <span className="crit">(+{f(c.Now - c.Normal)}{unit}{x >= 2 ? `, ${x >= 10 ? Math.round(x) : x.toFixed(1)}×` : ""})</span>{c.Usual != null ? <span className="muted"> · not usual: earlier days at this hour up to {f(c.Usual)}{unit}</span> : null}</li>;
 }
 
 /** What a congestion cause means, what usually causes it, and the fix, in plain words. */

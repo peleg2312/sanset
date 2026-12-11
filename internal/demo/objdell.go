@@ -7,6 +7,33 @@ package demo
 // dellObjSeries answers the PowerMax storage group limit values.
 func (m *Metrics) dellObjSeries(name string) ([]gen, bool) {
 	switch name {
+	case "sanset_powermax_storage_group_slo_info":
+		// Service level per group (unisphere/slo.go): the slow groups run on
+		// Diamond, so their pages show the level being missed.
+		slow := map[string]bool{}
+		for _, g := range m.E.Groups {
+			if g.Hot > 0 {
+				slow[g.Array+"/"+g.Name] = true
+			}
+		}
+		seen := map[string]bool{}
+		var out []gen
+		for _, inv := range m.E.Inputs.PowerMax {
+			for _, a := range inv.Arrays {
+				for _, v := range a.Volumes {
+					for _, sg := range v.SGs {
+						k := a.Array + "/" + sg
+						if seen[k] {
+							continue
+						}
+						seen[k] = true
+						out = append(out, gen{labels: map[string]string{"array": a.Array, "id": sg, "slo": demoSGLevel(sg, slow[k]), "instance": "unis01"},
+							f: func(float64) float64 { return 1 }})
+					}
+				}
+			}
+		}
+		return out, true
 	case "sanset_powermax_sg_host_io_limit_mbs":
 		return nil, true // the demo's limits are IOPS only, the common setting
 	case "sanset_powermax_sg_host_io_limit_iops":
@@ -22,4 +49,12 @@ func (m *Metrics) dellObjSeries(name string) ([]gen, bool) {
 		return out, true
 	}
 	return nil, false
+}
+
+// demoSGLevel: a stable mix of service levels, Diamond for the slow groups.
+func demoSGLevel(sg string, slow bool) string {
+	if slow {
+		return "Diamond"
+	}
+	return []string{"Gold", "Optimized", "Platinum", "Silver", "Gold", "Optimized"}[h32(sg)%6]
 }
