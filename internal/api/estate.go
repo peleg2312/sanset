@@ -51,6 +51,12 @@ type VolumeHealth struct {
 	Read                     *float64 // read latency now, ms
 	IOPS                     *float64
 	IOMix                    // I/O size and read share (LUN page only)
+	// NetApp LUN page only (device_why.go): where ONTAP spends the time (the
+	// biggest delay center, plain words, ms) and the writes not 4 KB aligned
+	// (%). Left out in a detective game day: they name the cause.
+	Delay      string   `json:",omitempty"`
+	DelayMs    *float64 `json:",omitempty"`
+	Misaligned *float64 `json:",omitempty"`
 }
 
 // PortHealth is one MDS port's utilisation and CRC errors in the last hour.

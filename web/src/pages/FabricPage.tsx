@@ -59,7 +59,7 @@ export type FabricHealth = {
   ProblemsTotal?: number; ProblemCounts?: Record<string, number> | null; Truncated?: boolean;
 };
 
-const stateLabel: Record<string, string> = { log: "In syslog", ok: "Healthy", busy: "Busy link", flap: "Flapping", drain: "Slow drain", errors: "Errors", down: "Link down", nozone: "Not zoned", unused: "Not used" };
+const stateLabel: Record<string, string> = { look: "Off normal", log: "In syslog", ok: "Healthy", busy: "Busy link", flap: "Flapping", drain: "Slow drain", errors: "Errors", down: "Link down", nozone: "Not zoned", unused: "Not used" };
 const problemTypes: [string, string][] = [["", "Any problem"], ["flap", "Flapping"], ["errors", "Errors (CRC)"], ["drain", "Slow drain"], ["busy", "Busy"], ["down", "Link down"], ["nozone", "Not zoned"]];
 const hygieneText: Record<string, string> = {
   zone_member_offline: "Zones with a member that logs in nowhere",

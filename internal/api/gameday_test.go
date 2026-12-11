@@ -127,6 +127,13 @@ func TestGameDaySimulated(t *testing.T) {
 				}
 			}
 			gameClues(t, h, sc, view, d, full)
+			if runs, err := srv.games().runs(context.Background()); err == nil {
+				for _, g := range runs {
+					if g.ID == view.Run.ID {
+						consistent(t, srv, sc, g)
+					}
+				}
+			}
 			if sc.ID == "busy-neighbour" {
 				busyNeighbourVolumes(t, h, srv, sc, view, full)
 			}
@@ -259,7 +266,7 @@ func TestGameDayFlow(t *testing.T) {
 	var vm demo.VMInfo
 	for _, v := range e.VMs {
 		var p gamePlan
-		if v.Hot == 0 && get(t, h, "/api/gameday/plan?mode=lab&scenario=quiet-throttle&vm="+v.VC+"/"+v.Name, &p) == 200 && p.Fits {
+		if v.Hot == 0 && get(t, h, "/api/gameday/plan?mode=lab&master=1&scenario=quiet-throttle&vm="+v.VC+"/"+v.Name, &p) == 200 && p.Fits {
 			vm = v
 			if len(p.Missing) > 0 {
 				t.Fatalf("missing %v", p.Missing)

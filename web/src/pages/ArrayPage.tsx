@@ -938,7 +938,7 @@ function TabProblems({ d, tab, ld }: { d: ArrayPageResp; tab: string; ld: Load }
   if (tab === "capacity") {
     for (const r of ld.busyPools.slice(0, 8)) {
       const why = r.Cells[r.Cells.length - 1];
-      lines.push({ tone: r.Tone === "crit" ? "crit" : "warn", text: `${r.Cells[0].Text} is busy: ${why?.Text ?? ""}`, href: r.Cells[0].Href });
+      lines.push({ tone: r.Tone === "crit" ? "crit" : "warn", text: why?.Text ? `${r.Cells[0].Text} is busy: ${why.Text}` : `${r.Cells[0].Text}: off normal, see its numbers`, href: r.Cells[0].Href });
     }
     for (const p of d.PoolList) {
       if (p.Total > 0 && p.Used / p.Total >= 0.9 && !(d.Health?.Deductions ?? []).some((x) => x.Title.includes(p.Name)))

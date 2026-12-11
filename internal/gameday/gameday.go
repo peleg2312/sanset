@@ -70,6 +70,28 @@ type Rule struct {
 	// this hour", an offset in seconds) see it too, so the page shows it as
 	// usual, not as a change.
 	Daily bool `json:"daily,omitempty"`
+
+	// How the value is laid over the base (the real number). At most one of
+	// Plus and Factor; neither: the series reads Value (the old behaviour).
+	// Use Plus and Factor to keep levels consistent: a LUN's extra 5k IOPS is
+	// Plus 5000 on the LUN, its volume, its aggregate and node, so parents
+	// stay >= the sum of their members and read + write = total.
+	//
+	// Plus: Value is added to the base (a load on top of the usual one).
+	Plus bool `json:"plus,omitempty"`
+	// Factor, when not 0: the base is multiplied by it (Value is ignored).
+	// lun_remote_ops Factor 0.7 on a LUN whose total stays as it is.
+	Factor float64 `json:"factor,omitempty"`
+	// From and Until: when the rule is on, as offsets from the overlay's
+	// start (the game's start minus SimLead). From 0: from the start;
+	// negative From: before it (a herring that began earlier); Until 0: to
+	// the end. A herring that rises at the same minute as the cause is a
+	// strong false pointer: give it another From.
+	From  time.Duration `json:"from,omitempty"`
+	Until time.Duration `json:"until,omitempty"`
+	// Drop removes the matching series' points while the rule is on (a
+	// series that stops: an SDS gone, a port that no longer reports).
+	Drop bool `json:"drop,omitempty"`
 }
 
 // LogLine is an ESXi log line a simulated game adds, every Every from the start.
@@ -80,6 +102,98 @@ type LogLine struct {
 	// Before: the lines begin this long before the game starts (a problem
 	// already going on when the player is called).
 	Before time.Duration `json:"before,omitempty"`
+	// Once: the line is logged one time only, Before the game's start (a
+	// burst: paths dying when a zone lost a member), not every Every.
+	Once bool `json:"once,omitempty"`
+	// Hosts: the ESXi hosts that log the line, comma-separated, {{vars}}
+	// allowed ("{{host}},{{root_host}}", or a var that fills to a list).
+	// Empty: the game's host (Events.Host), or every host of Events.Hosts.
+	Hosts string `json:"hosts,omitempty"`
+}
+
+// Spread scopes (Scenario.Spread): what else shares the saturated resource.
+const (
+	SpreadDevice      = "device"       // the other VMs on the game's device (naa)
+	SpreadLUNSiblings = "lun-siblings" // the other LUNs of the NetApp volume ({{na_volume}}) and their VMs
+	SpreadVolume      = "volume"       // same as lun-siblings (the volume is the shared thing)
+	SpreadAggr        = "aggr"         // every volume on {{na_aggr}}, their LUNs and VMs
+	SpreadSG          = "sg"           // every device of the PowerMax storage group {{pmax_sg}} and their VMs
+	SpreadPool        = "pool"         // every PowerFlex volume of {{pf_pool}} and their VMs
+	SpreadArray       = "array"        // devices of the whole array ({{pmax_array}} or {{na_cluster}}), capped
+	SpreadHost        = "host"         // the other VMs on {{host}}
+	SpreadFIPC        = "fi-pc"        // the VMs on the hosts behind the same FI ({{fi}}) port-channel
+)
+
+// SpreadScopes lists the scopes Spread takes.
+var SpreadScopes = []string{SpreadDevice, SpreadLUNSiblings, SpreadVolume, SpreadAggr, SpreadSG, SpreadPool, SpreadArray, SpreadHost, SpreadFIPC}
+
+// Spread says a game's effect reaches what shares the saturated resource:
+// the game VM's latency rules (sanset_vm_*latency*, Value x Factor; the
+// device scope copies every sanset_vm_ rule at full value) and its ESXi
+// per-LUN rules (sanset_esx_lun_*) go to the VMs and devices of Scope; the
+// object rules (lun_ latency on {{na_lun}}, volume_ latency on
+// {{na_volume}}, sanset_powermax_device_ on the game's device,
+// sanset_powerflex_volume_ on {{pf_volume}}) go to the scope's other
+// objects of the same kind. The copies go before the game's own rules, so
+// the game's own object keeps its value. Done in api spreadGameRules.
+type Spread struct {
+	Scope string `json:"scope"`
+	// Factor scales the copies: 0.5 = half the game VM's value (a Plus
+	// rule: half its delta; a Factor rule: half its rise). 0 means 1.
+	Factor float64 `json:"factor,omitempty"`
+}
+
+// Inventory overlay kinds (InvRule.Kind). Args per kind; every value may
+// hold {{vars}}. The practice view's topology reads (paths, zones, LUN
+// routes, multipathing, FI uplinks, LIFs, SDSs, Changes) see the change;
+// the real snapshot is never written (api gameday_inv.go: temporary views
+// over the read-only snapshot, per game).
+const (
+	// zone, wwpn: the member leaves the zone (every fabric's zone of that name).
+	InvZoneMemberRemoved = "zone-member-removed"
+	// host, hba (vmhba2) or wwpn, optional naa: the HBA's paths read dead
+	// (ESXi path counts and states; with naa only that device's).
+	InvPathDead = "path-dead"
+	// host, value (VMW_PSP_MRU, VMW_PSP_FIXED, VMW_PSP_RR), optional naa: the path policy.
+	InvPSP = "psp"
+	// host, value (16), optional naa: the device queue depth (DQLEN).
+	InvDQLEN = "dqlen"
+	// switch, member (fc1/28): the port-channel member is down (MDS member
+	// and port state, the FI uplink that logs in there, its logins).
+	InvPCMemberDown = "pc-member-down"
+	// cluster, lif, optional host: the FC LIF is down (its state, and the
+	// host's paths to it dead).
+	InvLIFDown = "lif-down"
+	// system, sds: the PowerFlex SDS reads disconnected.
+	InvSDSDown = "sds-down"
+	// system, sds (new name), like (an SDS to copy the protection domain
+	// and fault set from): an SDS is added.
+	InvSDSAdded = "sds-added"
+)
+
+// InvKinds lists the inventory overlay kinds.
+var InvKinds = []string{InvZoneMemberRemoved, InvPathDead, InvPSP, InvDQLEN, InvPCMemberDown, InvLIFDown, InvSDSDown, InvSDSAdded}
+
+// InvRule changes one inventory fact in a simulated game's practice view.
+type InvRule struct {
+	Kind string            `json:"kind"`
+	Args map[string]string `json:"args"`
+}
+
+// ChangeRow is a row a simulated game adds to the change history (the
+// Changes page, a VM's "Changes, 24 h", What changed). At: offset from the
+// overlay's start (the game's start minus SimLead), so 0 is when the
+// problem began. Kind is a topology change kind (zone, login, port, ucs,
+// powerflex, config, sg, ...). Object, Detail and Refs may hold {{vars}};
+// Refs are the objects it touches ("host:{{vc}}/{{host}}", "lun:{{naa}}",
+// "port:{{switch}}/{{port}}", "pflex:{{pf_system}}/...").
+type ChangeRow struct {
+	At     time.Duration `json:"at"`
+	Kind   string        `json:"kind"`
+	Action string        `json:"action"` // added | removed | changed
+	Object string        `json:"object"`
+	Detail string        `json:"detail"`
+	Refs   []string      `json:"refs,omitempty"`
 }
 
 // Scenario is one game.
@@ -111,9 +225,23 @@ type Scenario struct {
 	Root *Root `json:"-"`
 	// Herrings are the red herrings laid in, told at the end.
 	Herrings []string `json:"herrings,omitempty"`
-	// Simulated game. Empty Sim: no simulated version (Lab only).
+	// AcceptFull: other cause codes that earn full cause points when the
+	// root is named right (the rule is "cause = mechanism, root = who": a
+	// player who names the mechanism by another fair name and the right
+	// root has it). Without the root they count as Accept (near).
+	AcceptFull []string `json:"-"`
+	// Simulated game. Empty Sim, Logs and Inv: no simulated version (Lab only).
 	Sim  []Rule    `json:"-"`
 	Logs []LogLine `json:"-"`
+	// Spread: what else the game's effect reaches (scopes above). Empty: a
+	// cause in the array, back end or array port reaches the other VMs on
+	// the game's device (SpreadDevice); anything else stays with the VM.
+	Spread []Spread `json:"-"`
+	// Inv: inventory facts the game changes (a zone member gone, paths dead,
+	// a path policy, a port-channel member down, a LIF down, an SDS down).
+	Inv []InvRule `json:"-"`
+	// Changes: rows the game adds to the change history.
+	Changes []ChangeRow `json:"-"`
 	// Lab: nil when the test lab cannot make it (simulated only).
 	Lab *Lab `json:"lab,omitempty"`
 	// HasSim is set from Sim for the page.
@@ -190,6 +318,7 @@ var Layers = []Choice{
 	{"array-port", "Array front end (target ports, LIFs, directors)"},
 	{"array", "The LUN, volume or storage group itself (QoS, its own I/O)"},
 	{"backend", "Array back end (aggregate, pool, disks, node)"},
+	{"ipnet", "IP storage network (PowerFlex SDS / iSCSI / NVMe-TCP links, NICs, MTU)"},
 }
 
 // Choice is a value and its words.
@@ -214,6 +343,7 @@ var Causes = []Choice{
 	{"host-psp-not-rr", "Multipathing not Round Robin: one path carries all I/O"},
 	{"host-queue", "VM queues more I/O than the disk takes (queue depth)"},
 	{"host-cpu", "VM waits for CPU"},
+	{"vm-iops-limit", "An IOPS limit on the VM's virtual disk"},
 	{"pmax-io-limit", "PowerMax host I/O limit on the storage group"},
 	{"pmax-fe-director", "PowerMax front-end director saturated"},
 	{"pf-rebuild", "PowerFlex rebuilding after a failure"},
@@ -245,7 +375,7 @@ func Get(id string) (Scenario, bool) {
 func All() []Scenario {
 	out := slices.Clone(catalogue)
 	for i := range out {
-		out[i].HasSim = len(out[i].Sim) > 0 || len(out[i].Logs) > 0
+		out[i].HasSim = out[i].Simulated()
 	}
 	return out
 }
@@ -318,6 +448,53 @@ next:
 				continue next
 			}
 			c.Query = append(c.Query, f)
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// Simulated says whether the scenario has a simulated version: numbers,
+// log lines or inventory facts to lay over the practice view.
+func (s Scenario) Simulated() bool {
+	return len(s.Sim) > 0 || len(s.Logs) > 0 || len(s.Inv) > 0 || len(s.Changes) > 0
+}
+
+// FillInv fills the inventory rules' args; a rule with a value missing is dropped.
+func FillInv(rules []InvRule, vars map[string]string) []InvRule {
+	var out []InvRule
+next:
+	for _, r := range rules {
+		c := InvRule{Kind: r.Kind, Args: map[string]string{}}
+		for k, v := range r.Args {
+			f, miss := Fill(v, vars)
+			if len(miss) > 0 {
+				continue next
+			}
+			c.Args[k] = f
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// FillChanges fills the change rows; a row with a value missing is dropped
+// (a ref with a value missing is left out).
+func FillChanges(rows []ChangeRow, vars map[string]string) []ChangeRow {
+	var out []ChangeRow
+	for _, r := range rows {
+		c := r
+		var m1, m2 []string
+		c.Object, m1 = Fill(r.Object, vars)
+		c.Detail, m2 = Fill(r.Detail, vars)
+		if len(m1)+len(m2) > 0 {
+			continue
+		}
+		c.Refs = nil
+		for _, ref := range r.Refs {
+			if f, miss := Fill(ref, vars); len(miss) == 0 {
+				c.Refs = append(c.Refs, f)
+			}
 		}
 		out = append(out, c)
 	}

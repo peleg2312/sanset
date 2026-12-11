@@ -158,6 +158,7 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 				_, vol, _ := strings.Cut(v.Pool, "/")
 				sel := fmt.Sprintf("{cluster=%q,volume=%q,lun=%q}", v.System, vol, v.Name) // no svm: the label may be vserver, and iomix puts __name__ in this one filter set
 				v.IOMix = naMix.load(try, "cluster, svm, volume, lun", sel, func(map[string]string) string { return "" })("")
+				s.naLunWhy(v, vol, try)
 			}
 		}
 	}

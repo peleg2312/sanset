@@ -42,26 +42,28 @@ type GameBook struct {
 
 // GameRun is one game.
 type GameRun struct {
-	ID       string            `json:"id"`
-	Scenario string            `json:"scenario"`
-	Mode     string            `json:"mode"` // sim | lab
-	Player   string            `json:"player"`
-	Master   string            `json:"master,omitempty"` // set up by someone else
-	VC       string            `json:"vc"`
-	VM       string            `json:"vm"`
-	NAA      string            `json:"naa,omitempty"`
-	Fabric   string            `json:"fabric,omitempty"`
-	Vars     map[string]string `json:"vars"`
-	Objects  []string          `json:"objects"`         // the test objects, for the practice note
-	Roots    []gameday.Choice  `json:"roots,omitempty"` // what the player picks the exact root from (scenarios with a Root)
-	Start    time.Time         `json:"start"`
-	End      *time.Time        `json:"end,omitempty"`
-	Status   string            `json:"status"` // running | solved | gave-up | stopped
-	Hints    int               `json:"hints"`
-	Blind    bool              `json:"blind,omitempty"` // detective game (simulated): SANset's verdict hidden
-	Answer   *GameAnswer       `json:"answer,omitempty"`
-	Score    *GameScore        `json:"score,omitempty"`
-	Lab      *GameLabRun       `json:"lab_run,omitempty"` // lab mode: what it changed (gamelab.go)
+	ID       string `json:"id"`
+	Scenario string `json:"scenario"`
+	Mode     string `json:"mode"` // sim | lab
+	Player   string `json:"player"`
+	// Client: the browser tab that started it without sign-in (X-SANset-Client), "" otherwise.
+	Client  string            `json:"client,omitempty"`
+	Master  string            `json:"master,omitempty"` // set up by someone else
+	VC      string            `json:"vc"`
+	VM      string            `json:"vm"`
+	NAA     string            `json:"naa,omitempty"`
+	Fabric  string            `json:"fabric,omitempty"`
+	Vars    map[string]string `json:"vars"`
+	Objects []string          `json:"objects"`         // the test objects, for the practice note
+	Roots   []gameday.Choice  `json:"roots,omitempty"` // what the player picks the exact root from (scenarios with a Root)
+	Start   time.Time         `json:"start"`
+	End     *time.Time        `json:"end,omitempty"`
+	Status  string            `json:"status"` // running | solved | gave-up | stopped
+	Hints   int               `json:"hints"`
+	Blind   bool              `json:"blind,omitempty"` // detective game (simulated): SANset's verdict hidden
+	Answer  *GameAnswer       `json:"answer,omitempty"`
+	Score   *GameScore        `json:"score,omitempty"`
+	Lab     *GameLabRun       `json:"lab_run,omitempty"` // lab mode: what it changed (gamelab.go)
 }
 
 // GameAnswer is what the player says it was.

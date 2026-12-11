@@ -773,7 +773,7 @@ func objNetAppAggr(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 				Note: "consistency points that started before the last one was on disk: writes wait",
 				Q:    `sum(wafl_cp_count{cluster=` + strconv.Quote(cluster) + `,node=` + strconv.Quote(node) + `,metric=~".*back_to_back.*"})`})
 	}
-	p.Metrics = s.objMetrics(ctx, specs, rng)
+	metricsWait := s.objMetricsGo(ctx, specs, rng) // read while the tables below load
 	p.Capacity = objCapacityOf(s.objCapPool("ontap", cluster, aggr))
 	if c := p.Capacity; c != nil && c.PerDay != nil {
 		p.Facts = append(p.Facts, ObjFact{Label: "Growth", Value: growthText(*c.PerDay, c.Window)})
@@ -914,6 +914,7 @@ func objNetAppAggr(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 			defer func() { p.Tables = append(p.Tables, ltb) }()
 		}
 	}
+	p.Metrics = metricsWait()
 	var topVMs ObjTable
 	if vms, err := vmsOnDevices(ctx, t, naas); err == nil && len(vms) > 0 {
 		aio, aok := metricNow(p.Metrics, "iops")
@@ -1047,7 +1048,25 @@ func objNetAppNode(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 	}
 	// The node's own load: every volume it serves (Harvest's volume perf carries the node).
 	specs = append(specs, naTotalSpecs(nl)...)
-	p.Metrics = s.objMetrics(ctx, specs, rng)
+	metricsWait := s.objMetricsGo(ctx, specs, rng) // read while the tables below load
+	// The tables' numbers, read together.
+	var head, disk, util, errs, full map[string]float64
+	cl := "{cluster=" + strconv.Quote(cluster) + "}"
+	parallel(
+		func() { head = s.naHeadUsed(ctx, "aggr", cl, "aggr") },
+		func() {
+			disk, _ = s.instant(ctx, "max by (aggr) (avg_over_time(aggr_disk_busy"+cl+"[15m]))", func(l map[string]string) string { return l["aggr"] })
+		},
+		func() {
+			util, _ = s.instant(ctx, "max by (port) (avg_over_time(fcp_util_percent"+nl+"[15m]))", func(l map[string]string) string { return l["port"] })
+		},
+		func() {
+			errs, _ = s.instant(ctx, "sum by (port) (increase(fcp_invalid_crc"+nl+"[1h]) or increase(fcp_link_failure"+nl+"[1h]))", func(l map[string]string) string { return l["port"] })
+		},
+		func() {
+			full, _ = s.instant(ctx, "max by (port) (avg_over_time(fcp_threshold_full"+nl+"[15m]))", func(l map[string]string) string { return l["port"] })
+		},
+	)
 	for _, l := range s.objLabels(ctx, "last_over_time(node_labels"+nl+"[2h])") {
 		for _, k := range []string{"ha_partner", "partner", "model", "version", "serial", "location"} {
 			if v := l[k]; v != "" {
@@ -1064,8 +1083,6 @@ func objNetAppNode(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 	// Aggregates.
 	at := ObjTable{Key: "aggrs", Title: "Aggregates on it", Total: len(aggrs), Open: true,
 		Cols: []ObjCol{{Key: "aggr", Label: "Aggregate"}, {Key: "vols", Label: "Volumes", Unit: "count"}, {Key: "head", Label: "Headroom used", Unit: "%"}, {Key: "disk", Label: "Disk busy", Unit: "%"}}}
-	head := s.naHeadUsed(ctx, "aggr", "{cluster="+strconv.Quote(cluster)+"}", "aggr")
-	disk, _ := s.instant(ctx, "max by (aggr) (avg_over_time(aggr_disk_busy{cluster="+strconv.Quote(cluster)+"}[15m]))", func(l map[string]string) string { return l["aggr"] })
 	for _, r := range aggrs {
 		a := rowStr(r, "aggr")
 		if a == "" {
@@ -1120,9 +1137,6 @@ func objNetAppNode(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 		}
 	}
 	// FC target ports: util and errors.
-	util, _ := s.instant(ctx, "max by (port) (avg_over_time(fcp_util_percent"+nl+"[15m]))", func(l map[string]string) string { return l["port"] })
-	errs, _ := s.instant(ctx, "sum by (port) (increase(fcp_invalid_crc"+nl+"[1h]) or increase(fcp_link_failure"+nl+"[1h]))", func(l map[string]string) string { return l["port"] })
-	full, _ := s.instant(ctx, "max by (port) (avg_over_time(fcp_threshold_full"+nl+"[15m]))", func(l map[string]string) string { return l["port"] })
 	if len(util)+len(errs) > 0 {
 		ports := map[string]bool{}
 		for k := range util {
@@ -1153,6 +1167,7 @@ func objNetAppNode(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 		}
 		p.Tables = append(p.Tables, pt)
 	}
+	p.Metrics = metricsWait()
 	sort.SliceStable(p.Problems, func(i, j int) bool { return toneRank(p.Problems[i].Tone) < toneRank(p.Problems[j].Tone) })
 	p.Verdict = naVerdict(p, fmt.Sprintf("%s looks normal: CPU, consistency points and FC ports within their usual.", node))
 	return p, nil
@@ -1175,11 +1190,12 @@ func objNetAppSVM(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 	p := &ObjPage{Kind: "netapp-svm", KindLabel: "NetApp SVM", Name: svm, Sub: "On NetApp " + cluster}
 	p.Up = []ObjLink{{Kind: "NetApp", Name: cluster, Href: naArrayHref(cluster)}}
 	sel := naExactSel(cluster, svm)
-	p.Metrics = s.objMetrics(ctx, []metricSpec{
+	metricsWait := s.objMetricsGo(ctx, []metricSpec{
 		{Key: "iops", Label: "IOPS of its volumes", Unit: "iops", Group: "iops", Q: "sum(max by (volume) (volume_total_ops" + sel + "))"},
 		naWorstWriteSpec(s, cluster, sel, nil),
 		{Key: "lat", Label: "Worst volume latency (reads and writes)", Unit: "ms", Group: "latency", Warn: 5, Bad: 20, Q: "max(volume_avg_latency" + sel + ") / 1000"},
-	}, rng)
+	}, rng) // read while the tables below load
+	defer func() { p.Metrics = metricsWait() }()
 	var nluns int64
 	key := func(l map[string]string) string { return l["volume"] }
 	var ops, lat map[string]float64
@@ -1253,6 +1269,7 @@ func objNetAppSVM(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 				avg, _ = s.instantMax(ctx, "max by (svm, vserver, volume) (avg_over_time(volume_avg_latency"+sel+"[15m])) / 1000", vkey)
 			},
 			func() { wl, _ = s.instantMax(ctx, naWorstWriteQ(sel, "15m"), vkey) })
+		p.Metrics = metricsWait()
 		p.Problems = append(p.Problems, naAggrMoreLines(p.Metrics, cluster, "", "", avg, wl)...)
 	}
 	p.Verdict = naVerdict(p, svm+" looks normal: its LIFs are up and no volume is slow.")

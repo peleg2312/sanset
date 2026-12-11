@@ -286,11 +286,16 @@ func objDatastore(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 	if head != nil {
 		specs = deviceSpecs(head, "its device")
 	}
-	p.Metrics = s.objMetrics(ctx, specs, rng)
-	if len(vms) > 0 {
-		sel := objVMSel(vms)
-		p.Metrics = append(p.Metrics, s.objFold(ctx, "max by (vc, vm) (sanset_vm_write_latency_ms"+sel+")", rng, "vm_w", "VMs' write latency (Aria)", "ms", "latency")...)
-	}
+	var fold []ObjMetric
+	parallel(
+		func() { p.Metrics = s.objMetrics(ctx, specs, rng) },
+		func() {
+			if len(vms) > 0 {
+				fold = s.objFold(ctx, "max by (vc, vm) (sanset_vm_write_latency_ms"+objVMSel(vms)+")", rng, "vm_w", "VMs' write latency (Aria)", "ms", "latency")
+			}
+		},
+	)
+	p.Metrics = append(p.Metrics, fold...)
 	p.Verdict = dsVerdict(p, len(vms))
 	dio, dok := metricNow(p.Metrics, "dev_iops")
 	tb := s.objTopVMsOn(ctx, t, vms, naas, dio, dok, "Every VM with a disk on this datastore. IOPS on it is an estimate: the VM's whole load split over its devices. VM IOPS and MB/s are each VM's whole load (Aria or vCenter), all its disks; write latency is what the VM feels (guest to array and back).")
@@ -439,8 +444,15 @@ func objVCenter(ctx context.Context, s *Server, t *topology.Snapshot, q url.Valu
 	}
 	p.Actions = []ObjLink{{Name: "Its VMs and hosts", Href: "/vms?vc=" + url.QueryEscape(name)}}
 	sel := "{vc=" + strconv.Quote(name) + "}"
-	p.Metrics = s.objFold(ctx, "max by (vc, vm) (sanset_vm_write_latency_ms"+sel+")", rng, "vm_w", "VMs' write latency (Aria)", "ms", "latency")
-	slow, lat, nSlow := s.slowVMs(ctx, sel, 50)
+	var slow [][2]string
+	var lat map[string]float64
+	var nSlow int
+	parallel(
+		func() {
+			p.Metrics = s.objFold(ctx, "max by (vc, vm) (sanset_vm_write_latency_ms"+sel+")", rng, "vm_w", "VMs' write latency (Aria)", "ms", "latency")
+		},
+		func() { slow, lat, nSlow = s.slowVMs(ctx, sel, 50) },
+	)
 	cls, _ := t.Rows(ctx, `SELECT COALESCE(h.cluster,'') AS cluster, count(DISTINCT h.id) AS hosts, (SELECT count(*) FROM vms v WHERE v.vc_id = ? AND v.cluster = COALESCE(h.cluster,'')) AS vms
   FROM hosts h WHERE h.vc_id = ? GROUP BY h.cluster ORDER BY h.cluster`, id, id)
 	slowBy := slowByCluster(ctx, t, id, lat)
@@ -558,6 +570,7 @@ func objVMCluster(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 		return nil, errObjNotFound
 	}
 	vc = rowStr(rows[0], "vc")
+	s.objPrefetchPairs(t)
 	p := &ObjPage{Kind: "vm-cluster", KindLabel: "vSphere cluster", Name: orBlank(cl, "(no cluster)"),
 		Up: []ObjLink{{Kind: "vCenter", Name: vc, Href: objHref("vcenter", "name", vc)}}}
 	nVMs := 0
@@ -576,6 +589,8 @@ func objVMCluster(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 		vms = append(vms, objVM{VC: vc, Name: rowStr(x, "name"), Host: rowStr(x, "host_name")})
 		in[rowStr(x, "name")] = true
 	}
+	var slow [][2]string
+	var lat map[string]float64
 	if len(vms) > 0 {
 		sel = objVMSel(vms)
 		var tot []ObjMetric
@@ -587,13 +602,15 @@ func objVMCluster(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 				if len(vms) <= 600 { // objVMSel names them; past that it is the whole vCenter
 					tot = s.objMetrics(ctx, vmTotalSpecs(sel), rng)
 				}
-			})
+			},
+			func() { slow, lat, _ = s.slowVMs(ctx, sel, 5000) })
 		p.Metrics = append(tot, p.Metrics...)
 		if len(vms) > 600 {
 			p.Notes = append(p.Notes, fmt.Sprintf("Cluster totals are left out: its %d VMs are more than one query names (600).", len(vms)))
 		}
+	} else {
+		slow, lat, _ = s.slowVMs(ctx, sel, 5000)
 	}
-	slow, lat, _ := s.slowVMs(ctx, sel, 5000)
 	var mine [][2]string
 	slowByHost := map[string]int{}
 	hostOf := map[string]string{}
