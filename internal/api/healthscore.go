@@ -82,6 +82,9 @@ type HealthDeduction struct {
 	Link     string // the UI page that shows it
 	// Triage: who acknowledged or owns a check finding (docs/triage.md).
 	Triage *TriageState `json:",omitempty"`
+	// subject is the object the deduction is about ("Pool SP_ESX"), for the
+	// neutral title of a detective game day (blindHealth).
+	subject string
 }
 
 // HealthCategory is one category's own score.
@@ -388,7 +391,8 @@ func buildHealth(in healthInputs) *healthSet {
 			if r.VictimsTotal > 0 {
 				detail += fmt.Sprintf("; %d slowed", r.VictimsTotal)
 			}
-			add(kind, r.System, HealthDeduction{Category: cat, Severity: sev, Rule: "stress_" + r.Kind, Title: title, Detail: detail, Link: "/neighbours"})
+			add(kind, r.System, HealthDeduction{Category: cat, Severity: sev, Rule: "stress_" + r.Kind, Title: title, Detail: detail, Link: "/neighbours",
+				subject: strings.TrimSpace(map[string]string{"director": "FE director", "port": "FE port", "array": "Array", "pool": "Pool"}[r.Kind] + " " + r.ID)})
 		}
 	}
 
@@ -995,8 +999,50 @@ func (s *Server) health(t *topology.Snapshot) (*healthSet, error) {
 	return s.healthCache.get(sha, func() (*healthSet, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
-		return s.loadHealth(ctx, t)
+		set, err := s.loadHealth(ctx, t)
+		if err == nil && s.gameBlind {
+			blindHealth(set) // a practice server's own cache: the normal one keeps its words
+		}
+		return set, err
 	})
+}
+
+// healthSymptoms are the rules whose titles say what is seen, not why
+// ("3 volumes slow", "1 port down", "full in 20 days"): they stay in a
+// detective game day.
+var healthSymptoms = map[string]bool{"slow_storage": true, "slow_vms": true, "pool_runway": true, "port_down": true}
+
+// blindHealth takes SANset's reading off the health scores for a detective
+// game day (gameday_routes.go): a deduction that names a cause ("Pool SP_ESX
+// rebuilding", "FE director busy", a check's title) says only which object
+// to look at; scores, severities and categories stay.
+func blindHealth(set *healthSet) {
+	for _, o := range set.all {
+		for i := range o.Deductions {
+			d := &o.Deductions[i]
+			if healthSymptoms[d.Rule] {
+				if d.Rule == "slow_vms" {
+					d.Detail = "" // it says where to look ("nothing slow on the array: the host queue")
+				}
+				continue
+			}
+			what := d.subject
+			if what == "" && d.Category != "" {
+				what = strings.ToUpper(d.Category[:1]) + d.Category[1:]
+			}
+			if what == "" {
+				what = "An open issue"
+			}
+			d.Title, d.Detail = what+": see the numbers", ""
+			if strings.HasPrefix(d.Rule, "check:") { // the check's id names it
+				d.Rule = "check"
+			}
+			if l, _, ok := strings.Cut(d.Link, "?"); ok && strings.HasPrefix(l, "/checks") {
+				d.Link = l
+			}
+		}
+		o.Top = topIssue(o.Deductions, o.Worst)
+	}
 }
 
 // HealthKind is one tile: how many objects of a kind are in each band.

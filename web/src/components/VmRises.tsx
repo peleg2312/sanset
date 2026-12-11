@@ -17,6 +17,7 @@ type Resp = { VC: string; VM: string; Host: string; Began?: number; Changes: Cha
 
 const f = (v: number) => (v >= 100 ? num(Math.round(v)) : v >= 10 ? v.toFixed(0) : v.toFixed(1));
 const LAT = "#cf3f1c", LOAD = "#4b3a9c";
+const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
 /** "mds-a-01 fc4/46 busy %" -> a link to the port, then "busy". */
 function portLabel(what: string) {
@@ -31,8 +32,9 @@ function Line({ c, vc }: { c: Change; vc: string }) {
   if (c.Kind === "config") return <li className="vr-cfg"><b>Setting changed at {hhmm(c.Since)}</b>: {c.What}{c.Object ? <> on <b>{c.Object}</b></> : null}{c.Before || c.After ? <>: {c.Before ? <><span className="muted">{c.Before}</span> → </> : null}<b className="crit">{c.After}</b></> : null}</li>;
   if (c.Kind === "log") return <li><b>ESXi log on <Link to={`/events?host=${enc(c.Host!)}`}>{c.Host}</Link></b>: {f(c.Now)} storage lines per 15 min since <b>{hhmm(c.Since)}</b>, normal {f(c.Normal)}{c.Sample ? <> · <span className="mono muted">{c.Sample}</span></> : null}</li>;
   const label = c.Kind === "latency" ? "Its latency" : c.Kind === "host" ? `In ESXi: ${c.What.replace(/ %$/, "")}` : c.Kind === "hba" ? `HBA ${c.What.replace(/ ms$/, "")} on ${c.Host}` : c.Kind === "array" ? `Array ${c.Host}: ${c.What.replace(/ ms$/, "")}` : c.Kind === "load" ? "Its own load" : c.Kind === "neighbour"
-    ? <>Neighbour <Link to={`/vms/${enc(vc)}/${enc(c.VM!)}`}>{c.VM}</Link></> : portLabel(c.What);
+    ? (c.VM ? <>Neighbour <Link to={`/vms/${enc(vc)}/${enc(c.VM)}`}>{c.VM}</Link></> : cap(c.Object || "a neighbour VM")) : portLabel(c.What);
   if (c.IsUsual) return <li className="usual"><b>{label}</b>: {f(c.Now)}{unit} since {hhmm(c.Since)}: <b>usual at this hour</b> (earlier days up to {f(c.Usual ?? 0)}{unit})</li>;
+  if (c.Now < c.Normal) return <li><b>{label}</b>: {f(c.Now)}{unit} since <b>{hhmm(c.Since)}</b>, normal {f(c.Normal)}{unit} <span className="crit">(fell −{f(c.Normal - c.Now)}{unit}{c.Now > 0 ? `, ${(c.Now / c.Normal).toFixed(2)}×` : ""})</span></li>;
   return <li><b>{label}</b>: {f(c.Now)}{unit} since <b>{hhmm(c.Since)}</b>, normal {f(c.Normal)}{unit} <span className="crit">(+{f(c.Now - c.Normal)}{unit}{times})</span>{c.Usual != null ? <span className="muted"> · not usual: earlier days at this hour up to {f(c.Usual)}{unit}</span> : null}</li>;
 }
 
