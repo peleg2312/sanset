@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -92,6 +93,12 @@ type Rule struct {
 	// Drop removes the matching series' points while the rule is on (a
 	// series that stops: an SDS gone, a port that no longer reports).
 	Drop bool `json:"drop,omitempty"`
+	// Of, when set: Value is a multiple of the game var Of, a usual number
+	// SANset read at the start (pmax_sg_iops, pf_pool_wiops, vm_iops), so a
+	// load or a limit fits the group it lands on: Value 1.25, Of
+	// "pmax_sg_iops" is a limit a quarter over the group's usual IOPS.
+	// FillRules does the multiplication; a game without the var drops the rule.
+	Of string `json:"of,omitempty"`
 }
 
 // LogLine is an ESXi log line a simulated game adds, every Every from the start.
@@ -504,6 +511,13 @@ next:
 				continue next
 			}
 			c.Labels[k] = f
+		}
+		if r.Of != "" {
+			x, err := strconv.ParseFloat(vars[r.Of], 64)
+			if err != nil || x <= 0 {
+				continue next
+			}
+			c.Value, c.Of = r.Value*x, ""
 		}
 		c.Query = nil
 		for _, q := range r.Query {

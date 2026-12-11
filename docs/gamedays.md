@@ -313,6 +313,9 @@ A case with no exact root says why in `Scenario.NoRoot`.
 - `rootVMIOPS(w, r)`: the root VM's write and read IOPS (set, by Labels). Prefer rootLoad.
 - `rootAndPeers(metric, key, labels, root, peers)`: the root object and the other offered ones (`root_peer_N`) as
   added series, so a per-disk, per-SDS or per-port table lists the root among its peers.
+- `of(var, rules)` (catalogue_pmax_pflex.go): the rules' values become multiples of a usual number read at the start
+  (`Rule.Of`): `of("pmax_sg_iops", rootLoad(0.2, 0.3, 16))` is a load of half the group's usual IOPS. `pmCeiling(x)`: a
+  host I/O limit at x times the group's usual IOPS with the group held under it.
 
 ## Catalogue rules
 
@@ -424,3 +427,25 @@ metric it answers with (Plus rules on the others counted the load twice), and an
   `TestGameDaySimulated` plays on the others.
 - Numbers add up: a PowerMax device carries the I/O of the VMs on it (never fewer IOPS than they send it), and a SAN
   Analytics flow carries its HBA's share of the host's VMs' IOPS, as Aria's per-HBA numbers do.
+
+## PowerMax and PowerFlex cases (review 2026-12-11, package C, Dell)
+
+Each case asks its root question from the review (section 3); numbers add up from the VM to the pool.
+
+| Case | Root (kind) | What the Sim sets |
+|---|---|---|
+| the-ceiling (13), easy | none: the setting is the cause; its value and time are read on the group step ("Load against its host I/O limit", the group at its limit) and in What changed | limit 0.6x the group's usual IOPS added at the start (`pmCeiling`); group IOPS flat just under it (reads + writes = total, MB/s scaled), over the limit 88% of the time; the VM's IOPS flat at 0.6x its usual; Spread sg 0.8; DAVG |
+| rebuild (14), medium | which SDS failed (`sds`) | `sds-down` on the root; its disk series dropped; rebuild 420 MB/s; data with one copy only 1.4 TB, 900 GB, 450 GB as it runs; Spread pool 0.7; DAVG |
+| pm-greedy-device (28), medium | which device and which VM use up the group's limit (`sg-device`, VM step) | limit 1.25x the group's usual IOPS, set 8 days before (not a change); group held at 1.245x (reads + writes = total); the root VM, device and HBAs +0.5x the group's usual IOPS of 16 KB (`rootLoad` without the group rules); Spread sg 0.8; CRC herring from 3 hours before |
+| pm-loud-front (29), hard | which device and which VM fill the directors (`sg-device`, VM step) | `rootLoad` of 2.4x the group's usual IOPS in 3 KB I/Os: device, group, SRP, VM and HBAs; the VM's two path directors (`pmax_dir_1`, `pmax_dir_2`, from its targets' FE ports) 91% and 88% busy, half the load each; Spread sg 0.7; `AcceptFull` pmax-fe-director |
+| pm-cold-reads (30), hard | which device and which VM read the cold data (`sg-device`, VM step) | `rootLoad(2000, 0, 256)`: +500 MB/s of reads at every level; read hits 24%; back-end directors 68% busy; WP herring from 3 hours before; `AcceptWhere` array |
+| pm-full-cache (31), medium | which storage group floods the cache (`array-sg`) | the root group +30k writes of 64 KB (writes, IOPS, MB/s, MB written; SRP too); WP 86%, 6 write-pending limit hits; director herring from 2.5 hours before; Spread array 0.5 |
+| pf-one-loud-volume (32), medium | which volume and which VM (`pool-volume`, VM step) | `rootLoad` of 2x the pool's usual writes (and 0.25x in reads), 16 KB: about three times the pool's writes; Spread pool 0.6; CPU-ready herring from 3 hours before |
+| pf-moving-day (33), easy (played in under a minute: the rebalance row and the change row lead straight to it) | which SDS joined (`sds`) | an "SDS added" Changes row at the start; pool rebalance 280 MB/s, 200 MB/s of it into the root SDS, 16 MB/s from each other one (`rootAndPeers` on `sanset_powerflex_sds_rebalance_bytes_per_second`); no load herring; Spread pool 0.6 |
+| pf-mirror (34), hard | none: the gateway reports no per-SDS network numbers, so the case is solved by elimination (NoRoot) | writes slow on every pool volume (Spread pool 0.7), reads normal; layer `ipnet` (backend accepted); fix text shares no ticket word; rebuild trickle from 3 hours before |
+
+Engine additions for these: `Rule.Of` (Value is a multiple of a usual number read at the start: game vars `pmax_sg_iops`,
+`pf_pool_wiops`, `vm_iops`, 7-day medians; the demo's groups run from 2k to 200k IOPS, so a fixed load or limit fits
+none of them); game vars `pmax_dir_1`/`pmax_dir_2`; a PowerMax NVMe namespace is not a PowerMax game device (no
+device numbers); an added `sanset_powerflex_sds_*` series is listed in per-SDS reads (they select by system and pool).
+The case VM step clues read `/api/vms?group=<array>/<sg>&sort=-iops` (or `-mbps`).

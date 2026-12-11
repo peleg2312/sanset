@@ -128,4 +128,9 @@ func TestOverlayAlternativesAndLIFState(t *testing.T) {
 	if len(lif) != 1 || lif[0].Labels["state"] != "down" {
 		t.Errorf("LIF state: %+v", lif)
 	}
+	// a made-up disk (no Harvest disk_busy series) still shows in the aggregate's per-disk read
+	d := &Overlay{Start: st, Rules: []Rule{{Metric: "disk_busy", Labels: map[string]string{"cluster": "c1", "aggr": "a1", "disk": "1.10.3"}, Value: 93, Add: true}}}
+	if got := d.Apply(`max by (disk) (avg_over_time(disk_busy{cluster="c1",aggr="a1"}[15m]))`, nil, at, at, time.Minute); len(got) != 1 || got[0].Points[0][1] != 93 {
+		t.Errorf("disk: %+v", got)
+	}
 }

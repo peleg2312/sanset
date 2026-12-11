@@ -17,13 +17,8 @@ import (
 // logs its findings, any other fails.
 var knownBadConsistency = map[string]bool{
 	// DAVG stays at its normal value while the VM waits past the host
-	"narrow-pipe": true, "ghost-path": true, "dirty-fibre": true, "queue-full": true, "rebuild": true,
-	"burst-at-the-door": true, "lost-credits": true, "pm-greedy-device": true, "pm-loud-front": true,
-	"pf-one-loud-volume": true, "pf-moving-day": true,
-	// the group does more IOPS than its host I/O limit (and DAVG)
-	"the-ceiling": true,
-	// worst 20 s under the 5-minute average (no _peak_ms rule) (and DAVG)
-	"pm-cold-reads": true, "pm-full-cache": true, "pf-mirror": true,
+	"narrow-pipe": true, "ghost-path": true, "dirty-fibre": true, "queue-full": true,
+	"burst-at-the-door": true, "lost-credits": true,
 }
 
 // gameConsistency reads the game's numbers in its practice view (ps) and,

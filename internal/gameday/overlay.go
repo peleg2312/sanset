@@ -313,6 +313,12 @@ func labelsAsked(q string, want map[string]string, metric string) bool {
 		if metric == "fc_lif_labels" && (k == "lif" || k == "state") {
 			continue // the LIF state reads select by cluster: the state label is what they look up
 		}
+		if strings.HasPrefix(metric, "sanset_powerflex_sds_") && k == "sds" {
+			continue // per-SDS reads select by system and pool, and list every SDS
+		}
+		if strings.HasPrefix(metric, "disk_") && k == "disk" {
+			continue // per-disk reads select by cluster and aggregate, and list every disk
+		}
 		if !strings.Contains(q, v) && !strings.Contains(q, regexp.QuoteMeta(v)) && !strings.Contains(q, strings.ReplaceAll(regexp.QuoteMeta(v), `\`, `\\`)) {
 			return false
 		}
