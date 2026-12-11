@@ -6,6 +6,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, bps, iops, kilo, mbPerSec, num, type MaxKind, splitText, type VMStat, hitLink, qs, type Hit, arrayLabel, arrayLink, bytes, copyText, enc, issueText, latState, ms, platformName, refLink, refName, type HopHealth, type VMDetail, type VolumeHealth, portLink, aluaLine, shortNAA } from "../api";
 import { Failed } from "../components/Status";
+import { PathIOCard } from "../components/PathIO";
 import { SanPath, devName, diskHealth, disksOf, pathProblems, type Disk, type PathMode, type Problem } from "../components/SanPath";
 import { VmDiskChart } from "../components/VmDiskChart";
 import { LatencyBudget } from "../components/LatencyBudget";
@@ -244,6 +245,7 @@ function VmPageNow() {
           {(tab === "hbas" || tab === "shared" || tab === "issues") && <More d={d} disks={disks} tab={tab} />}
         </div>
       </section>
+      {tab === "path" && d.Host && (selected || disks[0]?.naa) && !["powerflex", "vast"].includes(disks.find((x) => x.naa === (selected || disks[0]?.naa))?.platform ?? "") && <PathIOCard key={selected || disks[0]?.naa} vc={vc} host={d.Host} naa={selected || disks[0]?.naa} title={selected ? "Path I/O of this disk" : `Path I/O of ${devName(disks[0])}`} />}
     </>
   );
 }

@@ -84,6 +84,10 @@ type Path struct {
 	Name, State, Adapter string
 	TargetWWPN           string
 	TargetWWNN           string
+	// Working: ESXi sends I/O down this path now ("Active (I/O)"). With
+	// ALUA only the optimized paths of the device are working; on an
+	// active/active array every active path is.
+	Working bool
 }
 
 // MPLun is one device's multipathing.
@@ -602,7 +606,7 @@ func (h *Host) set(c types.PropertyChange, pathNames bool) {
 				m.SATP = intern(l.StorageArrayTypePolicy.Policy)
 			}
 			for _, p := range l.Path {
-				x := Path{State: intern(pathState(p.PathState, p.State)), Adapter: intern(p.Adapter)}
+				x := Path{State: intern(pathState(p.PathState, p.State)), Adapter: intern(p.Adapter), Working: p.IsWorkingPath != nil && *p.IsWorkingPath}
 				if pathNames {
 					x.Name = p.Name
 				}

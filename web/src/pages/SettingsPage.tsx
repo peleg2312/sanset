@@ -489,7 +489,7 @@ function SourceForm({ x, ro, bad, onChange, onRemove }: { x: SourceSetting; ro: 
       <Field label="Sessions" hint="at once">{n("max_sessions", "default")}</Field>
       <Field label="Calls per second">{n("max_calls_per_second", "default")}</Field>
       </>)}
-      {x.type === "vcenter" && <p className="note pad set-plain" role="note">Address and a read-only account are all SANset needs. Version, clusters, hosts, the query limit and counters are found on their own; with Aria too, vCenter's 20 s numbers are shown where they exist.</p>}
+      {x.type === "vcenter" && <p className="note pad set-plain" role="note">Address and a read-only account are all SANset needs. Version, clusters, hosts, the query limit and counters are found on their own; with Aria too, vCenter's 20 s numbers are shown where they exist. Per-path I/O is read live from the host, VM and LUN pages; to also store it every 5 minutes set path_luns in config.yaml (off by default: about 81,000 series per LUN per host at full scale).</p>}
       <Field label="CA file" hint="empty = system CAs">{txt("ca_file", "/etc/sanset/ca/ca.crt")}</Field>
       {x.type === "openshift" && ocpUser && (<>
         <Field label="OAuth URL" hint="empty = found at /.well-known/oauth-authorization-server" wide>{txt("oauth_url", "https://oauth-openshift.apps.ocp1.local/oauth/authorize")}</Field>
