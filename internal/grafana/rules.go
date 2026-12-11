@@ -116,6 +116,20 @@ func Rules() []Rule {
 			`{{ $labels.source }} {{ $labels.instance }}: a field SANset reads is gone or changed type`,
 			"The source's answers changed (often after an upgrade); SANset may show zero or nothing for what that field fed. See Setup checks > Source answer changed (docs/drift.md)."},
 
+		// SANset's own metrics database (docs/metrics-storage.md): days left skips a copy whose retention keeps it from filling.
+		{"sanset-collectors", "SansetMetricsDiskFilling",
+			`min by (copy) (last_over_time(sanset_metrics_storage_days_left[1h]))`, "<", 30, "1h", "warning",
+			`Metrics database {{ $labels.copy }}: reaches its free-space floor in {{ $value | printf "%.0f" }} days`,
+			"At its 7-day growth this VictoriaMetrics copy reaches -storage.minFreeDiskSpaceBytes within 30 days and then stops taking writes. Shorten retention or add disk (Settings > System)."},
+		{"sanset-collectors", "SansetMetricsDiskFull",
+			`min by (copy) (last_over_time(sanset_metrics_storage_days_left[1h]))`, "<", 7, "1h", "critical",
+			`Metrics database {{ $labels.copy }}: reaches its free-space floor in {{ $value | printf "%.0f" }} days`,
+			"Under a week before this VictoriaMetrics copy stops taking writes (vmagent queues them, then drops). Free disk now (Settings > System, docs/metrics-storage.md)."},
+		{"sanset-collectors", "SansetMetricsDiskLow",
+			`min by (copy) (last_over_time(sanset_metrics_storage_free_floor_ratio[1h]))`, "<", 2, "30m", "warning",
+			`Metrics database {{ $labels.copy }}: free disk under twice its floor`,
+			"Free space is under 2x -storage.minFreeDiskSpaceBytes. At the floor the copy goes read-only. Something else on the node disk may be growing too (docs/deploy.md)."},
+
 		// Fabric: Cisco MDS ports.
 		{"sanset-fabric", "SansetPortCreditLoss",
 			`max by (` + port + `) (increase(sanset_mds_port_credit_loss_total[10m]))`, ">", 0, "0m", "critical",

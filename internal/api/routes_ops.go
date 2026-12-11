@@ -33,6 +33,7 @@ func (s *Server) opsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/settings/auth/test", s.testAuth)
 	mux.HandleFunc("POST /api/settings/game_lab/test", s.testGameLab) // settings_gamelab.go
 	mux.HandleFunc("GET /api/settings/metrics/stats", s.metricsStats)
+	mux.HandleFunc("GET /api/system/metrics-storage", s.getMetricsStorage)
 	mux.HandleFunc("GET /api/settings/netapp", s.netappFound) // settings_netapp.go
 	mux.HandleFunc("PUT /api/settings/{section}", s.putSettings)
 	mux.HandleFunc("DELETE /api/settings/{section}", s.putSettings)

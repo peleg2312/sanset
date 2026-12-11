@@ -107,6 +107,9 @@ edit the rule in Grafana.
 | SansetTopologyBuildFailing | topology builds fail (full disk, unreadable inventory); pages keep the last good one | 15m | warning |
 | SansetNoCollectorLeader | no collector holds the Lease | 5m | critical |
 | SansetTwoCollectorLeaders | both collector pods report `sanset_collector_leader` 1 (split brain) | 10m | critical |
+| SansetMetricsDiskFilling | a VictoriaMetrics copy reaches its free-space floor within 30 days and retention will not stop it (docs/metrics-storage.md) | 1h | warning |
+| SansetMetricsDiskFull | the same within 7 days | 1h | critical |
+| SansetMetricsDiskLow | a VictoriaMetrics copy has under 2x its free-space floor left | 30m | warning |
 | SansetPortCreditLoss | any credit loss recovery in 10 min | - | critical |
 | SansetPortTxWait | TxWait over 10% of the time (15 min average) | 15m | warning |
 | SansetPortBusy | port over 90% of line rate (15 min average) | 15m | warning |

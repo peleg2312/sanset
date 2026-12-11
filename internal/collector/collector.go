@@ -1675,6 +1675,12 @@ func (c *Collector) insightsJob(q *metrics.VMClient) sched.Job {
 		r, err := api.RunwaySamples(ctx, q, now)
 		all = append(all, r...)
 		errs = append(errs, err)
+		// Metric storage days left and free over floor, for the SansetMetricsDisk* rules.
+		var mdb config.MetricsDB
+		if c.cfg != nil {
+			mdb = c.cfg.API.MetricsDB
+		}
+		all = append(all, api.MetricsStorageSamples(ctx, q, mdb, now)...)
 		if len(all) > 0 {
 			if werr := c.sink.Write(ctx, all); werr != nil {
 				return werr

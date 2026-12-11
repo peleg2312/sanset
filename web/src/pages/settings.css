@@ -272,3 +272,10 @@
 .set-gl-test .inp { max-width: 320px; }
 .set-gl-ok { color: #2f6f3e; }
 .set-gl-btns { display: flex; gap: 8px; justify-content: flex-end; }
+/* Settings > System: metric storage (SettingsMetricsStorage.tsx) */
+.ms-tbl { margin: 0 0 6px; }
+.ms-tbl th { position: static; }
+.ms-tbl td { font-size: 13.5px; vertical-align: middle; }
+.ms-bar { position: relative; width: 160px; margin: 0 0 4px; overflow: visible; }
+.ms-bar i { border-radius: 4px; }
+.ms-bar b { position: absolute; top: -3px; width: 2px; height: 14px; background: var(--ink); margin-left: -1px; }

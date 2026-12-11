@@ -125,6 +125,7 @@ func (s *Server) problems(w http.ResponseWriter, r *http.Request) {
 	// Critical advisories with affected systems and ransomware signals (both cached).
 	out.Problems = append(out.Problems, s.ransomProblems(r.Context())...)
 	out.Problems = append(out.Problems, s.advisoryProblems(r.Context())...)
+	out.Problems = append(out.Problems, s.metricsStorageProblems(r.Context())...)
 	if out.Errors == nil {
 		out.Errors = []string{}
 	}

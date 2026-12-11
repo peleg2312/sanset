@@ -1515,6 +1515,15 @@ var toolList = []Tool{
 			return s.get(ctx, "/api/sources", nil)
 		},
 	},
+	{
+		Name: "metrics_storage", Title: "Metric storage: used, free, days left",
+		Description: "SANset's own metrics database (each VictoriaMetrics copy): disk used and free, the floor where it stops taking writes, " +
+			"retention, samples per second, bytes per sample, GB per day, days left at this rate and the size it settles at once retention deletes old data.",
+		Schema: obj(map[string]any{}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.get(ctx, "/api/system/metrics-storage", nil)
+		},
+	},
 }
 
 func pageArgs(a args, def int) url.Values {

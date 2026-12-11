@@ -118,6 +118,33 @@ groups:
         annotations:
           description: The source's answers changed (often after an upgrade); SANset may show zero or nothing for what that field fed. See Setup checks > Source answer changed (docs/drift.md).
           summary: '{{ $labels.source }} {{ $labels.instance }}: a field SANset reads is gone or changed type'
+      - alert: SansetMetricsDiskFilling
+        expr: min by (copy) (last_over_time(sanset_metrics_storage_days_left[1h])) < 30
+        for: 1h
+        labels:
+          severity: warning
+          team: san
+        annotations:
+          description: At its 7-day growth this VictoriaMetrics copy reaches -storage.minFreeDiskSpaceBytes within 30 days and then stops taking writes. Shorten retention or add disk (Settings > System).
+          summary: 'Metrics database {{ $labels.copy }}: reaches its free-space floor in {{ $value | printf "%.0f" }} days'
+      - alert: SansetMetricsDiskFull
+        expr: min by (copy) (last_over_time(sanset_metrics_storage_days_left[1h])) < 7
+        for: 1h
+        labels:
+          severity: critical
+          team: san
+        annotations:
+          description: Under a week before this VictoriaMetrics copy stops taking writes (vmagent queues them, then drops). Free disk now (Settings > System, docs/metrics-storage.md).
+          summary: 'Metrics database {{ $labels.copy }}: reaches its free-space floor in {{ $value | printf "%.0f" }} days'
+      - alert: SansetMetricsDiskLow
+        expr: min by (copy) (last_over_time(sanset_metrics_storage_free_floor_ratio[1h])) < 2
+        for: 30m
+        labels:
+          severity: warning
+          team: san
+        annotations:
+          description: Free space is under 2x -storage.minFreeDiskSpaceBytes. At the floor the copy goes read-only. Something else on the node disk may be growing too (docs/deploy.md).
+          summary: 'Metrics database {{ $labels.copy }}: free disk under twice its floor'
   - name: sanset-fabric
     interval: 1m
     rules:
