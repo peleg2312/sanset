@@ -118,6 +118,7 @@ type VMInfo struct {
 	Hot                     float64 // extra write latency now, ms (0 = normal)
 	Base                    float64 // normal write latency, ms
 	IOPS                    float64
+	IOPSx                   float64 // IOPS multiplier during the incident (0 = 1): a noisy VM's own rise
 	OIO, Ready              float64 // extra outstanding I/O and CPU ready % during the incident
 	ReadFlat                bool    // reads stay normal during the incident
 }
@@ -339,9 +340,15 @@ func Build(sc Scale) *Estate {
 	}
 	var naZones []naZone
 	// newNA makes an ONTAP LUN; its NAA is 600a0980 + the hex of its serial.
-	newNA := func(name string, size int64) string {
-		l := NALun{Cluster: naCluster, SVM: naSVM, Volume: "vol_" + strings.ToLower(name), LUN: strings.ToLower(name),
-			Node: []string{"ntap-01-01", "ntap-01-02"}[h32(name)%2], Serial: fmt.Sprintf("%x", fmt.Sprintf("80Kd%08X", h32(name))),
+	// vol: the FlexVol it sits in ("" = its own). Datastore LUNs share a volume six
+	// at a time and a VM's RDMs share one, as on a real site (a volume QoS
+	// policy is shared by every LUN in it: game days ask which one uses it up).
+	newNA := func(name string, size int64, vol string) string {
+		if vol == "" {
+			vol = "vol_" + strings.ToLower(name)
+		}
+		l := NALun{Cluster: naCluster, SVM: naSVM, Volume: vol, LUN: strings.ToLower(name),
+			Node: []string{"ntap-01-01", "ntap-01-02"}[h32(vol)%2], Serial: fmt.Sprintf("%x", fmt.Sprintf("80Kd%08X", h32(name))),
 			Base: 0.3 + 0.5*frac(name), IOPS: 300 + 3000*frac(name+"i"), Delay: naNormalDelay}
 		l.Aggr = "aggr1_" + strings.TrimPrefix(l.Node, naCluster+"-")
 		l.Size = size
@@ -432,7 +439,11 @@ func Build(sc Scale) *Estate {
 			var naa string
 			switch plat {
 			case "netapp":
-				naa = newNA(name, size)
+				vol := fmt.Sprintf("vol_%s_g%d", strings.ToLower(strings.TrimSuffix(w.dsPrefix, "_")), (i-1)/6+1)
+				if clusterSeq[w.cluster] > 1 {
+					vol = fmt.Sprintf("vol_%s%d_g%d", strings.ToLower(strings.TrimSuffix(w.dsPrefix, "_")), clusterSeq[w.cluster], (i-1)/6+1)
+				}
+				naa = newNA(name, size, vol)
 			case "powerflex":
 				naa = newPF(name, size)
 			default:
@@ -537,7 +548,7 @@ func Build(sc Scale) *Estate {
 					for j := 0; j < k; j++ {
 						size, rname := int64(100+h32(vmName+fmt.Sprint(j))%900)<<30, fmt.Sprintf("%s_rdm%02d", vmName, j+1)
 						if plat == "netapp" {
-							rdmSet = append(rdmSet, newNA(rname, size))
+							rdmSet = append(rdmSet, newNA(rname, size, "vol_"+strings.ToLower(vmName)+"_rdm"))
 							continue
 						}
 						rsg := sg + "_RDM"

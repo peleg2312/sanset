@@ -55,7 +55,7 @@ func TestGameDaySimulated(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds a demo estate")
 	}
-	e, h, _ := gameDemo(t)
+	e, h, srv := gameDemo(t)
 	isClean := map[string]bool{}
 	clean := func(vc, name string) bool {
 		k := vc + "/" + name
@@ -116,7 +116,15 @@ func TestGameDaySimulated(t *testing.T) {
 					t.Logf("hop %s", b)
 				}
 			}
-			gameClues(t, h, sc, view, d)
+			full := view.Run.Vars // the player's view hides the root: read the stored run
+			if runs, err := srv.games().runs(context.Background()); err == nil {
+				for _, g := range runs {
+					if g.ID == view.Run.ID {
+						full = g.Vars
+					}
+				}
+			}
+			gameClues(t, h, sc, view, d, full)
 			var real Diagnosis
 			get(t, h, "/api/vms/"+vm.VC+"/"+vm.Name+"/diagnosis", &real)
 			if real.Verdict.State != "clean" {
@@ -212,23 +220,29 @@ func TestGameScore(t *testing.T) {
 	if !g.CauseOK || !g.WhereOK || !g.FixOK || g.Points < 100 {
 		t.Fatalf("%+v", g)
 	}
-	if len(fixOptions(sc, "y")) != 4 {
-		t.Fatal("4 fix options")
+	if len(fixOptions(sc, "y")) != 6 {
+		t.Fatal("6 fix options")
 	}
 }
 
 // gameClues walks a game's clue path the way the player clicks it: each
 // clue's number must show (bad or warn) in the practice view's "Why it is
 // slow" step it names, and each page it links must answer in practice.
-func gameClues(t *testing.T, h http.Handler, sc gameday.Scenario, view gameView, d Diagnosis) {
+func gameClues(t *testing.T, h http.Handler, sc gameday.Scenario, view gameView, d Diagnosis, full map[string]string) {
 	t.Helper()
 	hdr := map[string]string{practiceHeader: view.Run.ID}
-	for i, c := range gameday.FillClues(sc.Clues, view.Run.Vars) {
+	if sc.Root != nil && len(view.Run.Roots) < 3 {
+		t.Errorf("%s: the player picks the root from %d choices, want 3 or more", sc.ID, len(view.Run.Roots))
+	}
+	for i, c := range gameday.FillClues(sc.Clues, full) {
 		if strings.Contains(c.Page, "<") {
 			t.Errorf("%s clue %d: page link keeps a missing value: %s", sc.ID, i+1, c.Page)
 		}
 		if c.Hop != "" && !clueShows(d, c) {
 			t.Errorf("%s clue %d: step %q shows no %q as bad or warn (%s)", sc.ID, i+1, c.Hop, c.Check, c.Look)
+		}
+		if c.API != "" {
+			clueAPI(t, h, sc, view, i, c, full)
 		}
 		if host, ok := strings.CutPrefix(c.Page, "/events?host="); ok {
 			var ev eventsResp
@@ -243,6 +257,34 @@ func gameClues(t *testing.T, h http.Handler, sc gameday.Scenario, view gameView,
 	}
 	if len(gv.Hints) != len(sc.Clues) || gv.Hints[0].Page == "" || gv.Hints[len(gv.Hints)-1].Means != "" {
 		t.Errorf("%s: hints %+v", sc.ID, gv.Hints)
+	}
+}
+
+// clueAPI reads a clue's API in the practice view: Want must be there, and
+// a root must come before the other candidates the player picks from.
+func clueAPI(t *testing.T, h http.Handler, sc gameday.Scenario, view gameView, i int, c gameday.Clue, runs map[string]string) {
+	t.Helper()
+	path, want := c.API, c.Want // filled by FillClues
+	if strings.Contains(path+want, "<") {
+		t.Errorf("%s clue %d: API %s / %s keeps a missing value", sc.ID, i+1, path, want)
+		return
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", path, nil)
+	req.Header.Set(practiceHeader, view.Run.ID)
+	h.ServeHTTP(rec, req)
+	body := rec.Body.String()
+	at := strings.Index(body, want)
+	if rec.Code != 200 || at < 0 {
+		t.Errorf("%s clue %d: %s: %d, no %q in the answer", sc.ID, i+1, path, rec.Code, want)
+		return
+	}
+	if want == runs["root"] {
+		for _, o := range view.Run.Roots {
+			if j := strings.Index(body, o.Value); o.Value != want && j >= 0 && j < at {
+				t.Errorf("%s clue %d: %s lists %s before the root %s", sc.ID, i+1, path, o.Value, want)
+			}
+		}
 	}
 }
 

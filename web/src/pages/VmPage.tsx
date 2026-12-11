@@ -27,6 +27,7 @@ import { has, usePresent } from "../components/present";
 import { TeamNotes, notesQuery } from "../components/TeamNotes";
 import { LiveChecks, type LiveItem } from "../components/LiveCheck";
 import type { Diagnosis as DiagnosisData, DiagItem } from "../api";
+import { objLink } from "../api";
 import { maxShort, maxWhat } from "../format";
 
 const ranges = ["1h", "6h", "24h", "168h"];
@@ -151,10 +152,10 @@ function VmPageNow() {
           <AsOfButton />
         </div>
         <p className="vmmeta">
-          <Link to={`/vms?vc=${enc(vc)}`}>{vc}</Link>
-          {d.Cluster && <><span aria-hidden="true">·</span><Link to={`/vms?vc=${enc(vc)}&cluster=${enc(d.Cluster)}`}>{d.Cluster}</Link></>}
+          <Link to={objLink("vcenter", { name: vc })} title="vCenter">{vc}</Link>
+          {d.Cluster && <><span aria-hidden="true">·</span><Link to={objLink("vm-cluster", { vc, cluster: d.Cluster })} title="vSphere cluster">{d.Cluster}</Link></>}
           {d.Host && <><span aria-hidden="true">·</span><Link to={`/hosts/${enc(vc)}/${enc(d.Host)}`}>{d.Host}</Link></>}
-          {d.Datastore && <><span aria-hidden="true">·</span>{ds ? <Link to={`/luns/${enc(ds.naa)}`}>{d.Datastore}</Link> : <span>{d.Datastore}</span>}{d.DatastoreSize > 0 && <span className="muted">{bytes(d.DatastoreSize)}</span>}</>}
+          {d.Datastore && <><span aria-hidden="true">·</span><Link to={objLink("datastore", { vc, name: d.Datastore })} title="Open the datastore">{d.Datastore}</Link>{ds && <Link className="muted" to={`/luns/${enc(ds.naa)}`} title="Open its LUN">LUN</Link>}{d.DatastoreSize > 0 && <span className="muted">{bytes(d.DatastoreSize)}</span>}</>}
           {twins.length > 0 && <><span aria-hidden="true">·</span><span className="vm-twins">Same name in {twins.map((h, i) => <span key={h.Ref}>{i ? ", " : ""}<Link to={hitLink(h)}>{h.Where || h.Ref.split("/")[0]}</Link></span>)}: is this the right VM?</span></>}
         </p>
       </header>
@@ -661,8 +662,11 @@ function DiagBrain({ d, host }: { d: DiagnosisData; host: string }) {
   );
 }
 
-/** The array of a storage group item: its link is /luns?group=<array>/<group>. */
+/** The array of a storage group item: its link is the group page /o/pmax-sg?array=<array>&sg=<group>
+ * (or the LUN list's /luns?group=<array>/<group>). */
 function groupArray(i: DiagItem): string {
+  const p = /[?&]array=([^&]+)/.exec(i.Link ?? "");
+  if (p && (i.Link ?? "").startsWith("/o/pmax-sg")) return decodeURIComponent(p[1]);
   const m = /[?&]group=([^/&]+)\//.exec(i.Link ?? "");
   return m ? decodeURIComponent(m[1]) : "";
 }

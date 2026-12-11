@@ -334,6 +334,7 @@ func (s *Server) Handler() http.Handler {
 	s.planRoutes(mux)
 	s.followRoutes(mux)
 	s.whatIfRoutes(mux)
+	s.objRoutes(mux)
 	s.timeMachineRoutes(mux)
 	s.eventsRoutes(mux)
 	s.fpinRoutes(mux) // FPIN notices from the arrays (fpin.go, docs/powermax-105.md)

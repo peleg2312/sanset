@@ -160,8 +160,7 @@ func (s *Server) pmaxDeepQueries(q *queries, t *topology.Snapshot, d *topology.V
 
 // groupOf is the array and group of a group-step item (its link names both).
 func groupOf(it *DiagItem) (string, string) {
-	a, g, _ := strings.Cut(strings.TrimPrefix(it.Link, "/luns?group="), "/")
-	return a, g
+	return sgOfLink(it.Link)
 }
 
 // apply adds the checks to the steps already built and the SRDF directors
@@ -383,7 +382,7 @@ func (p *pmaxDeep) backItems(a string) []DiagItem {
 			checks = append(checks, Check{Label: "Compressed requests", Unit: "%", Now: &share, State: "ok",
 				Note: "share of its requests that compress or decompress data (CompressedReqs of Reqs)"})
 		}
-		it := DiagItem{Name: id, Sub: "back-end director, " + arrayName(a), Checks: checks}
+		it := DiagItem{Name: id, Sub: "back-end director, " + arrayName(a), Link: objHref("pmax-director", "array", a, "director", id), Checks: checks}
 		it.Status = worst(it.Checks)
 		out = append(out, it)
 	}
@@ -429,7 +428,7 @@ func (p *pmaxDeep) rdfItems(arrays []string) []DiagItem {
 			if s := ptr(p.rdfSvc, k); s != nil {
 				checks = append(checks, Check{Label: "SRDF I/O service time", Unit: "ms", Now: s, State: "ok"})
 			}
-			it := DiagItem{Name: id, Sub: "SRDF director, " + arrayName(a), Checks: checks}
+			it := DiagItem{Name: id, Sub: "SRDF director, " + arrayName(a), Link: objHref("pmax-director", "array", a, "director", id), Checks: checks}
 			it.Status = worst(it.Checks)
 			out = append(out, it)
 		}

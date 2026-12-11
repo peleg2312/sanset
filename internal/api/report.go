@@ -663,7 +663,7 @@ func vcHost(vc, host string) string {
 func causePage(c Cause) string {
 	switch {
 	case c.Kind == "group" && c.Array != "" && c.Group != "":
-		return "/luns?group=" + url.QueryEscape(c.Array+"/"+c.Group)
+		return objHref("pmax-sg", "array", c.Array, "sg", c.Group)
 	case c.Kind == "fabric":
 		return "/congestion"
 	case c.Array != "":

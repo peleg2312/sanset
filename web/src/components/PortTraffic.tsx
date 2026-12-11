@@ -40,7 +40,8 @@ export function PortTraffic({ sw, port }: { sw: string; port: string }) {
   // Bumped when new data is drawn, so the legend's "now" values show without waiting for a hover.
   const [, setDrawn] = useState(0);
   const d = q.data;
-  const empty = !!d && !d.Rx.length && !d.Tx.length;
+  // Empty only when no line has samples: a source with busy and TxWait but no byte counters still draws them.
+  const empty = !!d && !d.Rx.length && !d.Tx.length && !d.Util.length && !(d.TxWait ?? []).length && !(d.CRC ?? []).length;
 
   useEffect(() => {
     if (!d || empty || !el.current) return;

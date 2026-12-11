@@ -62,10 +62,13 @@ func attrName(kind, v string) (name, link string) {
 		return arrayName(v), "/luns?array=" + v
 	case topology.AttrDirector, topology.AttrFEPort:
 		arr, p, _ := strings.Cut(v, " ")
-		return p + " on " + arrayName(arr), ""
+		if strings.Contains(p, ":") {
+			return p + " on " + arrayName(arr), objHref("pmax-port", "array", arr, "port", p)
+		}
+		return p + " on " + arrayName(arr), objHref("pmax-director", "array", arr, "director", p)
 	case topology.AttrSG:
 		arr, sg, _ := strings.Cut(v, "/")
-		return sg + " on " + arrayName(arr), "/luns?group=" + v
+		return sg + " on " + arrayName(arr), objHref("pmax-sg", "array", arr, "sg", sg)
 	}
 	return v, ""
 }

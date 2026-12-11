@@ -490,7 +490,7 @@ func causeLink(c Cause) string {
 	case "fabric":
 		return "/congestion"
 	case "group":
-		return "/luns?group=" + url.QueryEscape(c.Array+"/"+c.Group)
+		return objHref("pmax-sg", "array", c.Array, "sg", c.Group)
 	}
 	return "/#problems"
 }

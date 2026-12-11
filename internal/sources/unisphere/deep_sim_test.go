@@ -17,6 +17,11 @@ func TestCycleSimDeep(t *testing.T) {
 	if testing.Short() {
 		t.Skip("one collector cycle per fault mode")
 	}
+	// Other tests of the package use the same source name and array ids
+	// against servers that refuse the deep categories: start with none refused.
+	deepMu.Lock()
+	deepOff = map[string]time.Time{}
+	deepMu.Unlock()
 	t.Setenv("SANSET_TEST_U4P_PW", "pw")
 	type want struct {
 		metric string

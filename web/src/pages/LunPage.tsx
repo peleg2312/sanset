@@ -1,3 +1,4 @@
+import { dellPoolHref, dellUnitHref } from "../dellLinks";
 import { WhoIsHurting } from "../components/Analysis";
 import { InvestigateButton } from "../components/InvestigateButton";
 import { lunHealthQ, lunQ, objLatencyQ } from "../queries";
@@ -8,7 +9,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { normalPhrase } from "../normalphrase";
 import { countLabel } from "../format";
-import { api, ApiError, aluaLine, arrayHref, arrayLabel, arrayLink, bytes, copyText, enc, ioMixText, latState, ms, notReadName, notReadShort, num, platformName, platformOf, qs, refLink, refName, type DeviceHealth, type DevicePath, type GroupHealth, portLink } from "../api";
+import { api, ApiError, aluaLine, arrayHref, arrayLabel, arrayLink, bytes, copyText, enc, ioMixText, latState, ms, notReadName, notReadShort, num, platformName, platformOf, qs, refLink, refName, type DeviceHealth, type DevicePath, type GroupHealth, portLink, objLink } from "../api";
 import { Failed } from "../components/Status";
 import { median, Spark, useStat } from "../components/Stats";
 import { kindTag } from "../components/kindTag";
@@ -509,13 +510,18 @@ function LunPageNow() {
           {d.RDMNoHosts && <b className="crit">stale RDM, no host sees it</b>}
           {d.NotRead && <Link className="ent" to={arrayLink(d.NotRead.Array)} title={d.NotRead.Reason}><small>Array</small><b className="warn">{d.NotRead.Array} not read</b></Link>}
           {pm && <Link className="ent" to={arrayHref(pm.Array, "groups", "powermax")} title={`PowerMax ${pm.Array}: its storage groups`}><small>Array</small><b>{arrayLabel(pm.Array)}</b></Link>}
-          {(pm?.StorageGroups ?? []).map((sg) => <Link key={sg} className="ent" to={`/luns?group=${enc(`${pm!.Array}/${sg}`)}`}><small>Group</small><b>{sg}</b></Link>)}
-          {ds.slice(0, 2).map((x) => <span key={x} className="ent static"><small>Datastore</small><b>{refName(x)}</b></span>)}
-          {pf && <span className="ent static"><small>Pool</small><b>{pf.Pool}</b></span>}
-          {na && <Link className="ent" to={`/luns${`?array=${enc(na.Cluster)}&q=${enc(`${na.SVM}/${na.Volume}/`)}`}`} title={`SVM ${na.SVM}, volume ${na.Volume}${na.Aggr ? `, aggregate ${na.Aggr}` : ""}${na.Node ? `, node ${na.Node}` : ""}`}><small>Volume</small><b>{na.SVM}/{na.Volume}</b></Link>}
-          {na?.Node && <span className="ent static"><small>Node</small><b>{na.Node}</b></span>}
+          {pm && <Link className="ent" to={dellPoolHref("powermax", pm.Array, "")} title="The array's storage resource pool: capacity and the busiest groups"><small>SRP</small><b>pool</b></Link>}
+          {(pm?.StorageGroups ?? []).map((sg) => <Link key={sg} className="ent" to={dellUnitHref("powermax", pm!.Array, sg)} title={`Storage group ${sg}: its numbers, host I/O limit, devices and VMs`}><small>Group</small><b>{sg}</b></Link>)}
+          {ds.slice(0, 2).map((x) => <Link key={x} className="ent" to={objLink("datastore", { vc: x.slice(0, x.indexOf("/")), name: refName(x) })}><small>Datastore</small><b>{refName(x)}</b></Link>)}
+          {pf && <Link className="ent" to={objLink("pflex-system", { system: pf.System })}><small>PowerFlex</small><b>{pf.System}</b></Link>}
+          {pf && <Link className="ent" to={dellPoolHref("powerflex", pf.System, pf.Pool)} title={`Pool ${pf.Pool}: rebuild, capacity, the volumes and VMs that share it`}><small>Pool</small><b>{pf.Pool}</b></Link>}
+          {pf && <Link className="ent" to={dellUnitHref("powerflex", pf.System, pf.Name)}><small>Volume</small><b>{pf.Name}</b></Link>}
+          {na && <Link className="ent" to={objLink("netapp-volume", { cluster: na.Cluster, svm: na.SVM, volume: na.Volume })} title={`Open volume ${na.Volume}: its QoS, numbers, the other LUNs, datastores and VMs in it`}><small>Volume</small><b>{na.Volume}</b></Link>}
+          {na?.Aggr && <Link className="ent" to={objLink("netapp-aggr", { cluster: na.Cluster, aggr: na.Aggr })} title={`Open aggregate ${na.Aggr}: how busy it is and who else is on it`}><small>Aggregate</small><b>{na.Aggr}</b></Link>}
+          {na?.Node && <Link className="ent" to={objLink("netapp-node", { cluster: na.Cluster, node: na.Node })} title={`Open node ${na.Node}`}><small>Node</small><b>{na.Node}</b></Link>}
+          {na && <Link className="ent" to={objLink("netapp-svm", { cluster: na.Cluster, svm: na.SVM })} title={`Open SVM ${na.SVM}`}><small>SVM</small><b>{na.SVM}</b></Link>}
           {d.VAST && <Link className="ent" to={arrayHref(d.VAST.Cluster, "groups", "vast")} title={`VAST cluster ${d.VAST.Cluster}`}><small>VAST</small><b>{d.VAST.Cluster}</b></Link>}
-          {d.VAST && <span className="ent static" title={[d.VAST.View && `subsystem view ${d.VAST.View}`, d.VAST.Tenant && `tenant ${d.VAST.Tenant}`].filter(Boolean).join(", ")}><small>Volume</small><b>{d.VAST.Name}</b></span>}
+          {d.VAST && <Link className="ent" to={dellUnitHref("vast", d.VAST.Cluster, d.VAST.Name)} title={[d.VAST.View && `subsystem view ${d.VAST.View}`, d.VAST.Tenant && `tenant ${d.VAST.Tenant}`].filter(Boolean).join(", ")}><small>Volume</small><b>{d.VAST.Name}</b></Link>}
           {d.VAST?.Hosts?.length ? <span className="ent static" title={d.VAST.Hosts.map((x) => `${x.Name}${x.ESXi ? " (ESXi)" : ""}`).join(", ")}><small>Mapped to</small><b>{d.VAST.Hosts.length === 1 ? d.VAST.Hosts[0].Name : `${num(d.VAST.Hosts.length)} hosts`}</b></span> : null}
           {pm && <span className="ent static"><small>Unisphere</small><b>{pm.Unisphere}</b></span>}
           <a className="ent" href="#h-del" title="Can I remove it?"><small>Remove?</small><b className={vtone === "ok" ? undefined : vtone}>{vtitle.split(":")[0]}</b></a>

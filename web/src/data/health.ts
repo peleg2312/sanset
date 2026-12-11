@@ -99,14 +99,14 @@ export function elemLink(el: string): string {
     case "vcenter": return `/vms?vc=${enc(v)}`;
     case "ds": return `/luns?vc=${enc(a)}&q=${enc(r)}`; // the VM list does not search datastore names: it listed nothing
     case "lun": return `/luns/${enc(v)}`;
-    case "sg": return `/luns?group=${enc(v)}`;
+    case "sg": return `/o/pmax-sg?array=${enc(a)}&sg=${enc(r)}`;
     case "array": return arrayHref(a);
     case "ontap": return arrayHref(a, undefined, "ontap");
-    case "pfsystem": return arrayHref(a, undefined, "powerflex");
-    case "director": return arrayHref(a, "frontend", "powermax");
+    case "pfsystem": return `/o/pflex-system?system=${enc(a)}`;
+    case "director": return `/o/pmax-director?array=${enc(a)}&director=${enc(r)}`;
     case "srdf": return `/replication?kind=srdf&array=${enc(a)}&q=${enc(r)}&show=all`;
-    case "pfvol": return `/luns?pfvolume=${enc(v)}`;
-    case "pfpool": return `/heatmap?platform=powerflex&array=${enc(a)}`;
+    case "pfvol": return `/o/pflex-volume?system=${enc(a)}&volume=${enc(r)}`;
+    case "pfpool": return `/o/pflex-pool?system=${enc(a)}&pool=${enc(r)}`;
     // The array page's volumes tab, searched; the ONTAP heatmap is empty without Harvest volume latency.
     case "navol": return `${arrayHref(a, "groups", "ontap")}&uq=${enc(rest[rest.length - 1] ?? "")}`;
     case "aggr": return `${arrayHref(a, "groups", "ontap")}&uq=${enc(r)}`;

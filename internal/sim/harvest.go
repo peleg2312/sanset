@@ -262,7 +262,14 @@ func (e *Estate) harvestBase(idx int) http.Handler {
 		mu.Lock()
 		defer mu.Unlock()
 		b = bytes.Buffer{}
-		e.harvestPerf(vols, time.Now().Unix(), line)
+		var lunLines []promLine // volume perf and QoS fold the LUNs' numbers (harvest_volperf.go)
+		e.harvestPerf(vols, time.Now().Unix(), func(n string, l map[string]string, v float64) {
+			if strings.HasPrefix(n, "lun_") {
+				lunLines = append(lunLines, promLine{name: n, l: l, v: v})
+			}
+			line(n, l, v)
+		})
+		harvestVolPerf(vols, lunLines, line)
 		e.ontapDeepPerf(idx, vols, time.Now().Unix(), line) // inside the node (faults_ontap_deep.go)
 		harvestEMS(idx, time.Now().Unix(), line)
 		e.ontapPerfFault(idx, &b) // faults_ontap_perf.go

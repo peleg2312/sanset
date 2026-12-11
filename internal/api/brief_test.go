@@ -189,7 +189,7 @@ func TestBriefBadDayCountsAndLinks(t *testing.T) {
 		{Cause{Kind: "pool", Array: "pf 1"}, "/heatmap?platform=powerflex&array=pf+1"},
 		{Cause{Kind: "director", Array: "0412"}, "/neighbours"},
 		{Cause{Kind: "array", Array: "0412"}, "/luns?slow=1&array=0412"},
-		{Cause{Kind: "group", Array: "0412", Group: "SG_A"}, "/luns?group=0412%2FSG_A"},
+		{Cause{Kind: "group", Array: "0412", Group: "SG_A"}, "/o/pmax-sg?array=0412&sg=SG_A"},
 		{Cause{Kind: "fabric"}, "/congestion"},
 		{Cause{Kind: "writepend", Array: "0702"}, "/luns?slow=1&array=0702"},
 		{Cause{Kind: "srdf", Array: "0412", Group: "11"}, "/replication"},

@@ -709,7 +709,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 		for _, name := range sortedKeys(e.ESX) {
 			if c := e.ESX[name].Cluster; c != "" && !seenCl[c] {
 				seenCl[c] = true
-				w.searchAt("cluster", "/vms?vc="+url.QueryEscape(e.VC)+"&cluster="+url.QueryEscape(c), c, "", e.VC)
+				w.searchAt("cluster", "/o/vm-cluster?cluster="+url.QueryEscape(c)+"&vc="+url.QueryEscape(e.VC), c, "", e.VC)
 			}
 		}
 		for _, name := range sortedKeys(e.ESX) {

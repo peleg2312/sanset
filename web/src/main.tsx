@@ -50,6 +50,7 @@ const HostPage = page(pages.HostPage, "HostPage");
 const LunList = page(pages.LunList, "LunList");
 const LunPage = page(pages.LunPage, "LunPage");
 const OcpPage = page(pages.OcpPage, "OcpPage");
+const ObjectPage = page(pages.ObjectPage, "ObjectPage");
 const AskPage = page(pages.AskPage, "AskPage");
 const SettingsPage = page(pages.SettingsPage, "SettingsPage");
 const ChangePage = page(pages.ChangePage, "ChangePage");
@@ -119,6 +120,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="luns" element={<LunList />} />
               <Route path="luns/:naa" element={<LunPage />} />
               <Route path="ocp" element={<OcpPage />} />
+              <Route path="o/:kind" element={<ObjectPage />} />
               <Route path="arrays" element={<ArrayList />} />
               <Route path="arrays/:name" element={<ArrayPage />} />
               <Route path="fabric" element={<FabricList />} />
