@@ -80,7 +80,6 @@ type picker struct {
 	targets               map[string][]string
 	flowHot               map[string][2]float64       // initiator FCID -> extra array ms, extra fabric ms
 	onSw                  func(sw string, f int) bool // when set: the switches the host's HBAs may log in on (fabric f)
-	relaxReserved         bool                        // ONTAP fallback: groups and arrays other cases reserved may be used
 }
 
 func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
@@ -310,16 +309,6 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 			return l.SmartZone || len(e.naLIFsAt[f][sw]) > 0
 		}
 		v := p.pick("na-"+code, story, scope, false)
-		if v == nil && scope == "shared" {
-			// A small estate (the AI eval's 8,000 VMs) has few hosts at the ONTAP
-			// cluster's site, and without ISLs the ONTAP cases can use only those;
-			// the PowerMax cases may have reserved all of them. Take one anyway:
-			// the VM's ONTAP LUN carries this case. Only cases that found no host
-			// at all come here, so the others keep the hosts they always had.
-			p.relaxReserved = true
-			v = p.pick("na-"+code, story, scope, false)
-			p.relaxReserved = false
-		}
 		p.onSw = nil
 		if v == nil {
 			return nil
@@ -535,7 +524,7 @@ func (p *picker) pick(code, story, scope string, analytics bool) *VMInfo {
 		hk := v.VC + "/" + v.Host
 		gk := v.Array + "/" + v.Group
 		if !candidate(v.Name) || v.RDMs > 0 || v.Hot > 0 || v.Host == faultHost || v.Host == unzonedHost ||
-			p.usedHost[hk] || !p.relaxReserved && (p.reserved[gk] || p.reservedArr[v.Array]) {
+			p.usedHost[hk] || p.reserved[gk] || p.reservedArr[v.Array] {
 			continue
 		}
 		// Shared hosts take two cases; three for the ONTAP cases (each its own

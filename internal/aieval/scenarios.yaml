@@ -4,7 +4,7 @@
 # list questions with one right set of filters. Add your own in this format
 # and run them with -scenarios.
 version: 1
-estate: {vcenters: 14, hosts: 600, vms: 8000}
+estate: {vcenters: 14, hosts: 1270, vms: 18090}
 scenarios:
   # ---- Why is this VM slow: the cause SANset's diagnosis finds ----
   - id: why-ora-prod-db71

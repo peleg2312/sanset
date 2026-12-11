@@ -58,8 +58,8 @@ feature: `ask`, `ask_tables`, `change_plan`, `alert_drafts`, `incident_titles`. 
 
 ## 4. Evaluation: `sanset ai-eval`
 
-Runs a suite of questions with known answers through Ask SANset (the real handler) over the demo estate (8,000
-VMs, built in about 5 s in a temp folder, with its fake metrics, in process) and scores each answer:
+Runs a suite of questions with known answers through Ask SANset (the real handler) over the demo estate (18,090
+VMs, built in about 8 s in a temp folder, with its fake metrics, in process) and scores each answer:
 
 - **cause**: the diagnosis code the demo plants on the VM, or its words, appears in the answer;
 - **table**: the question compiled to exactly the expected list and filters; **chart**: it became a chart;
@@ -91,7 +91,8 @@ The shipped suite is `internal/aieval/scenarios.yaml` (20 scenarios: 12 diagnosi
 
 ```yaml
 version: 1
-estate: {vcenters: 14, hosts: 600, vms: 8000}   # the demo plants every cause from about 600 hosts
+estate: {vcenters: 14, hosts: 1270, vms: 18090}   # half the site: without ISLs the ONTAP cases need
+                                                  # enough hosts at the cluster's site (600 hosts gave none)
 scenarios:
   - id: why-ora-prod-db71
     question: Why is ora-prod-db71 slow?
