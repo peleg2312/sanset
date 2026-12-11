@@ -125,6 +125,8 @@ type Server struct {
 	advFrom     config.Advisories
 	advCache    cache[*advEstateSet] // versions of every object, 5 minutes
 	ransomCache cache[*ransomSet]    // ransomware signals (ransomware.go)
+
+	storeCache cache[MetricsStorage] // metric storage disk and days left (metrics_storage.go)
 	// Workload fingerprints from the collector (fingerprints.go).
 	fpCache       cache[*fingerprint.Report]
 	fpDetailCache cache[*fingerprint.Detail]

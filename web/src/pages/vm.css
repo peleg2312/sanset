@@ -240,3 +240,4 @@
 .vr .vr-l li.usual { color: var(--muted); }
 .vr .vr-flag { margin: 0 0 8px; padding: 6px 10px; border-left: 3px solid var(--crit, #cf3f1c); background: #fff4ef; font-size: 13px; }
 .vr-band { display: inline-block; width: 14px; height: 8px; background: rgba(75,58,156,.15); border: 0 !important; vertical-align: middle; }
+.vr .vr-l li.vr-cfg { list-style: none; margin: 0 0 6px -18px; padding: 6px 10px; border-left: 3px solid var(--warn, #8a5a00); background: #fbf3e4; }

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type JSX } from "react";
-import { useNavigate } from "react-router-dom";
-import { naLIFHref } from "../data/objects";
+import { Link, useNavigate } from "react-router-dom";
+import { naLIFHref, objLink } from "../data/objects";
+import { dellPoolHref, pmaxPortHref } from "../dellLinks";
 import { type AluaState, anaTag, arrayLabel, arrayLink, enc, fiLink, latState, ms, ratio, shortNAA, type FEPortHealth, type FIHealth, type GroupHealth, type HopHealth, type Measure, type NALUN, type PathRow, type Platform, type PortHealth, type Target, type VMDetail, type VolumeHealth, portLink, txWaitCauseText } from "../api";
 import { boxDevices, dsName } from "../vmds";
 import { fiLane } from "../fistate";
@@ -249,6 +250,8 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
       at: `hba:${wwpn}`, label: fabric ? `Fabric ${fabric}` : "Fabric unknown", value: `HBA ${shortW(wwpn)}`, title: p.LoginUnknown && blind ? `${wwpn}: ${p.LoginUnknown}` : wwpn,
       sub: blind ? (seen < ps.length ? `sees ${seen} of ${ps.length}` : p.LoginUnknown ? "login not known" : "switches not polled") : !p.Switch ? "not logged in" : seen < ps.length ? `sees ${seen} of ${ps.length}` : ps.length > 1 ? `sees all ${ps.length}` : "logged in",
       state: blind ? (seen < ps.length ? "warn" : "unknown") : !p.Switch ? "crit" : seen < ps.length ? "warn" : "ok",
+      // The HBA's own place: its host's paths tab (every HBA, its fabric, login and LUNs seen).
+      to: p.Host ? `/hosts/${enc(p.VC)}/${enc(p.Host)}?sec=paths` : undefined,
     };
     const fi: Card = p.UCSDomain
       ? fiCard(p, fis?.get(`${p.UCSDomain}/${p.FISide}`))
@@ -289,7 +292,7 @@ function buildRows(paths: PathRow[], ports: Map<string, PortHealth>, every: bool
           value: `${t.FEPort || t.LIF || lif}${more}`,
           title: `${t.FEPort ? `${pmaxName(t.Array ?? "")} port ${t.FEPort}` : t.LIF ? `NetApp ${t.Cluster} SVM ${t.SVM} FC LIF ${t.LIF}${t.HomeNode ? ` (home ${t.HomeNode} ${t.HomePort ?? ""})`.replace(" )", ")") : ""}${t.Node && t.Node !== t.HomeNode ? ` now on ${t.Node}` : ""}${t.ALUA ? `, ${t.ALUA}` : ""}` : `NetApp ONTAP FC LIF${naCl.length ? ` (${naCl.join(", ")}, from the LUNs on this HBA)` : ""}`} ${t.WWPN}, zone ${t.Zone}${extra > 0 ? `; ${extra} more port${extra > 1 ? "s" : ""}, the worst is shown` : ""}${outside}`,
           // The array's port is the card's value, so the card opens the array (a NetApp LIF its own page); the switch port is one hop left.
-          sub: h.sub, state: h.state, to: t.FEPort && t.Array ? arrayLink(t.Array, "powermax") : t.LIF ? naLIFHref(t.WWPN) : t.Cluster ? arrayLink(t.Cluster, "ontap") : t.Switch ? portLink(t.Switch, t.SwitchPort) : undefined,
+          sub: h.sub, state: h.state, to: t.FEPort && t.Array ? pmaxPortHref(t.Array, t.FEPort) : t.LIF ? naLIFHref(t.WWPN) : t.Cluster ? arrayLink(t.Cluster, "ontap") : t.Switch ? portLink(t.Switch, t.SwitchPort) : undefined,
         };
       }
       return {
@@ -649,16 +652,16 @@ export function SanPath(props: {
     let group: Card;
     if (k.startsWith("pf:")) {
       const [sys, pool] = k.slice(3).split("/");
-      group = { label: `${sys} pool`, value: pool || "pool", sub: gs.sub, state: gs.state === "none" ? "ok" : gs.state, title: `PowerFlex system ${sys}, pool ${pool}` };
+      group = { label: `${sys} pool`, value: pool || "pool", sub: gs.sub, state: gs.state === "none" ? "ok" : gs.state, title: `PowerFlex system ${sys}, pool ${pool}`, to: pool ? dellPoolHref("powerflex", sys, pool) : undefined };
     } else if (k.startsWith("na:")) {
       const [cl, svm, vol] = k.slice(3).split("/");
       group = { label: cl !== "?" ? `NetApp ${cl}` : "NetApp", value: vol || "ONTAP", sub: cl !== "?" && gs.sub ? gs.sub : cl !== "?" ? `SVM ${svm}` : gs.sub, state: gs.state === "none" ? "ok" : gs.state,
-        title: cl !== "?" ? `ONTAP cluster ${cl}, SVM ${svm}, volume ${vol}` : "ONTAP LUN; Harvest has no labels for it", to: cl !== "?" ? `/luns?array=${enc(cl)}&platform=ontap&q=${enc(`${svm}/${vol}/`)}` : undefined };
+        title: cl !== "?" ? `ONTAP cluster ${cl}, SVM ${svm}, volume ${vol}` : "ONTAP LUN; Harvest has no labels for it", to: cl !== "?" && vol ? objLink("netapp-volume", { cluster: cl, svm, volume: vol }) : undefined };
     } else if (k === "?") {
       group = { label: "Storage", value: "not known", sub: "no array data", state: "unknown" };
     } else {
       const [array, g] = k.split("/");
-      group = { at: `group:${k}`, label: pmaxName(array), title: `PowerMax ${array}`, value: g || "no storage group", sub: g ? gs.sub : "LUN in no group", state: g ? gs.state : "crit", to: g ? groupLink(array, g) : undefined };
+      group = { at: `group:${k}`, label: pmaxName(array), title: `PowerMax ${array}`, value: g || "no storage group", sub: g ? gs.sub : "LUN in no group", state: g ? gs.state : "crit", to: g ? objLink("pmax-sg", { array, sg: g }) : undefined };
     }
     // PowerMax: "device 014D6" says it is the array's device ID, not the end of the NAA (the card's title has the NAA).
     const devLabel = (d: Disk) => (d.platform === "netapp" ? "NetApp LUN" : d.platform === "powerflex" ? "PowerFlex volume" : d.platform === "powermax" ? `PowerMax ${kind(d) === "RDM" ? "RDM" : "LUN"}${d.device ? ", device ID" : ""}` : `${kind(d)} LUN`);
@@ -1051,4 +1054,67 @@ function monoFit(s: string): number {
 
 function clip(s: string, n: number): string {
   return s.length > n ? `${s.slice(0, n - 1)}…` : s;
+}
+
+/**
+ * Every object on the VM's path as a link, by layer, so each one opens its own page:
+ * host, HBAs, fabric interconnects, switch ports, zones, array ports (LIF or FE port),
+ * nodes or directors, volumes or storage groups, LUNs, aggregates or pools, arrays.
+ * The drawing above has room for one card per hop; this row names all of them.
+ */
+export function PathObjects({ paths, selected }: { paths: PathRow[]; selected?: string }) {
+  const rows = selected ? paths.filter((p) => p.NAA === selected) : paths;
+  const layers: [string, Map<string, string>][] = [
+    ["Host", new Map()], ["HBAs", new Map()], ["Fabric interconnects", new Map()], ["Switch ports", new Map()], ["Zones", new Map()],
+    ["Array ports", new Map()], ["Nodes and directors", new Map()], ["Volumes and groups", new Map()], ["LUNs", new Map()],
+    ["Aggregates and pools", new Map()], ["Arrays", new Map()],
+  ];
+  const add = (i: number, label: string, to: string) => { if (label && to && !layers[i][1].has(label)) layers[i][1].set(label, to); };
+  for (const p of rows) {
+    if (p.Host) {
+      add(0, p.Host.split(".")[0], `/hosts/${enc(p.VC)}/${enc(p.Host)}`);
+      if (p.WWPN) add(1, `HBA ${shortW(p.WWPN)}`, `/hosts/${enc(p.VC)}/${enc(p.Host)}?sec=paths`);
+    }
+    if (p.UCSDomain) add(2, `${p.UCSDomain} FI-${p.FISide}`, fiLink(p.UCSDomain, p.FISide));
+    if (p.Switch) add(3, `${p.Switch} ${p.SwitchPort}`, portLink(p.Switch, p.SwitchPort));
+    for (const t of p.Targets ?? []) {
+      if (t.Zone && p.Fabric) add(4, t.Zone, objLink("mds-zone", { fabric: p.Fabric, vsan: p.VSAN ? String(p.VSAN) : undefined, name: t.Zone }));
+      if (t.Switch) add(3, `${t.Switch} ${t.SwitchPort}`, portLink(t.Switch, t.SwitchPort));
+      if (t.FEPort && t.Array) {
+        add(5, t.FEPort, pmaxPortHref(t.Array, t.FEPort));
+        add(6, t.FEPort.split(":")[0], objLink("pmax-director", { array: t.Array, director: t.FEPort.split(":")[0] }));
+      } else if (t.LIF) {
+        add(5, t.LIF, naLIFHref(t.WWPN));
+        const node = t.Node || t.HomeNode;
+        if (node && t.Cluster) add(6, node, objLink("netapp-node", { cluster: t.Cluster, node }));
+      }
+    }
+    const na = p.NetApp;
+    if (na?.Cluster) {
+      if (na.Volume) add(7, na.Volume, objLink("netapp-volume", { cluster: na.Cluster, svm: na.SVM, volume: na.Volume }));
+      if (na.Node) add(6, na.Node, objLink("netapp-node", { cluster: na.Cluster, node: na.Node }));
+      if (na.Aggr) add(9, na.Aggr, objLink("netapp-aggr", { cluster: na.Cluster, aggr: na.Aggr }));
+      add(10, `NetApp ${na.Cluster}`, arrayLink(na.Cluster, "ontap"));
+    } else if (p.PFSystem) {
+      if (p.PFVolume) add(7, p.PFVolume, objLink("pflex-volume", { system: p.PFSystem, volume: p.PFVolume }));
+      if (p.PFPool) add(9, p.PFPool, dellPoolHref("powerflex", p.PFSystem, p.PFPool));
+      add(10, `PowerFlex ${p.PFSystem}`, objLink("pflex-system", { system: p.PFSystem }));
+    } else if (p.Array) {
+      for (const g of p.StorageGroups ?? []) add(7, g, objLink("pmax-sg", { array: p.Array, sg: g }));
+      add(10, arrayLabel(p.Array), arrayLink(p.Array, p.Platform === "vast" ? "vast" : "powermax"));
+    }
+    if (p.NAA) add(8, p.Device || shortNAA(p.NAA), `/luns/${enc(p.NAA)}`);
+  }
+  const shown = layers.filter(([, m]) => m.size > 0);
+  if (!shown.length) return null;
+  return (
+    <dl className="pobj" aria-label="Everything on this path">
+      {shown.map(([name, m]) => (
+        <div key={name}>
+          <dt>{name}</dt>
+          <dd>{[...m.entries()].slice(0, 12).map(([label, to]) => <Link key={label} to={to}>{label}</Link>)}{m.size > 12 ? <span className="muted">+{m.size - 12}</span> : null}</dd>
+        </div>
+      ))}
+    </dl>
+  );
 }

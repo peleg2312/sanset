@@ -1026,3 +1026,9 @@ details.ar-nodes > summary { cursor: pointer; padding: 10px 16px; font-weight: 6
 details.ar-nodes[open] > summary { margin-bottom: 10px; }
 .vmp-budget > .pn { border: 0; box-shadow: none; border-radius: 0; margin: 0; }
 .vmp-lview button h2 { color: inherit; }
+/* SanPath PathObjects: every object on the VM's path, one line per layer, each a link to its page. */
+.pobj { margin: 10px 16px 14px; font-size: 13px; border-top: 1px solid var(--line-2); padding-top: 8px; }
+.pobj > div { display: flex; gap: 10px; align-items: baseline; padding: 3px 0; }
+.pobj dt { flex: none; width: 150px; color: var(--muted); font-size: 12px; }
+.pobj dd { margin: 0; display: flex; flex-wrap: wrap; gap: 2px 14px; min-width: 0; }
+.pobj dd a { white-space: nowrap; text-decoration: underline; text-decoration-color: #c9bcae; text-underline-offset: 2px; }

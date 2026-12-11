@@ -1,3 +1,4 @@
+import { RangePicker, rangeWords, useChartRange } from "../components/RangePicker";
 import "uplot/dist/uPlot.min.css";
 import { ErrText } from "./ErrText";
 import { useEffect, useRef, useState } from "react";
@@ -16,7 +17,6 @@ const UTIL = "rgba(30,27,46,.5)";
 const WAIT = "#cf3f1c";
 const pad = (n: number) => String(n).padStart(2, "0");
 const hhmm = (t: number) => { const d = new Date(t * 1000); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
-const rangeText: Record<string, string> = { "24h": "24 hours", "7d": "7 days", "30d": "30 days" };
 
 /** Bytes per second, short: "1.2 GB/s", "–" for none. */
 export function rate(v: number | null | undefined): string {
@@ -32,7 +32,7 @@ export const portHistQ = (sw: string, port: string, range: string) => ({
 });
 
 export function PortTraffic({ sw, port }: { sw: string; port: string }) {
-  const [range, setRange] = useState("24h");
+  const [range, setRange] = useChartRange("24h");
   const q = useQuery(portHistQ(sw, port, range));
   const el = useRef<HTMLDivElement>(null);
   const data = useRef<uPlot.AlignedData | null>(null);
@@ -84,9 +84,7 @@ export function PortTraffic({ sw, port }: { sw: string; port: string }) {
   }, [d, empty]);
 
   const picker = (
-    <span className="seg sm pt-rng" role="group" aria-label="Traffic range">
-      {(["24h", "7d", "30d"] as const).map((r) => <button key={r} type="button" aria-pressed={range === r} onClick={() => setRange(r)}>{r === "24h" ? "24 h" : r === "7d" ? "7 days" : "30 days"}</button>)}
-    </span>
+    <RangePicker value={range} onChange={setRange} className="pt-rng" />
   );
   if (q.isError) {
     const e = q.error;
@@ -113,7 +111,7 @@ export function PortTraffic({ sw, port }: { sw: string; port: string }) {
         {picker}
       </div>
       {q.isPending ? <div className="skel" style={{ height: HEIGHT + 22 }} role="status" aria-label="Loading traffic" /> : empty ? (
-        <p className="note pt-empty">No traffic samples for {port} in the last {rangeText[range]}.</p>
+        <p className="note pt-empty">No traffic samples for {port} in the last {rangeWords(range)}.</p>
       ) : (
         <>
           <ul className="lat-legend" aria-label="Legend">
@@ -121,10 +119,10 @@ export function PortTraffic({ sw, port }: { sw: string; port: string }) {
             <li><span className="lat-sw" style={{ borderTop: `2px solid ${TX}` }} aria-hidden="true" />Tx<b>{rate(val(2))}</b></li>
             {d!.Util.length > 0 && <li title="Link use: the busier direction, share of line rate"><span className="lat-sw" style={{ borderTop: `1px dashed ${UTIL}` }} aria-hidden="true" />Busy<b>{pctText(val(3))}</b></li>}
             {d!.TxWait.length > 0 && <li title="Time the port had frames to send and no credits"><span className="lat-sw" style={{ borderTop: `1px solid ${WAIT}` }} aria-hidden="true" />TxWait<b>{pctText(val(4))}</b></li>}
-            <li title={`CRC errors in the last ${rangeText[range]}`}>CRC errors<b className={crc > 0 ? "crit" : undefined}>{crc > 0 ? num(Math.round(crc)) : "none"}</b></li>
+            <li title={`CRC errors in the last ${rangeWords(range)}`}>CRC errors<b className={crc > 0 ? "crit" : undefined}>{crc > 0 ? num(Math.round(crc)) : "none"}</b></li>
             {at != null && <li className="lat-at">{hover == null ? "now" : d!.End - d!.Start > 86400 ? `${fmtDayMonth(at * 1000)} ${hhmm(at)}` : hhmm(at)}</li>}
           </ul>
-          <div ref={el} className="lat-plot pt-plot" role="img" aria-label={`Traffic of ${port}, last ${rangeText[range]}`} onMouseLeave={() => setHover(null)} />
+          <div ref={el} className="lat-plot pt-plot" role="img" aria-label={`Traffic of ${port}, last ${rangeWords(range)}`} onMouseLeave={() => setHover(null)} />
         </>
       )}
       {d?.Errors?.length ? <p className="note warn">Some lines are missing: <ErrText list={d.Errors} /></p> : null}

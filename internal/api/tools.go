@@ -1787,6 +1787,15 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "metrics_storage", Title: "Metric storage: used, free, days left",
+		Description: "SANset's own metrics database (each VictoriaMetrics copy): disk used and free, the floor where it stops taking writes, " +
+			"retention, samples per second, bytes per sample, GB per day, days left at this rate and the size it settles at once retention deletes old data.",
+		Schema: obj(map[string]any{}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.get(ctx, "/api/system/metrics-storage", nil)
+		},
+	},
+	{
 		Name: "source_fields", Title: "Expected source fields found or missing",
 		Description: "Site assumptions: for each source, which of the fields, keys and labels SANset expects in its answers were found, " +
 			"missing or read under another spelling in the last answers, and the pages a missing field empties. " +

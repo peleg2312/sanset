@@ -1,3 +1,4 @@
+import { RangePicker, useChartRange } from "../components/RangePicker";
 import { WhoIsHurting } from "../components/Analysis";
 import { InvestigateButton } from "../components/InvestigateButton";
 import { CopyTicket } from "../components/CopyTicket";
@@ -8,7 +9,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api, bps, iops, kilo, mbPerSec, num, type MaxKind, splitText, type VMStat, hitLink, qs, type Hit, arrayLabel, arrayLink, bytes, copyText, enc, issueText, latState, ms, platformName, refLink, refName, type HopHealth, type VMDetail, type VolumeHealth, portLink, aluaLine, shortNAA } from "../api";
 import { Failed } from "../components/Status";
 import { PathIOCard } from "../components/PathIO";
-import { SanPath, devName, diskHealth, disksOf, pathProblems, type Disk, type PathMode, type Problem } from "../components/SanPath";
+import { PathObjects, SanPath, devName, diskHealth, disksOf, pathProblems, type Disk, type PathMode, type Problem } from "../components/SanPath";
 import { VmDiskChart } from "../components/VmDiskChart";
 import { LatencyBudget } from "../components/LatencyBudget";
 import { VmLoadFor } from "../components/VmLoad";
@@ -33,8 +34,6 @@ import type { Diagnosis as DiagnosisData, DiagItem } from "../api";
 import { objLink } from "../api";
 import { maxShort, maxWhat } from "../format";
 
-const ranges = ["1h", "6h", "24h", "168h"];
-const rangeLabel: Record<string, string> = { "1h": "1 hour", "6h": "6 hours", "24h": "24 hours", "168h": "7 days" };
 
 // The VM page, top to bottom: who it is and its numbers at a glance, why it
 // is slow (if it is), the latency chart, the SAN path with its disks as a tab beside it, and the
@@ -76,7 +75,7 @@ function VmPageNow() {
   const want = sp.get("disk") ?? "";
   const selected = disks.some((x) => x.naa === want) ? want : disks.length === 1 ? disks[0].naa : "";
   const mode = (sp.get("paths") as PathMode) || "grouped";
-  const range = sp.get("range") ?? "6h";
+  const [range, setRange] = useChartRange();
   const setMany = (kv: Record<string, string>) => setSp((prev) => {
     const n = new URLSearchParams(prev);
     for (const [k, v] of Object.entries(kv)) {
@@ -173,7 +172,7 @@ function VmPageNow() {
 
       <PathStrip stops={vmStops(d, vc, disks, plats, fabrics, hbas.size, upHBAs.size, fc, dg.data, vmSt, hq.isPending || dg.isPending, () => openTab("path"))} />
       <TargetPorts ports={hops?.TargetPorts} notes={hops?.PortNotes} />
-      <PathLatencyBlock vm={`${vc}/${name}`} />
+      <PathLatencyBlock vm={`${vc}/${name}`} vmMs={hops?.Write.Now} slowMs={slowLimit(hops)} names={disks.map((x) => ({ naa: x.naa, name: x.na?.LUN || devName(x), array: x.array || (x.na ? `NetApp ${x.na.Cluster}` : "") }))} />
 
       {/* Load: IOPS, MB/s and latency now, read and write. */}
       <VmLoadFor vc={vc} name={name} hops={hops} />
@@ -189,9 +188,7 @@ function VmPageNow() {
             <button type="button" aria-pressed={lview === "time"} onClick={() => setLview("time")}><h2 id="lat-h" style={{ display: "inline", font: "inherit" }}>How fast its disks answer</h2></button>
             <button type="button" aria-pressed={lview === "layers"} onClick={() => setLview("layers")}>Where the latency comes from</button>
           </div>
-          <div className="seg sm" role="group" aria-label="Range">
-            {ranges.map((r) => <button key={r} type="button" aria-pressed={range === r} onClick={() => set("range", r === "6h" ? "" : r)}>{rangeLabel[r]}</button>)}
-          </div>
+          <RangePicker value={range} onChange={setRange} />
         </div>
         {lview === "time"
           ? <div className="pb"><VmDiskChart vc={vc} name={name} range={range} marks={chg.data?.Rows ?? undefined} normal={hops?.Write.Normal} slowAt={slowLimit(hops)} /></div>
@@ -235,6 +232,7 @@ function VmPageNow() {
               {hq.isError && <p className="note pad">Hop health needs the metrics store; showing the topology only.</p>}
               <div ref={swap} className="vmp-swap" id="vmp-pane">
                 <SanPath vm={d} paths={paths} disks={disks} selected={selected} hops={hops} mode={mode} problems={view.problems} onSelect={(n) => set("disk", n)} />
+                <PathObjects paths={paths} selected={selected} />
                 {view.problems.length > 0 && (
                   <ol className="probs p3" aria-label="Problems on this path">
                     {view.problems.map((p) => (

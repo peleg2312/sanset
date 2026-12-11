@@ -140,6 +140,16 @@ func TestGameDaySimulated(t *testing.T) {
 					t.Errorf("%s: the game's latency reads as usual at this hour", sc.ID)
 				}
 			}
+			// A setting someone changed shows as one, with before and after.
+			if want := map[string]string{"quiet-throttle": "QoS policy", "the-ceiling": "Host I/O limit", "narrow-door": "Device queue depth (DQLEN)"}[sc.ID]; want != "" {
+				found := false
+				for _, ch := range rs.Changes {
+					found = found || ch.Kind == "config" && ch.What == want && ch.After != "" && ch.Before != ""
+				}
+				if !found {
+					t.Errorf("%s: no %q setting change in %+v", sc.ID, want, rs.Changes)
+				}
+			}
 			if sc.ID == "dirty-fibre" && !rs.UsualLoadNewHurt {
 				t.Errorf("dirty-fibre: the VM's daily backup should read usual and the latency new: %+v", rs.Changes)
 			}

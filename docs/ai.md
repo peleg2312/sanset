@@ -109,6 +109,7 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `powermax_telemetry` | Per PowerMax array: the performance source setting (poll, telemetry, auto) and how the last cycle read it (telemetry, poll, fallback, waiting), age of the last push, names not placed (docs/powermax-telemetry.md) |
 | `new_log_patterns` | log templates new in the last 24 h or 5x their usual rate (Drain, counted by SANset; the model only labels them) |
 | `sources` | each source's version, last success and lag |
+| `metrics_storage` | SANset's own metrics database per VictoriaMetrics copy: used, free, floor, retention, samples/s, bytes per sample, GB/day, days left, steady state at retention |
 | `source_fields` | expected source fields found, missing or under another spelling, and the pages a missing one empties |
 | `rollouts` | version rollouts (ESXi, HBA driver, NX-OS, PowerMaxOS, PowerFlex, UCS) with progress and fault rates after the change vs the old version; verdict fine / watch / stop (docs/rollouts.md) |
 | `definition_changes` | steps at a source upgrade that come from a new definition of the number, not the workload (ONTAP 9.18.1 show-space): marked, expected (known change), real; the baselines ignore marked ones (docs/definition-changes.md) |

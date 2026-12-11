@@ -1,3 +1,4 @@
+import { CHART_RANGES } from "./RangePicker";
 import "uplot/dist/uPlot.min.css";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import uPlot from "uplot";
@@ -180,7 +181,7 @@ function slowZone(at: number | null | undefined): uPlot.Plugin {
 
 const noMarks: Change[] = [];
 const noDefMarks: DefMark[] = [];
-const rangeText: Record<string, string> = { "1h": "hour", "6h": "6 hours", "24h": "24 hours", "168h": "7 days" };
+const rangeText: Record<string, string> = Object.fromEntries(CHART_RANGES.map(([k, , w]) => [k, w]));
 
 /** "3 path changes at Dec 7 16:23", or "4 path changes: Dec 7 16:23 (3), Dec 3 21:23": one entry per dashed line. */
 function markText(shown: Change[]): string {

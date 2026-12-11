@@ -38,6 +38,8 @@ Every feature works without a model and lists its site assumptions in its doc.
 
 ### Research ideas 2026-12-10
 
+- Metric storage (user ask): per VictoriaMetrics copy disk used and free, floor, retention, samples/s, bytes per sample, GB/day (7-day trend), days left and steady state at retention on Settings > System; Home problem and Grafana SansetMetricsDisk* rules; `/api/system/metrics-storage`, MCP `metrics_storage`; measured at full scale: 16.5k samples/s, 1.6 M series (docs/metrics-storage.md).
+
 - Weekly and monthly report (M8): `/report?period=week|month`, the last 7 or 30 days against the period before: capacity growth and runway by owner, VM-hours and storage group hours over the slow floor (worst groups and arrays), incidents opened and closed with top causes, check findings new and problems fixed, source availability (15-minute samples), changes by kind; printable, Markdown and CSV, cached per hour, MCP `daily_report` `period` (docs/report.md "Week and month").
 
 - Ticket hand-off (M9): "Copy as ticket" on incidents, setup checks (whole check or one finding), the VM page and investigations: title and plain-text body from `api.ticket` templates with {placeholders} (Settings > Tickets) and JSON `sanset.ticket/v1`, copy or download; `GET /api/ticket`, MCP `make_ticket`; no call to any ticket system (docs/tickets.md).
