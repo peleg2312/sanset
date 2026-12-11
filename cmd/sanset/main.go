@@ -10,6 +10,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/peleg2312/sanset/internal/gamelab"
 	"io"
 	"log/slog"
 	"net/http"
@@ -677,6 +678,8 @@ func runAPI(ctx context.Context, args []string) error {
 		go s.RunInvestigationsDaily(ctx)
 		slog.Info("investigations", "kept_in", store.Where(), "daily_at", ic.DailyAt)
 	}
+	api.NewLabExecutor = gamelab.New // game days lab mode: the only code that changes a system (internal/gamelab)
+	go s.RunGameLabUndo(ctx)         // game days lab mode: undo changes whose time is up (docs/gamedays.md)
 	if m := cfg.API.MCP; m.TokensFile != "" {
 		s.MCP = &api.MCPConfig{TokensFile: m.TokensFile, PerClient: m.PerClient, Version: version}
 		slog.Info("MCP server on /mcp", "tokens", m.TokensFile)

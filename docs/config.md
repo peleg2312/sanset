@@ -455,6 +455,27 @@ NetApp clusters and SVMs from Harvest that SANset leaves out everywhere (docs/ne
 | `brain.live[].args` | | Values may hold `{name}`, `{array}`, `{director}`, `{port}`, `{switch}`, `{interface}`, `{wwpn}`. |
 | `brain.demo` | false | Built-in sample brain (demos only). |
 
+## game_lab (Settings > Game lab)
+
+Game days lab mode ([docs/gamedays.md](gamedays.md), "Lab mode"): the only place SANset may change a system,
+and only a lab system listed here, with its own lab-only account. Off by default. The collectors never read it.
+Settings may switch it on or off and set the auto-undo time; the systems and their accounts are set here only.
+
+| Key | Default | What |
+|---|---|---|
+| `game_lab.enabled` | false | Lab mode on. |
+| `game_lab.auto_undo_minutes` | 60 (5 to 240) | A game's changes are undone by themselves this long after the first one. |
+| `game_lab.systems` | | The lab systems a game may change. |
+| `game_lab.systems[].name` | required | The ONTAP cluster, MDS switch or vCenter name SANset shows. The player types it to confirm. |
+| `game_lab.systems[].type` | required | `ontap`, `mds` or `vcenter`. |
+| `game_lab.systems[].url` | required | `https://host[:port]`. |
+| `game_lab.systems[].username` | required | A lab-only account. Never a source's account on the same host. |
+| `game_lab.systems[].password_file` | | One of these two; never a source's file or variable. |
+| `game_lab.systems[].password_env` | | |
+| `game_lab.systems[].ca_file` | | The lab CA. |
+| `game_lab.systems[].tls_server_name` | | |
+| `game_lab.systems[].insecure_skip_verify` | false | |
+
 ## Environment (logs)
 
 `SANSET_LOG_FORMAT` (`json`|`text`) and `SANSET_LOG_LEVEL` (`debug`|`info`|`warn`|`error`) are read by every

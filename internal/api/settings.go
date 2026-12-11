@@ -185,9 +185,10 @@ type settingsResp struct {
 	AIKey      bool                   `json:"ai_key"` // a key file is set in config.yaml
 	Fixed      []fixedSetting         `json:"fixed"`  // shown, changed only in config.yaml / Helm values
 	History    []config.Change        `json:"history"`
-	Metrics    metricsView            `json:"metrics"` // metrics database: deployed and planned
-	Auth       authView               `json:"auth"`    // sign-in
-	Brain      config.Brain           `json:"brain"`   // the team brain in GitLab (brain.go)
+	Metrics    metricsView            `json:"metrics"`  // metrics database: deployed and planned
+	Auth       authView               `json:"auth"`     // sign-in
+	Brain      config.Brain           `json:"brain"`    // the team brain in GitLab (brain.go)
+	GameLab    gameLabView            `json:"game_lab"` // Settings > Game lab (settings_gamelab.go)
 	Error      string                 `json:"error,omitempty"`
 }
 
@@ -269,6 +270,7 @@ func (s *Server) settingsView(r *http.Request, base *config.Config, ov *config.O
 		out.Sites = []config.Site{}
 	}
 	out.NetAppEx = append([]config.NetAppExclude{}, raw.NetAppExclude...)
+	out.GameLab = gameLabOf(raw.GameLab)
 	out.Owners = raw.API.Owners
 	if out.Owners == nil {
 		out.Owners = []config.OwnerRule{}
@@ -474,6 +476,8 @@ func setSection(ov *config.Overlay, section string, v json.RawMessage, reset boo
 		return setSites(ov, v, reset, before)
 	case "netapp_exclude":
 		return setNetAppExclude(ov, v, reset, before)
+	case "game_lab":
+		return setGameLab(ov, v, reset, before)
 	case "sources":
 		if reset {
 			if ov.Sources == nil {

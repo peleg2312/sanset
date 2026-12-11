@@ -116,7 +116,8 @@ var catalogue = []Scenario{
 			},
 			Do: []Step{
 				{Where: "ONTAP CLI", Say: "Make a QoS policy that allows only 300 IOPS", Cmd: "qos policy-group create -policy-group gd_pol_1 -vserver {{na_svm}} -max-throughput 300iops"},
-				{Where: "ONTAP CLI", Say: "Put it on the test LUN", Cmd: "lun modify -vserver {{na_svm}} -path {{na_path}} -qos-policy-group gd_pol_1"},
+				{Where: "ONTAP CLI", Say: "Put it on the test LUN", Cmd: "lun modify -vserver {{na_svm}} -path {{na_path}} -qos-policy-group gd_pol_1",
+					Act: &Act{Kind: "ontap-lun-qos", System: "{{na_cluster}}", Params: map[string]string{"svm": "{{na_svm}}", "path": "{{na_path}}", "iops": "300", "policy": "gd_pol_1"}}},
 				linuxLoad("gd-load-10", "randrw --rwmixread=70", "8k", 32, 4),
 				winLoad("randrw", "8K", 32, 4),
 			},
@@ -185,8 +186,10 @@ var catalogue = []Scenario{
 				{Where: "PowerCLI (vCenter)", Say: "Note the paths the host has to the LUN now", Cmd: "Connect-VIServer {{vc_host}}\nGet-VMHost '{{host}}' | Get-ScsiLun -CanonicalName {{naa}} | Get-ScsiLunPath | Select-Object Name,SanId,State,Preferred"},
 			},
 			Do: []Step{
-				{Where: "ONTAP CLI", Say: "Take the LUN owner's LIF in fabric A down", Cmd: "network interface modify -vserver {{na_svm}} -lif {{lif_owner_a}} -status-admin down"},
-				{Where: "ONTAP CLI", Say: "Take the LUN owner's LIF in fabric B down", Cmd: "network interface modify -vserver {{na_svm}} -lif {{lif_owner_b}} -status-admin down"},
+				{Where: "ONTAP CLI", Say: "Take the LUN owner's LIF in fabric A down", Cmd: "network interface modify -vserver {{na_svm}} -lif {{lif_owner_a}} -status-admin down",
+					Act: &Act{Kind: "ontap-lif-admin", System: "{{na_cluster}}", Params: map[string]string{"svm": "{{na_svm}}", "lif": "{{lif_owner_a}}", "state": "down"}}},
+				{Where: "ONTAP CLI", Say: "Take the LUN owner's LIF in fabric B down", Cmd: "network interface modify -vserver {{na_svm}} -lif {{lif_owner_b}} -status-admin down",
+					Act: &Act{Kind: "ontap-lif-admin", System: "{{na_cluster}}", Params: map[string]string{"svm": "{{na_svm}}", "lif": "{{lif_owner_b}}", "state": "down"}}},
 				linuxLoad("gd-load-4", "randrw --rwmixread=70", "8k", 16, 4),
 				winLoad("randrw", "8K", 16, 4),
 			},
@@ -270,7 +273,8 @@ var catalogue = []Scenario{
 				{Where: "MDS CLI", Say: "Check it is the test host's HBA ({{hba_wwpn}})", Cmd: "show flogi database interface {{port}}"},
 			},
 			Do: []Step{
-				{Where: "MDS CLI", Say: "Force the port to a low speed (it flaps once)", Cmd: "configure terminal\ninterface {{port}}\nswitchport speed {{slow_speed}}\nend"},
+				{Where: "MDS CLI", Say: "Force the port to a low speed (it flaps once)", Cmd: "configure terminal\ninterface {{port}}\nswitchport speed {{slow_speed}}\nend",
+					Act: &Act{Kind: "mds-port-speed", System: "{{switch}}", Params: map[string]string{"port": "{{port}}", "speed": "{{slow_speed}}"}}},
 				{Where: "Test VM (Linux)", Say: "Big sequential reads for 30 minutes",
 					Cmd: "mkdir -p {{test_dir}} && fio --name=gd-load-8 --directory={{test_dir}} --size=16G --direct=1 --ioengine=libaio --rw=read --bs=1m --iodepth=32 --numjobs=4 --time_based --runtime=1800 --group_reporting"},
 				winLoad("read", "1M", 32, 4),
@@ -302,7 +306,8 @@ var catalogue = []Scenario{
 				{Where: "MDS CLI", Say: "On {{pc_switch}}: see the port-channels and their members", Cmd: "show port-channel summary"},
 			},
 			Do: []Step{
-				{Where: "MDS CLI", Say: "On {{pc_switch}}: shut one member of the FI port-channel", Cmd: "configure terminal\ninterface {{pc_member}}\nshutdown\nend"},
+				{Where: "MDS CLI", Say: "On {{pc_switch}}: shut one member of the FI port-channel", Cmd: "configure terminal\ninterface {{pc_member}}\nshutdown\nend",
+					Act: &Act{Kind: "mds-port-shut", System: "{{pc_switch}}", Params: map[string]string{"port": "{{pc_member}}"}}},
 				linuxLoad("gd-load-6", "read", "1m", 32, 4),
 			},
 			Undo: append([]Step{
@@ -339,7 +344,8 @@ var catalogue = []Scenario{
 				{Where: "MDS CLI", Say: "Basic or enhanced zoning? (enhanced needs zone commit)", Cmd: "show zone status vsan {{vsan}}"},
 			},
 			Do: []Step{
-				{Where: "MDS CLI", Say: "Take the HBA out of the zone and activate", Cmd: "configure terminal\nzone name {{zone}} vsan {{vsan}}\nno {{zone_member}}\nexit\nzoneset activate name {{zoneset}} vsan {{vsan}}\nzone commit vsan {{vsan}}\nend"},
+				{Where: "MDS CLI", Say: "Take the HBA out of the zone and activate", Cmd: "configure terminal\nzone name {{zone}} vsan {{vsan}}\nno {{zone_member}}\nexit\nzoneset activate name {{zoneset}} vsan {{vsan}}\nzone commit vsan {{vsan}}\nend",
+					Act: &Act{Kind: "mds-zone-member", System: "{{switch}}", Params: map[string]string{"zone": "{{zone}}", "vsan": "{{vsan}}", "member": "{{zone_member}}", "zoneset": "{{zoneset}}"}}},
 			},
 			Undo: []Step{
 				{Where: "MDS CLI", Say: "Put the HBA back and activate", Cmd: "configure terminal\nzone name {{zone}} vsan {{vsan}}\n{{zone_member}}\nexit\nzoneset activate name {{zoneset}} vsan {{vsan}}\nzone commit vsan {{vsan}}\nend"},
@@ -367,7 +373,8 @@ var catalogue = []Scenario{
 				{Where: "PowerCLI (vCenter)", Say: "Write down the device's path policy now (vSphere Client: host > Configure > Storage Devices > the device > Properties > Multipathing Policies)", Cmd: "Connect-VIServer {{vc_host}}\nGet-VMHost '{{host}}' | Get-ScsiLun -CanonicalName {{naa}} | Select-Object CanonicalName,MultipathPolicy,CommandsToSwitchPath"},
 			},
 			Do: []Step{
-				{Where: "PowerCLI (vCenter)", Say: "Send all I/O down one path (Most Recently Used). vSphere Client: Edit Multipathing > Most Recently Used (VMware)", Cmd: "Get-VMHost '{{host}}' | Get-ScsiLun -CanonicalName {{naa}} | Set-ScsiLun -MultipathPolicy MostRecentlyUsed"},
+				{Where: "PowerCLI (vCenter)", Say: "Send all I/O down one path (Most Recently Used). vSphere Client: Edit Multipathing > Most Recently Used (VMware)", Cmd: "Get-VMHost '{{host}}' | Get-ScsiLun -CanonicalName {{naa}} | Set-ScsiLun -MultipathPolicy MostRecentlyUsed",
+					Act: &Act{Kind: "vc-lun-psp", System: "{{vc}}", Params: map[string]string{"host": "{{host}}", "naa": "{{naa}}", "policy": "VMW_PSP_MRU"}}},
 				linuxLoad("gd-load-5", "read", "256k", 32, 4),
 				winLoad("read", "256K", 32, 4),
 			},
@@ -406,7 +413,8 @@ var catalogue = []Scenario{
 				{Where: "PowerCLI (vCenter)", Say: "Write down the disk's IOPS limit now (vSphere Client: VM > Edit Settings > the disk > Limit - IOPs)", Cmd: "Connect-VIServer {{vc_host}}\nGet-VM -Name '{{vm}}' | Get-VMResourceConfiguration | Select-Object -ExpandProperty DiskResourceConfiguration | Select-Object Key,DiskLimitIOPerSecond,DiskSharesLevel"},
 			},
 			Do: []Step{
-				{Where: "PowerCLI (vCenter)", Say: "Limit the test disk to 150 IOPS (vSphere Client: Limit - IOPs = 150)", Cmd: "$vm = Get-VM -Name '{{vm}}'\n$vm | Get-VMResourceConfiguration | Set-VMResourceConfiguration -Disk (Get-HardDisk -VM $vm -Name '{{test_disk}}') -DiskLimitIOPerSecond 150"},
+				{Where: "PowerCLI (vCenter)", Say: "Limit the test disk to 150 IOPS (vSphere Client: Limit - IOPs = 150)", Cmd: "$vm = Get-VM -Name '{{vm}}'\n$vm | Get-VMResourceConfiguration | Set-VMResourceConfiguration -Disk (Get-HardDisk -VM $vm -Name '{{test_disk}}') -DiskLimitIOPerSecond 150",
+					Act: &Act{Kind: "vc-disk-iops", System: "{{vc}}", Params: map[string]string{"vm": "{{vm}}", "disk": "{{test_disk}}", "iops": "150"}}},
 				linuxLoad("gd-load-9", "randrw --rwmixread=70", "8k", 64, 4),
 				winLoad("randrw", "8K", 64, 4),
 			},
@@ -435,7 +443,8 @@ var catalogue = []Scenario{
 				{Where: "PowerCLI (vCenter)", Say: "Write down the VM's CPU limit now", Cmd: "Connect-VIServer {{vc_host}}\nGet-VM -Name '{{vm}}' | Get-VMResourceConfiguration | Select-Object VM,CpuLimitMhz"},
 			},
 			Do: []Step{
-				{Where: "PowerCLI (vCenter)", Say: "Limit the VM to 300 MHz", Cmd: "Get-VM -Name '{{vm}}' | Get-VMResourceConfiguration | Set-VMResourceConfiguration -CpuLimitMhz 300"},
+				{Where: "PowerCLI (vCenter)", Say: "Limit the VM to 300 MHz", Cmd: "Get-VM -Name '{{vm}}' | Get-VMResourceConfiguration | Set-VMResourceConfiguration -CpuLimitMhz 300",
+					Act: &Act{Kind: "vc-cpu-limit", System: "{{vc}}", Params: map[string]string{"vm": "{{vm}}", "mhz": "300"}}},
 				{Where: "Test VM (Linux)", Say: "Keep the CPUs busy and do some I/O", Cmd: "stress-ng --cpu 0 --timeout 30m &\nmkdir -p {{test_dir}} && fio --name=gd-load-1 --directory={{test_dir}} --size=4G --direct=1 --ioengine=libaio --rw=randrw --bs=8k --iodepth=8 --numjobs=2 --time_based --runtime=1800"},
 			},
 			Undo: []Step{

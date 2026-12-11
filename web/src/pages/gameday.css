@@ -201,3 +201,26 @@
 .gd-safety { margin: 6px 0 8px; padding: 8px 12px 8px 30px; color: var(--warning); background: #fdf5e6; border-radius: 9px; font-size: 13.5px; }
 .gd-labd summary, .gd-vars summary { cursor: pointer; font-weight: 600; margin: 8px 0; }
 .gd-check { display: inline-flex; gap: 6px; align-items: center; font-size: 13.5px; }
+
+/* Lab mode (GamedayLab.tsx) */
+.gd-labm { display: grid; gap: 10px; }
+.gd-undoclock { font-size: 13px; color: var(--muted); }
+.gd-undoclock b { font-variant-numeric: tabular-nums; color: var(--crit, #cf3f1c); font-size: 15px; }
+.gd-labsteps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.gd-labsteps li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line, #e6ddd0); border-radius: 10px; background: var(--card, #fff); }
+.gd-warnline { color: var(--warn, #8a5a00); }
+.gd-changes { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.gd-changes li { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; }
+.gd-chdot { width: 10px; height: 10px; border-radius: 50%; margin-top: 4px; flex: none; background: var(--muted); }
+.gd-changes li.on .gd-chdot { background: #e8902a; box-shadow: 0 0 0 3px rgba(232, 144, 42, .2); }
+.gd-changes li.ok .gd-chdot { background: #2f8a4f; }
+.gd-changes li.bad .gd-chdot { background: #cf3f1c; }
+.gd-changes li.bad .gd-small { color: #cf3f1c; }
+.gd-scrim { position: fixed; inset: 0; background: rgba(30, 27, 46, .45); z-index: 900; }
+.gd-modal { position: fixed; z-index: 901; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow: auto;
+  background: var(--bg, #fff); border-radius: 14px; padding: 20px 22px; box-shadow: 0 24px 60px rgba(30, 27, 46, .35); display: grid; gap: 8px; }
+.gd-modal h2 { margin: 0; font-size: 18px; }
+.gd-modal h3 { margin: 6px 0 0; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.gd-target { margin: 0; font-weight: 600; }
+.gd-calls { margin: 0; padding: 10px 12px; background: #1e1b2e; color: #f8f3ec; border-radius: 8px; font-size: 12.5px; white-space: pre-wrap; word-break: break-all; }
+.gd-mbtns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }

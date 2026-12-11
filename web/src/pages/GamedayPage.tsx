@@ -9,6 +9,7 @@ import { Select } from "../components/Select";
 import { Purpose } from "../components/Purpose";
 import { ErrLine, Failed, Loading } from "../components/Status";
 import { practice, setPractice } from "../practice";
+import { LabMode } from "./GamedayLab";
 
 // Game days (docs/gamedays.md): practise storage problems, simulated (only this tab sees it) or for real on test
 // gear (the page fills in the commands, a person runs them; SANset runs nothing).
@@ -382,6 +383,7 @@ function Play({ id, home }: { id: string; home: GameHome }) {
             mine ? <div className="gd-cta"><span>You are in the practice view (the red bar at the top).</span><Link className="btn primary sm" to={`/vms/${enc(r.vc)}/${enc(r.vm)}`}>Start at the VM page of {r.vm}</Link></div>
               : <div className="gd-cta"><span>{r.mode === "sim" ? "This tab then shows the simulated problem; other tabs stay normal." : "This tab then hides SANset's verdict; other tabs stay normal."}</span><button type="button" className="btn primary sm" onClick={playView}>Play in this tab</button></div>
           )}
+          {!over && r.mode === "lab" && (v.is_master || !r.master) && <LabMode id={r.id} over={false} />}
           {!over && r.mode === "lab" && (v.is_master || !r.master) && v.lab && (
             <details className="gd-labd" open={!r.master}>
               <summary>{r.master ? "Game master: the commands" : "The commands (you are playing alone)"}</summary>
@@ -403,6 +405,7 @@ function Play({ id, home }: { id: string; home: GameHome }) {
           </section>
         )}
         {over && <Result v={v} home={home} />}
+        {over && r.mode === "lab" && <LabMode id={r.id} over />}
       </div>
 
       {!over && (
@@ -435,6 +438,7 @@ function Play({ id, home }: { id: string; home: GameHome }) {
                   <h3>Stop: undo first</h3>
                   <LabSteps lab={v.lab} undoOnly />
                   <button type="button" className="btn danger sm" disabled={busy} onClick={() => void act("stop", { status: "stopped" })}>I ran the undo steps: stop</button>
+                  <span className="muted gd-small">Changes lab mode made are undone by SANset when you stop.</span>
                 </>
               ) : <button type="button" className="btn danger sm" onClick={() => setStopping(true)}>Stop the game</button>
             ) : <button type="button" className="btn danger sm" disabled={busy} onClick={() => void act("stop", { status: "stopped" })}>Stop the game</button>}

@@ -30,6 +30,9 @@ func (s *Server) gamedayRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/gameday/runs/{id}/stop", s.gamedayStop)
 	mux.HandleFunc("GET /api/gameday/runs/{id}/check", s.gamedayCheck)
 	mux.HandleFunc("GET /api/gameday/replay", s.gamedayReplay)
+	mux.HandleFunc("GET /api/gameday/runs/{id}/lab", s.gamedayLab)                // lab mode (gamelab.go)
+	mux.HandleFunc("POST /api/gameday/runs/{id}/lab/apply", s.gamedayLabApply)    // one confirmed change
+	mux.HandleFunc("POST /api/gameday/runs/{id}/lab/rollback", s.gamedayLabRollback)
 }
 
 // games is the run book: the configured one, else one in memory.
@@ -305,6 +308,7 @@ func (s *Server) gamedayAnswer(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	s.labUndoBeforeEnd(r) // lab mode: put the systems back first
 	s.changeRun(w, r, func(g *GameRun, user string) error {
 		if g.End != nil {
 			return errors.New("the game is over")
@@ -326,6 +330,7 @@ func (s *Server) gamedayStop(w http.ResponseWriter, r *http.Request) {
 		Status string `json:"status"` // gave-up | stopped
 	}
 	_ = json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&body)
+	s.labUndoBeforeEnd(r) // lab mode: put the systems back first
 	s.changeRun(w, r, func(g *GameRun, _ string) error {
 		if g.End != nil {
 			return nil

@@ -195,6 +195,7 @@ type Server struct {
 	vmDetails     snapCache[*topology.VMDetail] // one VM's topology, per snapshot (vmDetail)
 	naCache       cache[*naSizing]
 	naExcl        []config.NetAppExclude    // Settings > NetApp in effect (settings_netapp.go)
+	lab           labState                  // game days lab mode config in effect (gamelab.go)
 	idleCache     cache[*idleSet]           // per snapshot, an hour (30-day windows)
 	healthCache   cache[*healthSet]         // health scores, per snapshot
 	latCache      cache[map[string]float64] // write latency now of every storage group and PowerFlex volume

@@ -53,6 +53,9 @@ type Config struct {
 	// NetAppExclude: NetApp clusters and SVMs (from Harvest) SANset leaves
 	// out everywhere (docs/netapp-exclude.md). Set on Settings > NetApp.
 	NetAppExclude []NetAppExclude `yaml:"netapp_exclude,omitempty"`
+	// GameLab: game days lab mode, the one place SANset may change a lab
+	// system with a lab-only account (docs/gamedays.md, "Lab mode"). Off by default.
+	GameLab GameLab `yaml:"game_lab,omitempty"`
 }
 
 // API configures `sanset api`.
@@ -975,6 +978,9 @@ func (c *Config) Validate() error {
 		errs = append(errs, err)
 	}
 	if err := CheckNetAppExclude(c.NetAppExclude); err != nil {
+		errs = append(errs, err)
+	}
+	if err := c.GameLab.Validate(c.Sources); err != nil {
 		errs = append(errs, err)
 	}
 	if err := c.Metrics.Validate(); err != nil {

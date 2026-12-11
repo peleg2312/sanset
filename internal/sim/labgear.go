@@ -8,6 +8,7 @@ package sim
 
 import (
 	"crypto/subtle"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -675,6 +676,7 @@ func StartLabVCenter(addr string) (*LabVCenter, error) {
 		}
 	}
 	m.Service.Listen = &url.URL{Host: addr, User: url.UserPassword(LabUser, LabPassword)}
+	m.Service.TLS = new(tls.Config) // https, as a real vCenter (game_lab urls must be https)
 	srv := m.Service.NewServer()
 	return &LabVCenter{Model: m, Server: srv}, nil
 }

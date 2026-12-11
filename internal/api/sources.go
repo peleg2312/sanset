@@ -367,6 +367,7 @@ func (s *Server) ApplyLive(c *config.Config) {
 
 // ApplyConfig takes a new config's sources, owner rules and thresholds.
 func (s *Server) ApplyConfig(c *config.Config) {
+	s.SetGameLab(c.GameLab) // game days lab mode (gamelab.go)
 	s.applyNetAppExclude(c.NetAppExclude)                         // Settings > NetApp (settings_netapp.go)
 	metrics.SetNetAppSites(metrics.SiteNames(c.Sites, c.Sources)) // same cluster name at two sites (netappsites.go)
 	// NetApp clusters read directly (netappdirect.go)

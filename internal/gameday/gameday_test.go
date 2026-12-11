@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/gamelab/spec"
 	"github.com/peleg2312/sanset/internal/metrics"
 )
 
@@ -137,5 +138,49 @@ func TestOverlay(t *testing.T) {
 func TestTestNames(t *testing.T) {
 	if !TestNames("esx-lab-01") || TestNames("ora-prod-db71", "esx-r07-15") {
 		t.Fatal("test names")
+	}
+}
+
+// Every lab step with an Act names an allow-listed kind with exactly its
+// params, and a system var of the kind's type.
+func TestLabActs(t *testing.T) {
+	sysVar := map[string][]string{"ontap": {"{{na_cluster}}"}, "mds": {"{{switch}}", "{{pc_switch}}", "{{array_switch}}"}, "vcenter": {"{{vc}}"}}
+	n := 0
+	for _, sc := range All() {
+		if sc.Lab == nil {
+			continue
+		}
+		for _, st := range append(append([]Step{}, sc.Lab.Before...), sc.Lab.Undo...) {
+			if st.Act != nil {
+				t.Errorf("%s: only Do steps carry an Act (%q)", sc.ID, st.Say)
+			}
+		}
+		for _, st := range sc.Lab.Do {
+			if st.Act == nil {
+				continue
+			}
+			n++
+			k, ok := spec.Kinds[st.Act.Kind]
+			if !ok {
+				t.Errorf("%s: kind %q is not allow-listed", sc.ID, st.Act.Kind)
+				continue
+			}
+			if !slices.Contains(sysVar[k.Type], st.Act.System) {
+				t.Errorf("%s: %s on system %q", sc.ID, st.Act.Kind, st.Act.System)
+			}
+			if len(st.Act.Params) != len(k.Params) {
+				t.Errorf("%s: %s params %v, want %v", sc.ID, st.Act.Kind, st.Act.Params, k.Params)
+			}
+			filled := map[string]string{}
+			for p, v := range st.Act.Params {
+				filled[p] = varRE.ReplaceAllString(v, "x")
+			}
+			if err := spec.Check(spec.Action{Kind: st.Act.Kind, Params: filled}, k.Type); err != nil {
+				t.Errorf("%s: %v", sc.ID, err)
+			}
+		}
+	}
+	if n < 8 {
+		t.Errorf("only %d lab steps can be applied", n)
 	}
 }
