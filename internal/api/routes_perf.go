@@ -12,7 +12,8 @@ func (s *Server) perfRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/vms/{vc}/{name}/hops", s.hops)
 	mux.HandleFunc("GET /api/vms/{vc}/{name}/diagnosis", s.diagnose)
 	mux.HandleFunc("GET /api/vms/{vc}/{name}/budget", s.vmBudget)
-	mux.HandleFunc("GET /api/vms/{vc}/{name}/live", s.vmLive) // vcenter source: last 5 min at 20 s
+	mux.HandleFunc("GET /api/vms/{vc}/{name}/rises", s.vmRises) // what changed around it, last 6 h
+	mux.HandleFunc("GET /api/vms/{vc}/{name}/live", s.vmLive)   // vcenter source: last 5 min at 20 s
 	mux.HandleFunc("GET /api/hosts/{vc}/{name}/target-ports", s.snap(s.hostPortPerf))
 	mux.HandleFunc("GET /api/hosts/{vc}/{name}/aria-paths", s.snap(s.esxPaths))
 	mux.HandleFunc("GET /api/hosts/{vc}/{name}/paths/io", s.snap(s.hostPathsIO)) // per-path I/O stored by the cycle (pathio.go)

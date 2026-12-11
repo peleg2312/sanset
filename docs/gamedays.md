@@ -111,6 +111,14 @@ estate and checks the practice view names the cause while the normal view stays 
 and POST is refused; `TestCatalogue` checks every command uses only values SANset reads
 or asks for, no esxcli, valid cause codes.
 
+## What changed (simulated games)
+
+A simulated problem starts an hour before the game (gameday.SimLead), in the
+numbers and in the ESXi log lines, so every chart shows it rise and the VM
+page's "What changed, last 6 hours" and the port card name what rose and when.
+Counter rules for TxWait are an increase per 15 minutes; a query over another
+window (a chart's 5-minute step) gets the value scaled (overlay perWindow).
+
 ## Replay
 
 **Replay a past incident**: pick a VM and a window (or an incident to set it); SANset

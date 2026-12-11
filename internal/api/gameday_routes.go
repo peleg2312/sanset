@@ -625,7 +625,7 @@ func (p *practiceSet) entry(s *Server, g GameRun, sc gameday.Scenario) *practice
 	}
 	if s.Metrics != nil && g.Mode == "sim" { // a lab game only hides the verdict: the numbers are the real ones
 		mc := *s.Metrics
-		ov := &gameday.Overlay{Rules: s.spreadGameRules(gameday.FillRules(sc.Sim, g.Vars), sc, g.Vars), Start: g.Start, End: end}
+		ov := &gameday.Overlay{Rules: s.spreadGameRules(gameday.FillRules(sc.Sim, g.Vars), sc, g.Vars), Start: g.Start.Add(-gameday.SimLead), End: end}
 		mc.After = ov.Apply
 		ps.Metrics = &mc
 	}
@@ -636,7 +636,7 @@ func (p *practiceSet) entry(s *Server, g GameRun, sc gameday.Scenario) *practice
 			l.Msg = m
 			lines = append(lines, l)
 		}
-		ps.Events = &gameday.Events{Base: s.Events, Host: g.Vars["host"], Lines: lines, Start: g.Start, End: end}
+		ps.Events = &gameday.Events{Base: s.Events, Host: g.Vars["host"], Lines: lines, Start: g.Start.Add(-gameday.SimLead), End: end}
 	}
 	// Nothing that writes or runs in the background, and no sign-in of its own.
 	ps.Auth, ps.UI, ps.MCP, ps.AI, ps.NewAI, ps.Brain = nil, nil, nil, nil, nil, nil

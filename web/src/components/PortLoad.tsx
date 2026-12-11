@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api, enc, num, qs } from "../api";
 import { fiLink } from "../data/fabric";
+import { ChangeChart, hhmm, type Timeline } from "./ChangeChart";
 
 export type PortLoadResp = {
   Switch: string; Port: string; PortChannel?: string;
@@ -15,7 +16,18 @@ export type PortLoadResp = {
   HostsTotal: number;
   VMs: { VC: string; VM: string; Host: string; MBps: number; IOPS: number }[];
   Notes?: string[];
+  Changes?: { What: string; Kind: string; VC?: string; VM?: string; Host?: string; Now: number; Normal: number; Since: number }[];
+  Timeline?: Timeline;
 };
+
+/** One "What changed" line: "app-na-lun: 3,237 MB/s since 10:05, normal 24 MB/s (+3,213)". */
+function ChangeLine({ c }: { c: NonNullable<PortLoadResp["Changes"]>[number] }) {
+  const unit = c.Kind === "vm" ? " MB/s" : "%";
+  const f = (v: number) => (c.Kind === "vm" ? mb(v) : pct(v).replace("%", ""));
+  const name = c.Kind === "vm" ? <><Link to={`/vms/${enc(c.VC!)}/${enc(c.VM!)}`}>{c.VM}</Link> <span className="muted">({c.Host})</span></> : c.Kind === "busy" ? "Port busy" : "Port TxWait";
+  const x = c.Normal > 0 ? c.Now / c.Normal : 0;
+  return <li><b>{name}</b>: {f(c.Now)}{unit} since <b>{hhmm(c.Since)}</b>, normal {f(c.Normal)}{unit} <span className="crit">(+{f(c.Now - c.Normal)}{unit}{x >= 2 ? `, ${x >= 10 ? Math.round(x) : x.toFixed(1)}×` : ""})</span></li>;
+}
 
 /** What a congestion cause means, what usually causes it, and the fix, in plain words. */
 export const causeHelp: Record<string, { means: string; causes: string; fix: string }> = {
@@ -101,6 +113,13 @@ export function PortLoad({ sw, port }: { sw: string; port: string }) {
       <h3>Who drives the load</h3>
       {d.FI && <p className="note">Behind UCS fabric interconnect <Link to={fiLink(dom, side)}>{dom} FI-{side}</Link>{d.PortChannel ? <> over {d.PortChannel}</> : null}: {num(d.HostsTotal)} ESXi host{d.HostsTotal === 1 ? " uses" : "s share"} this link, so each host's own HBA numbers show who uses it.</p>}
       {stands && <p className="pl-lead"><b>{top.VM}</b> on {top.Host} moves {mb(top.MBps)} MB/s, more than twice any other VM here.</p>}
+      {(d.Changes?.length || d.Timeline) ? (
+        <div className="pl-chg" aria-label="What changed">
+          <small>What changed, last 6 hours</small>
+          {d.Changes?.length ? <ul>{d.Changes.map((c) => <ChangeLine key={c.Kind + (c.VM ?? "")} c={c} />)}</ul> : <p className="note">Nothing rose in the last 6 hours: the port and its busiest VMs run at their normal.</p>}
+          {d.Timeline && <ChangeChart t={d.Timeline} />}
+        </div>
+      ) : null}
       <div className="pl-grid">
         {d.VMs.length > 0 && (
           <div>

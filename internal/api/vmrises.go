@@ -1,0 +1,291 @@
+package api
+
+// GET /api/vms/{vc}/{name}/rises: what changed around a VM in the last
+// hours, so a slow VM shows WHEN it began and WHAT rose with it: its own
+// latency and load, the VMs that share its host or datastore, and the
+// switch ports on its path. Each rise has its time and its normal before
+// (riseOf, portload.go). Read-only: range queries on stored metrics.
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/peleg2312/sanset/internal/topology"
+)
+
+// VMRises is the answer.
+type VMRises struct {
+	VC, VM, Host string
+	Window       string
+	Began        int64        `json:",omitempty"` // when the VM's latency rose (unix)
+	Changes      []LoadChange // biggest first within each kind; Kind latency | load | neighbour | port-busy | port-txwait | port-crc
+	Timeline     *VMTimeline  `json:",omitempty"`
+}
+
+// VMTimeline: the VM's latency and the load that rose most, over the window.
+type VMTimeline struct {
+	Start, End int64
+	Step       int
+	Latency    [][2]float64 // ms, the slower of read and write
+	Load       [][2]float64 `json:",omitempty"`
+	LoadName   string       `json:",omitempty"` // "app-1181 MB/s"
+	Since      int64        `json:",omitempty"`
+}
+
+const vmRisesNeighbours = 400
+
+func (s *Server) vmRises(w http.ResponseWriter, r *http.Request) {
+	if s.Metrics == nil {
+		writeErr(w, http.StatusServiceUnavailable, errMetricsOff)
+		return
+	}
+	ref, err := s.Snaps.Acquire()
+	if err != nil {
+		writeErr(w, http.StatusServiceUnavailable, err)
+		return
+	}
+	defer ref.Release()
+	vm, err := s.vmDetail(ref.Snap, r.PathValue("vc"), r.PathValue("name"))
+	if err != nil || vm == nil {
+		writeErr(w, http.StatusNotFound, errors.New("not found"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	writeJSON(w, s.loadVMRises(ctx, ref.Snap, vm))
+}
+
+func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topology.VMDetail) *VMRises {
+	out := &VMRises{VC: vm.VC, VM: vm.Name, Host: vm.Host, Window: "6h", Changes: []LoadChange{}}
+	step := 5 * time.Minute
+	end := portHistEnd(evalAt(ctx), step)
+	start := end.Add(-portLoadWindow)
+	tl := &VMTimeline{Start: start.Unix(), End: end.Unix(), Step: int(step.Seconds())}
+	win := fmt.Sprintf("[%ds]", int(step.Seconds()))
+	// series runs one range query by (vc, vm) and returns points per "vc/vm".
+	series := func(metric, sel string) map[string][][2]float64 {
+		ser, err := s.Metrics.QueryRange(ctx, "max by (vc, vm) (avg_over_time("+metric+sel+win+"))", start, end, step)
+		if err != nil {
+			return nil
+		}
+		m := map[string][][2]float64{}
+		for _, x := range ser {
+			m[x.Labels["vc"]+"/"+x.Labels["vm"]] = x.Points
+		}
+		return m
+	}
+	sum := func(a, b [][2]float64, scale float64) [][2]float64 {
+		byT := map[float64]float64{}
+		for _, l := range [][][2]float64{a, b} {
+			for _, p := range l {
+				byT[p[0]] += p[1] * scale
+			}
+		}
+		pts := make([][2]float64, 0, len(byT))
+		for k, v := range byT {
+			pts = append(pts, [2]float64{k, round2(v)})
+		}
+		slices.SortFunc(pts, func(x, y [2]float64) int { return cmp.Compare(x[0], y[0]) })
+		return pts
+	}
+	self := vm.VC + "/" + vm.Name
+	one := `{vc=` + pql(vm.VC) + `,vm=` + pql(vm.Name) + `}`
+	// The VM's latency: the slower of read and write at each step.
+	rl, wl := series("sanset_vm_read_latency_ms", one)[self], series("sanset_vm_write_latency_ms", one)[self]
+	lat := map[float64]float64{}
+	for _, l := range [][][2]float64{rl, wl} {
+		for _, p := range l {
+			lat[p[0]] = max(lat[p[0]], p[1])
+		}
+	}
+	for k, v := range lat {
+		tl.Latency = append(tl.Latency, [2]float64{k, round2(v)})
+	}
+	slices.SortFunc(tl.Latency, func(x, y [2]float64) int { return cmp.Compare(x[0], y[0]) })
+	if since, normal, now, ok := riseOf(tl.Latency, 2); ok {
+		out.Began = since
+		out.Changes = append(out.Changes, LoadChange{What: "latency ms", Kind: "latency", VC: vm.VC, VM: vm.Name, Now: now, Normal: normal, Since: since})
+	}
+	// The host's HBAs: one slower than the others is the HBA or its link.
+	if vm.Host != "" {
+		for _, m := range []string{"sanset_esx_hba_read_latency_ms", "sanset_esx_hba_write_latency_ms"} {
+			ser, err := s.Metrics.QueryRange(ctx, "max by (hba, wwpn) (avg_over_time("+m+`{vc=`+pql(vm.VC)+`,host=`+pql(vm.Host)+`}`+win+"))", start, end, step)
+			if err != nil {
+				continue
+			}
+			for _, x := range ser {
+				if since, normal, now, ok := riseOf(x.Points, 2); ok {
+					what := strings.TrimSuffix(strings.TrimPrefix(m, "sanset_esx_hba_"), "_ms")
+					out.Changes = append(out.Changes, LoadChange{What: cmp.Or(x.Labels["hba"], x.Labels["wwpn"]) + " " + strings.ReplaceAll(what, "_", " ") + " ms", Kind: "hba", Host: vm.Host, Now: now, Normal: normal, Since: since})
+				}
+			}
+		}
+	}
+	// Inside the host: CPU ready and I/O queued in ESXi.
+	for _, x := range []struct {
+		metric, what string
+		floor        float64
+	}{{"sanset_vm_cpu_ready_pct", "CPU ready %", 3}, {"sanset_vm_outstanding_io", "outstanding I/O (queued in ESXi)", 8}} {
+		if pts := series(x.metric, one)[self]; len(pts) > 0 {
+			if since, normal, now, ok := riseOf(pts, x.floor); ok {
+				out.Changes = append(out.Changes, LoadChange{What: x.what, Kind: "host", VC: vm.VC, VM: vm.Name, Host: vm.Host, Now: now, Normal: normal, Since: since})
+			}
+		}
+	}
+	// The array's own latency for the VM's devices (as the VM page's array view).
+	for _, dv := range vmDevices(vm, 4) {
+		ld, err := t.LUN(ctx, dv[0])
+		if err != nil {
+			continue
+		}
+		var objs []latObj
+		if o, ok := deviceOwnObj(ld); ok {
+			objs = append(objs, o)
+		}
+		if o, ok := deviceLatObj(ld); ok {
+			objs = append(objs, o) // a PowerMax device's storage group: its numbers rise when the device's are not kept
+		}
+	objLoop:
+		for _, o := range objs {
+			for _, q := range []struct{ q, what string }{{o.write, "write latency ms"}, {o.read, "read latency ms"}} {
+				ser, err := s.Metrics.QueryRange(ctx, q.q, start, end, step)
+				if err != nil || len(ser) == 0 {
+					continue
+				}
+				fs := finiteSeries(ser)
+				if len(fs) == 0 {
+					continue
+				}
+				if since, normal, now, ok := riseOf(fs[0].Points, 2); ok {
+					out.Changes = append(out.Changes, LoadChange{What: o.Label + " " + q.what, Kind: "array", Host: o.System, Now: now, Normal: normal, Since: since})
+					break objLoop
+				}
+			}
+		}
+	}
+	// The host's ESXi log: storage lines per 5 minutes (paths dead, QUEUE FULL, aborts).
+	if s.Events != nil && vm.Host != "" {
+		if lines, err := s.Events.Events(ctx, start, end, 5000); err == nil {
+			counts := map[int64]float64{}
+			var last string
+			for _, l := range lines {
+				h := strings.ToLower(l.Host)
+				if h != strings.ToLower(vm.Host) && !strings.HasPrefix(h, strings.ToLower(vm.Host)+".") {
+					continue
+				}
+				counts[l.Time.Truncate(step).Unix()]++
+				if last == "" {
+					last = l.Msg // newest first
+				}
+			}
+			if len(counts) > 0 {
+				// Lines in the 15 minutes up to each step: a line every 10
+				// minutes is a steady run, not on-off.
+				var pts [][2]float64
+				for t := start; !t.After(end); t = t.Add(step) {
+					n := counts[t.Unix()] + counts[t.Add(-step).Unix()] + counts[t.Add(-2*step).Unix()]
+					pts = append(pts, [2]float64{float64(t.Unix()), n})
+				}
+				since, normal, now, ok := riseOf(pts, 2)
+				if !ok { // the newest step may still be filling: read up to the one before
+					since, normal, now, ok = riseOf(pts[:len(pts)-1], 2)
+				}
+				if ok {
+					out.Changes = append(out.Changes, LoadChange{What: "storage log lines per 15 min", Kind: "log", Host: vm.Host, Now: now, Normal: normal, Since: since, Sample: clip(last, 120)})
+				}
+			}
+		}
+	}
+	// Load of the VM and its neighbours (same host, same datastore LUN).
+	names := []string{vm.Name}
+	if vm.Host != "" {
+		if h, err := t.Host(ctx, vm.VC, vm.Host); err == nil && h != nil {
+			names = append(names, h.VMNames...)
+		}
+	}
+	names = append(names, vm.SharedDatastoreVMs...)
+	slices.Sort(names)
+	names = slices.Compact(names)
+	if len(names) > vmRisesNeighbours {
+		names = names[:vmRisesNeighbours]
+		if !slices.Contains(names, vm.Name) {
+			names = append(names, vm.Name)
+		}
+	}
+	sel := `{vc=` + pql(vm.VC) + `,vm=~` + metricRE(names) + `}`
+	rk, wk := series("sanset_vm_read_kbps", sel), series("sanset_vm_write_kbps", sel)
+	ri, wi := series("sanset_vm_read_iops", sel), series("sanset_vm_write_iops", sel)
+	type cand struct {
+		c    LoadChange
+		pts  [][2]float64
+		rise float64
+	}
+	var mbs, ios []cand
+	for _, n := range names {
+		k := vm.VC + "/" + n
+		kind := "neighbour"
+		if n == vm.Name {
+			kind = "load"
+		}
+		if pts := sum(rk[k], wk[k], 1.0/1024); len(pts) > 0 {
+			if since, normal, now, ok := riseOf(pts, 20); ok {
+				mbs = append(mbs, cand{LoadChange{What: "MB/s", Kind: kind, VC: vm.VC, VM: n, Host: vm.Host, Now: now, Normal: normal, Since: since}, pts, now - normal})
+			}
+		}
+		if pts := sum(ri[k], wi[k], 1); len(pts) > 0 {
+			if since, normal, now, ok := riseOf(pts, 500); ok {
+				ios = append(ios, cand{LoadChange{What: "IOPS", Kind: kind, VC: vm.VC, VM: n, Host: vm.Host, Now: now, Normal: normal, Since: since}, pts, now - normal})
+			}
+		}
+	}
+	byRise := func(a, b cand) int { return cmp.Compare(b.rise, a.rise) }
+	slices.SortFunc(mbs, byRise)
+	slices.SortFunc(ios, byRise)
+	var best *cand
+	for _, l := range [][]cand{mbs, ios} {
+		for i := range l[:min(len(l), 3)] {
+			out.Changes = append(out.Changes, l[i].c)
+			if best == nil || l[i].c.What == "MB/s" && best.c.What != "MB/s" && l[i].c.Kind == "neighbour" {
+				best = &l[i]
+			}
+		}
+	}
+	if best != nil {
+		tl.Load, tl.LoadName, tl.Since = best.pts, best.c.VM+" "+best.c.What, best.c.Since
+	}
+	// The switch ports on the VM's path, host side.
+	seen := map[string]bool{}
+	for _, p := range vm.Paths {
+		k := p.Switch + "/" + p.SwitchPort
+		if p.Switch == "" || p.SwitchPort == "" || seen[k] || len(seen) >= 4 {
+			continue
+		}
+		seen[k] = true
+		h, err := s.loadPortHistory(ctx, p.Switch, p.SwitchPort, portLoadWindow, end)
+		if err != nil || h == nil {
+			continue
+		}
+		for _, x := range []struct {
+			kind, what string
+			pts        [][2]float64
+			floor      float64
+		}{{"port-busy", "busy %", h.Util, 15}, {"port-txwait", "TxWait %", h.TxWait, 1}, {"port-crc", "CRC errors per 5 min", h.CRC, 5}} {
+			if since, normal, now, ok := riseOf(x.pts, x.floor); ok {
+				out.Changes = append(out.Changes, LoadChange{What: p.Switch + " " + p.SwitchPort + " " + x.what, Kind: x.kind, Host: p.Fabric, Now: now, Normal: normal, Since: since})
+			}
+		}
+	}
+	if tl.Since == 0 {
+		tl.Since = out.Began
+	}
+	if len(tl.Latency) > 0 {
+		out.Timeline = tl
+	}
+	return out
+}
