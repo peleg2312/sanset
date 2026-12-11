@@ -79,6 +79,12 @@ func port(metric, sw, p string, v float64) Rule {
 	return Rule{Metric: metric, Labels: map[string]string{"instance": sw, "port": p}, Value: v}
 }
 
+// daily marks a rule as a routine at this hour every day ("usual at this hour").
+func daily(r Rule) Rule {
+	r.Daily = true
+	return r
+}
+
 // txwaitTicks is TxWait (2.5 µs ticks) for pct % of 15 minutes.
 func txwaitTicks(pct float64) float64 { return pct / 100 * 900 / 2.5e-6 }
 
@@ -269,7 +275,7 @@ var catalogue = []Scenario{
 			Rule{Metric: "sanset_vm_read_iops", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 3300},
 			Rule{Metric: "sanset_esx_hba_read_kbps", Labels: map[string]string{"wwpn": "{{hba_wwpn}}"}, Value: 3.0e6},
 			Rule{Metric: "sanset_esx_hba_read_iops", Labels: map[string]string{"wwpn": "{{hba_wwpn}}"}, Value: 3000},
-			Rule{Metric: "sanset_vm_cpu_ready_pct", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 6},
+			daily(Rule{Metric: "sanset_vm_cpu_ready_pct", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 6}), // a busy hour every day
 		),
 		Lab: &Lab{
 			Needs: []string{"switch", "port"},
@@ -472,10 +478,14 @@ var catalogue = []Scenario{
 			"Look at the error counters of the ports on the path.",
 			"Which port, and what do its optics say?",
 		},
-		Herrings: []string{"A port in the other fabric runs about 72% busy: high, but it never waits for credits."},
+		Herrings: []string{"A port in the other fabric runs about 72% busy: high, but it never waits for credits, and it is that busy at this hour every day.",
+			"The VM's own backup reads about 600 MB/s: it runs at this hour every day (\"usual at this hour\" in What changed). The load is usual; the pain is new."},
 		Sim: append(vmSlow(12, 9),
 			port("sanset_mds_port_crc_errors_total", "{{switch}}", "{{port}}", 640),
-			port("sanset_mds_port_utilization_ratio", "{{other_switch}}", "{{other_port}}", 0.72),
+			daily(port("sanset_mds_port_utilization_ratio", "{{other_switch}}", "{{other_port}}", 0.72)),
+			// the VM's nightly backup: usual at this hour, every day
+			daily(Rule{Metric: "sanset_vm_read_kbps", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 600 * 1024}),
+			daily(Rule{Metric: "sanset_vm_read_iops", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 1200}),
 		),
 		Lab: &Lab{
 			Needs: []string{"switch", "port"},
