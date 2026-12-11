@@ -59,7 +59,7 @@ Every GET route the api registers, timed on the full-size demo estate (36,180 VM
 `internal/api/speed_test.go`:
 
 - **Routes from the router, not a hand list.** It walks the api's `http.ServeMux` (its routing tree) and takes
-  every `GET` pattern: about 157, 154 timed. `TestRouteMuxPatterns` (in `-short` too) checks the walk finds every
+  every `GET` pattern: 158 on Dec 11, 155 timed. `TestRouteMuxPatterns` (in `-short` too) checks the walk finds every
   route the source registers and that every fill names a real route. A new route with path parameters fails the
   check until it has a URL in `speedFills` (or a reason in `speedSkip`).
 - **Real targets.** `pickTargets` asks the api for one real object of each kind: the slowest VM (vc/name), a host,
