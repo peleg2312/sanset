@@ -13,6 +13,7 @@ import (
 // paths than paths; the first of them also has a slow vmhba3.
 
 var reHostSel = regexp.MustCompile(`host="([^"]+)"`)
+var reHostSetSel = regexp.MustCompile(`host=~"([^"]+)"`)
 
 // esxSeries answers the sanset_esx_* metrics; ok false for other names.
 func (m *Metrics) esxSeries(name, q string) ([]gen, bool) {
@@ -22,6 +23,15 @@ func (m *Metrics) esxSeries(name, q string) ([]gen, bool) {
 	only := ""
 	if x := reHostSel.FindStringSubmatch(q); x != nil {
 		only = x[1]
+	}
+	// host=~"a|b" (the port-load card asks for the hosts behind one MDS port at once)
+	var onlySet map[string]bool
+	if x := reHostSetSel.FindStringSubmatch(q); x != nil && only == "" {
+		onlySet = map[string]bool{}
+		for _, h := range strings.Split(x[1], "|") {
+			onlySet[strings.ReplaceAll(h, `\`, "")] = true
+		}
+		only = "\x00set"
 	}
 	var out []gen
 	idx := 0
@@ -39,7 +49,11 @@ func (m *Metrics) esxSeries(name, q string) ([]gen, bool) {
 			inactive := i%97 == 5
 			slow := inactive && !slowDone
 			slowDone = slowDone || slow
-			if only != "" && hn != only {
+			if onlySet != nil {
+				if !onlySet[hn] {
+					continue
+				}
+			} else if only != "" && hn != only {
 				continue
 			}
 			l := map[string]string{"vc": ex.VC, "host": hn, "instance": m.AriaOf(ex.VC)}

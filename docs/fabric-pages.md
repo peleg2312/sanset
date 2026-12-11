@@ -97,6 +97,23 @@ switch command.
   five range queries for the one port, step a whole number of 5-minute polls
   with at most 300 points (24h: 5 min, 7d: 35 min, 30d: 2 h 25 min). Works for
   fc ports and port-channels. An unknown switch or port is a 404. Cached a minute.
+- Port card, problem ports: "What it means / What usually causes it / How to fix"
+  for busy link, slow drain, credit loss, CRC errors, flapping and down
+  (web/src/components/PortLoad.tsx `causeHelp`). Credit loss wins over the
+  congestion cause it comes with.
+- Port card, "Who drives the load": `GET /api/fabric/port-load?switch=&port=`
+  (internal/api/portload.go). Behind a UCS FI many hosts share one MDS port:
+  a port-channel member answers for its whole port-channel. Hosts = vHBAs
+  logged in on the port, the channel or its members, plus the FI's ESXi
+  vHBAs pinned to (or not pinned away from) the uplinks that land there
+  (FIDetail). Each host's HBA MB/s and IOPS in this fabric
+  (sanset_esx_hba_*, by host and wwpn, any WWPN case); the busiest 10 VMs
+  of the busiest 30 hosts (Impact on the port, port-channel or FI, at most
+  600 VMs asked); members side by side with busy % and TxWait %, the busiest
+  marked when over 80%.
+- "Slow drain" is TxWait on a link that is not full. A full link with TxWait
+  is a "busy link" (congestion API `txWaitCause`; host page and path view
+  say the same).
 - `/top-ports` (Fabric hub): the busiest or most troubled ports over the last
   hour or 24 hours. Rank by Busiest (utilization, then bytes), CRC errors or
   TxWait; a port with nothing to show for the ranking is left out. Kinds: Hosts

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -126,6 +127,16 @@ func TestGameDaySimulated(t *testing.T) {
 				}
 			}
 			gameClues(t, h, sc, view, d, full)
+			// The port card's "Who drives the load" names the VM that fills the port.
+			if want := map[string]string{"narrow-pipe": vm.Name, "midnight-copy": full["root"]}[sc.ID]; want != "" {
+				var pl PortLoad
+				if c := getH(t, h, "/api/fabric/port-load?switch="+url.QueryEscape(full["switch"])+"&port="+url.QueryEscape(full["port"]), map[string]string{practiceHeader: view.Run.ID}, &pl); c != 200 || len(pl.VMs) == 0 || pl.VMs[0].VM != want {
+					t.Errorf("%s: port-load %d, busiest VMs %+v, want %s first", sc.ID, c, pl.VMs, want)
+				}
+				if len(pl.Hosts) == 0 || pl.Hosts[0].MBps == nil || *pl.Hosts[0].MBps < 1000 {
+					t.Errorf("%s: port-load hosts %+v, want the game host's HBA busiest", sc.ID, pl.Hosts)
+				}
+			}
 			var real Diagnosis
 			get(t, h, "/api/vms/"+vm.VC+"/"+vm.Name+"/diagnosis", &real)
 			if real.Verdict.State != "clean" {
