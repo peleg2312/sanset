@@ -411,6 +411,7 @@ func (m *Metrics) series(name, q string) []gen {
 			}
 			v := v
 			f := m.pmaxDeepVM(name, v, f) // a read-miss VM: writes normal, reads slow (cases_pmax_deep.go)
+			f = m.migVM(name, v, f)       // slower since its move (migration.go)
 			out = append(out, gen{labels: map[string]string{"vm": v.Name, "vc": v.VC, "instance": m.AriaOf(v.VC)}, f: func(t float64) float64 { return f(v, t) }})
 		}
 		return out
@@ -540,12 +541,13 @@ func (m *Metrics) series(name, q string) []gen {
 				return g.Base*wobble(g.Name, t) + g.Hot*m.ramp(t) + pattern(g.Pattern, t)
 			}})
 		}
+		m.migWrap(name, q, out, nil) // the migration case (migration.go)
 	case "sanset_powermax_device_write_response_time", "sanset_powermax_device_read_response_time",
 		"sanset_powermax_device_io_rate", "sanset_powermax_device_host_mbs":
 		// Per-device numbers (unisphere.device_metrics): each device runs near
 		// its first group's latency, some devices of a slow group well above it,
 		// and shares the group's I/O.
-		return m.deviceSeries(name)
+		return m.migWrap(name, q, m.deviceSeries(name), m.migDevGroups()) // the migration case (migration.go)
 	case "sanset_powerflex_volume_write_latency_ms", "sanset_powerflex_volume_read_latency_ms", "sanset_powerflex_volume_write_iops", "sanset_powerflex_volume_read_iops",
 		"sanset_powerflex_volume_write_bytes_per_second", "sanset_powerflex_volume_read_bytes_per_second":
 		for _, v := range e.PFVols {
@@ -808,6 +810,7 @@ func (m *Metrics) series(name, q string) []gen {
 				return f * prov / (1 << 30)
 			}})
 		}
+		m.migWrap(name, q, out, nil) // the migration case: the spare group was never written (migration.go)
 	case "sanset_powermax_srp_used_bytes", "sanset_powermax_srp_capacity_bytes", "sanset_powermax_srp_subscribed_bytes":
 		now := m.now()
 		for _, s := range e.SRPs {

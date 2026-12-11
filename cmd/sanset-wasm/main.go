@@ -184,6 +184,15 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 		}
 		return out
 	}}
+	// The migration tracker's sample (docs/migration.md), kept in this tab.
+	s.SetMigrations(&api.MigrationBook{Store: &api.MemStore{}, Seed: func() []api.Migration {
+		sm, ok := e.SampleMigration(time.Now())
+		if !ok {
+			return nil
+		}
+		return []api.Migration{{ID: "demo-web", Name: sm.Name, Old: []api.MigArray{{Platform: "powermax", Name: sm.Old}},
+			New: []api.MigArray{{Platform: "powermax", Name: sm.New}}, Created: sm.Created, By: "demo"}}
+	}})
 	// Incident memory: past incidents built like today's, closed out with
 	// fixes, and a few notes, so "Seen before" and a runbook draft show.
 	s.Memory = &api.MemoryConf{Engine: &memory.Engine{Store: &api.MemStore{}}, Seed: e.MemoryWithTuner()}

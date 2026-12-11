@@ -128,6 +128,8 @@ type API struct {
 	Tuner Tuner `yaml:"tuner"`
 	// OpticsForecast tunes the optics trend forecast (docs/optics.md, Forecast).
 	OpticsForecast OpticsForecast `yaml:"optics_forecast"`
+	// Decommission tunes the array decommission check (docs/decommission.md).
+	Decommission Decommission `yaml:"decommission"`
 	// SlowDrain tunes the slow-drain protection coverage (docs/slow-drain-protection.md).
 	SlowDrain SlowDrainCfg `yaml:"slow_drain"`
 }

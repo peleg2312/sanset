@@ -275,6 +275,11 @@ rules:
     resources: [configmaps]
     resourceNames: [{{ $n }}-settings, {{ $n }}-plans, {{ $n }}-advisories, {{ $n }}-gamedays]
     verbs: [get, update]
+  # ...and the saved migrations (docs/migration.md).
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [{{ $n }}-migrations]
+    verbs: [get, update]
   # ...and the interop (HCL) pack and imports (docs/interop.md).
   - apiGroups: [""]
     resources: [configmaps]
@@ -341,6 +346,18 @@ metadata:
     helm.sh/resource-policy: keep
 data:
   plans.json: {{ if $oldPlans }}{{ index $oldPlans.data "plans.json" | default "" | quote }}{{ else }}""{{ end }}
+---
+# Saved migrations for the migration tracker (docs/migration.md). Created once; Helm keeps them.
+{{- $oldMigs := lookup "v1" "ConfigMap" .Release.Namespace (printf "%s-migrations" $n) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $n }}-migrations
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+data:
+  migrations.json: {{ if $oldMigs }}{{ index $oldMigs.data "migrations.json" | default "" | quote }}{{ else }}""{{ end }}
 ---
 # Game day runs (docs/gamedays.md). Created once; Helm keeps them.
 {{- $oldGames := lookup "v1" "ConfigMap" .Release.Namespace (printf "%s-gamedays" $n) }}

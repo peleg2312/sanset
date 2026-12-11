@@ -59,6 +59,8 @@ export const pages = {
   AlertsPage: once(() => import("./pages/AlertsPage")),
   TunerPage: once(() => import("./pages/TunerPage")),
   ArrayPage: once(() => import("./pages/ArrayPage")),
+  DecommissionPage: once(() => import("./pages/DecommissionPage")),
+  MigrationPage: once(() => import("./pages/MigrationPage")),
   FIPage: once(() => import("./pages/FIPage")),
   TopPortsPage: once(() => import("./pages/TopPortsPage")),
   FabricMapPage: once(() => import("./pages/FabricMapPage")),
@@ -78,6 +80,7 @@ function plan(path: string, search: URLSearchParams, qc: QueryClient): (() => un
   const seg = path.split("/").filter(Boolean).map(dec);
   const [a, b, c] = seg;
   const fetch = (o: { queryKey: readonly unknown[]; queryFn?: unknown }) => () => qc.prefetchQuery(o as Parameters<QueryClient["prefetchQuery"]>[0]);
+  if (a === "arrays" && c === "decommission") return [pages.DecommissionPage];
   switch (a) {
     case undefined: return [];
     case "vms":
@@ -127,6 +130,7 @@ function plan(path: string, search: URLSearchParams, qc: QueryClient): (() => un
     case "sources": return [pages.SourcesPage];
     case "ocp": return [pages.OcpPage];
     case "o": return [pages.ObjectPage];
+    case "migrations": return [pages.MigrationPage];
     case "arrays": return [pages.ArrayPage];
     case "ask": return [pages.AskPage];
     case "settings": return [pages.SettingsPage];

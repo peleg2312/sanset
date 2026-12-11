@@ -93,6 +93,8 @@ type Estate struct {
 
 	// DegradedFlow: the flow whose path is slow on its own (pathlatency.go); -1 none.
 	DegradedFlow int
+	// mig: the migration and decommission case (migration.go).
+	mig migState
 }
 
 // FlowInfo is one initiator-to-target flow seen by SAN Analytics.
@@ -647,6 +649,7 @@ func Build(sc Scale) *Estate {
 	e.replication()
 	e.idleVolumes()
 	e.reclaimCases()
+	e.migrationCase() // migration tracker and decommission check (migration.go)
 	e.ontapInventory()
 	e.pmaxMasking() // masking views, port and initiator groups (pmax_masking.go)
 	e.emsCases()
