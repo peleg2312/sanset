@@ -209,7 +209,7 @@ func (s *Server) gamedayStart(w http.ResponseWriter, r *http.Request) {
 		g.Player, g.Master = p, user
 	}
 	if sc.Root != nil {
-		pickRoot(&g, plan.shares, strings.TrimSpace(req.Vars["root"]))
+		pickRoot(&g, sc.Root.Kind, plan.shares, strings.TrimSpace(req.Vars["root"]))
 	}
 	err = s.games().update(r.Context(), func(runs []GameRun) ([]GameRun, error) {
 		for _, x := range runs {

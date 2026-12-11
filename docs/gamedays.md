@@ -95,6 +95,14 @@ settings overlay; in memory in the browser demo. 300 runs, 90 days.
 - Clues (`gameday.Clue`): every case has a clue path (page, number, meaning). Hints hand them out one by one,
   the walkthrough shows them all after the game. `TestGameDaySimulated` walks every clue in the practice view:
   the number must show bad or warn, and a root clue's page must list the root first.
+- Detective also blinds the object pages (`blindObj`: verdict, problem lines, metric notes) and "Who is hurting it"
+  (`/api/contention` answers nodata); the LUN page says "Off" instead of "Cause". Before Start a simulated game shows
+  no device or fabric picker.
+- A cause in the scenario's `Accept` list (a symptom of the root, or a vaguer name for it) earns half the cause points
+  and no detective bonus; My games says "Partly solved". Fix choices always include the fixes of those near causes.
+- Root kind aggr-volume: another volume on the VM's NetApp aggregate (Case 04). The VM's own LUN, volume or the VM
+  itself is always among the root choices, so the list never says "it is not yours".
+- Overlay: a query naming several metrics (`lun_total_ops or (read + write)`) takes the rule of the first one it names.
 
 Puzzles live in `internal/gameday/catalogue*.go` (one file per area). The demo's NetApp datastores share a volume six
 at a time and a VM's RDMs share one, so volume-wide puzzles have neighbours.

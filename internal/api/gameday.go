@@ -74,14 +74,17 @@ type GameAnswer struct {
 
 // GameScore is the player's score.
 type GameScore struct {
-	Points  int      `json:"points"`
-	Max     int      `json:"max"`
-	CauseOK bool     `json:"cause_ok"`
-	WhereOK bool     `json:"where_ok"`
-	FixOK   bool     `json:"fix_ok"`
-	RootOK  bool     `json:"root_ok"`
-	Minutes float64  `json:"minutes"`
-	Lines   []string `json:"lines"`
+	Points  int  `json:"points"`
+	Max     int  `json:"max"`
+	CauseOK bool `json:"cause_ok"`
+	WhereOK bool `json:"where_ok"`
+	FixOK   bool `json:"fix_ok"`
+	RootOK  bool `json:"root_ok"`
+	// CauseNear: a cause next to the real one (a symptom of it, or a vaguer
+	// name for it): half the cause points, no detective bonus.
+	CauseNear bool     `json:"cause_near,omitempty"`
+	Minutes   float64  `json:"minutes"`
+	Lines     []string `json:"lines"`
 }
 
 const (
@@ -199,7 +202,7 @@ var gameVarLabels = map[string]string{
 	"na_cluster": "NetApp cluster", "na_svm": "SVM", "na_volume": "Volume", "na_lun": "LUN", "na_path": "LUN path", "na_node": "Node owning the LUN", "na_aggr": "Aggregate",
 	"lif_owner_a": "LIF on the owning node, fabric A", "lif_owner_b": "LIF on the owning node, fabric B",
 	"switch": "MDS switch (host side)", "port": "Switch port (host side)", "vsan": "VSAN", "zone": "Zone", "hba_wwpn": "Host HBA WWPN", "target_wwpn": "Array port WWPN",
-	"array_switch": "MDS switch (array side)", "array_port": "Switch port (array side)", "fabric": "Fabric", "fi": "Fabric interconnect", "pc_member": "Port-channel member (MDS side)",
+	"array_switch": "MDS switch (array side)", "array_port": "Switch port (array side)", "fabric": "Fabric", "fi": "Fabric interconnect", "pc_member": "Port-channel member (MDS side)", "pc_switch": "MDS switch the FI uplinks land on",
 	"other_switch": "Switch in the other fabric", "other_port": "Port in the other fabric",
 	"pmax_array": "PowerMax array", "pmax_sg": "Storage group", "pf_system": "PowerFlex system", "pf_pool": "PowerFlex pool", "pf_volume": "PowerFlex volume",
 	"nxos": "NX-OS release (switch)", "zoneset": "Active zoneset", "ontap": "ONTAP release (cluster)", "esxi": "ESXi build (host)",
@@ -273,6 +276,16 @@ func (s *Server) gameVars(ctx context.Context, t *topology.Snapshot, d *topology
 		}
 		if len(main.SwitchPCMembers) > 0 {
 			v["pc_member"] = main.SwitchPCMembers[0]
+		}
+		// The FI's SAN uplinks land on MDS ports of their own (often another
+		// switch than the vHBA's login): shut one of those, on that switch.
+		for _, m := range main.FIUplinkMDS {
+			if sw, port, ok := strings.Cut(m, " "); ok && v["pc_switch"] == "" {
+				v["pc_switch"], v["pc_member"] = sw, port
+			}
+		}
+		if v["pc_switch"] == "" && len(main.SwitchPCMembers) > 0 {
+			v["pc_switch"] = main.Switch
 		}
 		if main.UCSDomain != "" {
 			v["fi"] = main.UCSDomain + " " + main.FISide
@@ -401,7 +414,7 @@ type gamePlan struct {
 	shares []topology.ShareRow
 }
 
-var rootWords = map[string]string{"host-vm": "other VMs on its ESXi host", "volume-lun": "other LUNs in its NetApp volume",
+var rootWords = map[string]string{"host-vm": "other VMs on its ESXi host", "volume-lun": "other LUNs in its NetApp volume", "aggr-volume": "other volumes on its NetApp aggregate",
 	"sg-device": "other devices in its PowerMax storage group", "pool-volume": "other volumes in its PowerFlex pool", "own-disk": "several disks of its own"}
 
 var platformWords = map[string]string{"netapp": "a NetApp LUN read through Harvest", "fc": "an FC path through a polled MDS switch",
@@ -418,7 +431,7 @@ func (s *Server) buildPlan(ctx context.Context, t *topology.Snapshot, sc gameday
 	sort.Strings(p.Fabrics)
 	for _, pl := range sc.Platforms {
 		if !have[pl] {
-			p.Fits, p.Why = false, "This VM's disk has no "+platformWords[pl]+": pick a test VM on one, or another device."
+			p.Fits, p.Why = false, "This game needs "+platformWords[pl]+", and this VM's disk has none: pick a test VM that has one, or another device."
 		}
 	}
 	if mode == "sim" && !sc.HasSim {
@@ -541,7 +554,7 @@ func firstN(s []string, n int) []string {
 
 func gameVarOrder(k string) int {
 	order := []string{"vm", "vc", "vc_host", "host", "esxi", "cluster", "datastore", "naa", "na_cluster", "ontap", "na_svm", "na_volume", "na_lun", "na_path", "na_node", "na_aggr", "lif_owner_a", "lif_owner_b",
-		"fabric", "switch", "nxos", "port", "vsan", "zoneset", "zone", "hba_wwpn", "target_wwpn", "array_switch", "array_port", "pc_member", "fi", "other_switch", "other_port", "pmax_array", "pmax_sg", "pf_system", "pf_pool", "pf_volume"}
+		"fabric", "switch", "nxos", "port", "vsan", "zoneset", "zone", "hba_wwpn", "target_wwpn", "array_switch", "array_port", "pc_switch", "pc_member", "fi", "other_switch", "other_port", "pmax_array", "pmax_sg", "pf_system", "pf_pool", "pf_volume"}
 	if i := slices.Index(order, k); i >= 0 {
 		return i
 	}
@@ -584,7 +597,7 @@ func gameObjects(sc gameday.Scenario, v map[string]string) []string {
 		case "port":
 			add("port " + v["switch"] + " " + v["port"])
 		case "pc_member":
-			add("port " + v["switch"] + " " + v["pc_member"])
+			add("port " + cmp.Or(v["pc_switch"], v["switch"]) + " " + v["pc_member"])
 		case "zone":
 			add("zone " + v["zone"])
 		case "naa":
@@ -710,15 +723,24 @@ func fixOptions(sc gameday.Scenario, seed string) []gameday.Choice {
 		if o.Where == sc.Where {
 			w++
 		}
+		// a fix for a cause next to this one (its symptom, or the other way
+		// round) is the most tempting wrong answer
+		if slices.Contains(sc.Accept, o.Cause) || slices.Contains(o.Accept, sc.Cause) {
+			w += 3
+		}
 		others = append(others, cand{o.Fix, w})
 	}
 	h := fnv.New32a()
 	_, _ = io.WriteString(h, seed)
 	n := int(h.Sum32())
 	sort.SliceStable(others, func(i, j int) bool { return others[i].w > others[j].w })
-	pool := others[:min(len(others), 9)] // the closest ones, then 5 of them per run
+	pool := others[:min(len(others), 9)] // the closest ones: the 3 closest always, then 2 more per run
 	opts := []string{sc.Fix}
-	for i := 0; i < 5 && len(pool) > 0; i++ {
+	for i := 0; i < 3 && len(pool) > 0; i++ {
+		opts = append(opts, pool[0].fix)
+		pool = slices.Delete(slices.Clone(pool), 0, 1)
+	}
+	for i := 0; i < 2 && len(pool) > 0; i++ {
 		k := (n + i*7) % len(pool)
 		opts = append(opts, pool[k].fix)
 		pool = slices.Delete(slices.Clone(pool), k, k+1)
@@ -736,7 +758,8 @@ func fixOptions(sc gameday.Scenario, seed string) []gameday.Choice {
 // hint, up to 20 more for solving inside the par time.
 func scoreAnswer(sc gameday.Scenario, r GameRun, a GameAnswer) *GameScore {
 	g := &GameScore{Max: 120, Minutes: a.At.Sub(r.Start).Minutes()}
-	g.CauseOK = a.Cause == sc.Cause || slices.Contains(sc.Accept, a.Cause) && a.Cause != "path-dead-events"
+	g.CauseOK = a.Cause == sc.Cause
+	g.CauseNear = !g.CauseOK && a.Cause != "" && slices.Contains(sc.Accept, a.Cause)
 	g.WhereOK = a.Where == sc.Where || slices.Contains(sc.AcceptWhere, a.Where)
 	for _, o := range fixOptions(sc, r.ID) {
 		if o.Value == a.Fix {
@@ -756,7 +779,12 @@ func scoreAnswer(sc gameday.Scenario, r GameRun, a GameAnswer) *GameScore {
 		pc, pw, pf = 35, 15, 15
 		g.RootOK = a.Root != "" && a.Root == r.Vars["root"]
 	}
-	add(g.CauseOK, pc, "the cause", "the cause was "+gameday.CauseName(sc.Cause))
+	if g.CauseNear { // a symptom of the root or a vaguer name for it: half
+		g.Points += pc / 2
+		g.Lines = append(g.Lines, fmt.Sprintf("+%d close: %s is what you see, the root cause was %s", pc/2, gameday.CauseName(a.Cause), gameday.CauseName(sc.Cause)))
+	} else {
+		add(g.CauseOK, pc, "the cause", "the cause was "+gameday.CauseName(sc.Cause))
+	}
 	add(g.WhereOK, pw, "where it was", "it was in: "+layerName(sc.Where))
 	if sc.Root != nil {
 		add(g.RootOK, 35, "the exact root ("+r.Vars["root"]+")", "the root was "+r.Vars["root"])
@@ -801,7 +829,7 @@ func layerName(k string) string {
 // value typed as "root" wins when it is one of them), fills the root vars
 // for the Sim rules and the answer, and offers the player up to 8 choices
 // with the root among them, in an order fixed per run.
-func pickRoot(g *GameRun, shares []topology.ShareRow, typed string) {
+func pickRoot(g *GameRun, kind string, shares []topology.ShareRow, typed string) {
 	if len(shares) == 0 {
 		return
 	}
@@ -821,6 +849,14 @@ func pickRoot(g *GameRun, shares []topology.ShareRow, typed string) {
 	for i := 1; len(pick) < 8 && i < len(shares); i++ { // the next ones after the root, wrapping
 		pick = append(pick, shares[(at+i)%len(shares)])
 	}
+	// The VM's own LUN, volume or the VM itself is a choice too (never the
+	// root): a list of only the others would say "it is not yours".
+	if own := ownShare(g.Vars, kind); own.Obj != "" && !slices.ContainsFunc(pick, func(x topology.ShareRow) bool { return x.Obj == own.Obj }) {
+		if len(pick) >= 8 {
+			pick = pick[:7]
+		}
+		pick = append(pick, own)
+	}
 	// a shuffle fixed per run (Fisher-Yates on the run's hash): no place in the list gives the root away
 	x := uint32(n)
 	for i := len(pick) - 1; i > 0; i-- {
@@ -838,4 +874,19 @@ func pickRoot(g *GameRun, shares []topology.ShareRow, typed string) {
 		}
 		g.Roots = append(g.Roots, gameday.Choice{Value: x.Obj, Label: label})
 	}
+}
+
+// ownShare is the game VM's own object of a root kind, as a root choice.
+func ownShare(v map[string]string, kind string) topology.ShareRow {
+	switch kind {
+	case "host-vm":
+		return topology.ShareRow{Obj: v["vm"], VM: v["vm"]}
+	case "volume-lun":
+		return topology.ShareRow{Obj: v["na_lun"], VM: v["vm"], Datastore: v["datastore"]}
+	case "aggr-volume":
+		return topology.ShareRow{Obj: v["na_volume"], VM: v["vm"]}
+	case "pool-volume":
+		return topology.ShareRow{Obj: v["pf_volume"], VM: v["vm"], Datastore: v["datastore"]}
+	}
+	return topology.ShareRow{}
 }

@@ -97,6 +97,9 @@ type PathRow struct {
 	// reports not up: a port-channel running on fewer members.
 	FIUplinksDown   []string `json:",omitempty"`
 	SwitchPCMembers []string `json:",omitempty"`
+	// FIUplinkMDS: for each FI uplink that logged in on a polled MDS, "switch
+	// port" of the MDS end (game days: the member to shut is there).
+	FIUplinkMDS []string `json:",omitempty"`
 	// Array, Device and StorageGroups: the PowerMax device behind the LUN, if Unisphere knows it.
 	Array, Device string
 	StorageGroups []string

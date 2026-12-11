@@ -8,7 +8,7 @@ export type GameRun = {
   vars: Record<string, string>; objects: string[]; start: string; end?: string; status: "running" | "solved" | "gave-up" | "stopped"; hints: number; blind?: boolean;
   answer?: { cause: string; where: string; fix: string; root?: string; at: string };
   roots?: GameChoice[];
-  score?: { points: number; max: number; cause_ok: boolean; where_ok: boolean; fix_ok: boolean; minutes: number; lines: string[] };
+  score?: { points: number; max: number; cause_ok: boolean; where_ok: boolean; fix_ok: boolean; root_ok?: boolean; cause_near?: boolean; minutes: number; lines: string[] };
 };
 export type GameView = {
   run: GameRun; title: string; level: string; story: string; par: number; hints?: GameClue[]; hints_max: number; fix_options: GameChoice[]; root_ask?: string;

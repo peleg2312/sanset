@@ -16,6 +16,13 @@ import { practice, setPractice } from "../practice";
 const levelText: Record<string, string> = { easy: "Easy", medium: "Medium", hard: "Hard" };
 const platText: Record<string, string> = { netapp: "NetApp", fc: "MDS fabric", pmax: "PowerMax", pflex: "PowerFlex", ucs: "UCS FI" };
 const statusText: Record<string, string> = { running: "Playing", solved: "Solved", "gave-up": "Gave up", stopped: "Stopped" };
+/** "Solved" only when every part was right; a partly right answer says so. */
+function statusOf(r: { status: string; score?: { cause_ok: boolean; where_ok: boolean; fix_ok: boolean; root_ok?: boolean } | null; roots?: unknown[] | null }): string {
+  const g = r.score;
+  if (r.status !== "solved" || !g) return statusText[r.status] ?? r.status;
+  const full = g.cause_ok && g.where_ok && g.fix_ok && (!(r.roots ?? []).length || g.root_ok);
+  return full ? "Solved" : g.cause_ok ? "Partly solved" : "Answered, cause missed";
+}
 
 export function GamedayPage() {
   const [{ run, tab }, set] = useUrlState({ run: "", tab: "" });
@@ -67,7 +74,7 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
   const sc = scenario === "random" ? undefined : home.scenarios.find((s) => s.id === scenario);
   const fitsMode = (s: GameScenario) => (mode === "sim" ? s.has_sim : !!s.lab);
   useEffect(() => {
-    if (mode === "lab" && scenario === "random") setScenario(home.scenarios.find((s) => !!s.lab)?.id ?? "");
+    if (mode === "lab" && scenario === "random") setScenario(""); // the lab: the master picks one that fits the gear
   }, [mode, scenario, home.scenarios]);
   const varQs = Object.fromEntries(Object.entries(typed).map(([k, v]) => ["var." + k, v]));
   const plan = useQuery({
@@ -128,12 +135,13 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
           <p className="muted">They see the game under Game days &gt; My games when they sign in; you see the answer and the commands.{mode === "sim" && " A simulated game shows only in their own tab once they open it."}</p>
         </>}
         {mode === "lab" && <p className="muted">In the lab the game master picks the game and sees the commands. Playing alone, you see them too: for a blind game, let a colleague set it up for you (below).</p>}
+        {mode === "sim" && home.scenarios.some((s) => !s.has_sim) && <p className="muted">{home.scenarios.filter((s) => !s.has_sim).length} games exist only in the lab: they change zoning or paths, which a simulation cannot fake.</p>}
         <div className="gd-cards">
           {home.scenarios.filter(fitsMode).map((s) => (
             <button key={s.id} type="button" className="tile gd-card" aria-pressed={scenario === s.id} onClick={() => setScenario(s.id)}>
               <b>{s.title}</b>
               <span className="gd-teaser">{s.story.replaceAll("{{vm}}", "the VM").replaceAll(/\{\{[a-z_]+\}\}/g, "…")}</span>
-              <span className="gd-tags"><span className={`gd-lvl ${s.level}`}>{levelText[s.level]}</span>{s.platforms.map((x) => <span key={x} className="chip">{platText[x] ?? x}</span>)}<span className="muted">about {s.minutes} min</span></span>
+              <span className="gd-tags"><span className={`gd-lvl ${s.level}`}>{levelText[s.level]}</span>{!(blind && mode === "sim") && s.platforms.map((x) => <span key={x} className="chip">{platText[x] ?? x}</span>)}<span className="muted">about {s.minutes} min</span></span>
             </button>
           ))}
         </div>
@@ -183,10 +191,10 @@ function PlanView({ p, mode, typed, setTyped, naa, setNaa, fabric, setFabric }: 
     <section className="pn gd-pad gd-plan">
       <h2>{mode === "lab" ? "4. The commands, filled in for your gear" : "4. The game on this VM"}</h2>
       {!p.fits && <p className="gd-warn">{p.why}</p>}
-      <div className="gd-row">
+      {mode === "lab" && <div className="gd-row">
         {p.devices.length > 1 && <Select size="sm" label="Device" prefix="Device" value={naa || p.naa} onChange={setNaa} options={p.devices.map((d) => ({ value: d.naa, label: d.label }))} />}
         {p.fabrics.length > 1 && <Select size="sm" label="Fabric" prefix="Fabric" value={fabric || p.fabric} onChange={setFabric} options={p.fabrics.map((f) => ({ value: f, label: f }))} />}
-      </div>
+      </div>}
       {mode === "lab" && (
         <>
           {(p.warnings ?? []).map((w) => <p key={w} className="gd-warn">{w}</p>)}
@@ -325,7 +333,7 @@ function Play({ id, home }: { id: string; home: GameHome }) {
         <section className="pn gd-pad">
           <h2>Hints <small className="muted">{(v.hints ?? []).length} of {v.hints_max}, 10 points each</small></h2>
           <ol className="gd-hintlist">{(v.hints ?? []).map((h, i) => <li key={i}><ClueStep c={h} onOpen={r.mode === "sim" && !mine ? playView : undefined} /></li>)}</ol>
-          <button type="button" className="btn sm" disabled={busy || (v.hints ?? []).length >= v.hints_max} onClick={() => void act("hint", {})}>Give me a hint</button>
+          {(v.hints ?? []).length < v.hints_max ? <button type="button" className="btn sm" disabled={busy} onClick={() => void act("hint", {})}>Give me a hint</button> : <span className="muted">No hints left</span>}
         </section>
       )}
 
@@ -446,7 +454,7 @@ function MyGames({ home, open }: { home: GameHome; open: (id: string) => void })
               <td>{v.run.mode === "sim" ? "Simulated" : "Real lab"}</td>
               <td>{v.run.vm}</td>
               <td>{fmtDateTime(new Date(v.run.start))}</td>
-              <td>{statusText[v.run.status]}</td>
+              <td>{statusOf(v.run)}</td>
               <td>{v.run.score ? `${v.run.score.points} / ${v.run.score.max}` : ""}</td>
             </tr>
           ))}
