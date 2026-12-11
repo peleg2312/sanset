@@ -155,6 +155,8 @@ function portState(ports: Map<string, PortHealth>, sw: string, port: string): { 
   if (h.CRC != null && h.CRC > 100) return { state: "crit", sub: `${Math.round(h.CRC).toLocaleString("en-US")} CRC errors/h` };
   if (h.CRC != null && h.CRC > 0) return { state: "warn", sub: `${Math.round(h.CRC)} CRC errors/h` };
   // TxWait: % of time with frames queued at zero credits (slow drain).
+  // A full link also makes frames wait: that is a busy link, not slow drain (same rule as /api/fabric/congestion).
+  if (h.TxWait != null && h.TxWait >= 10 && h.Util != null && h.Util >= 0.8) return { state: "crit", sub: `busy link ${Math.round(h.Util * 100)}%, TxWait ${Math.round(h.TxWait)}%` };
   if (h.TxWait != null && h.TxWait >= 10) return { state: "crit", sub: `slow drain ${Math.round(h.TxWait)}%` };
   if (h.Util != null && h.Util >= 0.9) return { state: "crit", sub: `${Math.round(h.Util * 100)}% busy` };
   if (h.TxWait != null && h.TxWait >= 1) return { state: "warn", sub: `credit wait ${h.TxWait.toFixed(1)}%` };

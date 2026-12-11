@@ -252,8 +252,8 @@ var catalogue = []Scenario{
 		ID: "narrow-pipe", Title: "Narrow pipe", Level: "medium", Platforms: []string{"fc"}, Minutes: 20,
 		Story: "\"Backups on {{vm}} crawl, and other VMs on {{host}} complain when they run.\"",
 		Cause: "fab-overload", Accept: []string{"fab-slow-drain-host", "fab-slow-drain-array"}, Where: "switch",
-		Fix:     "Give the host's link its full speed back, or spread the load over more ports: the port to the host is full.",
-		Explain: "The host's switch port was forced to a low speed. The link now runs near line rate: the array sends faster than it can carry, frames wait for credits and the port spends a big share of its time at zero transmit credits (TxWait). A full link, not a slow host (that would be TxWait on a quiet link). The array itself answers fast.",
+		Fix:     "Move the backup to a quiet time or limit it, and make sure the host's link runs at full speed and the load spreads over more links: the port to the host is full.",
+		Explain: "The backup on {{vm}} reads in big blocks and fills the MDS port on the host's path ({{switch}} {{port}}; behind a UCS fabric interconnect this port is shared by every host on the FI). The link runs near line rate: the array sends faster than it can carry, frames wait for credits and the port spends a big share of its time at zero transmit credits (TxWait). A full link, not a slow host (that would be TxWait on a quiet link). The array itself answers fast. In the lab version the port is also forced to a lower speed, which makes the pipe narrower still.",
 		Hints: []string{
 			"The array answers in about a millisecond. The time is lost before it.",
 			"Look at the switch ports on the host side of the path.",
@@ -263,6 +263,12 @@ var catalogue = []Scenario{
 		Sim: append(vmSlow(19, 24),
 			port("sanset_mds_port_txwait_total", "{{switch}}", "{{port}}", txwaitTicks(18)),
 			port("sanset_mds_port_utilization_ratio", "{{switch}}", "{{port}}", 0.97),
+			// The load that fills it: the backup's big reads, on the VM, on the host's HBA in this fabric and on the port.
+			Rule{Metric: "sanset_mds_port_tx_bytes_per_second", Labels: map[string]string{"instance": "{{switch}}", "port": "{{port}}"}, Value: 3.1e9, Add: true},
+			Rule{Metric: "sanset_vm_read_kbps", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 3.3e6},
+			Rule{Metric: "sanset_vm_read_iops", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 3300},
+			Rule{Metric: "sanset_esx_hba_read_kbps", Labels: map[string]string{"wwpn": "{{hba_wwpn}}"}, Value: 3.0e6},
+			Rule{Metric: "sanset_esx_hba_read_iops", Labels: map[string]string{"wwpn": "{{hba_wwpn}}"}, Value: 3000},
 			Rule{Metric: "sanset_vm_cpu_ready_pct", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 6},
 		),
 		Lab: &Lab{

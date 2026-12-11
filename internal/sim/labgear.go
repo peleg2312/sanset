@@ -250,6 +250,8 @@ func (o *LabONTAP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		delete(o.policies, id)
 		o.job(w, "")
+	case r.Method == http.MethodGet && path == "/api/cluster": // the Settings > Game lab connection test
+		ontapJSON(w, 200, map[string]any{"name": "lab-ntap-01", "version": map[string]any{"full": "NetApp Release 9.14.1: Mon Jan 01 00:00:00 UTC 2024", "generation": 9, "major": 14, "minor": 1}})
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/api/cluster/jobs/"):
 		id := strings.TrimPrefix(path, "/api/cluster/jobs/")
 		left, ok := o.jobs[id]
@@ -466,6 +468,8 @@ func (m *LabMDS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (m *LabMDS) show(c string) (string, string) {
 	switch {
+	case c == "show version": // the Settings > Game lab connection test
+		return "Cisco Nexus Operating System (NX-OS) Software\n...\nSoftware\n  BIOS: version 2.12.0\n  NXOS: version 9.4(1a)\n...\n  Device name: lab-mds-01\n", ""
 	case strings.HasPrefix(c, "show running-config interface "):
 		n := strings.TrimPrefix(c, "show running-config interface ")
 		if m.ports[n] == nil {
