@@ -127,6 +127,12 @@ func TestGameDaySimulated(t *testing.T) {
 				}
 			}
 			gameClues(t, h, sc, view, d, full)
+			// "What changed": the VM's latency rose at the game's start (an hour
+			// before it, gameday.SimLead), and something besides it rose too.
+			var rs VMRises
+			if c := getH(t, h, "/api/vms/"+vm.VC+"/"+vm.Name+"/rises", map[string]string{practiceHeader: view.Run.ID}, &rs); c != 200 || rs.Began == 0 || len(rs.Changes) < 2 {
+				t.Errorf("%s: rises %d, began %d, changes %+v", sc.ID, c, rs.Began, rs.Changes)
+			}
 			// The port card's "Who drives the load" names the VM that fills the port.
 			if want := map[string]string{"narrow-pipe": vm.Name, "midnight-copy": full["root"]}[sc.ID]; want != "" {
 				var pl PortLoad
