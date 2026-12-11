@@ -1,7 +1,7 @@
 // A VM on several datastores (VM page): disk labels, the header link and the Storage tile.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { boxDevices, dsLabel, dsName, dsSummary, homeDisk, noSANDevice } from "../src/vmds.ts";
+import { boxDevices, devNoun, dsLabel, dsName, dsSummary, homeDisk, noSANDevice } from "../src/vmds.ts";
 
 const ds = (Name: string, NAAs: string[] | null, Home = false, NotSAN?: string) => ({ Name, Cluster: "", Home, SizeBytes: 0, NAAs, NotSAN });
 
@@ -46,4 +46,14 @@ test("SAN path device card names the datastore on that device, not the home one"
   assert.equal(dsName(d, "naa.3", "ds01"), "span");
   assert.equal(dsName(d, "naa.1", "ds01"), "ds01");
   assert.equal(dsName({}, "naa.3", "ds01"), "ds01"); // older API
+});
+
+test("an NVMe device is a namespace, not a LUN (na-sql-01 on NVF_01)", () => {
+  assert.equal(devNoun({ naa: "uuid.e447382bf350fdbe79540f476f42b668", platform: "netapp" }), "namespace");
+  assert.equal(devNoun({ naa: "eui.e3473698f450ff5178540db47042b7fb", platform: "netapp" }), "namespace");
+  assert.equal(devNoun({ naa: "naa.600a0980383", platform: "netapp", na: { NVMe: true } }), "namespace");
+  assert.equal(devNoun({ naa: "eui.0123", platform: "powermax", nvme: "tcp" }), "namespace");
+  assert.equal(devNoun({ naa: "naa.60000970000197901152533032343732", platform: "powermax" }), "LUN");
+  // PowerFlex over the SDC: eui.* is its volume ID, not NVMe.
+  assert.equal(devNoun({ naa: "eui.17b2a6a2d2e1", platform: "powerflex" }), "LUN");
 });

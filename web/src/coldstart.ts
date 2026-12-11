@@ -103,3 +103,27 @@ export function ransomUnread(d: { Groups: unknown[]; ONTAP: unknown[]; Errors?: 
 function firstErrors(e: string[]): string {
   return e.slice(0, 2).join("; ") + (e.length > 2 ? ` and ${e.length - 2} more` : "");
 }
+
+type FaultHop = { Key: string; Status: Hop["Status"]; Items: { Name: string; Sub: string; Status: string }[] | null };
+const hopRank: Record<Hop["Status"], number> = { cause: 0, suspect: 1, confirms: 2, ok: 9, nodata: 9 };
+const itemRank: Record<string, number> = { bad: 0, warn: 1 };
+
+/**
+ * The container (storage group, NetApp volume, PowerFlex pool) the storage step blames, of the VM's groups:
+ * the cause step first, then suspects, bad items before warnings. A step item names its group (SG_GEN_04)
+ * or carries it in its sub line ("NetApp ntap-01, SVM svm_esx, volume vol_esx_throttle"). "" when no step
+ * on the storage side is off or none names one of groups: the stop then leads with the home disk's group.
+ */
+export function faultGroup(hops: FaultHop[] | undefined, storageKeys: Set<string>, groups: string[]): string {
+  if (!hops || !groups.length) return "";
+  const off = hops.filter((h) => storageKeys.has(h.Key) && hopRank[h.Status] < 9).sort((a, b) => hopRank[a.Status] - hopRank[b.Status]);
+  for (const h of off) {
+    const items = (h.Items ?? []).filter((i) => i.Status in itemRank).sort((a, b) => itemRank[a.Status] - itemRank[b.Status]);
+    for (const i of items) {
+      const words = new Set(`${i.Name} ${i.Sub}`.split(/[\s,;()]+/).filter(Boolean));
+      const g = groups.find((x) => words.has(x));
+      if (g) return g;
+    }
+  }
+  return "";
+}

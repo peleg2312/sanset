@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -511,7 +512,9 @@ func newIndex(b *Bundle) *index {
 	return ix
 }
 
-func (ix *index) search(q string, kinds map[string]bool, limit int) []Hit {
+// search ranks files by BM25. With generic set, a file that matches only
+// generic query words is left out.
+func (ix *index) search(q string, kinds map[string]bool, limit int, generic map[string]bool) []Hit {
 	var qs []string
 	for _, t := range tokens(q) {
 		if t = trimTok(t); len(t) >= 2 && !stop[t] {
@@ -521,23 +524,27 @@ func (ix *index) search(q string, kinds map[string]bool, limit int) []Hit {
 	if len(qs) == 0 {
 		return nil
 	}
+	if generic != nil && !slices.ContainsFunc(qs, func(t string) bool { return !generic[t] }) {
+		return nil
+	}
 	N := float64(len(ix.docs))
 	var hits []Hit
 	for i, f := range ix.docs {
 		if len(kinds) > 0 && !kinds[f.Kind] {
 			continue
 		}
-		score, matched := 0.0, 0
+		score, matched, specific := 0.0, 0, false
 		for _, t := range qs {
 			tf := float64(ix.terms[i][t])
 			if tf == 0 {
 				continue
 			}
 			matched++
+			specific = specific || !generic[t]
 			idf := math.Log(1 + (N-float64(ix.df[t])+0.5)/(float64(ix.df[t])+0.5))
 			score += idf * tf * 2.2 / (tf + 1.2*(0.25+0.75*float64(ix.lens[i])/ix.avg))
 		}
-		if matched == 0 {
+		if matched == 0 || generic != nil && !specific {
 			continue
 		}
 		score *= float64(matched) / float64(len(qs))
@@ -597,5 +604,33 @@ func (r *Runtime) Search(q string, kinds []string, limit int) []Hit {
 	if limit <= 0 || limit > 20 {
 		limit = 8
 	}
-	return ix.search(q, km, limit)
+	return ix.search(q, km, limit, nil)
+}
+
+// GenericWords are storage words that every note and every page share
+// ("LUN", "volume", "host"): a page's related notes never match on them
+// alone (a VM slow from a NetApp QoS limit is not about "remove a LUN").
+var GenericWords = set("lun", "luns", "volume", "volumes", "vol", "storage", "disk", "disks", "array", "arrays",
+	"vm", "vms", "host", "hosts", "esxi", "device", "devices", "path", "paths", "san", "netapp", "ontap",
+	"powermax", "powerflex", "na", "pf", "group", "groups", "slow", "latency", "ms", "write", "writes", "read", "reads", "io")
+
+// SearchRelated is Search for a page's related notes: a file must match at
+// least one query word that is not a GenericWords word (the cause, an object
+// name); generic words only add to the score of files that do. A query of
+// generic words only finds nothing.
+func (r *Runtime) SearchRelated(q string, kinds []string, limit int) []Hit {
+	r.mu.RLock()
+	ix := r.index
+	r.mu.RUnlock()
+	if ix == nil {
+		return nil
+	}
+	km := map[string]bool{}
+	for _, k := range kinds {
+		km[k] = true
+	}
+	if limit <= 0 || limit > 20 {
+		limit = 8
+	}
+	return ix.search(q, km, limit, GenericWords)
 }

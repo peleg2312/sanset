@@ -8,7 +8,8 @@ import { api, arrayLabel, arrayLink, enc, fmtDateTime, fmtTime, num, qs, serials
 import { Answer, worst, type Check, type Stop, type Tone } from "../components/Answer";
 import { Plain, Term } from "../components/Term";
 import type { Disk, Problem } from "../components/SanPath";
-import { storageStopTone } from "../coldstart";
+import { faultGroup, storageStopTone } from "../coldstart";
+import { isNamespace } from "../vmds";
 import { objLink, type ObjPageResp, type ObjVerdict } from "../data/objects";
 import { ageText, useFreshness } from "../components/Stale";
 import { plainCause, plainSpeed, teamName, type Team } from "../plain";
@@ -26,6 +27,8 @@ const stopOf: Record<string, "host" | "net" | "array" | "storage"> = {
   fe: "array", pool: "array", "na-node": "array", "pf-pool": "array", "pf-disk": "array",
   group: "storage", "pf-volume": "storage", "na-lun": "storage", "na-where": "storage", "na-events": "storage",
 };
+
+const storageKeys = new Set(Object.keys(stopOf).filter((k) => stopOf[k] === "storage"));
 
 function stopTone(dg: Diagnosis | undefined, stop: string): Tone {
   if (!dg) return "pending";
@@ -322,13 +325,17 @@ export function vmStops(d: VMDetail, vc: string, disks: Disk[], plats: string[],
     const one = plats.length === 1 ? plats[0] : "";
     const what = one === "PowerFlex" ? "Pool" : one === "NetApp" ? "Volume" : one === "PowerMax" ? "Storage group" : "Storage";
     const home = disks.find((x) => x.via === "datastore");
-    // The stop opens the group's own page (storage group, NetApp volume, PowerFlex pool), not a LUN page:
-    // the first group by the VM's home disk, "and N more" for the rest.
-    const first = disks.find((x) => x.via === "datastore" && groupOf(x)) ?? disks.find((x) => groupOf(x));
+    // The stop opens the group's own page (storage group, NetApp volume, PowerFlex pool), not a LUN page.
+    // It leads with the group the diagnosis blames (a red card never names a healthy group first:
+    // app-na-throttle is the NetApp volume at its QoS limit, not its PowerMax home group), else the
+    // home disk's group; "and N more" for the rest.
+    const blamed = pending ? "" : faultGroup(dg?.Hops, storageKeys, groups);
+    const first = (blamed ? disks.find((x) => groupOf(x) === blamed) : undefined)
+      ?? disks.find((x) => x.via === "datastore" && groupOf(x)) ?? disks.find((x) => groupOf(x));
     const gName = first ? groupOf(first) : "";
     const more = groups.length - 1;
     stops.push({ key: "storage", title: what, term: one === "PowerMax" ? "sg" : one === "NetApp" ? "volume" : undefined,
-      name: gName ? (more > 0 ? `${gName} and ${more} more` : gName) : `${disks.length} LUNs`,
+      name: gName ? (more > 0 ? `${gName} and ${more} more` : gName) : `${disks.length} ${disks.every(isNamespace) ? "namespace" : "LUN"}${disks.length > 1 ? "s" : ""}`,
       sub: sst.unread ? "not measured yet" : `${disks.length} disk${disks.length > 1 ? "s" : ""}${disks.some((x) => x.via === "rdm") ? `, ${disks.filter((x) => x.via === "rdm").length} RDM` : ""}`,
       tone: sst.tone, to: first ? groupHref(first) : home ? `/luns/${enc(home.naa)}` : undefined, onOpen: first || home ? undefined : openPath });
   }

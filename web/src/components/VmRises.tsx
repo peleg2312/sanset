@@ -6,8 +6,9 @@ import { useEffect, useRef } from "react";
 import uPlot from "uplot";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { api, enc, num } from "../api";
+import { api, enc, num, qs } from "../api";
 import { hhmm } from "./ChangeChart";
+import { HOURS_WINDOWS, panelWindow, windowText } from "../panelwin";
 
 type Change = { What: string; Kind: string; VC?: string; VM?: string; Host?: string; Now: number; Normal: number; Since: number; Sample?: string; Usual?: number; IsUsual?: boolean; Object?: string; Before?: string; After?: string };
 export type Band = { Lo: [number, number][]; Hi: [number, number][] };
@@ -34,7 +35,7 @@ function Line({ c, vc }: { c: Change; vc: string }) {
   return <li><b>{label}</b>: {f(c.Now)}{unit} since <b>{hhmm(c.Since)}</b>, normal {f(c.Normal)}{unit} <span className="crit">(+{f(c.Now - c.Normal)}{unit}{times})</span>{c.Usual != null ? <span className="muted"> · not usual: earlier days at this hour up to {f(c.Usual)}{unit}</span> : null}</li>;
 }
 
-function Chart({ t }: { t: NonNullable<Resp["Timeline"]> }) {
+function Chart({ t, win }: { t: NonNullable<Resp["Timeline"]>; win: string }) {
   const el = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!el.current) return;
@@ -78,37 +79,41 @@ function Chart({ t }: { t: NonNullable<Resp["Timeline"]> }) {
         {t.LoadName && <li><span className="lat-sw" style={{ borderTop: `2px solid ${LOAD}` }} aria-hidden="true" />{t.LoadName} (right axis)</li>}
         {(t.LatencyUsual || t.LoadUsual) && <li title="The same hours yesterday, 2 and 3 days ago and a week ago: lowest to highest"><span className="lat-sw vr-band" aria-hidden="true" />Shaded: usual at this hour</li>}
       </ul>
-      <div ref={el} className="lat-plot" role="img" aria-label="What changed around this VM, last 6 hours" />
+      <div ref={el} className="lat-plot" role="img" aria-label={`What changed around this VM, ${win}`} />
     </div>
   );
 }
 
-/** The VM's rises (shared cache: the VM page's check list reads the setting changes from the same answer). */
-export function useVmRises(vc: string, name: string) {
+/** The VM's rises over window (1h to 12h; shared cache: the VM page's check list reads the setting changes
+ * from the 6-hour answer, which is also the picker's default, so the page asks once by default). */
+export function useVmRises(vc: string, name: string, window = "6h") {
   return useQuery({
-    queryKey: ["vm-rises", vc, name],
-    queryFn: ({ signal }) => api<Resp>(`/api/vms/${enc(vc)}/${enc(name)}/rises`, signal),
+    queryKey: ["vm-rises", vc, name, window],
+    queryFn: ({ signal }) => api<Resp>(`/api/vms/${enc(vc)}/${enc(name)}/rises${window === "6h" ? "" : qs({ window })}`, signal),
     staleTime: 60_000,
   });
 }
 
-/** Settings someone changed on the VM's path (QoS policy, host I/O limit, queue depth, path policy), last 6 hours. */
+/** Settings someone changed on the VM's path (QoS policy, host I/O limit, queue depth, path policy), in the answer's window. */
 export function settingChanges(d?: Resp): Change[] {
   return (d?.Changes ?? []).filter((c) => c.Kind === "config");
 }
 
-export function VmRises({ vc, name }: { vc: string; name: string }) {
-  const q = useVmRises(vc, name);
+/** What changed around the VM, over the page's range (the chart's picker) up to 12 hours. */
+export function VmRises({ vc, name, range = "6h" }: { vc: string; name: string; range?: string }) {
+  const win = panelWindow(range, HOURS_WINDOWS).win;
+  const q = useVmRises(vc, name, win);
   const d = q.data;
   if (!d || (!d.Changes.length && !d.Began)) return null;
+  const wt = windowText(range, HOURS_WINDOWS);
   return (
     <section className="pn vmp vr" id="vm-rises" aria-labelledby="vr-h">
-      <div className="ph"><h2 id="vr-h">What changed, last 6 hours</h2>{d.Began ? <span className="note">its latency rose at {hhmm(d.Began)}</span> : null}</div>
+      <div className="ph"><h2 id="vr-h">What changed</h2><span className="note">{wt}{d.Began ? <> · its latency rose at {hhmm(d.Began)}</> : null}</span></div>
       <div className="pb">
         {d.UsualLoadNewHurt && <p className="vr-flag">The load is usual at this hour, but the latency is not: the same work hurts more than on other days. Look for what else changed (path, port, array).</p>}
         <ul className="vr-l">{d.Changes.map((c, i) => <Line key={i} c={c} vc={vc} />)}</ul>
         <p className="note" style={{ margin: "0 0 6px" }}>What rose at the same time as the latency is where to look first. Normal = the median before it rose; usual at this hour = the same hours yesterday, 2 and 3 days ago and a week ago.</p>
-        {d.Timeline && <Chart t={d.Timeline} />}
+        {d.Timeline && <Chart t={d.Timeline} win={wt} />}
       </div>
     </section>
   );

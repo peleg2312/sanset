@@ -8,6 +8,7 @@ import { inLineText } from "../outliers";
 import { usePresent } from "./present";
 import { Sev } from "./Sev";
 import { LoadingRows } from "./Status";
+import { HOURS_WINDOWS, hoursWords, panelWindow, windowText } from "../panelwin";
 import "./analysis.css";
 
 export type PeerOutlier = {
@@ -111,7 +112,7 @@ export function SlowShared() {
   );
 }
 
-export type ContQuery = { kind: "vm" | "sg" | "pf-volume" | "na-lun"; vc?: string; name?: string; array?: string; sg?: string; system?: string; volume?: string; cluster?: string; svm?: string; lun?: string };
+export type ContQuery = { kind: "vm" | "sg" | "pf-volume" | "na-lun"; vc?: string; name?: string; array?: string; sg?: string; system?: string; volume?: string; cluster?: string; svm?: string; lun?: string; window?: string };
 
 /** Who is hurting one slow object (GET /api/contention): self-inflicted or the neighbours that rose first. */
 /**
@@ -119,12 +120,15 @@ export type ContQuery = { kind: "vm" | "sg" | "pf-volume" | "na-lun"; vc?: strin
  * (a QoS limit, a busy front end) and this check says "self-inflicted", the two would read as a contradiction to a
  * non-expert: the load rise is then shown as one supporting fact, not as a second verdict.
  */
-export function WhoIsHurting({ q: p, cause }: { q: ContQuery; cause?: string }) {
+export function WhoIsHurting({ q: base, cause, range }: { q: ContQuery; cause?: string; range?: string }) {
+  // range: the page's chart range; the check follows it up to 12 hours (its windows) and says which it read.
+  const p: ContQuery = range ? { ...base, window: panelWindow(range, HOURS_WINDOWS).win } : base;
   const q = useQuery({ queryKey: ["contention", p], queryFn: ({ signal }) => api<Contention>(`/api/contention${qs(p)}`, signal), retry: false, refetchInterval: 120_000 });
   const d = q.data;
   if (!d) return q.isPending ? <section className="pn" aria-label="Who is hurting it"><LoadingRows what="who is hurting it" rows={2} /></section> : null;
   if (d.Verdict === "nodata") return null;
   const tone = d.Verdict === "contention" ? "crit" : d.Verdict === "steady" ? "ok" : "warn";
+  const wt = range ? windowText(range, HOURS_WINDOWS) : `last ${hoursWords(d.Window)}`;
   const other = !!cause && d.Verdict === "self" && !/(?:-load|host-queue|host-guest)$/.test(cause);
   // The cause above is a limit or an array event (QoS, host I/O limit, rebuild) and no neighbour rose:
   // "neither its load nor a neighbour explains it" would read as a second, contradicting verdict.
@@ -132,7 +136,7 @@ export function WhoIsHurting({ q: p, cause }: { q: ContQuery; cause?: string }) 
   if (explained) {
     return (
       <section className="pn" aria-labelledby="h-hurt">
-        <div className="ph"><h2 id="h-hurt">Who is hurting it</h2><span className="note">last {d.Window}</span></div>
+        <div className="ph"><h2 id="h-hurt">Who is hurting it</h2><span className="note">{wt}</span></div>
         <div className="callout slim ok" style={{ margin: "12px 16px" }}><p><b>No neighbour.</b> Its own load and the {num(d.Candidates)} objects that share its front end, pool or host stayed flat: the cause above explains the slowdown on its own.</p></div>
       </section>
     );
@@ -140,14 +144,14 @@ export function WhoIsHurting({ q: p, cause }: { q: ContQuery; cause?: string }) 
   if (other) {
     return (
       <section className="pn" aria-labelledby="h-hurt">
-        <div className="ph"><h2 id="h-hurt">Its own load</h2><span className="note">last {d.Window}</span></div>
+        <div className="ph"><h2 id="h-hurt">Its own load</h2><span className="note">{wt}</span></div>
         <p className="pb" style={{ margin: 0 }}>It is also doing more work than before, which makes the cause above hurt more. {d.Detail}</p>
       </section>
     );
   }
   return (
     <section className="pn" aria-labelledby="h-hurt">
-      <div className="ph"><h2 id="h-hurt">Who is hurting it</h2><span className="note">Last {d.Window}: its own load against {num(d.Candidates)} neighbours on the same front end, pool or host</span></div>
+      <div className="ph"><h2 id="h-hurt">Who is hurting it</h2><span className="note">{wt}: its own load against {num(d.Candidates)} neighbours on the same front end, pool or host</span></div>
       <div className={`callout slim ${tone === "ok" ? "ok" : "crit"}`} style={{ margin: "12px 16px" }}><p><b>{d.Title}.</b> {d.Detail}</p></div>
       {d.Suspects.length > 0 && (
         <ul className="an-rows">
