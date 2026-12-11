@@ -223,7 +223,7 @@ func TestSearchEverySANObject(t *testing.T) {
 		{pmTarget, "target", "/fabric/mds-a01?port=fc1%2F3", "PowerMax 000120000001 FA-2D:4 · mds-a01 fc1/3"},
 		{"500009730", "target", "/fabric/mds-a01?port=fc1%2F3", ""}, // WWPN without colons
 		{naLIF, "target", "/fabric/mds-a01?port=fc1%2F2", "NetApp ntap-11 svm_san1 lif_fc_1a · mds-a01 fc1/2"},
-		{"lif_fc_1a", "lif", "/fabric/mds-a01?port=fc1%2F2", "NetApp ntap-11 · svm_san1 · mds-a01 fc1/2"},
+		{"lif_fc_1a", "lif", "/o/netapp-lif?cluster=ntap-11&lif=lif_fc_1a&svm=svm_san1", "NetApp ntap-11 · svm_san1 · mds-a01 fc1/2"},
 		{"lif_fc_1a", "target", "/fabric/mds-a01?port=fc1%2F2", ""},
 		{"pf07-vol-orders", "pfvol", "/o/pflex-volume?system=pflex-07&volume=pf07-vol-orders", "PowerFlex pflex-07 · "},
 		{"pflex-07", "array", "/luns?array=pflex-07&platform=powerflex", "PowerFlex"},

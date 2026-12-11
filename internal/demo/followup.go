@@ -48,7 +48,7 @@ func (e *Estate) finCase() {
 					sg = FinFrom
 				}
 				inv.Arrays[i].Volumes = append(inv.Arrays[i].Volumes, unisphere.Volume{ID: fmt.Sprintf("%05X", finFirst+k), Name: "fin_ledger",
-					NAA: fmt.Sprintf("naa.60000970000%s5346%010x", a[len(a)-7:], finFirst+k), SizeBytes: 256 << 30, SGs: []string{sg}})
+					NAA: pmaxNAA(a, fmt.Sprintf("%05X", finFirst+k), fmt.Sprintf("naa.60000970000%s5346%010x", a[len(a)-7:], finFirst+k)), SizeBytes: 256 << 30, SGs: []string{sg}})
 			}
 		}
 	}

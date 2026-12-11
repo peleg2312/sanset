@@ -697,10 +697,16 @@ func pmaxDeepParts(d *Diagnosis, a float64) []TimeSlice {
 			if hit == nil || miss == nil || rd == nil || hit.Now == nil || miss.Now == nil || rd.Now == nil || *rd.Now <= 0 {
 				return nil
 			}
+			// The drives' share of the average read: % read miss x miss time. The
+			// rest is NOT "cache hits taking long" (a hit is a fraction of a ms):
+			// it is the front end, port and queue every read passes. Misses first,
+			// so the bar reads drives then front end, never a slow "cache".
 			share := math.Min(1, math.Max(0, (100-*hit.Now)/100**miss.Now / *rd.Now))
 			return []TimeSlice{
-				{Part: "PowerMax: reads from cache (front end, cache)", Where: whereArray, Ms: round2(a * (1 - share)), Source: "read response minus read misses (Unisphere % read hit)"},
-				{Part: "PowerMax: reads that miss the cache (drives)", Where: whereBack, Ms: round2(a * share), Source: "% read miss x read miss response time (Unisphere)"},
+				{Part: "PowerMax: reads that miss the cache (drives)", Where: whereBack, Ms: round2(a * share),
+					Source: fmt.Sprintf("%.0f%% of reads miss x %.1f ms each from the drives (Unisphere)", 100-*hit.Now, *miss.Now)},
+				{Part: "PowerMax: front end and queue (every read, hit or miss)", Where: whereArray, Ms: round2(a * (1 - share)),
+					Source: "read response minus the drive misses: front-end director, port and queue, not the cache (a hit takes a fraction of a ms)"},
 			}
 		}
 		var parts []TimeSlice

@@ -3,7 +3,7 @@ import { ErrText } from "../components/ErrText";
 import "./fabric.css";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, enc, num, refLink, type CongestedPort, type CongestionResp } from "../api";
+import { api, congestionCauseText, enc, num, refLink, type CongestedPort, type CongestionResp } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { StaleNote } from "../components/Stale";
 import { LogEvents } from "../components/LogEvents";
@@ -29,9 +29,7 @@ export const congestionRoles: { role: CongestedPort["Role"]; title: string; note
   { role: "victim", title: "Victims", note: "held back, not the cause" },
 ];
 
-export const causeText: Record<string, string> = {
-  "slow-drain": "Slow drain", "over-utilization": "Busy link", victim: "Held back", "isl-tx": "Far end congested", "isl-rx": "Holding credits",
-};
+export const causeText = congestionCauseText;
 
 // One line each for a junior admin, on hover of the cause tag.
 const causeWhy: Record<string, string> = {
@@ -91,7 +89,7 @@ export function CongestionTable({ rows, d, href = (sw, port) => `/fabric/${enc(s
               <td><span className={`tag ${p.Cause === "slow-drain" ? "crit" : "warn"}`} title={causeWhy[p.Cause]}>{causeText[p.Cause] ?? p.Cause}</span></td>
               <td className={`r${p.TxWaitPct >= 10 ? " crit" : ""}`}>{txWaitText(p.TxWaitPct, !d.NoTxWait?.includes(p.Switch))}</td>
               <td className="r">{waitPct(p.RxWaitPct)}</td>
-              <td className={`r${p.Util >= d.UtilBad ? " crit" : p.Util >= d.UtilWarn ? " warn" : ""}`}>{p.Util ? `${(p.Util * 100).toFixed(0)}%` : "–"}</td>
+              <td className={`r${p.Util >= d.UtilBad ? " crit" : p.Util >= d.UtilWarn ? " warn" : ""}`}>{p.Util ? `${(Math.min(p.Util, 1) * 100).toFixed(0)}%` : "–"}</td>
               <td className={`r${p.CreditLoss ? " crit" : ""}`}>{p.CreditLoss ? num(Math.round(p.CreditLoss)) : "–"}</td>
               <td className="r">{waitPct(p.TxWaitPeak)}</td>
             </tr>

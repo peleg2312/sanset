@@ -44,6 +44,9 @@ type layerIn struct {
 	VM                         float64 // the VM's latency (Aria), the kind asked (write or read)
 	Host, Path, Array          *float64
 	HostSrc, PathSrc, ArraySrc string
+	// IP: every disk goes over IP (PowerFlex SDC): the path is the IP
+	// network, not an HBA, FI and fabric.
+	IP bool
 }
 
 // Layer is one part of the VM's latency.
@@ -69,6 +72,18 @@ type LayerSplit struct {
 	NotMeasured []string `json:",omitempty"`
 	// Text: "Layer at fault: array (4.1 of 5.3 ms)".
 	Text string
+	ip   bool // the path is the IP network (layerIn.IP)
+}
+
+// ipPathTitle is the path layer of a VM whose disks all go over IP.
+const ipPathTitle = "Path (SDC over the IP network)"
+
+// pathTitle is the path layer's name for a VM on FC or on IP only.
+func pathTitle(ip bool) string {
+	if ip {
+		return ipPathTitle
+	}
+	return layerTitle[layerPath]
 }
 
 // splitLayers splits in.VM. The array is taken first (it is the most direct
@@ -77,10 +92,13 @@ type LayerSplit struct {
 // What is left is unexplained: it is never added to a layer.
 func splitLayers(in layerIn) LayerSplit {
 	total := math.Max(in.VM, 0)
-	sp := LayerSplit{TotalMs: round2(total)}
+	sp := LayerSplit{TotalMs: round2(total), ip: in.IP}
 	left := total
 	take := func(key string, v *float64, src, missing string) Layer {
 		l := Layer{Key: key, Name: layerTitle[key], Source: src}
+		if key == layerPath {
+			l.Name = pathTitle(in.IP)
+		}
 		if v == nil || math.IsNaN(*v) || math.IsInf(*v, 0) {
 			l.Source = "not measured: " + missing
 			sp.NotMeasured = append(sp.NotMeasured, key)
@@ -97,11 +115,15 @@ func splitLayers(in layerIn) LayerSplit {
 		return l
 	}
 	arr := take(layerArray, in.Array, in.ArraySrc, "no latency from the array for the VM's devices")
-	path := take(layerPath, in.Path, in.PathSrc, "no SAN Analytics on the VM's flows")
+	pathMissing := "no SAN Analytics on the VM's flows"
+	if in.IP {
+		pathMissing = "PowerFlex over IP: no per-I/O timing of the IP network"
+	}
+	path := take(layerPath, in.Path, in.PathSrc, pathMissing)
 	host := take(layerHost, in.Host, in.HostSrc, "no ESXi per-LUN latency (KAVG) for the VM's LUNs")
 	un := round2(math.Max(left, 0))
 	unSrc := "the VM's latency minus the measured layers"
-	if miss := unexplainedHolds(sp.NotMeasured); miss != "" {
+	if miss := unexplainedHolds(sp.NotMeasured, in.IP); miss != "" {
 		unSrc += "; holds " + miss
 	}
 	sp.Layers = []Layer{host, path, arr, {Key: layerUnexplained, Name: layerTitle[layerUnexplained], Ms: &un, Source: unSrc}}
@@ -118,9 +140,9 @@ func splitLayers(in layerIn) LayerSplit {
 // vSCSI layer above the ESXi kernel is never measured on its own, nor are
 // the HBA, the FI and the link to the switch (SAN Analytics starts timing
 // at the switch port), plus the layers with no number.
-func unexplainedHolds(notMeasured []string) string {
+func unexplainedHolds(notMeasured []string, ip bool) string {
 	parts := []string{"the guest and vSCSI layer"}
-	if !slices.Contains(notMeasured, layerPath) {
+	if !ip && !slices.Contains(notMeasured, layerPath) {
 		parts = append(parts, "the HBA, FI and link to the switch (SAN Analytics times from the switch)")
 	}
 	for _, k := range notMeasured {
@@ -128,7 +150,11 @@ func unexplainedHolds(notMeasured []string) string {
 		case layerHost:
 			parts = append(parts, "the ESXi kernel and queue")
 		case layerPath:
-			parts = append(parts, "the HBA, FI and fabric")
+			if ip {
+				parts = append(parts, "the IP network between the SDC and the SDSs")
+			} else {
+				parts = append(parts, "the HBA, FI and fabric")
+			}
 		case layerArray:
 			parts = append(parts, "the array")
 		}
@@ -149,11 +175,19 @@ func (sp LayerSplit) text() string {
 	if sp.Owner == layerUnexplained {
 		s := fmt.Sprintf("Layer at fault: not measured (%s of %s ms unexplained", num1(sp.OwnerMs), num1(sp.TotalMs))
 		if l, ms := sp.largestMeasured(); l != "" && ms > 0 {
-			s += fmt.Sprintf("; largest measured: %s %s ms", layerShort[l], num1(ms))
+			s += fmt.Sprintf("; largest measured: %s %s ms", sp.short(l), num1(ms))
 		}
 		return s + ")"
 	}
-	return fmt.Sprintf("Layer at fault: %s (%s of %s ms)", layerShort[sp.Owner], num1(sp.OwnerMs), num1(sp.TotalMs))
+	return fmt.Sprintf("Layer at fault: %s (%s of %s ms)", sp.short(sp.Owner), num1(sp.OwnerMs), num1(sp.TotalMs))
+}
+
+// short is a layer's name in the "Layer at fault" line.
+func (sp LayerSplit) short(key string) string {
+	if key == layerPath && sp.ip {
+		return "path (IP network)"
+	}
+	return layerShort[key]
 }
 
 func (sp LayerSplit) largestMeasured() (string, float64) {
@@ -214,7 +248,7 @@ func layerInOf(d *Diagnosis) (layerIn, bool) {
 	if vm == nil || *vm <= 0 {
 		return layerIn{}, false
 	}
-	in := layerIn{VM: *vm, PathSrc: srcPathECT}
+	in := layerIn{VM: *vm, PathSrc: srcPathECT, IP: d.ipOnly}
 	var kavg, qavg, dal *float64
 	for _, h := range d.Hops {
 		for _, it := range h.Items {

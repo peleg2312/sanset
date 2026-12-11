@@ -55,6 +55,7 @@ type budgetInputs struct {
 	vm, host, array, path map[int64]float64
 	dal                   map[int64]float64 // SAN Analytics DAL of the VM's flows (arrayLayer)
 	hostSrc               string
+	ip                    bool // every disk over IP (PowerFlex SDC): layerIn.IP
 }
 
 // splitHistory applies splitLayers to every step. Pure, for tests.
@@ -64,6 +65,9 @@ func splitHistory(in budgetInputs, times []int64) BudgetHistory {
 	ser := make([]BudgetSeries, len(keys))
 	for i, k := range keys {
 		ser[i] = BudgetSeries{Key: k, Name: layerTitle[k], Ms: make([]*float64, len(times))}
+		if k == layerPath {
+			ser[i].Name = pathTitle(in.ip)
+		}
 	}
 	sum := map[string]float64{}
 	n := 0
@@ -83,7 +87,7 @@ func splitHistory(in budgetInputs, times []int64) BudgetHistory {
 		h.VM[i] = &x
 		arr, arrSrc := arrayLayer(opt(in.array, ts), opt(in.dal, ts))
 		sp := splitLayers(layerIn{VM: *v, Host: opt(in.host, ts), HostSrc: in.hostSrc, Path: opt(in.path, ts), PathSrc: srcPathECT,
-			Array: arr, ArraySrc: arrSrc})
+			Array: arr, ArraySrc: arrSrc, IP: in.ip})
 		for j, l := range sp.Layers {
 			ser[j].Ms[i] = l.Ms
 			if l.Ms != nil {
@@ -256,7 +260,7 @@ func (s *Server) budgetHistory(ctx context.Context, t *topology.Snapshot, vm *to
 			kind = "read"
 		}
 	}
-	in := budgetInputs{vm: mw, array: map[int64]float64{}, path: map[int64]float64{}, dal: map[int64]float64{}}
+	in := budgetInputs{vm: mw, array: map[int64]float64{}, path: map[int64]float64{}, dal: map[int64]float64{}, ip: ipOnlyPaths(vm.Paths)}
 	if kind == "read" {
 		in.vm = mr
 	}
@@ -302,7 +306,9 @@ func (s *Server) budgetHistory(ctx context.Context, t *topology.Snapshot, vm *to
 	}
 	h := splitHistory(in, times)
 	h.Range, h.Step, h.Kind, h.Host, h.Devices = shortDur(rng), shortDur(step), kind, vm.Host, len(devs)
-	if len(flowSels) == 0 {
+	if in.ip {
+		h.Notes = append(h.Notes, "The VM's disks are PowerFlex over IP (SDC): no HBA, FI or SAN switch on its path. The IP network is not timed on its own.")
+	} else if len(flowSels) == 0 {
 		h.Notes = append(h.Notes, "No SAN Analytics on the VM's flows: the path (HBA, FI, fabric) is not measured.")
 	} else {
 		h.Notes = append(h.Notes, "SAN Analytics times the exchange from the switch: the HBA, the FI and the link to the switch stay in the unexplained part.")

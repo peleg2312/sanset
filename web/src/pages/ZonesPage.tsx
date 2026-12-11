@@ -1,3 +1,4 @@
+import { arrayPortHref } from "../data/objects";
 import "./fabric.css";
 import "./zones.css";
 import { useEffect, useMemo } from "react";
@@ -161,7 +162,7 @@ function where(ls: DevLogin[] | null) {
 /** What a member is, with a link to its host or array page. */
 export function WhatCell({ m }: { m: { Kind: string; VC?: string; Host?: string; HBA?: string; Array?: string; ArrayPort?: string; Platform?: string; FI?: string; Text: string } }) {
   if (m.Host && m.VC) return <><Link to={`/hosts/${enc(m.VC)}/${enc(m.Host)}`}>{m.Host}</Link><span className="sub">ESXi host, {m.VC}{m.HBA ? ` · ${m.HBA}` : ""}{m.FI ? ` · FI ${m.FI}` : ""}</span></>;
-  if (m.Kind === "storage" && m.Array) return <><Link to={arrayLink(m.Array, m.Platform)}>{m.Platform === "ontap" ? m.Array : arrayLabel(m.Array)}</Link> <span className="mono">{m.ArrayPort}</span><span className="sub">{m.Platform === "ontap" ? "NetApp FC LIF" : "PowerMax front-end port"}</span></>;
+  if (m.Kind === "storage" && m.Array) return <><Link to={arrayLink(m.Array, m.Platform)}>{m.Platform === "ontap" ? m.Array : arrayLabel(m.Array)}</Link> <Link className="mono" to={arrayPortHref(m.Array, m.ArrayPort ?? "", m.Platform)}>{m.ArrayPort}</Link><span className="sub">{m.Platform === "ontap" ? "NetApp FC LIF" : "PowerMax front-end port"}</span></>;
   if (m.Kind === "fi") return <>{m.Text}<span className="sub">UCS fabric interconnect</span></>;
   if (m.Kind === "host") return <>{m.Text}<span className="sub">initiator</span></>;
   return <span className="muted">{m.Text}</span>;

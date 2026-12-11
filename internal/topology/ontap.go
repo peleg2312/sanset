@@ -322,6 +322,13 @@ func searchRows(w *writer) {
 	for _, r := range w.read(`SELECT DISTINCT m.array, g.sg FROM pmax_vol_sgs g JOIN pmax_volumes m ON m.id = g.volume ORDER BY 1, 2`, 2) {
 		w.searchAt("sg", objPage("pmax-sg", "array", r[0], "sg", r[1]), r[1], "", "PowerMax "+r[0])
 	}
+	// PowerMax masking views and initiator groups (hosts and host groups).
+	for _, r := range w.read(`SELECT array, name, sg FROM pmax_mviews ORDER BY 1, 2`, 3) {
+		w.searchAt("mview", objPage("pmax-mview", "array", r[0], "name", r[1]), r[1], r[2], "PowerMax "+r[0]+" · masking view")
+	}
+	for _, r := range w.read(`SELECT DISTINCT array, ig FROM pmax_mviews WHERE ig <> '' UNION SELECT DISTINCT array, ig FROM pmax_ig_wwpns ORDER BY 1, 2`, 2) {
+		w.searchAt("pmax_ig", objPage("pmax-ig", "array", r[0], "ig", r[1]), r[1], "", "PowerMax "+r[0]+" · initiator group")
+	}
 	for _, r := range w.read(`SELECT array, min(source) FROM pmax_volumes GROUP BY array ORDER BY array`, 2) {
 		w.searchAt("array", lunList("array", r[0], "platform", PlatPowerMax), r[0], r[1]+" "+serialTails(r[0]), "PowerMax · "+r[1])
 	}
@@ -372,11 +379,15 @@ FROM wwpn_hop h WHERE NOT EXISTS (SELECT 1 FROM hbas b WHERE b.wwpn = h.wwpn) OR
 	// ONTAP FC LIFs by name, also those logged in to no polled switch.
 	for _, r := range w.read(`SELECT na.wwpn, na.cluster, na.svm, na.name, COALESCE(na.home_node,''), COALESCE(na.home_port,''), COALESCE(h.switch,''), COALESCE(h.port,'')
 FROM ontap_lifs na LEFT JOIN wwpn_hop h ON h.wwpn = na.wwpn ORDER BY 2, 3, 4`, 8) {
-		ref, place := lunList("array", r[1]), "NetApp "+r[1]+" · "+r[2]
+		ref, place := objPage("netapp-lif", "cluster", r[1], "svm", r[2], "lif", r[3]), "NetApp "+r[1]+" · "+r[2]
 		if r[6] != "" {
-			ref, place = portPage(r[6], r[7]), place+" · "+r[6]+" "+r[7]
+			place += " · " + r[6] + " " + r[7]
 		}
 		w.searchAt("lif", ref, r[3], r[0]+" "+strings.ReplaceAll(r[0], ":", "")+" "+r[4]+" "+r[5], place)
+	}
+	// NetApp initiator groups.
+	for _, r := range w.read(`SELECT DISTINCT cluster, svm, igroup FROM ontap_igroups ORDER BY 1, 2, 3`, 3) {
+		w.searchAt("igroup", objPage("netapp-igroup", "cluster", r[0], "svm", r[1], "igroup", r[2]), r[2], "", "NetApp "+r[0]+" · "+r[1])
 	}
 	// NetApp: clusters, SVMs, volumes and LUNs. Every LUN with a serial has
 	// a LUN row (buildONTAP), so the hits open the LUN list of the cluster,
@@ -413,6 +424,8 @@ type NALUN struct {
 	Aggr                            string // the volume's aggregate
 	// NVMe: the device is an NVMe namespace (NVMe/FC or NVMe/TCP), LUN is its name.
 	NVMe bool `json:",omitempty"`
+	// Igroups are the initiator groups it is mapped to (LUN page only).
+	Igroups []string `json:",omitempty"`
 }
 
 // netappLUNs returns the ONTAP LUN behind each NAA that Harvest reports.
