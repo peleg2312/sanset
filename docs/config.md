@@ -212,6 +212,24 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `api.tuner.decisions[].by` | | Who (written by the page). |
 | `api.tuner.decisions[].at` | | When, RFC 3339. |
 | `api.tuner.decisions[].note` | | Optional reason. |
+| `api.defchange` | | "Definition changed" markers: a source upgrade that changes how a number is computed ([docs/definition-changes.md](definition-changes.md)). |
+| `api.defchange.disabled` | false | true: no markers; every baseline sees the raw numbers. |
+| `api.defchange.window_hours` | 2 | Hours each side of an upgrade compared (median before vs after; 15 minutes right at the upgrade are left out). |
+| `api.defchange.min_step_pct` | 15 | Smallest step marked, in % of the level before (it must also be 4 noise widths). |
+| `api.defchange.driver_tol_pct` | 25 | IOPS and MB/s count as unchanged when they moved less than this %. |
+| `api.defchange.known` | | Extra rows for the known-changes table (added to the rows in code). |
+| `api.defchange.known[].vendor` | | `ontap`, `powermax`, `powerflex`, `mds`, `esxi`, `unisphere`, `vcenter`, `aria` or `harvest`. |
+| `api.defchange.known[].scope` | per vendor | `object`: each ONTAP node or ESXi host at its own upgrade; `system`: an ONTAP cluster when its last node is done (effective cluster version), an array, a switch, a source. Empty: `esxi` per host, every other vendor `system`. |
+| `api.defchange.known[].version` | | First version with the new definition; an upgrade from below it to it or later matches. |
+| `api.defchange.known[].family` | | `latency`, `capacity` or `workload`. |
+| `api.defchange.known[].metric` | | What changed, in words. |
+| `api.defchange.known[].note` | | Shown with the marker. |
+| `api.defchange.known[].link` | | The vendor's release note (shown as text; SANset fetches nothing). |
+| `api.defchange.dismissed` | | Markers an admin said were real. Written by the What changed page into the overlay (section `defchange_dismissed`). |
+| `api.defchange.dismissed[].id` | | Marker id: platform, system, family, from and to version joined by a bar. |
+| `api.defchange.dismissed[].by` | | Who (written by the page). |
+| `api.defchange.dismissed[].at` | | When, RFC 3339. |
+| `api.defchange.dismissed[].note` | | Optional reason. |
 | `api.decommission` | | Array decommission check ([docs/decommission.md](decommission.md)). |
 | `api.decommission.idle_days` | 30 | Days every device of the array must have had no I/O before the array is called empty (at most 90). |
 | `api.decommission.idle_iops` | 1 | Under this many IOPS at every sample counts as no I/O. |

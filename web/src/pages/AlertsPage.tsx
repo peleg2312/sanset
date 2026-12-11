@@ -64,7 +64,7 @@ function Result({ a, onRetest, busy }: { a: DraftAnswer; onRetest: (d: AlertDraf
                 <tbody>
                   {bt.Firings.map((f, i) => (
                     <tr key={i}>
-                      <td title={JSON.stringify(f.Labels)}>{f.Link ? <Link to={f.Link}>{labelText(f.Labels)}</Link> : labelText(f.Labels)}</td>
+                      <td title={f.DefChange ?? JSON.stringify(f.Labels)}>{f.Link ? <Link to={f.Link}>{labelText(f.Labels)}</Link> : labelText(f.Labels)}{f.DefChange && <span className="tag info">not counted: definition changed</span>}</td>
                       <td>{fmtDateTime(f.Start * 1000)}</td>
                       <td>{fmtDateTime(f.End * 1000)}</td>
                       <td className="n">{dur(Math.max(0, f.End - f.Start))}</td>
@@ -76,6 +76,7 @@ function Result({ a, onRetest, busy }: { a: DraftAnswer; onRetest: (d: AlertDraf
             </div>
           )}
           {bt.Truncate && <p className="note al-pad">The first 100 firings are listed.</p>}
+          {(bt.DefChanged ?? 0) > 0 && <p className="note al-pad">{num(bt.DefChanged!)} more started at a step from a new definition at an upgrade and are not counted (<Link to="/defchanges">Definition changes</Link>).</p>}
         </section>
       )}
       <section className="pn">

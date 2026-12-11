@@ -248,7 +248,13 @@ func TestSeasonalNormals(t *testing.T) {
 	if n := ns[0]; math.Abs(n.Mean-2) > 1e-9 || math.Abs(n.Std-math.Sqrt(0.09+0.016)) > 1e-6 {
 		t.Fatalf("mean %.4f std %.4f", n.Mean, n.Std)
 	}
-	if got := len(f.queries); got != len(anomFamilies)*5*2 {
+	got := 0
+	for _, q := range f.queries {
+		if !isDefVersionQuery(q) { // the definition-change version history (defchange.go)
+			got++
+		}
+	}
+	if got != len(anomFamilies)*5*2 {
 		t.Errorf("%d reads, want %d (two per week and family)", got, len(anomFamilies)*5*2)
 	}
 	ss, off, err := AnomalyScores(context.Background(), vc, NormalIndex(ns), now, &th)

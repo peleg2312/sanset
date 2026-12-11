@@ -203,6 +203,9 @@ type Overlay struct {
 	// GameLab: lab mode on/off and the auto-undo time (Settings > Game lab).
 	// The lab systems and their accounts stay in config.yaml only.
 	GameLab *GameLabOverlay `yaml:"game_lab,omitempty" json:"game_lab,omitempty"`
+	// DefChangeDismissed: "definition changed" markers an admin said were real
+	// (docs/definition-changes.md); written by POST /api/defchanges/dismiss.
+	DefChangeDismissed *[]DefDismissal `yaml:"defchange_dismissed,omitempty" json:"defchange_dismissed,omitempty"`
 }
 
 // AIOverlay is the part of api.ai the UI may change. The key and CA files
@@ -303,6 +306,9 @@ func (o *Overlay) Sections() []string {
 	}
 	if o.GameLab != nil {
 		out = append(out, "game_lab")
+	}
+	if o.DefChangeDismissed != nil {
+		out = append(out, "defchange_dismissed")
 	}
 	return out
 }
@@ -432,6 +438,9 @@ func (o *Overlay) Apply(base *Config) *Config {
 		if o.GameLab.Systems != nil {
 			c.GameLab.Systems = append([]LabSystem{}, (*o.GameLab.Systems)...)
 		}
+	}
+	if o.DefChangeDismissed != nil {
+		c.API.DefChange.Dismissed = append([]DefDismissal(nil), (*o.DefChangeDismissed)...)
 	}
 	if o.Brain != nil {
 		b := *o.Brain
@@ -750,6 +759,8 @@ func lenientOverlay(b []byte) *Overlay {
 			o.Tuner = x.Tuner
 		case "game_lab":
 			o.GameLab = x.GameLab
+		case "defchange_dismissed":
+			o.DefChangeDismissed = x.DefChangeDismissed
 		}
 	}
 	return o
@@ -787,6 +798,7 @@ func salvage(base *Config, o *Overlay) *Config {
 	try("netapp_exclude", func(x *Overlay) { x.NetAppExclude = o.NetAppExclude }, o.NetAppExclude != nil)
 	try("tuner", func(x *Overlay) { x.Tuner = o.Tuner }, o.Tuner != nil)
 	try("game_lab", func(x *Overlay) { x.GameLab = o.GameLab }, o.GameLab != nil)
+	try("defchange_dismissed", func(x *Overlay) { x.DefChangeDismissed = o.DefChangeDismissed }, o.DefChangeDismissed != nil)
 	c, err := Effective(keep.Apply(base))
 	if err != nil { // cannot happen: each step validated
 		c, _ = Effective(base)

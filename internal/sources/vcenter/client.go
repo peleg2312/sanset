@@ -31,6 +31,7 @@ import (
 
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/httpx"
+	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/sched"
 )
 
@@ -155,6 +156,9 @@ func (c *Client) session(ctx context.Context) (*vim25.Client, int, error) {
 	c.gen++
 	c.logins++
 	slog.Info("vcenter: signed in", "instance", c.src.Name, "version", c.about.Version, "build", c.about.Build, "api", c.about.ApiVersion)
+	if c.about.Version != "" { // its version for the definition-change markers (docs/definition-changes.md)
+		metrics.SourceInfo(config.TypeVCenter, c.src.Name, strings.TrimSpace(c.about.Version+" build "+c.about.Build))
+	}
 	return c.vim, c.gen, nil
 }
 

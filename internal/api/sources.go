@@ -395,6 +395,8 @@ func (s *Server) ApplyConfig(c *config.Config) {
 	s.SetGoldenRules(c.API.GoldenRules)
 	SetThresholds(c.API.Thresholds)
 	s.SetTuner(c.API.Tuner) // rule tuner settings and decisions (tuner.go)
+	// Definition-changed markers and dismissals (defchange.go).
+	SetDefChange(c.API.DefChange)
 	SetOpticsForecast(c.API.OpticsForecast)
 	SetDecommission(c.API.Decommission)
 	SetSlowDrain(c.API.SlowDrain) // slow-drain protection levels and driver rows (slowdrain.go)

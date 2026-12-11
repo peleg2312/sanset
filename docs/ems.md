@@ -20,6 +20,10 @@ Harvest's other metrics from. It never talks to ONTAP itself.
 - **Ask SANset / MCP**: tool `ontap_events` (filters: `naa`, cluster, SVM, volume, node, category, severity,
   active, since up to 7d). `recent_changes` takes kind `ems`.
 
+- **HA takeovers that are not upgrades** (category `ha`, not EMS): a node taken over with its version unchanged
+  (a failure or a halt), from the node state SANset already stores; see docs/definition-changes.md, "A takeover
+  is not an upgrade".
+
 API: `GET /api/ontap/events?since=24h|7d&naa=&cluster=&svm=&volume=&node=&category=&severity=&active=1&q=`.
 
 ## What SANset reads

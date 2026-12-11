@@ -47,6 +47,9 @@ type Pool struct {
 	// AgeHours: the last number is this many hours old (3 or more; 0 = fresh or
 	// not known). The pool shows "last known, N h old" and raises no new alert.
 	AgeHours int `json:",omitempty"`
+	// DefChange: a used-space step from a new definition at an upgrade
+	// (docs/definition-changes.md): the trend is fitted from it on.
+	DefChange *DefChangeMark `json:",omitempty"`
 }
 
 // poolOldHours: a pool whose newest number is this old (the collectors
@@ -300,6 +303,7 @@ func (s *Server) platformPools(ctx context.Context, src poolSource, start, end t
 			}
 		}
 	}
+	defs := DefChanges(ctx, s.Metrics, end) // definition changes at upgrades (defchange.go)
 	var out []Pool
 	for _, x := range used {
 		n := len(x.Points)
@@ -320,7 +324,7 @@ func (s *Server) platformPools(ctx context.Context, src poolSource, start, end t
 		if x.Points[n-1][0] < float64(end.Add(-day).Unix()) {
 			p.Stale = true
 		} else {
-			forecast(&p)
+			defForecast(defs, &p)
 			if t := age[key(x.Labels)]; t > 0 {
 				if h := int(time.Since(time.Unix(int64(t), 0)).Hours()); h >= poolOldHours {
 					p.AgeHours = h

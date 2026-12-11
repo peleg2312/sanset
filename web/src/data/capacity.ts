@@ -12,6 +12,8 @@ export type Pool = {
   Stale?: boolean;
   /** Newest number is this many hours old (3 or more): last known, not a reading. */
   AgeHours?: number;
+  /** A used-space step from a new definition at an upgrade: the trend is fitted from it on (docs/definition-changes.md). */
+  DefChange?: { At: string; Text: string; ID: string };
 };
 export type GroupCap = {
   Platform: string; Array: string; Group: string; Devices: number; Bytes: number; Used: number | null; Growth: number | null;

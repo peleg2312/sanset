@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/defchange"
 	"github.com/peleg2312/sanset/internal/fingerprint"
 	"github.com/peleg2312/sanset/internal/metrics"
 )
@@ -59,6 +60,7 @@ const (
 // FingerprintSamples are the report's state series.
 func FingerprintSamples(rep *fingerprint.Report, at time.Time) []metrics.Sample {
 	var out []metrics.Sample
+	rep = fpDefFilter(defCurrent(), rep) // workload counters redefined at an upgrade (defchange.go)
 	for _, r := range rep.Changes {
 		l := []metrics.Label{metrics.L("kind", r.Kind), metrics.L("system", r.System), metrics.L("id", r.ID)}
 		out = append(out, metrics.NewSample(FingerprintZMetric, r.Z, at, l...), metrics.NewSample(FingerprintImpactMetric, r.Impact, at, l...))
@@ -67,6 +69,33 @@ func FingerprintSamples(rep *fingerprint.Report, at time.Time) []metrics.Sample 
 		out = append(out, metrics.NewSample(FingerprintTypeMetric, float64(t.Count), at, metrics.L("type", t.Name)))
 	}
 	return out
+}
+
+// fpDefFilter leaves out changed objects whose system had a workload
+// counter redefined at an upgrade in the last 2 days (a known-changes row of
+// family workload, docs/definition-changes.md): their "change" is the new
+// definition, not the workload.
+func fpDefFilter(set *defchange.Set, rep *fingerprint.Report) *fingerprint.Report {
+	if set.Len() == 0 || rep == nil {
+		return rep
+	}
+	plat := map[string]string{"sg": defchange.PlatPowerMax, "dev": defchange.PlatPowerMax, "pflex": defchange.PlatPowerFlex, "ontap": defchange.PlatONTAP}
+	out := *rep
+	out.Changes = nil
+	for _, r := range rep.Changes {
+		sys := r.System
+		if p := plat[r.Kind]; p != "" {
+			if r.Kind == "pflex" {
+				sys, _, _ = strings.Cut(sys, "/") // system/pool
+			}
+			if set.First(p, sys, defchange.FamWorkload, rep.At.Add(-48*time.Hour), rep.At) != nil {
+				out.Changed--
+				continue
+			}
+		}
+		out.Changes = append(out.Changes, r)
+	}
+	return &out
 }
 
 // fpReport is the collector's last report, cached 5 minutes (it changes hourly).
@@ -81,7 +110,7 @@ func (s *Server) fpReport(ctx context.Context) (*fingerprint.Report, error) {
 		if err := s.collectorGet(cctx, fingerprint.ReportPath, nil, &rep); err != nil {
 			return nil, err
 		}
-		return &rep, nil
+		return fpDefFilter(DefChanges(cctx, s.Metrics, time.Now()), &rep), nil
 	})
 }
 

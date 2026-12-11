@@ -555,6 +555,9 @@ tr.plan-stop { background: #fdf5f2; }
 .chg-foot { padding: 6px 16px 10px; border-top: 1px solid var(--line-2); }
 .chg-marks { margin: 8px 0 0; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
 .chg-dash { display: inline-block; width: 18px; border-top: 2px dashed #8a5a00; transform: translateY(-3px); }
+/* "Definition changed" marker under a chart (components/DefMarks.tsx). */
+.def-note { margin: 8px 0 0; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.def-sw { display: inline-block; width: 2px; height: 12px; background: #1e1b2e; transform: translateY(1px); }
 .chg-tbl .chg-det a { color: inherit; text-decoration: none; }
 .chg-tbl .chg-det a:hover { text-decoration: underline; }
 

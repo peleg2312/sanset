@@ -32,6 +32,7 @@ const (
 	SrcCheck     = "check"     // a new SAN health check finding
 	SrcStale     = "stale"     // a source whose numbers are older than its limit
 	SrcGrafana   = "grafana"   // an alert from Grafana's webhook contact point
+	SrcTakeover  = "takeover"  // an ONTAP node taken over, not for an upgrade (takeover.go in internal/api)
 )
 
 // Sources lists every signal source.

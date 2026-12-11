@@ -604,7 +604,7 @@ function LunPageNow() {
         </section>
       )}
 
-          <ObjLatency naa={d.NAA} />
+          <ObjLatency naa={d.NAA} platform={pm ? "powermax" : pf ? "powerflex" : na ? "ontap" : ""} system={pm?.Array ?? pf?.System ?? na?.Cluster} />
         </> },
         { key: "load", label: "Load and VMs", node: <>
           <LoadBlock naa={d.NAA} h={h} kind={ds.length ? "datastore" : rdms.length ? "rdm" : "other"} vmRefs={rdms.length && !ds.length ? d.RDMVMRefs : d.VMRefs} />

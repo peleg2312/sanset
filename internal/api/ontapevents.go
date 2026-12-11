@@ -93,7 +93,7 @@ func emsWhy(e ontap.Event, l *topology.NALUN) string {
 		return ""
 	case e.Aggr != "" && strings.EqualFold(e.Aggr, l.Aggr):
 		return "its aggregate"
-	case e.Aggr == "" && e.Node != "" && strings.EqualFold(e.Node, l.Node) && (e.Category == "port" || e.Category == "disk" || e.Category == "aggregate"):
+	case e.Aggr == "" && e.Node != "" && strings.EqualFold(e.Node, l.Node) && (e.Category == "port" || e.Category == "disk" || e.Category == "aggregate" || e.Category == haCategory):
 		return "its node"
 	}
 	return ""
@@ -110,6 +110,8 @@ func (s *Server) ontapEventsFor(ctx context.Context, since, naa string, f ontap.
 	if err != nil {
 		return nil, err
 	}
+	ha, haTexts := s.haTakeoverEvents(d, label) // unplanned takeovers, not upgrades (takeover.go)
+	all = append(append([]ontap.Event{}, ha...), all...)
 	var l *topology.NALUN
 	if naa != "" {
 		naa = strings.ToLower(naa)
@@ -136,7 +138,11 @@ func (s *Server) ontapEventsFor(ctx context.Context, since, naa string, f ontap.
 		if !f.Match(e) {
 			continue
 		}
-		out.Items = append(out.Items, OntapEvent{Event: e, Text: e.Text(), Why: why})
+		oe := OntapEvent{Event: e, Text: e.Text(), Why: why}
+		if t := haTexts[e.Key()]; t != "" {
+			oe.Text = t
+		}
+		out.Items = append(out.Items, oe)
 		out.ByCategory[e.Category]++
 		if e.Active {
 			out.Active++

@@ -582,3 +582,6 @@ td.rc-step { white-space: normal; }
 .ar-pload .pn { box-shadow: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; margin: 0; }
 .ar-conn { padding: 8px 16px; border-top: 1px solid var(--line); }
 .ar-conn summary { cursor: pointer; font-weight: 600; font-size: 13.5px; color: var(--ink-2); padding: 4px 0; }
+/* Definition changes (DefChangesPage): the dismiss controls. */
+.dc-act { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.dc-act .inp { min-width: 120px; flex: 1 1 120px; }
