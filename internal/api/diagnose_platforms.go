@@ -818,14 +818,17 @@ func (p *platformData) limitChecks() []Check {
 		var parts []string
 		for _, d := range disks {
 			low = min(low, p.diskLimit[d])
-			parts = append(parts, fmt.Sprintf("%s: %s IOPS", d, kNum(p.diskLimit[d])))
+			parts = append(parts, fmt.Sprintf("%s at %s IOPS", d, kNum(p.diskLimit[d]))) // no ": " (Detective keeps a note up to it)
 		}
-		c := Check{Label: "Virtual disk IOPS limit (vCenter)", Unit: "iops", Now: &low, State: "ok", Note: strings.Join(parts, ", ")}
+		// a text check: the cell reads the disks and their limits (Detective keeps a text check's value)
+		c := Check{Label: "Virtual disk IOPS limit (vCenter)", Unit: "text", Now: &low, State: "ok", Note: strings.Join(parts, ", ")}
 		r, ok1 := p.vmRIOPS[""]
 		w, ok2 := p.vmWIOPS[""]
-		if io := r + w; (ok1 || ok2) && io >= 0.9*low {
-			c.State = "bad"
-			c.Note += fmt.Sprintf(", the VM does %s IOPS: at its limit", kNum(io))
+		if io := r + w; ok1 || ok2 {
+			c.Note += fmt.Sprintf("; the VM does %s IOPS", kNum(io))
+			if io >= 0.9*low {
+				c.State = "bad"
+			}
 		}
 		out = append(out, c)
 	}

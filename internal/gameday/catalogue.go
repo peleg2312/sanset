@@ -604,7 +604,7 @@ var catalogue = []Scenario{
 	{
 		ID: "dirty-fibre", Title: "Dirty fibre", Level: "hard", Platforms: []string{"fc", "ucs"}, Minutes: 20,
 		Story: "\"{{vm}} has been slower for about an hour, with short freezes now and then.\"",
-		Cause: "fi-port-errors", AcceptFull: []string{"fab-crc"}, Accept: []string{"path-dead-events"}, Where: "fi", AcceptWhere: []string{"switch"},
+		Cause: "fi-port-errors", AcceptFull: []string{"fab-crc"}, Accept: []string{"path-dead-events", "fab-credit-loss"}, Where: "fi", AcceptWhere: []string{"switch"},
 		Root:    &Root{Kind: "pc-member", Ask: "Which link between the fabric interconnect and the switch corrupts frames?"},
 		Fix:     "Clean or replace the fibre and the optics of that port-channel member at both ends (the MDS port and the FI uplink); the light level tells which end. Until then, shut that member so the others carry its share.",
 		Explain: "One member link of the SAN port-channel between the fabric interconnect and the switch corrupts frames: its receive light is far below the others' (a dirty connector or a failing optic), and every bad frame is a CRC error. The port-channel counts the errors of its members, so it shows them too; only one member has them. Each damaged frame fails an I/O that ESXi retries after a timeout, which shows as short freezes rather than steady slowness, for every vHBA whose exchanges ride that member.",

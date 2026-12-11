@@ -440,8 +440,9 @@ port-channel shared by every blade of the FI. The fabric cases name the member l
   NX-OS counts them (errors and credit losses summed, busy and TxWait averaged), on `{{switch}} {{port}}`.
 - **pc-member down** (`InvPCMemberDown`): when the FI's uplinks logged in on the channel, the member's place among the
   channel's members names the FI uplink at the same place (`gameday_inv.go` `fpcUplink`), which reads down in UCS.
-- **Diagnosis additions** (add-only): the VM step shows "Virtual disk IOPS limit (vCenter)" (bad when the VM's IOPS sit at
-  90% of a disk's limit; cause `vm-iops-limit`) and "CPU limit (vCenter)" where one is set
+- **Diagnosis additions** (add-only): the VM step shows "Virtual disk IOPS limit (vCenter)", a text check ("scsi0:2 at
+  150 IOPS; the VM does 150 IOPS", kept whole in Detective; bad when the VM's IOPS sit at 90% of a disk's limit; cause
+  `vm-iops-limit`) and "CPU limit (vCenter)" where one is set
   (`sanset_vm_disk_iops_limit`, `sanset_vm_cpu_limit_mhz`).
 - **zone-member** candidates: the host's own zones, then up to six zones of other hosts to the same array port (never the root).
 
@@ -453,7 +454,7 @@ port-channel shared by every blade of the FI. The fabric cases name the member l
 | one-lane-road | `host-psp-not-rr` | NoRoot (the step names the device) | Inv PSP MRU on the device, a config change row, the fabric-A HBA carries its load; DAVG |
 | queue-jam | `vm-iops-limit` (`host-queue` full) | vmdk-limit | the disk's limit 150, VM IOPS flat at 150 (peaks too), OIO 2 (Little's law), KB/s at 8 KB |
 | starved-cpu | `host-cpu` | NoRoot (a setting on the VM) | CPU ready 17%, CPU limit 600 MHz; the host's CPU unchanged |
-| dirty-fibre | `fi-port-errors` (`fab-crc` full) | pc-member | 640 CRC/15 min and Rx -11.6 dBm on the root member, the channel's sum; Spread fi-pc; DAVG; herrings daily |
+| dirty-fibre | `fi-port-errors` (`fab-crc` full; `fab-credit-loss` near: the same bad optic, so Lost credits' fix is no decoy) | pc-member | 640 CRC/15 min and Rx -11.6 dBm on the root member, the channel's sum; Spread fi-pc; DAVG; herrings daily |
 | queue-full | `host-queue-full` | arrayport-vm | QUEUE FULL logs on the game and the root's hosts; root VM 9k IOPS, peaks 85k, OIO 96; DAVG; platforms fc + pmax |
 | crowded-house | `host-kavg` | host-vm | rootLoad 35k IOPS at 8 KB; QAVG/KAVG/HBA queue on the host; Spread host 0.7 |
 | midnight-copy | `fab-slow-drain-host` | host-vm | rootLoad 9,600 reads of 256 KB (2.4 GB/s); TxWait 14% on every member and the channel; Spread host; DAVG |
@@ -463,8 +464,8 @@ port-channel shared by every blade of the FI. The fabric cases name the member l
 | narrow-door | `host-lun-qdepth` | NoRoot (the step names host and device) | Inv DQLEN 16 on the device; QAVG/KAVG on it |
 
 Root clues: Top ports by load or errors filtered on `{{pc_switch}}` (narrow-pipe, dirty-fibre, lost-credits), Changes
-(one-leg-short, ghost-path), the VM's diagnosis (queue-jam), the PowerMax port's "Who drives the load, by peak"
-(queue-full), the host's VM list sorted by IOPS, MB/s or IOPS max (crowded-house, midnight-copy, burst-at-the-door).
+(one-leg-short, ghost-path), the VM's diagnosis (queue-jam), the array's VM list sorted by IOPS max, after the
+PowerMax port's "Who drives the load, by peak" (queue-full), the host's VM list sorted by IOPS, MB/s or IOPS max (crowded-house, midnight-copy, burst-at-the-door).
 
 ## PowerMax and PowerFlex cases (review 2026-12-11, package C, Dell)
 
