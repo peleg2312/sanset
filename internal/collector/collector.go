@@ -1288,7 +1288,8 @@ func (c *Collector) Handler() http.Handler {
 		defer c.mu.RUnlock()
 		fmt.Fprintf(w, "ok leader=%s\n", strconv.FormatBool(c.leading))
 	})
-	for path, h := range map[string]http.HandlerFunc{"GET /ondemand/mds/itl": c.itl, "GET /ondemand/powermax/device": c.device, "GET /ondemand/vcenter/vm": c.vcenterVM} {
+	for path, h := range map[string]http.HandlerFunc{"GET /ondemand/mds/itl": c.itl, "GET /ondemand/powermax/device": c.device, "GET /ondemand/vcenter/vm": c.vcenterVM,
+		"GET /ondemand/vcenter/paths": c.vcenterPaths} {
 		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 			if p := c.leaderProxy(r); p != nil {
 				p.ServeHTTP(w, r)

@@ -31,27 +31,45 @@ type SGIOLimit struct {
 	IOPS, MBs float64
 }
 
+// sgDetailFields: the host I/O limit fields plus the service level, all in
+// the same hourly select (one call per array per hour for both).
+var sgDetailFields = append(append([]string{}, ioLimitFields...), sloFields...)
+
+// SGDetail is what the hourly storage-group select gives beyond the ids.
+type SGDetail struct {
+	Limits []SGIOLimit
+	Levels []SGLevel
+}
+
 // SGIOLimits reads the host I/O limits of an array's storage groups.
 func (c *Client) SGIOLimits(ctx context.Context, array string) ([]SGIOLimit, error) {
+	d, err := c.SGDetails(ctx, array)
+	return d.Limits, err
+}
+
+// SGDetails reads the host I/O limits and service levels of an array's
+// storage groups in one call.
+func (c *Client) SGDetails(ctx context.Context, array string) (SGDetail, error) {
 	none := c.src.Name + "|" + array + "|sg-iolimit-none"
 	if c.learn.has(none) {
-		return nil, nil
+		return SGDetail{}, nil
 	}
 	base := "/univmax/rest/v1/systems/" + url.PathEscape(array) + "/storage-groups"
 	var raw json.RawMessage
-	dropped, err := c.selectList(ctx, base, c.src.Name+"|"+array+"|sg-iolimit", []string{"id"}, ioLimitFields, &raw)
+	dropped, err := c.selectList(ctx, base, c.src.Name+"|"+array+"|sg-iolimit", []string{"id"}, sgDetailFields, &raw)
 	if err != nil {
 		if _, bad := isBadRequest(err); bad || isMissingPath(err) {
 			c.learn.set(none, nil)
-			return nil, nil
+			return SGDetail{}, nil
 		}
-		return nil, err
+		return SGDetail{}, err
 	}
-	out, seen := parseSGIOLimits(raw)
-	if len(dropped) == len(ioLimitFields) || !seen {
+	lims, seen := parseSGIOLimits(raw)
+	levels, seenL := parseSGLevels(raw)
+	if len(dropped) == len(sgDetailFields) || (!seen && !seenL) {
 		c.learn.set(none, nil) // this release has no such fields: do not ask again this hour
 	}
-	return out, nil
+	return SGDetail{Limits: lims, Levels: levels}, nil
 }
 
 // parseSGIOLimits returns the groups with a limit and whether any item carried a limit field at all.

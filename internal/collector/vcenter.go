@@ -146,6 +146,57 @@ func (c *Collector) vcenterVM(w http.ResponseWriter, r *http.Request) {
 	odAnswer(w, val, err)
 }
 
+// forHost is the vcenter source that has ESXi host host (by vc name when given), or "".
+func (l *vcLive) forHost(vc, host string) (string, *vcenter.Collector) {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	var name string
+	var found *vcenter.Collector
+	for n, col := range l.col {
+		if vc != "" && col.VC() != "" && !equalFoldVC(col.VC(), vc) {
+			continue
+		}
+		if col.FindHost(host) == nil {
+			continue
+		}
+		if found == nil || n < name {
+			name, found = n, col
+		}
+	}
+	return name, found
+}
+
+// vcenterPaths answers GET /ondemand/vcenter/paths?vc=&host=&naa=: one
+// host's per-path numbers of the last 5 minutes (one device's paths, or
+// with no naa the paths of the devices its VMs use most, capped), through
+// the same live-read queue as a VM. ?check=1 only says whether a vcenter
+// source covers the host (no call). The api's hint= (demo only) is ignored.
+func (c *Collector) vcenterPaths(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	host, vc, naa := q.Get("host"), q.Get("vc"), q.Get("naa")
+	if host == "" {
+		odErr(w, http.StatusBadRequest, errors.New("host is required"))
+		return
+	}
+	name, col := c.vcLive.forHost(vc, host)
+	if q.Get("check") != "" {
+		odAnswer(w, map[string]any{"Covered": col != nil, "Source": name}, nil)
+		return
+	}
+	if col == nil {
+		odErr(w, http.StatusNotFound, errors.New("no vcenter source on this collector has host "+strconv.Quote(host)))
+		return
+	}
+	h := col.FindHost(host)
+	key := "vcpaths|" + name + "|" + h.MOID + "|" + strings.ToLower(naa)
+	val, err := c.od.get(key, c.od.guard(name, func() (any, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), ondemandTimeout)
+		defer cancel()
+		return col.LivePaths(ctx, h.MOID, naa, time.Now())
+	}))
+	odAnswer(w, val, err)
+}
+
 // vcCoverTTL: a VM's vCenter numbers win over Aria's while its vcenter
 // source delivered them this recently. After that (source down, VM gone)
 // Aria's numbers are stored again, so no VM goes dark.

@@ -228,7 +228,7 @@ function reasonTab(x: HealthDeduction, p: ArrayPlatform): string {
 }
 
 const TABS = ["groups", "capacity", "frontend", "replication", "hosts", "changes"] as const;
-const UNITS_SHOWN = 50;
+const UNITS_SHOWN = 15;
 
 // ArrayPage: everything about one array. A one-screen summary (name, source, health with its reasons,
 // five tiles), then the same tabs in the same order on every platform; a tab that does not apply says why.
@@ -325,7 +325,7 @@ export function ArrayPage() {
           {cur === "changes" && <ChangesTab d={d} />}
         </div>
       </section>
-      {d.Platform === "ontap" && <div id="ar-nodes"><NetAppPressure cluster={d.Name} /></div>}
+      {d.Platform === "ontap" && <details className="ar-nodes" id="ar-nodes"><summary>Node and aggregate headroom, consistency points</summary><NetAppPressure cluster={d.Name} /></details>}
       {d.Errors.length > 0 && <p className="note warn">Partly read: <ErrText list={d.Errors} /></p>}
     </div>
   );

@@ -138,7 +138,7 @@ export function ObjTableView(props: { t: ObjTable; folded?: boolean }) { return 
 function Table({ t, folded }: { t: ObjTable; folded?: boolean }) {
   const [open, setOpen] = useState(folded ? t.Open : true);
   const [filter, setFilter] = useState("");
-  const [more, setMore] = useState(25);
+  const [more, setMore] = useState(10);
   const [sort, setSort] = useState<{ i: number; desc: boolean } | null>(null);
   const rows = useMemo(() => {
     let r = t.Rows ?? [];
@@ -182,7 +182,7 @@ function Table({ t, folded }: { t: ObjTable; folded?: boolean }) {
               </tbody>
             </table>
           </div>
-          {rows.length > more && <div className="st-foot"><span>{num(more)} of {num(rows.length)}</span><button type="button" className="more" onClick={() => setMore(more + 100)}>Show more</button></div>}
+          {rows.length > more && <div className="st-foot"><span>{num(more)} of {num(rows.length)}</span><button type="button" className="more" onClick={() => setMore(rows.length)}>Show all {num(rows.length)}</button></div>}
           {t.Total > (t.Rows?.length ?? 0) && <p className="note ob-tnote">Showing the first {num(t.Rows?.length ?? 0)} of {num(t.Total)}.</p>}
         </>
       )}
@@ -232,6 +232,7 @@ export function MemberChart({ set }: { set: ObjSeriesSet }) {
   const ref = useRef<HTMLDivElement>(null);
   const plot = useRef<uPlot | null>(null);
   const [hi, setHi] = useState<number | null>(null);
+  const [allLeg, setAllLeg] = useState(false);
   const lines = set.Lines ?? [];
   const data = useMemo(() => {
     const ts = [...new Set(lines.flatMap((l) => l.Points.map((p) => p[0])))].sort((a, b) => a - b);
@@ -250,14 +251,14 @@ export function MemberChart({ set }: { set: ObjSeriesSet }) {
     const series: uPlot.Series[] = [{}];
     lines.forEach((l, i) => series.push({ label: l.Name, stroke: color(i), width: i < 5 ? 2 : 1, value: (_u, v) => fmtObj(v, set.Unit) }));
     const u = new uPlot({
-      width: el.clientWidth || 600, height: 200, series, legend: { show: false },
+      width: el.clientWidth || 600, height: 160, series, legend: { show: false },
       axes: [{}, { size: 80, values: (_u, vs) => vs.map((v) => fmtObj(v, set.Unit)) }],
       cursor: { drag: { x: false, y: false }, focus: { prox: 16 } }, focus: { alpha: 0.25 },
       scales: { y: { range: (_u, lo, h) => [Math.min(0, lo), h > 0 ? h * 1.1 : 1] } },
       hooks: { setSeries: [(_u, i) => setHi(i == null ? null : i - 1)] },
     }, [data.ts, ...data.cols] as uPlot.AlignedData, el);
     plot.current = u;
-    const ro = new ResizeObserver(() => u.setSize({ width: el.clientWidth, height: 200 }));
+    const ro = new ResizeObserver(() => u.setSize({ width: el.clientWidth, height: 160 }));
     ro.observe(el);
     return () => { ro.disconnect(); u.destroy(); plot.current = null; };
   }, [data, lines, set.Unit]);
@@ -268,13 +269,14 @@ export function MemberChart({ set }: { set: ObjSeriesSet }) {
       <h3>{set.Title}{set.Note && <span className="ob-i" title={set.Note}>i</span>}</h3>
       <div ref={ref} />
       <ol className="ob-legend" onMouseLeave={() => focus(null)}>
-        {lines.map((l, i) => (
+        {lines.slice(0, allLeg ? undefined : 5).map((l, i) => (
           <li key={l.Name} className={hi === i ? "on" : undefined} onMouseEnter={() => focus(i)}>
             <i style={{ background: color(i) }} />
             {l.Href ? <Link to={l.Href}>{l.Name}</Link> : <span>{l.Name}</span>}
             <em title={`average ${fmtObj(l.Avg, set.Unit)}, peak ${fmtObj(l.Peak, set.Unit)}`}>{fmtObj(l.Now, set.Unit)}</em>
           </li>
         ))}
+        {!allLeg && lines.length > 5 && <li><button type="button" className="linkish" onClick={() => setAllLeg(true)}>{num(lines.length - 5)} more</button></li>}
         {(set.Others ?? 0) > 0 && <li className="muted">and {num(set.Others!)} quieter not drawn</li>}
       </ol>
     </div>
@@ -486,7 +488,7 @@ export function ObjectPage() {
             {(cur === "members" || cur === "vms" || cur === "ports") && (
               <>
                 <MemberCharts sets={seriesFor(cur)} />
-                {byTab(cur).map((t) => <Table key={t.Key + t.Title} t={t} />)}
+                {byTab(cur).map((t, i) => <Table key={t.Key + t.Title} t={i > 0 ? { ...t, Open: false } : t} folded={i > 0} />)}
               </>
             )}
             {cur === "about" && (
