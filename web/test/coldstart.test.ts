@@ -1,7 +1,7 @@
 // Cold start: a step or layer with no numbers yet is "not measured yet", never fast or green.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { arraysNotInText, layerTone, stepFolds, storageStopTone } from "../src/coldstart.ts";
+import { arraysNotInText, faultGroup, layerTone, stepFolds, storageStopTone } from "../src/coldstart.ts";
 
 type S = "cause" | "suspect" | "confirms" | "ok" | "nodata";
 const h = (Key: string, Status: S) => ({ Key, Layer: Key, Status });
@@ -78,4 +78,22 @@ test("flows: analytics on but no flow numbers stored is 'no flows collected'", a
   assert.deepEqual(flowsIn([{ Available: true, Flows: 0 }, { Available: true, Flows: 0 }, { Available: false, Flows: 0 }]), { reporting: 0, analytics: 2, none: true });
   assert.deepEqual(flowsIn([{ Available: true, Flows: 40 }, { Available: true, Flows: 0 }]), { reporting: 1, analytics: 2, none: false });
   assert.equal(flowsIn([{ Available: false, Flows: 0 }]).none, false); // no analytics at all: said elsewhere
+});
+
+test("the storage stop leads with the group the diagnosis blames, not the home disk's healthy group", () => {
+  // app-na-throttle: home disk on PowerMax SG_GEN_04 (fine), an RDM on NetApp vol_esx_throttle at its QoS limit.
+  const keys = new Set(["group", "na-lun", "na-where", "pf-volume", "na-events"]);
+  const groups = ["SG_GEN_04", "vol_esx_throttle"];
+  const hops = [
+    { Key: "group", Status: "ok" as const, Items: [{ Name: "SG_GEN_04", Sub: "PowerMax 000197901152", Status: "ok" }] },
+    { Key: "na-lun", Status: "suspect" as const, Items: [{ Name: "esx_throttle_01", Sub: "NetApp ntap-01, SVM svm_esx, volume vol_esx_throttle", Status: "bad" }] },
+    { Key: "na-where", Status: "cause" as const, Items: [{ Name: "QoS limit (throttle)", Sub: "volume vol_esx_throttle on ntap-01", Status: "bad" }] },
+    { Key: "na-node", Status: "cause" as const, Items: [{ Name: "aggr1_02", Sub: "aggregate of volume SG_GEN_04", Status: "bad" }] }, // array stop: not counted
+  ];
+  assert.equal(faultGroup(hops, keys, groups), "vol_esx_throttle");
+  // A slow PowerMax group is named by its step.
+  assert.equal(faultGroup([{ Key: "group", Status: "cause", Items: [{ Name: "SG_A", Sub: "", Status: "ok" }, { Name: "SG_B", Sub: "", Status: "bad" }] }], keys, ["SG_A", "SG_B"]), "SG_B");
+  // Nothing off on the storage side: no blame, the stop keeps the home group.
+  assert.equal(faultGroup([{ Key: "group", Status: "ok", Items: [{ Name: "SG_GEN_04", Sub: "", Status: "ok" }] }], keys, groups), "");
+  assert.equal(faultGroup(undefined, keys, groups), "");
 });

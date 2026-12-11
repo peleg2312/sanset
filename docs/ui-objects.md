@@ -134,3 +134,23 @@ zoned to (internal/demo/pmax_masking.go). Both keep the zoned paths as they were
   (`unisphere.device_metrics`), first 15, with MB/s, read/write ms, group and VMs on the device, plus a members
   chart of their IOPS. Unisphere does not count I/O per device per port, so the note says these are the devices
   that use it. Without per-device numbers the table is left out and the busiest storage groups table stays.
+
+## Time windows on one page (VM page, 2026-12-11)
+
+Every panel states its own window next to its title, in plain words. The range picker (1h to 30d,
+default 6h, `?range=`) drives the charts and every panel that can read a range; a panel never shows a
+window it did not read.
+
+| Panel | Window | Follows the picker |
+|---|---|---|
+| How fast its disks answer, Where the latency comes from | the picker | yes |
+| What changed (`/api/vms/{vc}/{name}/rises?window=`) | 1h, 3h, 6h or 12h | yes, up to 12h; past that "last 12 hours (its longest; the chart shows 7 days)" |
+| Who is hurting it (`/api/contention?window=`) | 1h, 3h, 6h or 12h | yes, up to 12h, same wording |
+| Why is it slow / Is anything off on the path (diagnosis) | "now (last 15 min)" | no: a reading of now |
+| Live, 20 s | last 5 minutes from vCenter | no |
+
+Load: both checks read stored metrics only (VictoriaMetrics range queries at 5-minute steps, 144
+points per series at 12h); no source call, so the load rules in CLAUDE.md are untouched. The 6h answer
+is the default and is shared with the plain answer's check list, so the page asks once until the picker
+moves. Windows past 12h are capped because the rise and contention checks compare a before and an after
+inside the window; a week would bury a 20-minute step. Helpers: `web/src/panelwin.ts`.

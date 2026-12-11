@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { naLIFHref, objLink } from "../data/objects";
 import { dellPoolHref, pmaxPortHref } from "../dellLinks";
 import { type AluaState, anaTag, arrayLabel, arrayLink, enc, fiLink, latState, ms, ratio, shortNAA, type FEPortHealth, type FIHealth, type GroupHealth, type HopHealth, type Measure, type NALUN, type PathRow, type Platform, type PortHealth, type Target, type VMDetail, type VolumeHealth, portLink, txWaitCauseText } from "../api";
-import { boxDevices, dsName } from "../vmds";
+import { boxDevices, devNoun, dsName, isNamespace } from "../vmds";
 import { fiLane } from "../fistate";
 import { useQuery } from "@tanstack/react-query";
 import { hostAriaQ } from "../queries";
@@ -410,7 +410,7 @@ export function pathProblems(vm: { Host: string }, paths: PathRow[], disks: Disk
   const seenG = new Set<string>();
   for (const d of ds) {
     if (d.seen < d.paths) {
-      out.push({ state: "crit", at: `dev:${d.naa}`, title: `LUN ${devName(d)}`, text: `is on ${d.paths - d.seen} of ${d.paths} paths the host does not see.`, link: { to: `/luns/${enc(d.naa)}`, label: "Open LUN" } });
+      out.push({ state: "crit", at: `dev:${d.naa}`, title: `${isNamespace(d) ? "Namespace" : "LUN"} ${devName(d)}`, text: `is on ${d.paths - d.seen} of ${d.paths} paths the host does not see.`, link: { to: `/luns/${enc(d.naa)}`, label: `Open ${devNoun(d)}` } });
     }
     if (d.platform === "powerflex" || d.platform === "netapp") {
       const v = diskHealth(d, hops);
@@ -418,8 +418,8 @@ export function pathProblems(vm: { Host: string }, paths: PathRow[], disks: Disk
       if (v && (st === "crit" || st === "warn")) {
         platSlow = platSlow || st === "crit";
         out.push({
-          state: st, at: `dev:${d.naa}`, title: `${d.platform === "netapp" ? "NetApp LUN" : "PowerFlex volume"} ${(hops?.Volumes ?? []).find((x) => x.NAA === d.naa)?.Name || devName(d)}`,
-          text: `writes in ${ms(v.Now)}${vsNormal(v.Normal)}.`, link: { to: `/luns/${enc(d.naa)}`, label: "Open LUN" },
+          state: st, at: `dev:${d.naa}`, title: `${d.platform === "netapp" ? `NetApp ${devNoun(d)}` : "PowerFlex volume"} ${(hops?.Volumes ?? []).find((x) => x.NAA === d.naa)?.Name || devName(d)}`,
+          text: `writes in ${ms(v.Now)}${vsNormal(v.Normal)}.`, link: { to: `/luns/${enc(d.naa)}`, label: d.platform === "netapp" ? `Open ${devNoun(d)}` : "Open LUN" },
         });
       }
       continue;
@@ -666,7 +666,7 @@ export function SanPath(props: {
       group = { at: `group:${k}`, label: pmaxName(array), title: `PowerMax ${array}${g ? `, storage group ${g}` : ""}${srp ? `, pool ${srp}` : ""}`, value: g || "no storage group", sub: g ? gs.sub : "LUN in no group", state: g ? gs.state : "crit", to: g ? objLink("pmax-sg", { array, sg: g }) : undefined };
     }
     // PowerMax: "device 014D6" says it is the array's device ID, not the end of the NAA (the card's title has the NAA).
-    const devLabel = (d: Disk) => (d.platform === "netapp" ? "NetApp LUN" : d.platform === "powerflex" ? "PowerFlex volume" : d.platform === "powermax" ? `PowerMax ${kind(d) === "RDM" ? "RDM" : "LUN"}${d.device ? ", device ID" : ""}` : `${kind(d)} LUN`);
+    const devLabel = (d: Disk) => (d.platform === "netapp" ? `NetApp ${devNoun(d)}` : d.platform === "powerflex" ? "PowerFlex volume" : d.platform === "powermax" ? `PowerMax ${kind(d) === "RDM" ? "RDM" : devNoun(d)}${d.device ? ", device ID" : ""}` : `${kind(d)} ${devNoun(d)}`);
     const devValue = (d: Disk) => (d.platform === "netapp" ? d.na?.LUN || vols.get(d.naa)?.Name || devName(d) : devName(d));
     right.push({
       key: k, ip: k.startsWith("pf:") || ds.every((d) => d.ip), now: gs.now,
@@ -674,7 +674,7 @@ export function SanPath(props: {
       group,
       device: one
         ? { at: `dev:${one.naa}`, label: devLabel(one), value: devValue(one), title: d0Title(one), sub: one.seen < one.paths ? "host does not see it" : one.via === "rdm" ? "raw device map" : dsName(vm, one.naa, vm.Datastore), state: devState, to: `/luns/${enc(one.naa)}` }
-        : { at: hidden[0] ? `dev:${hidden[0].naa}` : undefined, label: `${ds.length} LUNs`, value: boxDevices(ds), sub: hidden.length ? `${hidden.length} not seen by host` : "select to list", state: devState },
+        : { at: hidden[0] ? `dev:${hidden[0].naa}` : undefined, label: `${ds.length} ${ds.every(isNamespace) ? "namespaces" : "LUNs"}`, value: boxDevices(ds), sub: hidden.length ? `${hidden.length} not seen by host` : "select to list", state: devState },
     });
   }
   if (gk.length > MAXR) {
@@ -976,12 +976,13 @@ export function SanPath(props: {
   const plats = new Set(selDisks.map((d) => d.platform));
   const only = plats.size === 1 ? [...plats][0] : "";
   const groupHead = only === "netapp" ? "NetApp volume" : only === "powerflex" ? "PowerFlex pool" : only === "powermax" || !only && !plats.has("netapp") && !plats.has("powerflex") ? "Storage group" : "Group, volume or pool";
-  const devHead = only === "netapp" ? "NetApp LUN" : only === "powerflex" ? "PowerFlex volume" : "LUN";
+  const nsAll = selDisks.length > 0 && selDisks.every(isNamespace);
+  const devHead = only === "netapp" ? `NetApp ${nsAll ? "namespace" : "LUN"}` : only === "powerflex" ? "PowerFlex volume" : nsAll ? "Namespace" : "LUN";
   const fcHeads = rowsAll.length ? ([["HBA", 2], ["Fabric interconnect", 3], ["MDS switch port", 4], [only === "netapp" ? "NetApp LIF" : "Array port", 5]] as [string, number][]).filter(([, i]) => !(compact && i === 3)) : [];
   const heads: [string, number][] = [["VM", cx(0) + W / 2], ["ESXi host", cx(1) + W / 2],
     ...(fcHeads.length ? fcHeads.map(([h, i]): [string, number] => [compact && i === 2 ? "HBA and FI" : h, cx(i) + W / 2]) : [["SDC over IP", (cx(2) + ex) / 2] as [string, number]]),
     [groupHead, cx(6) + W / 2], [devHead, cx(7) + W / 2]];
-  const what = selDisk ? `LUN ${devName(selDisk)}` : `all ${disks.length} disks`;
+  const what = selDisk ? `${devNoun(selDisk)} ${devName(selDisk)}` : `all ${disks.length} disks`;
   return (
     <div ref={box} style={{ overflowX: "auto" }}>
       {/* Fits a 1180 px laptop without a sideways scroll (the LUN column was cut off); scrolls only below that. */}

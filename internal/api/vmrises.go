@@ -1,7 +1,7 @@
 package api
 
-// GET /api/vms/{vc}/{name}/rises: what changed around a VM in the last
-// hours, so a slow VM shows WHEN it began and WHAT rose with it: its own
+// GET /api/vms/{vc}/{name}/rises[?window=1h|3h|6h|12h, default 6h]: what
+// changed around a VM in the last hours, so a slow VM shows WHEN it began and WHAT rose with it: its own
 // latency and load, the VMs that share its host or datastore, and the
 // switch ports on its path. Each rise has its time and its normal before
 // (riseOf, portload.go). Read-only: range queries on stored metrics.
@@ -62,16 +62,33 @@ func (s *Server) vmRises(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, errors.New("not found"))
 		return
 	}
+	win := portLoadWindow
+	if v := r.URL.Query().Get("window"); v != "" {
+		d, ok := risesWindows[v]
+		if !ok {
+			writeErr(w, http.StatusBadRequest, errors.New("window: one of 1h, 3h, 6h, 12h"))
+			return
+		}
+		win = d
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	writeJSON(w, s.loadVMRises(ctx, ref.Snap, vm))
+	writeJSON(w, s.loadVMRises(ctx, ref.Snap, vm, win))
 }
 
-func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topology.VMDetail) *VMRises {
-	out := &VMRises{VC: vm.VC, VM: vm.Name, Host: vm.Host, Window: "6h", Changes: []LoadChange{}}
+// risesWindows: the VM page's range picker drives "What changed" up to 12
+// hours (the same windows as Who is hurting it, docs/ui-objects.md). Stored
+// metrics only, 5-minute steps: 12 h is 144 points per series, no source call.
+var risesWindows = map[string]time.Duration{"1h": time.Hour, "3h": 3 * time.Hour, "6h": 6 * time.Hour, "12h": 12 * time.Hour}
+
+func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topology.VMDetail, window time.Duration) *VMRises {
+	if window <= 0 {
+		window = portLoadWindow
+	}
+	out := &VMRises{VC: vm.VC, VM: vm.Name, Host: vm.Host, Window: shortDur(window), Changes: []LoadChange{}}
 	step := 5 * time.Minute
 	end := portHistEnd(evalAt(ctx), step)
-	start := end.Add(-portLoadWindow)
+	start := end.Add(-window)
 	tl := &VMTimeline{Start: start.Unix(), End: end.Unix(), Step: int(step.Seconds())}
 	win := fmt.Sprintf("[%ds]", int(step.Seconds()))
 	// usual: per change, the expressions that read the same hours on earlier days.
@@ -298,7 +315,7 @@ func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topo
 			continue
 		}
 		seen[k] = true
-		h, err := s.loadPortHistory(ctx, p.Switch, p.SwitchPort, portLoadWindow, end)
+		h, err := s.loadPortHistory(ctx, p.Switch, p.SwitchPort, window, end)
 		psel := `{instance=` + pql(p.Switch) + `,port=` + pql(p.SwitchPort) + `}`
 		if err != nil || h == nil {
 			continue

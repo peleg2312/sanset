@@ -1,4 +1,5 @@
 import { diagnosisQ } from "../queries";
+import { NOW_WINDOW } from "../panelwin";
 import { ErrText } from "./ErrText";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -244,7 +245,7 @@ export function Diagnosis({ vc, name, risk }: { vc: string; name: string; risk?:
     <section className="pn diag" aria-labelledby="diag-h" id="why">
       <div className="ph">
         <h2 id="diag-h">{d.VM.Slow ? "Why is it slow" : "Is anything off on the path"}</h2>
-        <span className="note">last 15 minutes{d.VM.SlowRead ? ", slow on reads" : ""}</span>
+        <span className="note" title="The diagnosis reads the last 15 minutes: it does not follow the chart's range">{NOW_WINDOW}{d.VM.SlowRead ? ", slow on reads" : ""}</span>
       </div>
       <div className="pb">
         <div className={`verdict ${vcls}`}>

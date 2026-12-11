@@ -259,7 +259,7 @@ var routeDocList = []routeDoc{
 	{Pat: "GET /api/vms/{vc}/{name}/hops", Sum: "Health of each hop on a VM's path.", Resp: (*HopHealth)(nil)},
 	{Pat: "GET /api/vms/{vc}/{name}/latency", Sum: "A VM's latency and IOPS series.", Query: "range"},
 	{Pat: "GET /api/vms/{vc}/{name}/live", Sum: "A VM's last 5 minutes from vCenter at 20 s.", Query: "check", Resp: (*VMLive)(nil)},
-	{Pat: "GET /api/vms/{vc}/{name}/rises", Sum: "What changed around a VM in the last 6 hours.", Resp: (*VMRises)(nil)},
+	{Pat: "GET /api/vms/{vc}/{name}/rises", Sum: "What changed around a VM in the last hours (window 1h, 3h, 6h or 12h; default 6h).", Query: "window", Resp: (*VMRises)(nil)},
 	{Pat: "GET /api/vmstats", Sum: "Latency and load of VMs (vm=vc/name, up to 200).", Query: "slim vm", Resp: (*map[string]*VMStat)(nil)},
 	{Pat: "POST /api/whatif", Sum: "What if: the effect of moving or adding load.", Query: "site", Body: (*WhatIfReq)(nil), Resp: (*WhatIfResp)(nil)},
 	{Pat: "GET /api/whatif/examples", Sum: "Example what-if questions for this estate.", Query: "site", Resp: (*[]WhatIfExample)(nil)},
