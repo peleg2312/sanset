@@ -55,6 +55,14 @@ type Metrics struct {
 
 	pcOnce    sync.Once
 	pcMembers map[string][]PortInfo // switch/port-channel -> its member ports (pcMembersOf)
+
+	vmLoadOnce sync.Once
+	devVMs     map[string][]vmShare // array/device -> the VMs on it (vmLoad.go)
+	groupVMs   map[string][]vmShare // array/storage group -> the VMs on its devices
+
+	hostOnce sync.Once
+	hostVMs  map[string][]VMInfo // vc/host -> its VMs on FC (vmload.go)
+	flowHBA  map[string]hbaRef   // initiator FCID -> its HBA
 }
 
 type gen struct {
@@ -923,7 +931,7 @@ func (m *Metrics) series(name, q string) []gen {
 				if ect {
 					return arr + fabric
 				}
-				ios := f.IOPS * wobble(f.Key+"i", t)
+				ios := m.flowIOPS(f, t) // its HBA's share (vmload.go)
 				read := strings.Contains(name, "read")
 				if read {
 					ios *= 0.6
@@ -1492,6 +1500,9 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 			for j := range e.naSmartLIF[f] {
 				lifs = append(lifs, lif{fmt.Sprintf("lif_sz_%c%d", 'a'+f, j+1), naNodes[j%4], port})
 			}
+			for j := range e.naFabMore {
+				lifs = append(lifs, lif{fmt.Sprintf("lif_fc_%c%d", 'a'+f, 21+j), naNodes[2], port})
+			}
 		}
 		for _, l := range lifs {
 			l := l
@@ -1674,9 +1685,15 @@ func (m *Metrics) baselines() []gen {
 
 // pmaxGroupIOS is a storage group's host IOPS at t; its devices share it.
 func pmaxGroupIOS(m *Metrics, g GroupInfo, t float64) float64 {
+	return pmaxGroupBase(m, g, t) + m.groupVMIOPS(g, t)
+}
+
+// pmaxGroupBase is the group's I/O from what the demo does not model as
+// VMs (other hosts, replication, copies): the devices share it by weight.
+func pmaxGroupBase(m *Metrics, g GroupInfo, t float64) float64 {
 	ios := g.IOPS * wobble(g.Name+"io", t)
 	if g.IOPSx > 0 {
-		ios *= 1 + (g.IOPSx-1)*m.ramp(t+g.Lead)
+		ios *= groupRise(m, g, t)
 	}
 	if g.IOPSx == 0 {
 		// The routine week, for groups without a planted case: a case's
@@ -1684,6 +1701,14 @@ func pmaxGroupIOS(m *Metrics, g GroupInfo, t float64) float64 {
 		ios *= weekShape(t)
 	}
 	return ios
+}
+
+// groupRise is a group's own I/O rise at t (IOPSx, 1 when none).
+func groupRise(m *Metrics, g GroupInfo, t float64) float64 {
+	if g.IOPSx <= 0 {
+		return 1
+	}
+	return 1 + (g.IOPSx-1)*m.ramp(t+g.Lead)
 }
 
 // deviceSeries is the per-device PowerMax pull (docs/per-lun.md) for every
@@ -1735,13 +1760,15 @@ func (m *Metrics) deviceSeriesRaw(name string) []gen {
 					}
 					switch name {
 					case "sanset_powermax_device_io_rate":
-						return pmaxGroupIOS(m, g, t) * share
+						// Its share of the rest of the group's I/O, plus its own VMs'
+						// (never less than what the VMs on it do, vmload.go).
+						return pmaxGroupBase(m, g, t)*share + m.devVMIOPS(a.Array, v.ID, g, t)
 					case "sanset_powermax_device_host_mbs":
 						kb := 8 + 16*wobble(g.Name+"kb", t) // the group's I/O size: devices add up to its MB/s
 						if g.IOKB > 0 {
 							kb = g.IOKB
 						}
-						return pmaxGroupIOS(m, g, t) * share * kb / 1024
+						return (pmaxGroupBase(m, g, t)*share + m.devVMIOPS(a.Array, v.ID, g, t)) * kb / 1024
 					case "sanset_powermax_device_read_response_time":
 						return 0.6 * spread * (g.Base*wobble(k+"r", t) + g.Hot*m.ramp(t))
 					}

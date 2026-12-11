@@ -7,8 +7,17 @@ import (
 )
 
 // pfRecovering are the case pools of the ESXi PowerFlex system that sit in
-// protection domain PD-B, the one that is rebuilding (sds-07 to sds-12).
-var pfRecovering = map[string]bool{"SP_REBUILD": true, "SP_DEGRADED": true}
+// protection domain PD-B, the one that is rebuilding (sds-07 to sds-12):
+// those with a rebuild running or degraded data.
+func (e *Estate) pfRecovering() map[string]bool {
+	out := map[string]bool{}
+	for _, p := range e.PFPools {
+		if p.System == pfSystem && (p.RebuildMBs > 0 || p.Deg > 0) {
+			out[p.Name] = true
+		}
+	}
+	return out
+}
 
 // pfNodes gives every PowerFlex system its protection domains, SDSs, disks
 // and pool health, for the SDS-down impact: PD-A is healthy (one SDS down is
@@ -16,6 +25,7 @@ var pfRecovering = map[string]bool{"SP_REBUILD": true, "SP_DEGRADED": true}
 // pools (check first). Six SDSs per domain, one 1 TiB disk per pool each,
 // 20% spare: just over one SDS.
 func (e *Estate) pfNodes() {
+	pfRecovering := e.pfRecovering()
 	health := map[string]PFPool{}
 	for i, p := range e.PFPools {
 		if p.System == pfSystem && pfRecovering[p.Name] {

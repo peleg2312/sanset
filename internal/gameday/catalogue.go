@@ -298,7 +298,7 @@ var catalogue = []Scenario{
 	{
 		ID: "narrow-pipe", Title: "Narrow pipe", Level: "medium", Platforms: []string{"fc"}, Minutes: 20,
 		Story: "\"Backups on {{vm}} crawl, and other VMs on {{host}} complain when they run.\"",
-		Cause: "fab-overload", Accept: []string{"fab-slow-drain-host", "fab-slow-drain-array"}, Where: "switch",
+		Cause: "fab-overload", Accept: []string{"fab-slow-drain-host", "fab-slow-drain-array", "fi-uplink-busy"}, Where: "switch", AcceptWhere: []string{"fi"},
 		Fix:     "Move the backup to a quiet time or limit it, and make sure the host's link runs at full speed and the load spreads over more links: the port to the host is full.",
 		Explain: "The backup on {{vm}} reads in big blocks and fills the MDS port on the host's path ({{switch}} {{port}}; behind a UCS fabric interconnect this port is shared by every host on the FI). The link runs near line rate: the array sends faster than it can carry, frames wait for credits and the port spends a big share of its time at zero transmit credits (TxWait). A full link, not a slow host (that would be TxWait on a quiet link). The array itself answers fast. In the lab version the port is also forced to a lower speed, which makes the pipe narrower still.",
 		Hints: []string{
@@ -511,7 +511,7 @@ var catalogue = []Scenario{
 	{
 		ID: "dirty-fibre", Title: "Dirty fibre", Level: "hard", Platforms: []string{"fc"}, Minutes: 20,
 		Story: "\"{{vm}} has been slower for about an hour, with short freezes now and then.\"",
-		Cause: "fab-crc", Accept: []string{"path-dead-events"}, Where: "switch",
+		Cause: "fab-crc", Accept: []string{"path-dead-events", "fi-port-errors"}, Where: "switch", AcceptWhere: []string{"fi"},
 		Fix:     "Clean or replace the fibre and the SFP on that port; check the light levels (Optics page) on both ends.",
 		Explain: "The link between the host and its switch port corrupts frames. Every bad frame is a CRC error; the I/O times out and is retried, which shows as short freezes rather than steady slowness.",
 		Hints: []string{

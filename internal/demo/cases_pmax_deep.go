@@ -3,7 +3,7 @@ package demo
 import "strings"
 
 // PowerMax inside the array (docs/diagnosis.md, "PowerMax: inside the
-// array"): one demo VM per cause, app-<code>, each on an array or group no
+// array"): one demo VM per cause (it keeps its name), each on an array or group no
 // other case touches, and the Unisphere numbers the diagnosis reads
 // (internal/api/diagnose_pmax_deep.go), normal for every other object.
 

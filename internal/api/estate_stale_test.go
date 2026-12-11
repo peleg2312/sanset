@@ -83,9 +83,17 @@ func TestEstateRootCausesAndAriaDown(t *testing.T) {
 			t.Errorf("%s not under %s (VMs %v)", vmName, key, c.VMs)
 		}
 	}
-	under("pool:pflex-01/SP_REBUILD", "app-pf-rebuild")
-	if !byKey["pool:pflex-01/SP_REBUILD"].Rebuilding {
-		t.Error("SP_REBUILD not marked rebuilding")
+	// The case VMs and pools keep neutral names: find them by case.
+	_, rebuildVM := e.ScenarioVM("pf-rebuild")
+	rebuildPool := ""
+	for _, v := range e.PFCaseVols {
+		if v.Name == "vol_"+rebuildVM {
+			rebuildPool = v.Pool
+		}
+	}
+	under("pool:pflex-01/"+rebuildPool, rebuildVM)
+	if !byKey["pool:pflex-01/"+rebuildPool].Rebuilding {
+		t.Errorf("%s not marked rebuilding", rebuildPool)
 	}
 	under("director:"+e.Arrays[0], "ora-prod-db71")
 	if c := byKey["director:"+e.Arrays[0]]; c.Busy == nil || *c.Busy < lim().DirBusyBad || len(c.Items) == 0 || !slices.Contains(c.Members, "SG_ORA_PROD") {
@@ -93,7 +101,8 @@ func TestEstateRootCausesAndAriaDown(t *testing.T) {
 	}
 	// PowerMax write-only slowness: write pending on a whole array and an
 	// SRDF/S RDF group are one row each, and their groups are not lone rows.
-	for _, tc := range []struct{ vm, key string }{{"app-pmax-write-pending", "writepend:"}, {"app-pmax-srdf-sync", "srdf:"}} {
+	for _, tc := range []struct{ vm, key string }{{"pmax-write-pending", "writepend:"}, {"pmax-srdf-sync", "srdf:"}} {
+		_, tc.vm = e.ScenarioVM(tc.vm)
 		i := slices.IndexFunc(e.VMs, func(v demo.VMInfo) bool { return v.Name == tc.vm })
 		if i < 0 {
 			t.Fatalf("demo has no %s", tc.vm)
@@ -118,16 +127,26 @@ func TestEstateRootCausesAndAriaDown(t *testing.T) {
 		}
 	}
 	naUnder := false
+	_, aggrVM := e.ScenarioVM("na-aggr")
+	platformVM := map[string]bool{} // the PowerFlex and NetApp cases' VMs
+	for _, sc := range e.Scenarios {
+		if strings.HasPrefix(sc.Key, "pf-") || strings.HasPrefix(sc.Key, "na-") {
+			platformVM["/"+sc.VM] = true
+		}
+	}
 	for _, c := range fresh.Causes {
-		if c.Kind == "aggr" && slices.ContainsFunc(c.VMs, func(v string) bool { return strings.HasSuffix(v, "/app-na-aggr") }) {
+		if c.Kind == "aggr" && slices.ContainsFunc(c.VMs, func(v string) bool { return strings.HasSuffix(v, "/"+aggrVM) }) {
 			naUnder = true
 		}
-		if c.Kind == "host" && slices.ContainsFunc(c.VMs, func(v string) bool { return strings.Contains(v, "/app-pf-") || strings.Contains(v, "/app-na-") }) {
+		if c.Kind == "host" && slices.ContainsFunc(c.VMs, func(v string) bool {
+			_, n, _ := strings.Cut(v, "/")
+			return platformVM["/"+n]
+		}) {
 			t.Errorf("PowerFlex or NetApp VM on the host side: %+v", c)
 		}
 	}
 	if !naUnder {
-		t.Error("app-na-aggr not under an ONTAP aggregate")
+		t.Errorf("the na-aggr VM %s not under an ONTAP aggregate", aggrVM)
 	}
 	if fresh.Causes[0].Kind == "host" {
 		t.Error("host side ranked first")

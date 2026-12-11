@@ -89,7 +89,7 @@ func (m *Metrics) pathSeries(name string) []gen {
 				}
 				out = append(out, gen{labels: l, f: func(t float64) float64 {
 					arr, fabric := m.flowLatency(f, t)
-					ios := f.IOPS * wobble(f.Key+"i", t) * share
+					ios := m.flowIOPS(f, t) * share
 					ect := arr + fabric
 					switch metric {
 					case "ios_total":

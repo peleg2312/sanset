@@ -305,6 +305,11 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		if p.Switch != "" {
 			hostPorts[portKey{p.Switch, p.SwitchPort, p.Fabric}] = true
 			flapWhat[portKey{p.Switch, p.SwitchPort, p.Fabric}] = "HBA …" + tail(p.WWPN, 5)
+			// NPV: the FI's F port-channel stays up when one of its links
+			// flaps; the member port does.
+			for _, m := range p.SwitchPCMembers {
+				flapWhat[portKey{p.Switch, m, p.Fabric}] = "The FI uplink of HBA …" + tail(p.WWPN, 5)
+			}
 		} else if p.FabricPolled {
 			loggedOut++
 			outHBAs = append(outHBAs, p.WWPN)

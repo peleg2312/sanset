@@ -169,3 +169,19 @@ settings overlay; in memory in the browser demo. 300 runs, 90 days.
 
 Puzzles live in `internal/gameday/catalogue*.go` (one file per area). The demo's NetApp datastores share a volume six
 at a time and a VM's RDMs share one, so volume-wide puzzles have neighbours.
+
+## The demo estate under a game (review 2026-12-11, package E)
+
+- NPV, as on the site: a UCS vHBA logs in by FDISC on its FI's F port-channel, so a host's switch-side hop is
+  `port-channel1NN`, shared by every host of the UCS domain, and the FI step and the port page read the same
+  members (docs/demo.md, "Fabric shape"). A fabric game on a UCS host therefore lands on the FI's port-channel:
+  Narrow pipe also accepts `fi-uplink-busy` and Dirty fibre `fi-port-errors` (both with the `fi` layer) until the
+  fabric Sims target `{{pc_switch}}`/`{{pc_member}}` (package C).
+- Nothing in the demo is named after its cause: a case VM keeps its own name, case volumes and pools are numbered
+  (`vol_esx_31`, `SP_02`, `vol_etl_01`). The map from case to VM stays in `demo.Estate.Scenarios`.
+- Permanent background faults (a flapping link, weak optics, the optics forecasts, the port-normal surges, the slow
+  vmhba3) sit in one UCS domain no case uses. `demo.Estate.Unfit()` names the VMs a game should skip (a case's
+  host, group, array or UCS domain, a faulted domain, a host with fewer active paths, slow VMs);
+  `TestGameDaySimulated` plays on the others.
+- Numbers add up: a PowerMax device carries the I/O of the VMs on it (never fewer IOPS than they send it), and a SAN
+  Analytics flow carries its HBA's share of the host's VMs' IOPS, as Aria's per-HBA numbers do.

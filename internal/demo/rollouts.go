@@ -95,8 +95,12 @@ func (e *Estate) versions(portOf map[string]int) {
 			h := x.ESX[r[1]]
 			h.Build = esxNew
 			x.ESX[r[1]] = h
+			if e.hostBad == nil {
+				e.hostBad = map[string]float64{}
+			}
+			e.hostBad[r[0]+"/"+r[1]] = esxWaves[wave[i]].Seconds()
 			for _, w := range h.PWWNs {
-				if p, ok := portOf[w]; ok {
+				if p, ok := portOf[w]; ok && !strings.HasPrefix(e.Ports[p].Port, "port-channel") {
 					e.Ports[p].BadSince = esxWaves[wave[i]].Seconds()
 				}
 			}
@@ -165,9 +169,12 @@ func (e *Estate) undoVersions(ago time.Duration) {
 }
 
 // rolloutFlaps is a host port's up/down changes in the hour ending at t:
-// 2 (one flap) or 0, more often after its host got the bad build.
+// 2 (one flap) or 0, more often after its host got the bad build. A UCS
+// host has no switch port of its own (NPV: its vHBAs log in on the FI's
+// port-channel, which does not flap with one host): its flaps show in
+// ESXi's active path count instead (hostFlaps).
 func (m *Metrics) rolloutFlaps(p PortInfo, t float64) float64 {
-	if !p.HostPort || t < 0 {
+	if !p.HostPort || t < 0 || strings.HasPrefix(p.Port, "port-channel") {
 		return 0
 	}
 	rate := flapBase
@@ -185,4 +192,20 @@ func (m *Metrics) rolloutFlaps(p PortInfo, t float64) float64 {
 // take seconds in the browser.
 func rolloutQuery(q string) bool {
 	return strings.Contains(q, "max_over_time(sanset_vm_write_latency_ms[1h])) >")
+}
+
+// hostFlaps is a host's active-path changes (Aria) in the hour ending at t:
+// 2 (a link down and back) or 0, more often after it got the bad build.
+func (m *Metrics) hostFlaps(vc, host string, t float64) float64 {
+	if t < 0 {
+		return 0
+	}
+	rate := flapBase
+	if bad := m.E.hostBad[vc+"/"+host]; bad > 0 && t >= m.now()-bad+3600 {
+		rate = flapBad
+	}
+	if frac(vc+"/"+host+"#"+strconv.FormatInt(int64(st(t)/3600), 10)) < rate {
+		return 2
+	}
+	return 0
 }

@@ -75,6 +75,7 @@ func TestGameDaySimulated(t *testing.T) {
 			busy[g.Array+"/"+g.Name] = true
 		}
 	}
+	unfit := e.Unfit() // VMs on a demo case's or a permanent fault's path (demo permanent.go)
 	for _, sc := range gameday.All() {
 		if !sc.HasSim {
 			continue
@@ -83,7 +84,7 @@ func TestGameDaySimulated(t *testing.T) {
 			var vm demo.VMInfo
 			tried := 0
 			for _, v := range e.VMs {
-				if v.Hot > 0 || v.OIO > 0 || v.Ready > 0 || busy[v.Array+"/"+v.Group] {
+				if v.Hot > 0 || v.OIO > 0 || v.Ready > 0 || busy[v.Array+"/"+v.Group] || unfit[v.VC+"/"+v.Name] != "" {
 					continue
 				}
 				tried++

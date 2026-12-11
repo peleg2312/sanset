@@ -8,7 +8,7 @@ import (
 // Combined cases: the ground truth for "several causes at once" and "this
 // finding is a side effect, not the cause" (docs/diagnosis.md, "Combined
 // causes and side effects"; scored by internal/api/diag_accuracy_test.go).
-// One VM each, app-combo-<name>, on an array, group, host or ONTAP node no
+// One VM each (Scenario.Combo, Key combo-<name>), on an array, group, host or ONTAP node no
 // other case touches, picked after every other case so those keep theirs.
 //
 // Timing is part of the truth: the upstream fault rises with the VM's
@@ -25,7 +25,7 @@ type comboState struct {
 }
 
 // comboNoisyVol is the noisy volume of combo-na-neighbour (no VM on it).
-const comboNoisyVol = "vol_combo_batch"
+const comboNoisyVol = "vol_etl_03"
 
 // rampOf is ramp for a series a combined case may delay or keep busy all along.
 func (m *Metrics) rampOf(key string, t float64) float64 {
@@ -65,7 +65,7 @@ func (p *picker) comboCases(group func(*VMInfo) *GroupInfo, naCase func(code, st
 	last := func() *Scenario { return &e.Scenarios[len(e.Scenarios)-1] }
 	truth := func(cause string, also, side, decoys []string) {
 		sc := last()
-		sc.Cause, sc.Also, sc.SideEffects, sc.Decoys = cause, also, side, decoys
+		sc.Cause, sc.Also, sc.SideEffects, sc.Decoys, sc.Combo = cause, also, side, decoys, true
 	}
 	slow := func(v *VMInfo, readFlat bool) {
 		g := group(v)
@@ -144,15 +144,17 @@ func (p *picker) comboCases(group func(*VMInfo) *GroupInfo, naCase func(code, st
 	}
 	// Two independent causes: the group's host I/O limit (about 60 %) and
 	// slow drain on the host's switch port (about 30 %), from the same moment.
-	if v := p.pick("combo-iolimit-drain", "Host I/O limit (most of it) and slow drain on the host's switch port (some) at once", "group", false); v != nil {
+	p.fiFault = true // the drain is on the FI's F port-channel: a UCS domain of its own
+	if v := p.pick("combo-iolimit-drain", "Host I/O limit (most of it) and slow drain on the switch ports toward the host's FI (some) at once", "group", false); v != nil {
 		g := group(v)
 		g.Hot, g.IOLimit = 3.6, 48
 		if pi, ok := p.portOf[p.hbas(v)[0]]; ok {
-			e.Ports[pi].TxWait = 0.08
+			e.onMembers(pi, true, func(m *PortInfo, _ *FIPort) { m.TxWait = 0.08 })
 		}
 		v.Hot = 6
 		truth("pmax-io-limit", []string{"fab-slow-drain-host"}, nil, nil)
 	}
+	p.fiFault = false
 
 	// ONTAP: each on a node and aggregate of its own (ntap-01-21 ..).
 	delay := func(top string, share float64) map[string]float64 {
@@ -169,12 +171,7 @@ func (p *picker) comboCases(group func(*VMInfo) *GroupInfo, naCase func(code, st
 		if v == nil {
 			return nil
 		}
-		name := "app-" + code
-		x := p.exp[v.VC]
-		x.VMs[name] = x.VMs[v.Name]
-		delete(x.VMs, v.Name)
-		v.Name = name
-		last().VM = name
+		last().Key = code
 		p.shared[v.VC+"/"+v.Host] = 3 // no other case on its host (the ONTAP cases take up to 3)
 		return v
 	}
@@ -189,7 +186,7 @@ func (p *picker) comboCases(group func(*VMInfo) *GroupInfo, naCase func(code, st
 	if v := na("combo-na-neighbour", "A neighbour volume jumped 6x; the aggregate's disks are busy after", NALun{Hot: 6, Node: "ntap-01-23", Deep: "neighbour+disks-busy", Delay: delay("Disk", 0.6)}); v != nil {
 		c.lag["na/ntap-01-23/disks-busy"] = 5 * 60
 		nl := e.NALuns[len(e.NALuns)-1]
-		e.NALuns = append(e.NALuns, NALun{Cluster: nl.Cluster, SVM: nl.SVM, Volume: comboNoisyVol, LUN: "combo_batch_01", Node: nl.Node, Aggr: nl.Aggr,
+		e.NALuns = append(e.NALuns, NALun{Cluster: nl.Cluster, SVM: nl.SVM, Volume: comboNoisyVol, LUN: "etl_03_01", Node: nl.Node, Aggr: nl.Aggr,
 			Serial: fmt.Sprintf("%x", fmt.Sprintf("80Kq%08X", h32(comboNoisyVol))), Base: 0.4, IOPS: 1500, Delay: naNormalDelay})
 		truth("na-neighbour", nil, []string{"na-disks-busy"}, nil)
 	}

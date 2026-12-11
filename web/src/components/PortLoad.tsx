@@ -23,7 +23,7 @@ export type PortLoadResp = {
   Timeline?: Timeline;
 };
 
-/** One "What changed" line: "app-na-lun: 3,237 MB/s since 10:05, normal 24 MB/s (+3,213)". */
+/** One "What changed" line: "app-1373: 3,237 MB/s since 10:05, normal 24 MB/s (+3,213)". */
 function ChangeLine({ c }: { c: NonNullable<PortLoadResp["Changes"]>[number] }) {
   const unit = c.Kind === "vm" ? " MB/s" : "%";
   const f = (v: number) => (c.Kind === "vm" ? mb(v) : pct(v).replace("%", ""));
