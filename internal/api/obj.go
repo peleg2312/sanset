@@ -260,6 +260,26 @@ func blindObj(p *ObjPage) {
 	for i := range p.Metrics {
 		p.Metrics[i].Note = ""
 	}
+	// A table's "Why it is marked" column ("rebuilding", "headroom past the
+	// optimal point") is a reading too: its cells go, the numbers stay.
+	for i := range p.Tables {
+		tb := &p.Tables[i]
+		for c, col := range tb.Cols {
+			if col.Key != "why" {
+				continue
+			}
+			var clear func(rows []ObjRow)
+			clear = func(rows []ObjRow) {
+				for r := range rows {
+					if c < len(rows[r].Cells) {
+						rows[r].Cells[c].Text, rows[r].Cells[c].Hint = "", ""
+					}
+					clear(rows[r].Sub)
+				}
+			}
+			clear(tb.Rows)
+		}
+	}
 }
 
 // objGo runs f now, beside the caller, and returns a wait for it: a

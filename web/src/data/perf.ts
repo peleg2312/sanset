@@ -34,7 +34,9 @@ export type Measure = { Now: number | null; Normal: number | null };
 /** Average I/O size (KB) and reads as % of I/Os, 15-minute averages; left out when not reported. */
 export type IOMix = { IOKB?: number; ReadPct?: number };
 export type GroupHealth = Measure & IOMix & { Array: string; Name: string; IOPS: number | null; Read?: number | null };
-export type VolumeHealth = Measure & IOMix & { NAA: string; Platform: Platform; System: string; Pool: string; Name: string; Node: string; Read: number | null; IOPS: number | null };
+export type VolumeHealth = Measure & IOMix & { NAA: string; Platform: Platform; System: string; Pool: string; Name: string; Node: string; Read: number | null; IOPS: number | null;
+  /** NetApp LUN page (internal/api/device_why.go): the biggest delay center and its ms, the % of writes not 4 KB aligned. Absent in a detective game. */
+  Delay?: string; DelayMs?: number; Misaligned?: number };
 export type PortHealth = { Switch: string; Port: string; Util: number | null; CRC: number | null; TxWait?: number | null };
 export type FEPortHealth = { Array: string; Port: string; Busy: number | null; BusyWarn: number; BusyBad: number };
 /** One array target port a path reaches (internal/api/portperf.go): NetApp LIF or PowerMax front-end port. */

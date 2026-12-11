@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api, enc, num, qs } from "../api";
 import { fiLink } from "../data/fabric";
+import { blindPractice } from "../practice";
 import { ChangeChart, hhmm, type Timeline } from "./ChangeChart";
 
 export type PortLoadResp = {
@@ -87,7 +88,7 @@ const pct = (v?: number) => (v == null ? "–" : `${v >= 10 ? v.toFixed(0) : v.t
 
 export function CauseHelp({ cause }: { cause: string }) {
   const h = causeHelp[cause];
-  if (!h) return null;
+  if (!h || blindPractice()) return null; // a detective game: what it means and how to fix it is the answer
   return (
     <div className="pl-help" aria-label="What it means">
       <div><small>What it means</small><p>{h.means}</p></div>

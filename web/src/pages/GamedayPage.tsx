@@ -84,7 +84,7 @@ function ownRun(v: GameView): boolean {
 
 /** What this tab remembers of the game it plays (the practice bar shows the case number and the clock). */
 function practiceOf(v: GameView): Practice {
-  return { id: v.run.id, title: v.title, vm: v.run.vm, vc: v.run.vc, no: caseNo(v.title), start: v.run.start, par: v.par };
+  return { id: v.run.id, title: v.title, vm: v.run.vm, vc: v.run.vc, no: caseNo(v.title), start: v.run.start, par: v.par, blind: v.run.blind };
 }
 
 /** POST a new game. A 409 keeps its whole answer: the game in the way, when the API names it. */
