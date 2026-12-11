@@ -1,3 +1,4 @@
+import { RangePicker, chartWindow, rangeWords, useChartRange } from "../components/RangePicker";
 import "uplot/dist/uPlot.min.css";
 import "./objects.css";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -16,7 +17,6 @@ import { fmtDateTime } from "../format";
 // words, its numbers (now, average, peak, normal, limit), history, problems and the
 // objects below it, busiest first.
 
-const RANGES = [["1h", "1 hour"], ["6h", "6 hours"], ["24h", "24 hours"], ["7d", "7 days"]] as const;
 
 /** A value with its unit, short. */
 export function fmtObj(v: number | null | undefined, unit?: string): string {
@@ -87,7 +87,7 @@ function Tile({ m }: { m: ObjMetric }) {
 const COLORS = ["#cf3f1c", "#4b3a9c", "#e8902a", "#2f6b3a", "#7a5c99", "#a35a0c"];
 
 /** The history of the metrics of one group (same unit) on one chart, with limits dashed. */
-function Chart({ ms, title }: { ms: ObjMetric[]; title: string }) {
+function Chart({ ms, title, win }: { ms: ObjMetric[]; title: string; win?: [number, number] }) {
   const ref = useRef<HTMLDivElement>(null);
   const unit = ms[0]?.Unit;
   const data = useMemo(() => {
@@ -111,12 +111,13 @@ function Chart({ ms, title }: { ms: ObjMetric[]; title: string }) {
       width: el.clientWidth || 600, height: 170, series,
       axes: [{}, { size: 84, values: (_u, vs) => vs.map((v) => fmtObj(v, unit)) }],
       legend: { live: true }, cursor: { drag: { x: false, y: false } },
-      scales: { y: { range: (_u, lo, hi) => [Math.min(0, lo), hi > 0 ? hi * 1.1 : 1] } },
+      // Every chart on the page spans the page's range, whatever its own samples cover.
+      scales: { ...(win ? { x: { time: true, range: (): uPlot.Range.MinMax => [win[0], win[1]] } } : {}), y: { range: (_u, lo, hi) => [Math.min(0, lo), hi > 0 ? hi * 1.1 : 1] } },
     }, [data.ts, ...data.cols, ...data.lims] as uPlot.AlignedData, el);
     const ro = new ResizeObserver(() => u.setSize({ width: el.clientWidth, height: 170 }));
     ro.observe(el);
     return () => { ro.disconnect(); u.destroy(); };
-  }, [data, ms, unit]);
+  }, [data, ms, unit, win?.[0], win?.[1]]);
   if (data.ts.length < 2) return null;
   return (
     <div className="ob-chart">
@@ -228,7 +229,7 @@ const LINE_COLORS = ["#cf3f1c", "#4b3a9c", "#e8902a", "#2f6b3a", "#1f6f99", "#a3
 
 /** One member chart: a line per member (LUN, volume, device, port, VM), the busiest drawn strong,
  *  with a legend that names each one, its now and average, and opens its page. */
-export function MemberChart({ set }: { set: ObjSeriesSet }) {
+export function MemberChart({ set, win }: { set: ObjSeriesSet; win?: [number, number] }) {
   const ref = useRef<HTMLDivElement>(null);
   const plot = useRef<uPlot | null>(null);
   const [hi, setHi] = useState<number | null>(null);
@@ -254,14 +255,14 @@ export function MemberChart({ set }: { set: ObjSeriesSet }) {
       width: el.clientWidth || 600, height: 160, series, legend: { show: false },
       axes: [{}, { size: 80, values: (_u, vs) => vs.map((v) => fmtObj(v, set.Unit)) }],
       cursor: { drag: { x: false, y: false }, focus: { prox: 16 } }, focus: { alpha: 0.25 },
-      scales: { y: { range: (_u, lo, h) => [Math.min(0, lo), h > 0 ? h * 1.1 : 1] } },
+      scales: { ...(win ? { x: { time: true, range: (): uPlot.Range.MinMax => [win[0], win[1]] } } : {}), y: { range: (_u, lo, h) => [Math.min(0, lo), h > 0 ? h * 1.1 : 1] } },
       hooks: { setSeries: [(_u, i) => setHi(i == null ? null : i - 1)] },
     }, [data.ts, ...data.cols] as uPlot.AlignedData, el);
     plot.current = u;
     const ro = new ResizeObserver(() => u.setSize({ width: el.clientWidth, height: 160 }));
     ro.observe(el);
     return () => { ro.disconnect(); u.destroy(); plot.current = null; };
-  }, [data, lines, set.Unit]);
+  }, [data, lines, set.Unit, win?.[0], win?.[1]]);
   if (data.ts.length < 2) return null;
   const focus = (i: number | null) => plot.current?.setSeries(i == null ? null : i + 1, { focus: true });
   return (
@@ -284,13 +285,13 @@ export function MemberChart({ set }: { set: ObjSeriesSet }) {
 }
 
 /** Member charts in a grid; a "heat" set is drawn as a heatmap (rows = members, columns = hours). */
-export function MemberCharts({ sets }: { sets: ObjSeriesSet[] }) {
+export function MemberCharts({ sets, win }: { sets: ObjSeriesSet[]; win?: [number, number] }) {
   if (!sets.length) return null;
   const heat = sets.filter((x) => x.Key === "heat"), lines = sets.filter((x) => x.Key !== "heat");
   return (
     <>
       {heat.map((x) => <Heatmap key={x.Key} set={x} />)}
-      {lines.length > 0 && <div className="ob-charts">{lines.map((x) => <MemberChart key={x.Key} set={x} />)}</div>}
+      {lines.length > 0 && <div className="ob-charts">{lines.map((x) => <MemberChart key={x.Key} set={x} win={win} />)}</div>}
     </>
   );
 }
@@ -356,7 +357,9 @@ export function ObjectPage() {
   const { kind = "" } = useParams();
   const loc = useLocation();
   const params = new URLSearchParams(loc.search);
-  const [{ tab, range: rng }, set] = useUrlState({ tab: "", range: "6h" });
+  const [{ tab }, set] = useUrlState({ tab: "" });
+  const [rng, setRng] = useChartRange();
+  const win = chartWindow(rng);
   params.delete("range");
   params.delete("tab");
   const key = params.toString();
@@ -410,7 +413,7 @@ export function ObjectPage() {
   const problems = notSaid.filter((p) => p.Tone === "crit" || p.Tone === "warn");
   const infos = notSaid.filter((p) => !(p.Tone === "crit" || p.Tone === "warn"));
   const vlines = [...(v.Lines ?? []).filter((l) => !v.Title.toLowerCase().includes(l.Text.toLowerCase())), ...infos];
-  const rangeWords = RANGES.find((r) => r[0] === rng)?.[1] ?? rng;
+  const rangeW = rangeWords(rng);
 
   return (
     <div className="ob">
@@ -432,9 +435,7 @@ export function ObjectPage() {
       <section className={`pn ob-verdict ${v.Tone}`} aria-label="Is it normal">
         <div className="ob-vrow">
           <h2><Tone t={v.Tone} /> {v.Title}</h2>
-          <div className="tools seg" role="group" aria-label="Time range">
-            {RANGES.map(([k, l]) => <button key={k} type="button" className={`btn xs${rng === k ? " primary" : ""}`} aria-pressed={rng === k} onClick={() => set({ range: k })}>{l}</button>)}
-          </div>
+          <RangePicker value={rng} onChange={setRng} />
         </div>
         {vlines.length > 0 && (
           <ul>
@@ -474,20 +475,20 @@ export function ObjectPage() {
           <div id="ob-panel" role="tabpanel" aria-labelledby={`ob-tab-${cur}`} className="ob-panel fadein" key={cur}>
             {cur === "graphs" && (
               <>
-                <MemberCharts sets={seriesFor("graphs")} />
-                {groups.size > 0 && <div className="ob-charts">{[...groups.entries()].map(([g, list]) => <Chart key={g} ms={list} title={groupTitle[list[0].Group] ?? list[0].Group} />)}</div>}
+                <MemberCharts sets={seriesFor("graphs")} win={win} />
+                {groups.size > 0 && <div className="ob-charts">{[...groups.entries()].map(([g, list]) => <Chart key={g} ms={list} title={groupTitle[list[0].Group] ?? list[0].Group} win={win} />)}</div>}
                 {ms.length > 0 && (
                   <details className="ob-all">
                     <summary>Every number in detail ({ms.length})</summary>
                     <div className="ob-tiles">{ms.map((m) => <Tile key={m.Key} m={m} />)}</div>
-                    <p className="note ob-tnote">Now is the last sample; average and peak over the last {rangeWords}; normal is the median of the 7 days before.</p>
+                    <p className="note ob-tnote">Now is the last sample; average and peak over the last {rangeW}; normal is the median of the 7 days before.</p>
                   </details>
                 )}
               </>
             )}
             {(cur === "members" || cur === "vms" || cur === "ports") && (
               <>
-                <MemberCharts sets={seriesFor(cur)} />
+                <MemberCharts sets={seriesFor(cur)} win={win} />
                 {byTab(cur).map((t, i) => <Table key={t.Key + t.Title} t={i > 0 ? { ...t, Open: false } : t} folded={i > 0} />)}
               </>
             )}

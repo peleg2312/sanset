@@ -308,4 +308,6 @@ export type PathLatency = {
   Window: string; Paths: PathLat[] | null; Total: number; LUNs?: PathLUN[] | null;
   ECTMs: number | null; DALMs: number | null; PathMs: number | null; Owner: "" | "path" | "array" | "none";
   Imbalanced: number; Wanted: number; Covered: number; Note?: string; Errors: string[] | null;
+  /** VM or device: each LUN and how many of its host-to-array-port paths have numbers. */
+  Disks?: { NAA: string; Array: string; Vendor: string; Wanted: number; Covered: number; ECTMs?: number | null }[] | null;
 };

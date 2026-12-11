@@ -1,5 +1,6 @@
+import { RangePicker, rangeWords, useChartRange } from "../components/RangePicker";
 import "uplot/dist/uPlot.min.css";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import uPlot from "uplot";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -13,7 +14,6 @@ const GRID = { stroke: "#efe5d9", width: 1 };
 const AXIS_FONT = "11px Inter, sans-serif";
 const pad = (n: number) => String(n).padStart(2, "0");
 const hhmm = (t: number) => { const d = new Date(t * 1000); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
-const ranges: [string, string][] = [["1h", "1 hour"], ["6h", "6 hours"], ["24h", "24 hours"], ["168h", "7 days"]];
 type Line = [string, string, string, number[]?]; // series key, label, colour, dash (a max line)
 
 /** A two-line uPlot of load (IOPS or bytes per second) over time. */
@@ -58,7 +58,7 @@ type Row = { k: string; label: string; now?: number | null; normal?: number | nu
  * a chart of IOPS and MB/s, and for a datastore or RDM the sum of its VMs (Aria) next to the array's total.
  */
 export function LoadBlock({ naa, h, kind, vmRefs }: { naa: string; h: DeviceHealth | undefined; kind: "datastore" | "rdm" | "other"; vmRefs: string[] | null }) {
-  const [range, setRange] = useState("6h");
+  const [range, setRange] = useChartRange();
   const lq = useQuery(lunLoadQ(naa, range));
   const st = useStat(naa, "lun");
   const d = lq.data;
@@ -87,7 +87,7 @@ export function LoadBlock({ naa, h, kind, vmRefs }: { naa: string; h: DeviceHeal
   const bpsLines: Line[] = withMax(bsplit ? [["read_bps", "Read", "#4b3a9c"], ["write_bps", "Write", "#cf3f1c"]] : [["bps", "MB/s", "#463c55"]]);
   const maxHead = d.MaxKind === "array5" ? "Max 5-min" : "Max";
   const maxTitle = `${maxWhat(d.MaxKind)}: in the last 15 minutes, and in the chosen range`;
-  const rangeLabel = ranges.find(([r]) => r === range)?.[1] ?? range;
+  const rangeLabel = rangeWords(range);
   const hasMax = !!(d.Max || d.RangeMax);
   const hasSeries = Object.values(d.Series).some((x) => x.length);
   const arrIOPS = d.IOPS?.Now, arrBps = d.Bps?.Now;
@@ -122,9 +122,7 @@ export function LoadBlock({ naa, h, kind, vmRefs }: { naa: string; h: DeviceHeal
       )}
       {hasSeries && (
         <div className="lb-charts">
-          <div className="seg sm" role="group" aria-label="Range">
-            {ranges.map(([r, l]) => <button key={r} type="button" aria-pressed={range === r} onClick={() => setRange(r)}>{l}</button>)}
-          </div>
+          <RangePicker value={range} onChange={setRange} />
           <LoadChart d={d} lines={iopsLines} fmt={iopsText0} label="IOPS" />
           <LoadChart d={d} lines={bpsLines} fmt={bpsText0} label="Throughput" />
         </div>

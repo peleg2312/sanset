@@ -24,7 +24,7 @@ import (
 )
 
 // portHistRanges are the ranges the port chart offers.
-var portHistRanges = map[string]time.Duration{"24h": 24 * time.Hour, "7d": 7 * 24 * time.Hour, "30d": 30 * 24 * time.Hour}
+var portHistRanges = map[string]time.Duration{"1h": time.Hour, "3h": 3 * time.Hour, "6h": 6 * time.Hour, "12h": 12 * time.Hour, "24h": 24 * time.Hour, "7d": 7 * 24 * time.Hour, "30d": 30 * 24 * time.Hour}
 
 // portHistPoints is the most points one line of the chart gets.
 const portHistPoints = 300
