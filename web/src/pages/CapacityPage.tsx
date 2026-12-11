@@ -13,6 +13,7 @@ import { hasPlatform, usePresent } from "../components/present";
 import { ErrLine, Failed, Loading } from "../components/Status";
 import { capViews, GroupsView, OwnersView } from "./CapacityBreakdown";
 import { FindView } from "./CapacityFind";
+import { HeadroomView } from "./CapacityHeadroom";
 import { StaleNote } from "../components/Stale";
 import { EverySite, Purpose } from "../components/Purpose";
 import { Select } from "../components/Select";
@@ -201,7 +202,7 @@ export function CapacityPage() {
       </div>
       <StaleNote types={["unisphere", "powerflex"]} />
       {(view === "owners" || view === "groups") && <EverySite />}
-      {view === "owners" ? <OwnersView /> : view === "groups" ? <GroupsView /> : view === "pools" ? <PoolsView /> : <FindView />}
+      {view === "owners" ? <OwnersView /> : view === "groups" ? <GroupsView /> : view === "pools" ? <PoolsView /> : view === "headroom" ? <HeadroomView /> : <FindView />}
     </>
   );
 }

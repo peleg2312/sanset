@@ -33,7 +33,7 @@ One row per pool, read from VictoriaMetrics through vmauth:
 - **Harvest metric names** `aggr_space_used` and `aggr_space_total` with labels `cluster` and `aggr`.
 - A platform the topology knows but with no pool metrics is not hidden: the page says "NetApp: no data from
   Harvest (aggr_space_used)" (`NoData` in the answer). Usual cause: Harvest's Aggregate template is off.
-- Not built yet: front-end director headroom from the mockup.
+- Front-end director headroom (and ports, ONTAP nodes, PowerFlex pools): the Performance headroom tab, docs/headroom.md.
 
 ## Overview and search (`/capacity`, `GET /api/capacity/find`, `GET /api/capacity/overview`)
 The first tab. Totals (used, free, pools full soon, pools 90%+ used), **Filling soon** (pools that fill within the

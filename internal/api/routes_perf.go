@@ -35,6 +35,7 @@ func (s *Server) perfRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/neighbours", s.neighbours)
 	mux.HandleFunc("GET /api/netapp/pressure", s.naPressure) // NetApp headroom and consistency points (netapp_pressure.go)
 	mux.HandleFunc("GET /api/heatmap", s.heatmap)
+	mux.HandleFunc("GET /api/heatmap/patterns", s.heatPatterns) // recurring patterns, last 4 weeks (heatpatterns.go)
 	mux.HandleFunc("GET /api/luns/{naa}/latency", s.objLatency)
 	mux.HandleFunc("GET /api/fingerprints", s.fingerprints)
 	mux.HandleFunc("GET /api/fingerprints/{kind}/{system}/{id...}", s.fingerprint)

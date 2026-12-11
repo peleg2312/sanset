@@ -82,6 +82,8 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `capacity` | every pool with growth and days until full |
 | `replication_health` | SRDF and SnapMirror lag and state (docs/replication.md) |
 | `capacity_surges` | pools that grew far more than usual in the last 3 hours, and who grew them |
+| `perf_headroom` | performance headroom: FE directors and ports, ONTAP nodes and aggregates, PowerFlex pools: busy at the busy hour against the limit, days until the trend crosses it, room for N more average hosts (docs/headroom.md) |
+| `recurring_patterns` | rows hot at the same hour of the week in 3 of the last 4 weeks (backup windows), from the heatmap (docs/heatmap.md) |
 | `pvc_fullness` | OpenShift claims nearly full inside, or big and barely used |
 | `capacity_by_owner` | allocated capacity per owner or per storage group |
 | `reclaim` | orphan LUNs, stale RDMs, unused OpenShift volumes |

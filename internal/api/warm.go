@@ -79,6 +79,9 @@ var warmPhases = [][]string{
 		"/api/heatmap?range=24h&sort=baseline&limit=15", // one answer per range serves every platform and array filter
 		"/api/heatmap?range=7d&sort=baseline&limit=15",
 		"/api/heatmap?range=30d&sort=baseline&limit=15",
+		// recurring patterns (reads the 7-day answer, hourly) and performance headroom (5 daily-p95 reads)
+		"/api/heatmap/patterns",
+		"/api/capacity/headroom?limit=50",
 		"/api/checks",
 		"/api/changes?since=7d&offset=0&limit=50",
 	},

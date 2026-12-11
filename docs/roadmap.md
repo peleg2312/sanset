@@ -38,6 +38,8 @@ Every feature works without a model and lists its site assumptions in its doc.
 
 ### Research ideas 2026-12-10
 
+- 2026-12-11, I7 mockup gaps: Capacity > Performance headroom (PowerMax FE directors and ports, ONTAP nodes and aggregates, PowerFlex pools: busy p95 against the Thresholds limit, days until a Theil-Sen trend crosses it, room for N more average hosts; `/api/capacity/headroom`, MCP `perf_headroom`, docs/headroom.md); heatmap rows for pools and FE ports, a PowerMax write-pending colouring and recurring patterns over 4 weeks (`/api/heatmap/patterns`, MCP `recurring_patterns`, docs/heatmap.md).
+
 - One definition per headline count and unread is not zero (round 5, I2 and I3): `/api/counts` (Go `buildCounts`) feeds the header pill, Home verdict ("32 issues need you (82 problems in them)"), Needs you now rows and folding (`/api/open-problems`), menu badges (fabric badge now one unit: setup findings), Fabric title and the storage tile; each count equals the list its link opens (TestCountsMatchTheirLists, TestAbsentSources); fabric map lists ISLs whose far end was not read, switch inventory shows faults "not read", Top ports filled (byte series in the demo, utilization fallback, `PortsRead`); MCP `headline_counts` (docs/counts.md).
 
 - 2026-12-11, N8 PowerMax 10.5 telemetry intake: a setting per Unisphere server and per array (poll, telemetry, auto;
