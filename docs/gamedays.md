@@ -113,6 +113,11 @@ or asks for, no esxcli, valid cause codes.
 
 ## What changed (simulated games)
 
+SAN Analytics (per-path ECT) is not simulated: in a simulated game's practice view `/api/paths/latency` answers
+empty, so the real "1.0 ms on its paths, normal" line no longer sits next to a made-up 20 ms VM and points the
+player at the host. The VM page's "Changes, 24 h" line counts the settings "What changed" shows (QoS policy, host
+I/O limit, queue depth, path policy); it said "Nothing changed on its path" right above "Setting changed at 14:50".
+
 A simulated problem starts an hour before the game (gameday.SimLead), in the
 numbers and in the ESXi log lines, so every chart shows it rise and the VM
 page's "What changed, last 6 hours" and the port card name what rose and when.

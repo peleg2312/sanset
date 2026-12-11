@@ -83,16 +83,26 @@ function Chart({ t }: { t: NonNullable<Resp["Timeline"]> }) {
   );
 }
 
-export function VmRises({ vc, name }: { vc: string; name: string }) {
-  const q = useQuery({
+/** The VM's rises (shared cache: the VM page's check list reads the setting changes from the same answer). */
+export function useVmRises(vc: string, name: string) {
+  return useQuery({
     queryKey: ["vm-rises", vc, name],
     queryFn: ({ signal }) => api<Resp>(`/api/vms/${enc(vc)}/${enc(name)}/rises`, signal),
     staleTime: 60_000,
   });
+}
+
+/** Settings someone changed on the VM's path (QoS policy, host I/O limit, queue depth, path policy), last 6 hours. */
+export function settingChanges(d?: Resp): Change[] {
+  return (d?.Changes ?? []).filter((c) => c.Kind === "config");
+}
+
+export function VmRises({ vc, name }: { vc: string; name: string }) {
+  const q = useVmRises(vc, name);
   const d = q.data;
   if (!d || (!d.Changes.length && !d.Began)) return null;
   return (
-    <section className="pn vmp vr" aria-labelledby="vr-h">
+    <section className="pn vmp vr" id="vm-rises" aria-labelledby="vr-h">
       <div className="ph"><h2 id="vr-h">What changed, last 6 hours</h2>{d.Began ? <span className="note">its latency rose at {hhmm(d.Began)}</span> : null}</div>
       <div className="pb">
         {d.UsualLoadNewHurt && <p className="vr-flag">The load is usual at this hour, but the latency is not: the same work hurts more than on other days. Look for what else changed (path, port, array).</p>}

@@ -486,6 +486,14 @@ func causeLink(c Cause) string {
 	case "pool":
 		return "/heatmap?platform=powerflex&array=" + url.QueryEscape(c.Array)
 	case "aggr":
+		// The object page: the volume when it is the only slow one, else the aggregate.
+		if v := naLoneVolume(c); v != "" {
+			svm, _, _ := strings.Cut(c.Members[0], "/")
+			return objHref("netapp-volume", "cluster", c.Array, "svm", svm, "volume", v)
+		}
+		if c.Group != "" {
+			return objHref("netapp-aggr", "cluster", c.Array, "aggr", c.Group)
+		}
 		return "/heatmap?platform=ontap&array=" + url.QueryEscape(c.Array)
 	case "fabric":
 		return "/congestion"

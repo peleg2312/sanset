@@ -935,6 +935,12 @@ th button.on { color: var(--ink); font-weight: 600; }
 .hubtabs.grouped a { padding: 6px 9px 8px; }
 /* Grouped bar too wide for the window: groups wrap to a second row instead of being cut at the edge. */
 .hubtabs.grouped { flex-wrap: wrap; overflow: visible; row-gap: 4px; }
+/* Phone: one group is wider than the screen (Fabric's Health group is ~510 px): its tabs wrap too, one group per row. */
+@media (max-width: 600px) {
+  .hubtabs.grouped .hubtabs-g { flex: 1 1 100%; min-width: 0; }
+  .hubtabs.grouped .hubtabs-g > div { flex-wrap: wrap; }
+  .hubtabs.grouped .hubtabs-g + .hubtabs-g { border-left: 0; margin-left: 0; padding-left: 0; }
+}
 /* Site picker in the top bar (components/SitePicker.tsx, docs/sites.md). */
 .top .site-pick { display: flex; align-items: center; margin-left: 8px; }
 .top .site-pick .sel { height: 32px; min-width: 110px; background: rgba(255, 255, 255, 0.12); color: #fff; border-color: rgba(255, 255, 255, 0.28); }

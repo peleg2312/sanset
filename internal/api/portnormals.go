@@ -633,7 +633,7 @@ func portOffSignals(rows []PortOff, e *Estate, p *pathCache) []incidents.Signal 
 		if r.Element == "" || under[r.Element] || slices.ContainsFunc(p.up(r.Element), func(u string) bool { return under[u] }) {
 			continue
 		}
-		out = append(out, incidents.Signal{Key: "portoff:" + r.Kind + ":" + portName(r) + ":" + r.Metric, Title: upperFirst(r.Text),
+		out = append(out, incidents.Signal{Key: "portoff:" + r.Kind + ":" + portName(r) + ":" + r.Metric, Title: r.Text, // starts with the switch name: keep its case (mds-a-01, not Mds-a-01)
 			Severity: "warn", Link: "/port-normals", Element: r.Element, Elements: p.path(r.Element)})
 	}
 	return out

@@ -185,7 +185,9 @@ func TestBriefBadDayCountsAndLinks(t *testing.T) {
 		c    Cause
 		want string
 	}{
-		{Cause{Kind: "aggr", Array: "ntap-1", Group: "a1"}, "/heatmap?platform=ontap&array=ntap-1"},
+		{Cause{Kind: "aggr", Array: "ntap-1", Group: "a1"}, "/o/netapp-aggr?aggr=a1&cluster=ntap-1"},
+		{Cause{Kind: "aggr", Array: "ntap-1", Group: "a1", Objects: 1, Members: []string{"svm1/vol_q"}}, "/o/netapp-volume?cluster=ntap-1&svm=svm1&volume=vol_q"},
+		{Cause{Kind: "aggr", Array: "ntap-1"}, "/heatmap?platform=ontap&array=ntap-1"},
 		{Cause{Kind: "pool", Array: "pf 1"}, "/heatmap?platform=powerflex&array=pf+1"},
 		{Cause{Kind: "director", Array: "0412"}, "/neighbours"},
 		{Cause{Kind: "array", Array: "0412"}, "/luns?slow=1&array=0412"},

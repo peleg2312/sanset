@@ -386,9 +386,44 @@ func (p *pathCache) elements(subjects []string) []string {
 		}
 		shared = next
 	}
+	// A signal about one storage system keeps only that system's storage elements. The path of an
+	// aggregate or pool used by a few VMs is everything those VMs share, including the PowerMax array
+	// of their other datastores: 18 slow NetApp volumes on 18 aggregates joined a PowerMax SRDF incident
+	// through it, and PowerFlex pools joined busy PowerMax directors. Host-side elements stay.
+	own := map[string]bool{}
+	for _, s := range subjects {
+		if k := storageSystem(s); k != "" {
+			own[k] = true
+		}
+	}
+	if len(own) > 0 {
+		next := shared[:0]
+		for _, e := range shared {
+			if k := storageSystem(e); k == "" || own[k] {
+				next = append(next, e)
+			}
+		}
+		shared = next
+	}
 	out := append(shared, subjects...)
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+// storageSystem is the storage system an element belongs to ("pmax:<serial>", "pf:<system>",
+// "na:<cluster>"), or "" for elements that are not storage (VM, host, port, cluster, fabric).
+func storageSystem(el string) string {
+	kind, v, _ := strings.Cut(el, ":")
+	sys, _, _ := strings.Cut(v, "/")
+	switch kind {
+	case "array", "sg", "director", "srdf":
+		return "pmax:" + sys
+	case "pfsystem", "pfpool", "pfvol":
+		return "pf:" + sys
+	case "ontap", "aggr", "navol":
+		return "na:" + sys
+	}
+	return ""
 }
 
 // common is the most specific element of at least level lvl above every
@@ -453,15 +488,21 @@ func causeSignals(e *Estate, p *pathCache) []incidents.Signal {
 		case "group":
 			subj = []string{"sg:" + c.Array + "/" + c.Group}
 		case "pool":
-			subj = []string{"pfpool:" + c.Array + "/" + c.Group, "pfsystem:" + c.Array}
+			// The pool only: naming the system too made every slow pool of a system "about" it, so
+			// unrelated pools joined one incident. A system-wide signal still joins (its subject is
+			// the system, on the pool's path).
+			subj = []string{"pfpool:" + c.Array + "/" + c.Group}
 			if c.Rebuilding {
 				sig.Severity = "crit"
 			}
 		case "aggr":
+			// The aggregate only, for the same reason: 26 slow volumes on 26 aggregates of one cluster
+			// became one incident named after the first aggregate. The cluster when no aggregate is known.
 			if c.Group != "" {
 				subj = []string{"aggr:" + c.Array + "/" + c.Group}
+			} else {
+				subj = []string{"ontap:" + c.Array}
 			}
-			subj = append(subj, "ontap:"+c.Array)
 		case "fabric":
 			for _, m := range c.Members {
 				if sw, port, ok := strings.Cut(m, " "); ok {

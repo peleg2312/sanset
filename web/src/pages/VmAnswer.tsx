@@ -1,6 +1,9 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
+import { settingChanges, useVmRises } from "../components/VmRises";
+import { hhmm } from "../components/ChangeChart";
+import { smooth } from "../base";
 import { api, arrayLabel, arrayLink, enc, fmtDateTime, fmtTime, num, qs, serialsShort, type Change, type Diagnosis, type DiagHop, type HopHealth, type IncidentsResp, type VMDetail } from "../api";
 import { Answer, worst, type Check, type Stop, type Tone } from "../components/Answer";
 import { Plain, Term } from "../components/Term";
@@ -118,6 +121,7 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
   recent: Change[]; chgPending?: boolean; chgFrom?: string; issues: number; problems: number; open: (tab: string) => void;
 }) {
   const name = d.Name;
+  const rises = useVmRises(d.VC, d.Name);
   const w = hops?.Write;
   // Writes, and reads too where they matter (slow, off their normal, or well over writes): a VM that is
   // slow on reads only must not read "as usual" from its write number.
@@ -142,11 +146,14 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
     text: hopsPending ? "checking…" : w?.Now != null ? <>Disks answer{/^(reads|writes) /.test(speed) ? ": " : " in "}{speed}</> : noAria ? "No speed data: Aria is not set up" : ariaDown || "Aria has no samples for it (powered off, a template, or just added)",
     onOpen: () => open("why"), open: "Why",
   });
-  const peak = dg?.VM.WritePeak;
+  // Writes and reads: a VM slow on reads only must not read "1.4 ms at its worst" next to 14 ms reads now.
+  const wPeak = dg?.VM.WritePeak ?? null, rPeak = dg?.VM.ReadPeak ?? null;
+  const readWorse = rPeak != null && (wPeak == null || rPeak > wPeak);
+  const peak = readWorse ? rPeak : wPeak;
   const lim = slowLimit(hops);
   checks.push({
     k: "peak", label: "Worst in 24 h", tone: dgPending ? "pending" : peak == null ? "none" : lim != null && peak >= lim ? "warn" : "ok",
-    text: dgPending ? "checking…" : peak == null ? "not known" : <span title="Aria's 5-minute samples. The chart's 20 s peak line runs higher.">{fmtMs(peak)} at its worst (5-min average){lim != null && peak >= lim ? ", over the slow limit" : ""}</span>,
+    text: dgPending ? "checking…" : peak == null ? "not known" : <span title="Aria's 5-minute samples. The chart's 20 s peak line runs higher.">{fmtMs(peak)} {rPeak != null ? (readWorse ? "per read " : "per write ") : ""}at its worst (5-min average){lim != null && peak >= lim ? ", over the slow limit" : ""}</span>,
   });
   const ip = disks.some((x) => x.ip);
   const fcFabrics = fabrics.length;
@@ -169,12 +176,17 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
         : disks.length === 1 ? "The host sees its disk" : disks.length ? `The host sees all ${disks.length} disks` : !d.Host && d.Datastore ? `Not known: no host in the inventory (datastore ${d.Datastore})` : "No SAN disks",
     onOpen: () => open("disks"), open: "Disks",
   });
+  // Settings someone changed (QoS policy, host I/O limit, queue depth, path policy) come from "What changed", not
+  // the inventory history: without them this line said "Nothing changed" right above "Setting changed at 14:50".
+  const cfg = settingChanges(rises.data);
+  const cfgAt = cfg.length ? Math.max(...cfg.map((c) => c.Since)) : 0;
   checks.push({
-    k: "changes", label: "Changes, 24 h", tone: chgPending ? "pending" : recent.length && slow ? "warn" : chgFrom ? "none" : "ok",
+    k: "changes", label: "Changes, 24 h", tone: chgPending ? "pending" : (recent.length || cfg.length) && slow ? "warn" : chgFrom && !cfg.length ? "none" : "ok",
     // History younger than 24 h: "nothing changed" only covers the time since, so no green tick for the whole day.
-    text: chgPending ? "checking…" : recent.length ? `${recent.length} change${recent.length > 1 ? "s" : ""} on its path, last at ${fmtTime(recent[0].At)}${slow ? ": could be related" : ""}`
+    text: chgPending ? "checking…" : recent.length ? `${recent.length} change${recent.length > 1 ? "s" : ""} on its path, last at ${fmtTime(recent[0].At)}${cfg.length ? `, and ${cfg.length} setting${cfg.length > 1 ? "s" : ""} changed` : ""}${slow ? ": could be related" : ""}`
+      : cfg.length ? `${cfg.length} setting${cfg.length > 1 ? "s" : ""} changed on its path, last at ${hhmm(cfgAt)}${slow ? ": could be related" : ""}`
       : chgFrom ? `Nothing on its path since ${fmtDateTime(chgFrom)} (history starts then)` : "Nothing changed on its path",
-    onOpen: recent.length ? () => open("changes") : undefined, open: "See",
+    onOpen: recent.length ? () => open("changes") : cfg.length ? () => document.getElementById("vm-rises")?.scrollIntoView({ behavior: smooth() }) : undefined, open: "See",
   });
   checks.push({
     k: "setup", label: "Setup", tone: issues ? "warn" : problems ? "warn" : "ok",

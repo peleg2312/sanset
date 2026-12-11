@@ -139,3 +139,17 @@ a PowerFlex rebuild) and a firing alert on ora-prod-db71, then groups the demo's
 - Grafana's repeat interval for those alerts is 4 h or less (6 h without a resend ends the alert).
 - `first_seen` of check findings is RFC 3339 (it is today); a first build marks every finding as the baseline.
 - The apiserver allows a ~100 KB ConfigMap update every 2 minutes (k3s embedded etcd: yes).
+
+## One storage system per signal (2026-12-11 SAN admin review)
+
+- A signal about a NetApp aggregate, PowerFlex pool or PowerMax object keeps only its own system's storage
+  elements (`storageSystem` in internal/api/incidents.go). The path of an aggregate used by a few VMs is
+  everything those VMs share, PowerMax array of their other datastores included: 18 slow NetApp volumes on
+  18 aggregates had joined a PowerMax SRDF incident through it, and PowerFlex pools joined busy PowerMax directors.
+- Root-cause signals of an aggregate or a PowerFlex pool name only the aggregate or pool as subject, no longer the
+  cluster or system: 26 slow volumes on 26 aggregates of ntap-01 had become one incident titled after aggr1_01.
+  A cluster-wide signal (takeover) still joins them: the cluster is on their path.
+- One slow volume on an aggregate is named as the volume ("NetApp ntap-01 volume vol_x (aggregate aggr1_03)"),
+  as a lone slow PowerMax storage group is; several read "N slow volumes on aggregate X". Home opens the volume or
+  aggregate page.
+- Port-normal incident titles keep the switch name's case (`mds-a-06 fc2/42`, not `Mds-a-06`).

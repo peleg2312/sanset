@@ -160,6 +160,10 @@ export const issueText: Record<string, string> = {
   zone_member_offline: "Active zone with a member that is logged in nowhere",
 };
 
+/** Issue kinds that are build summaries ("12 NVMe namespaces from Harvest, 10 linked"), not risks: kept for
+ * Sources and Setup checks, never counted or listed as an inventory risk. */
+export const infoIssues = ["nvme_namespaces", "nvme_powermax", "vast_volumes"];
+
 /** The fabric page of a switch, opened on one port. */
 export const portLink = (sw: string, port: string) => `/fabric/${enc(sw)}?port=${enc(port)}`;
 /** The page of one array: a PowerMax serial, NetApp cluster or PowerFlex system. */

@@ -323,6 +323,8 @@ h1 > small { font: 500 15px Inter, sans-serif; color: var(--muted); margin-left:
 .hm-ph-short { flex-wrap: nowrap; align-items: baseline; gap: 12px; padding-top: 9px; padding-bottom: 9px; }
 .hm-ph-short h2 { white-space: nowrap; }
 .hm-ph-links { margin-left: auto; display: flex; gap: 4px 14px; align-items: baseline; white-space: nowrap; font-size: 13px; }
+/* Phone: the title and its links do not fit one line (the page scrolled sideways by ~60 px): links go under it. */
+@media (max-width: 600px) { .hm-ph-short { flex-wrap: wrap; row-gap: 2px; } .hm-ph-links { margin-left: 0; flex-wrap: wrap; } }
 .hm-rows.hm-dense.hm-short li { padding: 3px 0; }
 /* Sources: the reason a source fails, and its raw error text folded under it. */
 .src-why { color: var(--critical); }
