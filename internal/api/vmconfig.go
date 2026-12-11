@@ -217,8 +217,16 @@ func (s *Server) naQoSChanges(ctx context.Context, n *topology.NALUN, start, end
 	// ONTAP's QoS throttle delay: the policy holding I/O back.
 	sel := `cluster=` + pql(n.Cluster) + `,volume=` + pql(n.Volume) + `,resource=~"(?i)throttle"`
 	pts := func() [][2]float64 {
-		ser, err := s.Metrics.QueryRange(ctx, `max(avg_over_time({__name__=~"qos_detail_resource_latency|qos_detail_volume_resource_latency",`+sel+`}[5m])) / 1000`, start, end, step)
-		if err != nil || len(ser) == 0 {
+		// By resource, and checked here too: a series of another delay center
+		// (disk, CPU) must never count as throttle time.
+		ser, err := s.Metrics.QueryRange(ctx, `max by (resource) (avg_over_time({__name__=~"qos_detail_resource_latency|qos_detail_volume_resource_latency",`+sel+`}[5m])) / 1000`, start, end, step)
+		if err != nil {
+			return nil
+		}
+		ser = slices.DeleteFunc(ser, func(x Series) bool {
+			return !strings.Contains(strings.ToLower(x.Labels["resource"]), "throttle")
+		})
+		if len(ser) == 0 {
 			return nil
 		}
 		// No sample = no time in the throttle: count it as 0, so a policy

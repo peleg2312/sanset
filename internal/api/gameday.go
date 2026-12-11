@@ -243,6 +243,8 @@ func (s *Server) gameVars(ctx context.Context, t *topology.Snapshot, d *topology
 	if naa == "" || !seen[naa] {
 		naa = ""
 		for _, pref := range []func(p topology.PathRow) bool{
+			func(p topology.PathRow) bool { return p.NetApp != nil && p.Switch != "" && !nvmeNS(p.NAA) },
+			func(p topology.PathRow) bool { return p.NetApp != nil && !nvmeNS(p.NAA) },
 			func(p topology.PathRow) bool { return p.NetApp != nil && p.Switch != "" },
 			func(p topology.PathRow) bool { return p.NetApp != nil },
 			func(p topology.PathRow) bool { return p.Switch != "" },
@@ -312,7 +314,9 @@ func (s *Server) gameVars(ctx context.Context, t *topology.Snapshot, d *topology
 		}
 	}
 	for _, p := range rows {
-		if p.NetApp != nil && v["na_cluster"] == "" {
+		// The NetApp puzzles set LUN numbers (lun_*); an NVMe namespace
+		// (eui./uuid. id) has namespace_* numbers, so it does not fit them.
+		if p.NetApp != nil && v["na_cluster"] == "" && !nvmeNS(p.NAA) {
 			n := p.NetApp
 			have["netapp"] = true
 			v["na_cluster"], v["na_svm"], v["na_volume"], v["na_lun"], v["na_node"], v["na_aggr"] = n.Cluster, n.SVM, n.Volume, n.LUN, n.Node, n.Aggr
@@ -893,4 +897,9 @@ func ownShare(v map[string]string, kind string) topology.ShareRow {
 		return topology.ShareRow{Obj: v["pf_volume"], VM: v["vm"], Datastore: v["datastore"]}
 	}
 	return topology.ShareRow{}
+}
+
+// nvmeNS: an NVMe namespace's id (eui. or uuid.), not a SCSI LUN's naa.
+func nvmeNS(id string) bool {
+	return strings.HasPrefix(id, "eui.") || strings.HasPrefix(id, "uuid.")
 }
