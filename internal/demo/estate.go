@@ -71,6 +71,7 @@ type Estate struct {
 	PCUneven   [3]string                      // the uneven port-channel: switch, port-channel, the member carrying the load (portchannel.go)
 	FIs        []FIInfo                       // UCS fabric interconnects: uplink loads, errors, faults (fi.go)
 	HostFab    map[string]*HostFabCase        // vc/host -> its host-side case's Aria numbers (cases_hostfab.go)
+	ZoneMask   map[string]string              // zoned vs masked check -> planted "vc/host array[ fabric X]" (zonemask.go)
 	// Replication page: SRDF pairs, SnapMirror relationships, SnapVX counts.
 	SRDF      []SRDFInfo
 	Mirrors   []MirrorInfo
@@ -651,7 +652,8 @@ func Build(sc Scale) *Estate {
 	e.reclaimCases()
 	e.migrationCase() // migration tracker and decommission check (migration.go)
 	e.ontapInventory()
-	e.pmaxMasking() // masking views, port and initiator groups (pmax_masking.go)
+	e.pmaxMasking()   // masking views, port and initiator groups (pmax_masking.go)
+	e.zoneMaskCases() // zoned vs masked health check cases (zonemask.go)
 	e.emsCases()
 	e.fillMultipath()
 	e.Inputs.EMS = e.EMSEvents(time.Now())

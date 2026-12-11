@@ -291,6 +291,16 @@ function objectLink(fd: Finding): string {
   return "";
 }
 
+/** A finding on a host and an array (zoned vs masked): the object opens the host, this opens the array. */
+function SecondArray({ fd }: { fd: Finding }) {
+  const refs = fd.Refs ?? [];
+  if (!refs.some((x) => x.startsWith("host:"))) return null;
+  const a = refs.find((x) => x.startsWith("array:") || x.startsWith("ontap:"));
+  if (!a) return null;
+  const ontap = a.startsWith("ontap:");
+  return <> · <ArrayLink name={a.slice(a.indexOf(":") + 1)} platform={ontap ? "ontap" : undefined} /></>;
+}
+
 function FindingRow({ fd, canEdit, canTriage, onError, busy, onIgnore, onUnignore }: {
   fd: Finding; canEdit: boolean; canTriage: boolean; onError: (m: string) => void; busy: boolean; onIgnore: (reason: string) => void; onUnignore: () => void;
 }) {
@@ -300,7 +310,7 @@ function FindingRow({ fd, canEdit, canTriage, onError, busy, onIgnore, onUnignor
   return (
     <tr>
       <td title={fd.Object}>{link ? <Link to={link}><b>{fd.Object}</b></Link> : <b>{fd.Object}</b>}</td>
-      <td className="ck-det" title={fd.Detail}>{fd.Detail}</td>
+      <td className="ck-det" title={fd.Detail}>{fd.Detail}<SecondArray fd={fd} /></td>
       <td title={when(fd.FirstSeen)}>{age(fd.FirstSeen)}</td>
       {!fd.Ignored && (
         <td className="ck-state">

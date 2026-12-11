@@ -61,6 +61,12 @@ func (e *Estate) naIgroups(inv *ontap.Inventory) {
 	for _, naa := range sortedKeys(maps) {
 		l := byNAA[naa]
 		nodes := []string{l.Node, naPartner(l.Node)}
+		if l.Node != naNodes[0] && l.Node != naNodes[1] {
+			// The ESXi LIFs are on nodes 01 and 02: a LUN on another HA pair (the "node"
+			// case) is also reported there (lun mapping add-reporting-nodes), as its hosts
+			// reach it through them (indirect I/O); otherwise SLM hides it from them.
+			nodes = append(nodes, naNodes[0], naNodes[1])
+		}
 		for _, ig := range sortedKeys(maps[naa]) {
 			inv.LunMaps = append(inv.LunMaps, ontap.LunMap{Cluster: l.Cluster, SVM: l.SVM, Volume: l.Volume, LUN: l.LUN, Igroup: ig, Nodes: nodes})
 		}

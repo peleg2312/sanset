@@ -38,6 +38,8 @@ Every feature works without a model and lists its site assumptions in its doc.
 
 ### Research ideas 2026-12-10
 
+- Zoned vs masked (N4): per host, array and fabric, the ports the masking gives (PowerMax masking views; NetApp FC igroups + LUN maps, LIFs on the reporting nodes only) against the ports the zones reach (fcalias and smart zones resolved); checks `masked_not_zoned` (crit), `masked_one_fabric` (warn), `zoned_not_masked` (info), computed once per topology build (~0.1 s at full scale); `/api/checks?area=` and `/api/checks/{id}?ref=`, MCP `health_checks` area/ref, array link on the finding (docs/checks.md).
+
 - Dark mode and NOC wall screen (M7): dark theme for every page made at build time (each CSS rule that sets a colour gets a dark twin, same specificity; SVG attribute colours and canvas charts too), Light/Dark/Auto in the header, kept per browser; `/wall` kiosk screen with big tiles (open problems, slow VMs, sources late, fabric, capacity runway) and one panel cycling every N seconds, dark by default, from the same APIs as Home (docs/themes.md).
 
 - CSV export on the main lists (M5): one server path (`?format=csv` on `/api/vms`, `/api/hosts`, `/api/luns`, `/api/arrays`, `/api/capacity`, `/api/capacity/find`, `/api/fabric/zones`, `/api/fabric/devices`) with the page's filters and sort, every matching row streamed 500 at a time (cap 250k), BOM and Excel-safe cells, `sanset-<list>[-<site>]-<date>.csv`; one Export CSV button on each page (docs/export.md).
