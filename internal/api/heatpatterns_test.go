@@ -121,9 +121,13 @@ func TestHeatmapKindsAndPatterns(t *testing.T) {
 		if step <= 0 {
 			step = time.Minute
 		}
+		// The highest value in the step ending at t (as the max_over_time reads ask), so a
+		// 4-hour 7-day step sees the night peak whatever hour the test runs.
 		night := func(t int64) float64 {
-			if h := time.Unix(t-1, 0).In(time.Local).Hour(); h >= 1 && h < 4 {
-				return 7
+			for x := t - int64(step.Seconds()) + 1; x <= t; x += 600 {
+				if h := time.Unix(x, 0).In(time.Local).Hour(); h >= 1 && h < 4 {
+					return 7
+				}
 			}
 			return 1
 		}
@@ -182,7 +186,7 @@ func TestHeatmapKindsAndPatterns(t *testing.T) {
 	if code := get(t, h, "/api/heatmap/patterns", &p); code != 200 {
 		t.Fatalf("patterns: %d", code)
 	}
-	if p.Checked != 1 || p.Total != 1 || p.Patterns[0].Name != "SG_BACKUP" || p.Patterns[0].When != "every day 01:00-04:00" || p.Patterns[0].Weeks != 4 {
+	if p.Checked != 1 || p.Total != 1 || p.Patterns[0].Name != "SG_BACKUP" || p.Patterns[0].When != "every day 01:00-04:00" || p.Patterns[0].Weeks < 3 { // 3 when tonight's window is still running
 		t.Fatalf("patterns: %+v", p)
 	}
 	if len(patQ) != 1 || !strings.Contains(patQ[0], `id=~"SG_BACKUP"`) {

@@ -559,7 +559,7 @@ func (m *Metrics) series(name, q string) []gen {
 		// Per-device numbers (unisphere.device_metrics): each device runs near
 		// its first group's latency, some devices of a slow group well above it,
 		// and shares the group's I/O.
-		return m.migWrap(name, q, m.deviceSeries(name), m.migDevGroups()) // the migration case (migration.go)
+		return m.migWrap(name, q, m.deviceSeriesRaw(name), m.migDevGroups()) // the migration case (migration.go)
 	case "sanset_powerflex_volume_write_latency_ms", "sanset_powerflex_volume_read_latency_ms", "sanset_powerflex_volume_write_iops", "sanset_powerflex_volume_read_iops",
 		"sanset_powerflex_volume_write_bytes_per_second", "sanset_powerflex_volume_read_bytes_per_second":
 		for _, v := range e.PFVols {
@@ -1613,7 +1613,13 @@ func pmaxGroupIOS(m *Metrics, g GroupInfo, t float64) float64 {
 
 // deviceSeries is the per-device PowerMax pull (docs/per-lun.md) for every
 // device in a storage group.
+// deviceSeries is the device series with the migration case applied (migration.go),
+// so a moved wave's devices are idle like their group.
 func (m *Metrics) deviceSeries(name string) []gen {
+	return m.migWrap(name, "", m.deviceSeriesRaw(name), m.migDevGroups())
+}
+
+func (m *Metrics) deviceSeriesRaw(name string) []gen {
 	e := m.E
 	groups := make(map[string]GroupInfo, len(e.Groups))
 	for _, g := range e.Groups {

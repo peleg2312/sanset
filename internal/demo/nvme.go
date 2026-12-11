@@ -80,7 +80,7 @@ func (e *Estate) nvmeTCPCase() {
 	}
 	array := ""
 	for _, v := range e.VMs {
-		if v.Cluster == nvmeTCPCluster && v.Array != "" {
+		if v.Cluster == nvmeTCPCluster && v.Array != "" && v.Array != MigOldArray { // not the array being emptied (migration.go)
 			array = v.Array
 			break
 		}
@@ -99,7 +99,7 @@ func (e *Estate) nvmeTCPCase() {
 	var devs, dss []string
 	for i := 0; i < 4; i++ {
 		id := fmt.Sprintf("F%04X", 0x0A01+i)
-		naa := fmt.Sprintf("naa.60000970000%s5330%s", array[len(array)-7:], strings.ToLower(fmt.Sprintf("%010X", 0xF0A01+i)))
+		naa := pmaxNAA(array, id, fmt.Sprintf("naa.60000970000%s5330%s", array[len(array)-7:], strings.ToLower(fmt.Sprintf("%010X", 0xF0A01+i))))
 		v := unisphere.Volume{ID: id, Name: fmt.Sprintf("NVT_%02d", i+1), NAA: naa, SizeBytes: 4 << 40, SGs: []string{"SG_WEB_NVME_TCP"}}
 		if i < 2 {
 			v.NGUID = pmaxNGUID(array, id)
@@ -189,6 +189,9 @@ func (e *Estate) moveVMs(x *kuparashit.Export, vms, dss []string) {
 	keep := map[string]bool{"web-018": true} // the VMs other cases tell stories about stay where they are
 	for _, sc := range e.Scenarios {
 		keep[sc.VM] = true
+	}
+	if mg := &e.mig; mg.split != "" { // the migration case's story VMs (migration.go)
+		keep[mg.split], keep[mg.slow] = true, true
 	}
 	for i, v := range vms {
 		if i%4 != 0 || keep[v] {

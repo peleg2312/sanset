@@ -1,3 +1,4 @@
+import { useDefMarks } from "../components/DefMarks";
 import { dellPoolHref, dellUnitHref } from "../dellLinks";
 import { LunPathIO } from "../components/PathIO";
 import { naIgroupHref, naLIFHref, pmaxMViewHref } from "../data/objects";
@@ -324,8 +325,9 @@ function LunVMGraphs({ naa }: { naa: string }) {
   );
 }
 
-function ObjLatency({ naa }: { naa: string }) {
+function ObjLatency({ naa, platform, system }: { naa: string; platform: string; system?: string }) {
   const [range, setRange] = useState("6h");
+  const defs = useDefMarks(platform, system, "latency"); // a new definition at an upgrade (docs/definition-changes.md)
   const q = useQuery(objLatencyQ(naa, range));
   const d = q.data;
   if (!d?.Kind) return null;
@@ -339,7 +341,7 @@ function ObjLatency({ naa }: { naa: string }) {
           {latRanges.map(([r, l]) => <button key={r} type="button" aria-pressed={range === r} onClick={() => setRange(r)}>{l}</button>)}
         </div>
       </div>
-      <div className="pb"><LatencyChart vc="" name={d.ID ?? naa} range={range} query={objLatencyQ(naa, range)} lines={objLines} empty={`No samples for ${d.ID}`} /></div>
+      <div className="pb"><LatencyChart vc="" name={d.ID ?? naa} range={range} query={objLatencyQ(naa, range)} lines={objLines} empty={`No samples for ${d.ID}`} defMarks={defs} /></div>
     </section>
   );
 }

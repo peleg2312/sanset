@@ -190,7 +190,7 @@ func (e *Estate) migrationCase() {
 	dev := func(sg string, size int64, name string) string {
 		seq++
 		id := fmt.Sprintf("%05X", 0xF0000+seq)
-		naa := fmt.Sprintf("naa.60000970000%s5330%s", MigOldArray[len(MigOldArray)-7:], strings.ToLower(fmt.Sprintf("%010X", 0xF0000+seq)))
+		naa := unisphere.DeriveNAA(MigOldArray, id) // PowerMax NAAs carry the device id
 		old.Volumes = append(old.Volumes, unisphere.Volume{ID: id, Name: name, NAA: naa, SizeBytes: size, SGs: []string{sg}})
 		return naa
 	}
@@ -246,7 +246,7 @@ func (e *Estate) migrationCase() {
 	}
 	if newInv != nil {
 		m.slowGroup = "SG_WEB_PRD_T2"
-		naa := fmt.Sprintf("naa.60000970000%s5330%s", newArray[len(newArray)-7:], strings.ToLower(fmt.Sprintf("%010X", 0xF0100)))
+		naa := unisphere.DeriveNAA(newArray, "F0100")
 		newInv.Volumes = append(newInv.Volumes, unisphere.Volume{ID: "F0100", Name: "DS_WEB_T2_01", NAA: naa, SizeBytes: 4 << 40, SGs: []string{m.slowGroup}})
 		x.DS["DS_WEB_T2_01"] = datastore(naa, 4<<40)
 		seeAll(naa)
