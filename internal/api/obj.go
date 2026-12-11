@@ -106,6 +106,9 @@ type ObjCol struct {
 	Key, Label string
 	Unit       string `json:",omitempty"`
 	Title      string `json:",omitempty"`
+	// Agg is how the totals row folds the column (obj_totals.go): "sum",
+	// "max" (latency, percent: the worst row), or "none". Empty: by unit.
+	Agg string `json:",omitempty"`
 }
 
 // ObjCell is one table cell.
@@ -133,6 +136,9 @@ type ObjTable struct {
 	Open       bool   // drawn open; others start folded
 	More       string `json:",omitempty"` // a link to the full list
 	Tab        string `json:",omitempty"` // the page tab it is drawn on (the UI picks one by Key when empty)
+	// Totals is the totals row over ALL Total rows, not only the ones in Rows
+	// (obj_totals.go): a sum, or the worst value for latency and percent.
+	Totals []ObjCell `json:",omitempty"`
 }
 
 // ObjPage is one object page.
@@ -204,6 +210,7 @@ func (s *Server) objRoutes(mux *http.ServeMux) {
 			return nil, err
 		}
 		s.objAddMembers(ctx, t, r.PathValue("kind"), q, p, rng)
+		objFinishTotals(p)
 		if c, ok := objConcepts[r.PathValue("kind")]; ok && p.Concept == "" {
 			p.Concept, p.ConceptOf = c[0], c[1]
 		}
@@ -838,12 +845,23 @@ func hostHref(vc, name string) string {
 // devices with its IOPS and MB/s now against its own normal, so the VM
 // that drives a busy volume, datastore or aggregate is one click away.
 func (s *Server) objTopVMs(ctx context.Context, vms []objVM, note string) ObjTable {
+	tb := s.objVMTable(ctx, vms, note)
+	objTotals(&tb)
+	tb.Rows = objTop(tb.Rows, 3, 200)
+	return tb
+}
+
+// objVMTable is objTopVMs before ranking: one row per VM, in the order of vms.
+// IOPS and MB/s are each VM's whole load (all its disks): left out of the
+// totals row, as they do not add up to the object's own numbers.
+func (s *Server) objVMTable(ctx context.Context, vms []objVM, note string) ObjTable {
 	st := s.objVMStats(ctx, vms)
 	tb := ObjTable{Key: "vms", Title: "VMs on it, busiest first", Total: len(vms), Open: true,
 		Note: orStr(note, "IOPS and MB/s are each VM's whole load (Aria or vCenter, 15-minute average); a VM with disks elsewhere too counts all of them."),
 		Cols: []ObjCol{{Key: "vm", Label: "VM"}, {Key: "via", Label: "Uses it through"}, {Key: "host", Label: "ESXi host"},
-			{Key: "iops", Label: "IOPS", Unit: "iops"}, {Key: "x", Label: "vs its normal", Unit: "x", Title: "IOPS now divided by its median of the last 7 days"},
-			{Key: "mbps", Label: "MB/s", Unit: "MB/s"}, {Key: "lat", Label: "Write latency", Unit: "ms"}}}
+			{Key: "iops", Label: "VM IOPS (all its disks)", Unit: "iops", Agg: "none", Title: "The VM's whole load, all its disks: not its share of this object"},
+			{Key: "x", Label: "vs its normal", Unit: "x", Title: "IOPS now divided by its median of the last 7 days"},
+			{Key: "mbps", Label: "VM MB/s (all its disks)", Unit: "MB/s", Agg: "none"}, {Key: "lat", Label: "Write latency", Unit: "ms"}}}
 	for _, v := range vms {
 		m := st[v.VC+"/"+v.Name]
 		row := ObjRow{Cells: []ObjCell{cLink(v.Name, vmHref(v.VC, v.Name)), cText(v.Via), cLink(v.Host, hostHref(v.VC, v.Host))}}
@@ -873,7 +891,6 @@ func (s *Server) objTopVMs(ctx context.Context, vms []objVM, note string) ObjTab
 		}
 		tb.Rows = append(tb.Rows, row)
 	}
-	tb.Rows = objTop(tb.Rows, 3, 200)
 	return tb
 }
 

@@ -145,6 +145,7 @@ func objPmaxIG(ctx context.Context, s *Server, t *topology.Snapshot, q url.Value
 		p.Problems = append(p.Problems, ObjLine{Tone: "info", Text: "No masking view uses it: its hosts see no device through it."})
 	}
 	p.Metrics = s.objMetrics(ctx, append(igSpecs(a, keysOf(sgs)), portSpecs(a, pgPortIDs(ctx, t, a, keysOf(pgs)), "Busiest port it is served on")...), rng)
+	portShareNote(ctx, t, a, keysOf(pgs), p.Metrics)
 	p.Tables = append(p.Tables, mviewsTable(a, views))
 	if len(sgs) > 0 {
 		gt := s.pmaxGroupsTable(ctx, t, a, sgs, "Storage groups its hosts see, busiest first")
@@ -239,6 +240,7 @@ func objPmaxMView(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 		p.Facts = append(p.Facts, ObjFact{Label: "Devices", Value: rowStr(dr[0], "n")}, ObjFact{Label: "Size", Value: objBytes(rowFloat(dr[0], "size"))})
 	}
 	p.Metrics = s.objMetrics(ctx, append(igSpecs(a, []string{sg}), portSpecs(a, pgPortIDs(ctx, t, a, []string{pg}), "Busiest port of "+pg)...), rng)
+	portShareNote(ctx, t, a, []string{pg}, p.Metrics)
 	pt := s.pmaxPortsTable(ctx, t, a, []string{pg}, "Port group "+pg)
 	pt.Open = true
 	targets := pgWWPNs(ctx, t, a, []string{pg})

@@ -585,3 +585,6 @@ td.rc-step { white-space: normal; }
 /* Definition changes (DefChangesPage): the dismiss controls. */
 .dc-act { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .dc-act .inp { min-width: 120px; flex: 1 1 120px; }
+/* A totals row over all the rows of a list (UX audit WP7) */
+.st-tbl tfoot td { border-top: 2px solid var(--line, #d8cfc2); background: var(--sand-2, #f3ece2); }
+.st-tbl tfoot small { font-weight: 400; }

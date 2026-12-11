@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -286,8 +287,12 @@ type slowResp struct {
 	// Listed is how many of the slowest are listed without filters (at most
 	// 200). With filters, Matched is how many slow VMs match them and Slow
 	// holds the slowest 200 of those.
-	Listed      int
-	Matched     int        `json:",omitempty"`
+	Listed  int
+	Matched int `json:",omitempty"`
+	// Offset is where Slow starts in the full (filtered, sorted) list:
+	// ?offset=&limit= pages through every slow VM (limit at most 1000), and
+	// ?all=1 answers all of them (the CSV export), not only the slowest 200.
+	Offset      int        `json:",omitempty"`
 	SlowOutside int        `json:",omitempty"` // slow in Aria, not in the vCenter exports (not listed)
 	VMsAsOf     *time.Time `json:",omitempty"`
 	VMsUnknown  bool       `json:",omitempty"`
@@ -335,6 +340,7 @@ func (s *Server) slowList(w http.ResponseWriter, r *http.Request) {
 	// match, not the matches among the slowest 200 (a cause of 80 slow VMs
 	// showed 6). A cluster is only known from the topology rows: then every
 	// candidate is read and the list is cut after the filters.
+	off, lim := slowPage(r)
 	cand := slowKeys
 	var causeOf map[string]string
 	if filtered {
@@ -349,8 +355,9 @@ func (s *Server) slowList(w http.ResponseWriter, r *http.Request) {
 		cand = slowKeysMatching(slowKeys, f, causeOf)
 	}
 	top := cand
-	if f.cluster == "" {
-		top = cand[:min(200, len(cand))]
+	if f.cluster == "" && (!filtered || f.sort == "" || f.sort == "now" && f.desc) {
+		// Slowest first already: read only the page asked for.
+		top = cand[min(off, len(cand)):min(off+lim, len(cand))]
 	}
 	var names []string
 	want := map[string]bool{}
@@ -388,20 +395,40 @@ func (s *Server) slowList(w http.ResponseWriter, r *http.Request) {
 		a, b := out.Slow[i], out.Slow[j]
 		return *a.Now > *b.Now || *a.Now == *b.Now && a.VC+"/"+a.Name < b.VC+"/"+b.Name
 	})
-	out.Listed = min(200, len(slowKeys))
+	out.Listed = min(lim, max(0, len(slowKeys)-off))
+	out.Offset = off
 	if filtered {
-		// out.Slow is slowest first: match, keep the slowest 200, then sort as asked.
+		// out.Slow is slowest first: match, sort as asked, then cut the page.
+		read := len(top) < len(cand)
 		out.Slow = matchSlow(out.Slow, f, causeOf)
 		out.Matched = len(out.Slow)
-		if f.cluster == "" {
-			// Only the slowest 200 candidates were read from the topology: the
-			// count is every slow VM that matches, not the 200 listed.
+		if read {
+			// Only one page of candidates was read from the topology: the
+			// count is every slow VM that matches, not the page listed.
 			out.Matched = max(out.Matched, len(cand))
+		} else {
+			sortSlow(out.Slow, f.sort, f.desc)
+			out.Slow = out.Slow[min(off, len(out.Slow)):min(off+lim, len(out.Slow))]
 		}
-		out.Slow = out.Slow[:min(200, len(out.Slow))]
 		sortSlow(out.Slow, f.sort, f.desc)
 	}
 	writeJSON(w, out)
+}
+
+// slowPage is the slow list's page: ?offset= and ?limit= (200 by default, at
+// most 1000), or every slow VM with ?all=1 (the CSV export).
+func slowPage(r *http.Request) (off, lim int) {
+	v := r.URL.Query()
+	off, _ = strconv.Atoi(v.Get("offset"))
+	off = max(off, 0)
+	lim = 200
+	if n, err := strconv.Atoi(v.Get("limit")); err == nil && n > 0 {
+		lim = min(n, 1000)
+	}
+	if v.Get("all") == "1" {
+		off, lim = 0, 1<<30
+	}
+	return off, lim
 }
 
 // staleVCText: "vc-a, vc-b" (at most 3 named).

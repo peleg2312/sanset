@@ -292,7 +292,8 @@ func objDatastore(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 		p.Metrics = append(p.Metrics, s.objFold(ctx, "max by (vc, vm) (sanset_vm_write_latency_ms"+sel+")", rng, "vm_w", "VMs' write latency (Aria)", "ms", "latency")...)
 	}
 	p.Verdict = dsVerdict(p, len(vms))
-	tb := s.objTopVMs(ctx, vms, "Every VM with a disk on this datastore. IOPS and MB/s are each VM's whole load (Aria or vCenter); write latency is what the VM feels (guest to array and back).")
+	dio, dok := metricNow(p.Metrics, "dev_iops")
+	tb := s.objTopVMsOn(ctx, t, vms, naas, dio, dok, "Every VM with a disk on this datastore. IOPS on it is an estimate: the VM's whole load split over its devices. VM IOPS and MB/s are each VM's whole load (Aria or vCenter), all its disks; write latency is what the VM feels (guest to array and back).")
 	tb.Title = "VMs on this datastore, busiest first"
 	p.Tables = append(p.Tables, tb)
 
@@ -402,6 +403,10 @@ func slowTable(slow [][2]string, lat map[string]float64, total int) ObjTable {
 		}
 		tb.Rows = append(tb.Rows, ObjRow{Cells: []ObjCell{cLink(x[1], vmHref(x[0], x[1])), c}})
 	}
+	objTotals(&tb) // slowest first: the first row is the worst of all of them
+	if tb.Totals != nil && tb.Total > len(tb.Rows) {
+		tb.Totals[0].Text = fmt.Sprintf("All %s slow VMs", humanCount(tb.Total))
+	}
 	return tb
 }
 
@@ -434,19 +439,10 @@ func objVCenter(ctx context.Context, s *Server, t *topology.Snapshot, q url.Valu
 	slow, lat, nSlow := s.slowVMs(ctx, sel, 50)
 	cls, _ := t.Rows(ctx, `SELECT COALESCE(h.cluster,'') AS cluster, count(DISTINCT h.id) AS hosts, (SELECT count(*) FROM vms v WHERE v.vc_id = ? AND v.cluster = COALESCE(h.cluster,'')) AS vms
   FROM hosts h WHERE h.vc_id = ? GROUP BY h.cluster ORDER BY h.cluster`, id, id)
-	slowBy := map[string]int{}
-	if len(slow) > 0 {
-		vr, _ := t.Rows(ctx, `SELECT name, cluster FROM vms WHERE vc_id = ?`, id)
-		byName := map[string]string{}
-		for _, x := range vr {
-			byName[rowStr(x, "name")] = rowStr(x, "cluster")
-		}
-		for _, x := range slow {
-			slowBy[byName[x[1]]]++
-		}
-	}
+	slowBy := slowByCluster(ctx, t, id, lat)
 	ct := ObjTable{Key: "clusters", Title: "Clusters", Total: len(cls), Open: true,
-		Cols: []ObjCol{{Key: "cluster", Label: "Cluster"}, {Key: "hosts", Label: "Hosts", Unit: "count"}, {Key: "vms", Label: "VMs", Unit: "count"}, {Key: "slow", Label: "Slow VMs", Unit: "count"}}}
+		Cols: []ObjCol{{Key: "cluster", Label: "Cluster"}, {Key: "hosts", Label: "Hosts", Unit: "count", Agg: "sum"}, {Key: "vms", Label: "VMs", Unit: "count", Agg: "sum"},
+			{Key: "slow", Label: "Slow VMs", Unit: "count", Agg: "sum", Title: "Every slow VM of the cluster (write latency at or over the slow limit, 15-minute average): adds up to the vCenter's slow count"}}}
 	for _, c := range cls {
 		n := slowBy[rowStr(c, "cluster")]
 		sc := cNum(float64(n))
@@ -464,6 +460,23 @@ func objVCenter(ctx context.Context, s *Server, t *topology.Snapshot, q url.Valu
 	}
 	p.Problems = append(p.Problems, issueLines(ctx, t, `vc = ?`, name)...)
 	return p, nil
+}
+
+// slowByCluster counts every slow VM of a vCenter per cluster: lat holds
+// every VM's write latency now (slowVMs), not only the slowest rows shown,
+// so the column adds up to the vCenter's slow count.
+func slowByCluster(ctx context.Context, t *topology.Snapshot, vcID int64, lat map[string]float64) map[string]int {
+	out := map[string]int{}
+	if len(lat) == 0 {
+		return out
+	}
+	vr, _ := t.Rows(ctx, `SELECT c.name AS vc, v.name, COALESCE(v.cluster,'') AS cluster FROM vms v JOIN vcenters c ON c.id = v.vc_id WHERE v.vc_id = ?`, vcID)
+	for _, x := range vr {
+		if v, ok := lat[rowStr(x, "vc")+"/"+rowStr(x, "name")]; ok && v >= lim().SlowMs {
+			out[rowStr(x, "cluster")]++
+		}
+	}
+	return out
 }
 
 func orBlank(a, b string) string {

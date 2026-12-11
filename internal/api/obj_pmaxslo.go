@@ -150,8 +150,9 @@ func pmaxGroupsOfPGs(ctx context.Context, t *topology.Snapshot, a string, pgs []
 // of these groups, ranked by their own IOPS over the last 15 minutes, the
 // first 15. ok false (and a note) when the per-device pull sends nothing.
 func (s *Server) pmaxBusiestDevices(ctx context.Context, t *topology.Snapshot, a string, groups map[string]bool, what string) (ObjTable, bool) {
-	tb := ObjTable{Key: "topdevs", Title: "Busiest devices through it", Open: true, Cols: []ObjCol{{Key: "dev", Label: "Device"}, {Key: "io", Label: "IOPS", Unit: "iops"},
-		{Key: "mbs", Label: "MB/s", Unit: "MB/s"}, {Key: "wrt", Label: "Write ms", Unit: "ms"}, {Key: "rrt", Label: "Read ms", Unit: "ms"},
+	tb := ObjTable{Key: "topdevs", Title: "Busiest devices behind it", Open: true, Cols: []ObjCol{{Key: "dev", Label: "Device"},
+		{Key: "io", Label: "Device IOPS (all ports)", Unit: "iops", Agg: "none", Title: "The device's whole load over every port it is masked through: not its share of this one"},
+		{Key: "mbs", Label: "Device MB/s (all ports)", Unit: "MB/s", Agg: "none", Title: "The device's whole load over every port it is masked through"}, {Key: "wrt", Label: "Write ms", Unit: "ms"}, {Key: "rrt", Label: "Read ms", Unit: "ms"},
 		{Key: "sg", Label: "Storage group"}, {Key: "vms", Label: "VMs on it", Unit: "count"}, {Key: "vm", Label: "A VM on it"}}}
 	if len(groups) == 0 || s.Metrics == nil {
 		return tb, false
@@ -222,7 +223,7 @@ func (s *Server) pmaxBusiestDevices(ctx context.Context, t *topology.Snapshot, a
 			optNum(r, rok, toneOver(r, th.SlowMs, 4*th.SlowMs)), cLink(d.sg, objHref("pmax-sg", "array", a, "sg", d.sg)), cNum(float64(vmCount[d.naa])), vm}})
 	}
 	tb.Total = total
-	tb.Note = fmt.Sprintf("Last 15 minutes. Devices of the storage groups masked through %s; Unisphere does not count a device's I/O per port, so these are the devices that use it, busiest first.", what)
+	tb.Note = fmt.Sprintf("Last 15 minutes. Devices of the storage groups masked through %s; Unisphere does not count a device's I/O per port, so each number is the device's total over all its ports (they do not add up to the port's own IOPS), busiest first.", what)
 	return tb, true
 }
 

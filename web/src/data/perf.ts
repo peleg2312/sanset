@@ -95,6 +95,7 @@ export type Estate = {
 export type SlowList = Pick<Estate, "SlowMs" | "SlowRatio" | "Slow" | "SlowTotal" | "SlowCapped" | "SlowOutside" | "VMsAsOf" | "VMsUnknown" | "StaleVCs" | "At"> & {
   Listed?: number; // how many of the slowest are listed without filters (at most 200)
   Matched?: number; // with filters: slow VMs that match them (Slow holds the slowest 200 of those)
+  Offset?: number; // where Slow starts in the whole list (?offset=&limit=, internal/api/slowvms.go)
 };
 export type VMStat = {
   Write: number | null; Read?: number | null; IOPS: number | null; Spark: number[] | null;

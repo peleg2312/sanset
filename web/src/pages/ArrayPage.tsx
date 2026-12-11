@@ -445,7 +445,7 @@ function UnitsTab({ d, go }: { d: ArrayPageResp; go: (k: string) => void }) {
             <tr>
               {th("id", Uw.replace(/s$/, ""), "", "")}{pool && th("pool", pool, "", "")}
               {lunCol && th("luns", "LUNs")}
-              {inv && <>{th("size", "Size")}{th("hosts", d.Platform === "powerflex" ? "SDCs" : "Hosts")}</>}{th("lat", "Write latency now")}{th("iops", "IOPS")}
+              {inv && <>{th("size", d.Platform === "powermax" ? "Provisioned" : "Size")}{th("hosts", d.Platform === "powerflex" ? "SDCs" : "Hosts")}</>}{th("lat", "Write latency now")}{th("iops", "IOPS")}
             </tr>
           </thead>
           <tbody>
@@ -473,6 +473,23 @@ function UnitsTab({ d, go }: { d: ArrayPageResp; go: (k: string) => void }) {
             })}
             {shown.length === 0 && <tr><td colSpan={7} className="note">No {uw} matches.</td></tr>}
           </tbody>
+          {rows.length > 1 && (() => {
+            // Over every matching row, not only the ones shown.
+            const sum = (f: (u: (typeof rows)[number]) => number | null | undefined) => rows.reduce((a, u) => a + (f(u) ?? 0), 0);
+            const worst = rows.reduce<number | null>((a, u) => (u.Now != null && (a == null || u.Now > a) ? u.Now : a), null);
+            const cascade = d.Platform === "powermax" ? "Sum of the rows: a device in a parent and a child group counts in both. The SRP page (Capacity) totals each device once, against its subscribed capacity." : "Sum of the rows";
+            return (
+              <tfoot>
+                <tr className="ob-total">
+                  <td><b>Total, all {num(rows.length)}</b></td>{pool && <td />}
+                  {lunCol && <td className="n"><b>{num(sum((u) => u.Volumes))}</b></td>}
+                  {inv && <><td className="n" title={cascade}><b>{bytes(sum((u) => u.Bytes))}</b></td><td /></>}
+                  <td className="n" title="The slowest row, not a sum"><small className="muted">max </small><b>{worst != null ? ms(worst) : "–"}</b></td>
+                  <td className="n" title={d.Platform === "powermax" ? "Sum of the rows: a parent group's IOPS include its children's, so cascaded groups count twice" : "Sum of the rows"}><b>{iopsShort(sum((u) => u.IOPS))}</b></td>
+                </tr>
+              </tfoot>
+            );
+          })()}
         </table>
       </div>
       <div className="st-foot">

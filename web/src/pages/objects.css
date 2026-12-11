@@ -132,3 +132,7 @@
 .ob-capbar i.warn { background: #d9a441; }
 .ob-capbar i.crit { background: var(--critical); }
 @media (max-width: 760px) { .ob-cap { grid-template-columns: 1fr; } }
+/* Totals row over all rows of a member table (internal/api/obj_tabletotals.go) */
+.ob-tbl tfoot td { border-top: 2px solid var(--line, #d8cfc2); background: var(--sand-2, #f3ece2); }
+.ob-tbl tfoot small { font-weight: 400; }
+.ob-count { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
