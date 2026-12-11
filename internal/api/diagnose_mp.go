@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -26,7 +27,7 @@ func mpNeedsRR(r topology.MPRow) bool {
 // mpItem builds one device's checks.
 func mpItem(r topology.MPRow) DiagItem {
 	short := strings.TrimPrefix(r.PSP, "VMW_PSP_")
-	pol := Check{Label: "Path policy", Unit: "text", State: "nodata", Note: "not in the export"}
+	pol := Check{Label: "Path policy", Unit: "text", State: "nodata", Note: "not read"}
 	if r.PSP != "" {
 		pol.State, pol.Note = "ok", short
 		if r.PSP == "VMW_PSP_RR" && r.RRIOPS >= 0 {
@@ -39,7 +40,7 @@ func mpItem(r topology.MPRow) DiagItem {
 			pol.State, pol.Note = "warn", fmt.Sprintf("RR, IOPS %d (Dell: 1)", r.RRIOPS)
 		}
 	}
-	paths := Check{Label: "Paths", Unit: "text", State: "nodata", Note: "not in the export"}
+	paths := Check{Label: "Paths", Unit: "text", State: "nodata", Note: "not read"}
 	if r.Paths >= 0 || r.Active >= 0 {
 		var parts []string
 		for _, x := range []struct {
@@ -60,14 +61,14 @@ func mpItem(r topology.MPRow) DiagItem {
 			paths.State = "warn"
 		}
 	}
-	satp := Check{Label: "SATP", Unit: "text", State: "nodata", Note: "not in the export"}
+	satp := Check{Label: "SATP", Unit: "text", State: "nodata", Note: "not read"}
 	if r.SATP != "" {
 		satp.State, satp.Note = "ok", strings.TrimPrefix(r.SATP, "VMW_SATP_")
 		if want := mpExpectSATP[r.Platform]; want != "" && r.SATP != want {
 			satp.State, satp.Note = "warn", satp.Note+" (want "+strings.TrimPrefix(want, "VMW_SATP_")+")"
 		}
 	}
-	qd := Check{Label: "Queue depth", Unit: "text", State: "nodata", Note: "not in the export"}
+	qd := Check{Label: "Queue depth", Unit: "text", State: "nodata", Note: "not read"}
 	if r.QueueDepth >= 0 {
 		qd.State, qd.Note = "ok", fmt.Sprint(r.QueueDepth)
 		if r.QueueDepth < topology.DefaultMinQueueDepth {
@@ -77,6 +78,31 @@ func mpItem(r topology.MPRow) DiagItem {
 	it := DiagItem{Name: r.NAA, Sub: strings.TrimSpace(r.Platform + " LUN"), Link: "/luns/" + r.NAA, Checks: []Check{pol, paths, satp, qd}}
 	it.Status = worst(it.Checks)
 	return it
+}
+
+// mpNotRead is the multipathing step's line when part of it was not read:
+// a step whose cells say "not read" never says "within limits".
+func mpNotRead(items []DiagItem) string {
+	var miss []string
+	all := true
+	for _, it := range items {
+		for _, c := range it.Checks {
+			if c.State == "nodata" {
+				if l := strings.ToLower(c.Label); !slices.Contains(miss, l) {
+					miss = append(miss, l)
+				}
+			} else {
+				all = false
+			}
+		}
+	}
+	switch {
+	case len(miss) == 0:
+		return ""
+	case all:
+		return "not read: the export has no multipathing for these LUNs"
+	}
+	return strings.Join(miss, ", ") + " not read; the rest within limits"
 }
 
 // mpHop is the step for the VM's devices on its host; nil without records.

@@ -165,7 +165,7 @@ func (s *Server) fiNumbers(ctx context.Context, out *FIDetailPage) {
 	num := func(port, sw, swPort string) FIPortNumbers {
 		n := FIPortNumbers{RxBps: ptr(rx, port), TxBps: ptr(tx, port), Errors: ptr(ers, port)}
 		if n.RxBps != nil && n.TxBps != nil && speed[port] > 0 {
-			u := max(*n.RxBps, *n.TxBps) / mdssrc.FCLineRateBytes(float64(speed[port]))
+			u := lineShare(max(*n.RxBps, *n.TxBps), float64(speed[port]))
 			n.Util = &u
 		}
 		if sw != "" {
@@ -347,7 +347,7 @@ func (s *Server) fiHealth(ctx context.Context, paths []topology.PathRow, try fun
 		for p := range ports {
 			id := k.dom + "/" + k.side + "/" + p
 			if r, ok := rx[id]; ok && speed[id] > 0 {
-				u := max(r, tx[id]) / mdssrc.FCLineRateBytes(speed[id])
+				u := lineShare(max(r, tx[id]), speed[id])
 				if h.Util == nil || u > *h.Util {
 					h.Util = &u
 				}
@@ -377,4 +377,15 @@ func fiList[K comparable](by map[K]*FIHealth, order []K) []FIHealth {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Domain+out[i].Side < out[j].Domain+out[j].Side })
 	return out
+}
+
+// lineShare is bytes/s as a share of an FC link's line rate, at most 1: a
+// rate read over a short window, or frame overhead, can pass the nominal
+// rate, and a full link is 100% busy, never "117% busy".
+func lineShare(bps, speedGbps float64) float64 {
+	lr := mdssrc.FCLineRateBytes(speedGbps)
+	if lr <= 0 {
+		return 0
+	}
+	return min(max(bps/lr, 0), 1)
 }

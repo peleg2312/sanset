@@ -237,11 +237,13 @@ func (s *Server) loadArrays(ctx context.Context, t *topology.Snapshot) (*arraySe
 		two := func(a, b string) func(map[string]string) string {
 			return func(l map[string]string) string { return l[a] + "\x00" + l[b] }
 		}
-		iopsQ := []string{
-			"max by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios[15m]))",
-			"max by (system, volume) (avg_over_time(sanset_powerflex_volume_read_iops[15m]) + avg_over_time(sanset_powerflex_volume_write_iops[15m]))",
-			"sum by (cluster, svm, volume) (" + naLUNOnce("avg_over_time", "lun_total_ops", "", "15m") + ")", // each LUN once: two pollers do not double it
-			"max by (cluster, volume) (avg_over_time(sanset_vast_volume_read_iops[15m]) + avg_over_time(sanset_vast_volume_write_iops[15m]))",
+		// Read and write asked apart and added in Go (instantAdd): the same
+		// numbers the PowerFlex system, pool and volume pages add up.
+		iopsQ := [][]string{
+			{"max by (array, id) (avg_over_time(sanset_powermax_storage_group_host_ios[15m]))"},
+			{"max by (system, volume) (avg_over_time(sanset_powerflex_volume_read_iops[15m]))", "max by (system, volume) (avg_over_time(sanset_powerflex_volume_write_iops[15m]))"},
+			{"sum by (cluster, svm, volume) (" + naLUNOnce("avg_over_time", "lun_total_ops", "", "15m") + ")"}, // each LUN once: two pollers do not double it
+			{"max by (cluster, volume) (avg_over_time(sanset_vast_volume_read_iops[15m]))", "max by (cluster, volume) (avg_over_time(sanset_vast_volume_write_iops[15m]))"},
 		}
 		var st *storedSet
 		var gNorm map[string]float64
@@ -308,7 +310,7 @@ func (s *Server) loadArrays(ctx context.Context, t *topology.Snapshot) (*arraySe
 				note(f.Label+" latency", err)
 			}, func() {
 				// IOPS keys match the family's: system\x00id.
-				d.iops[i], _ = s.instant(ctx, iopsQ[i], f.key)
+				d.iops[i], _ = s.instantAdd(ctx, f.key, iopsQ[i]...)
 			})
 		}
 		parallel(loads...)

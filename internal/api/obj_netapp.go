@@ -550,7 +550,7 @@ func objNetAppVolume(ctx context.Context, s *Server, t *topology.Snapshot, q url
 	}
 	// The aggregate it sits on.
 	if aggr != "" {
-		if h, ok := s.objOne(ctx, "max(avg_over_time(headroom_aggr_current_utilization{cluster="+strconv.Quote(cluster)+",aggr="+strconv.Quote(aggr)+"}[15m]))"); ok && h >= 85 {
+		if h, ok := s.naHeadUsed(ctx, "aggr", "{cluster="+strconv.Quote(cluster)+",aggr="+strconv.Quote(aggr)+"}", "aggr")[aggr]; ok && h >= 85 {
 			tone := "warn"
 			if h >= 100 {
 				tone = "crit"
@@ -681,7 +681,7 @@ func objNetAppAggr(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 	vsel := "{cluster=" + strconv.Quote(cluster) + ",volume=~" + metricRE(uniq(append([]string(nil), volNames...))) + "}"
 	specs := []metricSpec{
 		{Key: "headroom", Label: "Headroom used", Unit: "%", Group: "busy", Warn: 85, Bad: 100,
-			Q:    "max(headroom_aggr_current_utilization" + al + ")",
+			Q: "max(headroom_aggr_current_utilization" + al + ")", Of: "max(headroom_aggr_optimal_point_utilization" + al + ")", // % of the optimal point, as the node's
 			Note: "100% is the optimal point: past it latency climbs faster than throughput"},
 		{Key: "disk", Label: "Disk busy (average)", Unit: "%", Group: "busy", Warn: naDiskWarn, Bad: naDiskBad, Q: "max(aggr_disk_busy" + al + ")"},
 		{Key: "diskmax", Label: "Busiest disk", Unit: "%", Group: "busy", Warn: naDiskMaxWarn, Bad: naDiskMax, Q: "max(aggr_disk_max_busy" + al + ")"},
@@ -924,7 +924,7 @@ func objNetAppNode(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 	specs := []metricSpec{
 		{Key: "cpu", Label: "CPU busy", Unit: "%", Group: "cpu", Warn: naCPUWarn, Bad: naCPUBad, Q: "max(node_cpu_busy" + nl + " or node_avg_processor_busy" + nl + ")"},
 		{Key: "headroom", Label: "CPU headroom used", Unit: "%", Group: "busy", Warn: 85, Bad: 100,
-			Q:    "max(headroom_cpu_current_utilization" + nl + " / headroom_cpu_optimal_point_utilization" + nl + ") * 100",
+			Q: "max(headroom_cpu_current_utilization" + nl + ")", Of: "max(headroom_cpu_optimal_point_utilization" + nl + ")",
 			Note: "100% is the optimal point"},
 		{Key: "kahuna", Label: "Kahuna domain", Unit: "%", Group: "domains", Warn: naKahunaWarn, Bad: naKahunaBad,
 			Q:    `max(node_cpu_domain_busy{cluster=` + strconv.Quote(cluster) + `,node=` + strconv.Quote(node) + `,metric="kahuna"})`,
@@ -953,7 +953,7 @@ func objNetAppNode(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 	// Aggregates.
 	at := ObjTable{Key: "aggrs", Title: "Aggregates on it", Total: len(aggrs), Open: true,
 		Cols: []ObjCol{{Key: "aggr", Label: "Aggregate"}, {Key: "vols", Label: "Volumes", Unit: "count"}, {Key: "head", Label: "Headroom used", Unit: "%"}, {Key: "disk", Label: "Disk busy", Unit: "%"}}}
-	head, _ := s.instant(ctx, "max by (aggr) (avg_over_time(headroom_aggr_current_utilization{cluster="+strconv.Quote(cluster)+"}[15m]))", func(l map[string]string) string { return l["aggr"] })
+	head := s.naHeadUsed(ctx, "aggr", "{cluster="+strconv.Quote(cluster)+"}", "aggr")
 	disk, _ := s.instant(ctx, "max by (aggr) (avg_over_time(aggr_disk_busy{cluster="+strconv.Quote(cluster)+"}[15m]))", func(l map[string]string) string { return l["aggr"] })
 	for _, r := range aggrs {
 		a := rowStr(r, "aggr")
@@ -997,7 +997,7 @@ func objNetAppNode(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 					cc.Hint = "Not on its home node: I/O for LUNs on the home node crosses the cluster"
 					p.Problems = append(p.Problems, ObjLine{Tone: "warn", Text: fmt.Sprintf("FC LIF %s is not home: on %s, home is %s", rowStr(r, "name"), cur, home)})
 				}
-				lt.Rows = append(lt.Rows, ObjRow{Cells: []ObjCell{cText(rowStr(r, "name")), cLink(rowStr(r, "svm"), naSVMHref(cluster, rowStr(r, "svm"))), cText(rowStr(r, "wwpn")), st, cText(home), cc}})
+				lt.Rows = append(lt.Rows, ObjRow{Cells: []ObjCell{cLink(rowStr(r, "name"), naLIFHref(cluster, rowStr(r, "svm"), rowStr(r, "name"))), cLink(rowStr(r, "svm"), naSVMHref(cluster, rowStr(r, "svm"))), cText(rowStr(r, "wwpn")), st, cText(home), cc}})
 			}
 			p.Tables = append(p.Tables, lt)
 		}
@@ -1090,9 +1090,21 @@ func objNetAppSVM(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 				p.Problems = append(p.Problems, ObjLine{Tone: "crit", Text: fmt.Sprintf("FC LIF %s is %s", rowStr(r, "name"), v)})
 			}
 			nd := orStr(rowStr(r, "node"), rowStr(r, "home_node"))
-			lt.Rows = append(lt.Rows, ObjRow{Cells: []ObjCell{cText(rowStr(r, "name")), cText(rowStr(r, "wwpn")), st, cLink(nd, naNodeHref(cluster, nd))}})
+			lt.Rows = append(lt.Rows, ObjRow{Cells: []ObjCell{cLink(rowStr(r, "name"), naLIFHref(cluster, svm, rowStr(r, "name"))), cText(rowStr(r, "wwpn")), st, cLink(nd, naNodeHref(cluster, nd))}})
 		}
 		p.Tables = append(p.Tables, lt)
+	}
+	if t.HasTable(ctx, "ontap_igroups") {
+		if igs, err := t.Rows(ctx, `SELECT g.igroup, g.protocol, count(DISTINCT g.initiator) AS n,
+  (SELECT count(DISTINCT m.volume || '/' || m.lun) FROM ontap_lun_maps m WHERE m.cluster = g.cluster AND m.svm = g.svm AND m.igroup = g.igroup) AS luns
+  FROM ontap_igroups g WHERE g.cluster = ? AND g.svm = ? GROUP BY g.igroup, g.protocol ORDER BY g.igroup`, cluster, svm); err == nil && len(igs) > 0 {
+			gt := ObjTable{Key: "igroups", Title: "Initiator groups", Total: len(igs),
+				Cols: []ObjCol{{Key: "ig", Label: "Initiator group"}, {Key: "proto", Label: "Protocol"}, {Key: "n", Label: "Initiators", Unit: "count"}, {Key: "luns", Label: "LUNs mapped", Unit: "count"}}}
+			for _, r := range igs {
+				gt.Rows = append(gt.Rows, ObjRow{Cells: []ObjCell{cLink(rowStr(r, "igroup"), naIgroupHref(cluster, svm, rowStr(r, "igroup"))), cText(rowStr(r, "protocol")), cNum(rowFloat(r, "n")), cNum(rowFloat(r, "luns"))}})
+			}
+			p.Tables = append(p.Tables, gt)
+		}
 	}
 	p.Verdict = naVerdict(p, svm+" looks normal: its LIFs are up and no volume is slow.")
 	return p, nil

@@ -1,5 +1,6 @@
 import { dellPoolHref, dellUnitHref, pflexSDSHref, pmaxDirHref, pmaxPortHref } from "../dellLinks";
 import "./storage.css";
+import { naLIFHref } from "../data/objects";
 import { ErrText } from "../components/ErrText";
 import { Term } from "../components/Term";
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -8,8 +9,9 @@ import { useQuery } from "@tanstack/react-query";
 import {
   api, arrayHealthKind, arrayHref, arrayLabel, arrayPlatformName, notReadShort, notReadWord, bytes, enc, fmtTime, fmtWhen, iopsShort, latState, ms, num, qs, ratio,
   type ArrayPageResp, type ArrayPlatform, type ArraySDC, type ArrayRow, type ArraysResp, type HealthDeduction, type ReplItem,
-  objLink,
+  objLink, type ObjPageResp, type ObjRow, type ObjTable,
 } from "../api";
+import { MemberCharts, ObjTableView } from "./ObjectPage";
 import { fmtDays } from "../format";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
@@ -215,9 +217,12 @@ function Tile({ head, v, sub, sub2, tone = "", go, on, title }: { head: string; 
 /** The tab a health deduction belongs to, so its reason opens the right part of this page. */
 function reasonTab(x: HealthDeduction, p: ArrayPlatform): string {
   const t = `${x.Title} ${x.Detail}`;
+  if (/^stress_(aggr|pool|srp)$|^na_headroom$/.test(x.Rule) && !/^node /.test(x.Detail)) return "capacity"; // busy aggregates and pools are marked there
+  if (/^na_(headroom|cp)$/.test(x.Rule)) return p === "ontap" ? "nodes" : "";
+  if (/^stress_(port|director|lif)$/.test(x.Rule)) return "frontend";
   if (/srdf|snapmirror|replicat|remote copy/i.test(t)) return "replication";
   if (x.Category === "capacity" || /full|capacity|subscri/i.test(t)) return "capacity";
-  if (/director|FE |front.end|\bport\b|sds|lif/i.test(t) && p !== "ontap") return "frontend";
+  if (/director|FE |front.end|\bport\b|sds|lif/i.test(t) && (p !== "ontap" || /\blif\b|FC port/i.test(t))) return "frontend";
   if (/slow|latency/i.test(t)) return "groups";
   return "";
 }
@@ -231,6 +236,12 @@ export function ArrayPage() {
   const { name = "" } = useParams();
   const [{ tab, platform }, set] = useUrlState({ tab: "groups", platform: "" });
   const q = useQuery({ queryKey: ["array", name, platform], queryFn: ({ signal }) => api<ArrayPageResp>(`/api/arrays/${enc(name)}${platform ? `?platform=${enc(platform)}` : ""}`, signal), refetchInterval: 60_000 });
+  // How busy its pools and front-end ports are (internal/api/obj_arrayload.go): the Capacity and Front end tabs.
+  const lp = q.data?.Platform;
+  const load = useQuery({
+    queryKey: ["array-load", name, lp], enabled: lp === "ontap" || lp === "powermax" || lp === "powerflex",
+    queryFn: ({ signal }) => api<ObjPageResp>(`/api/obj/array-load${qs({ array: name, platform: lp })}`, signal), refetchInterval: 120_000, retry: false,
+  });
   if (q.isPending) return <Loading what={arrayLabel(name)} />;
   if (q.isError) return <Failed error={q.error} onRetry={() => q.refetch()} />;
   const d = q.data;
@@ -245,7 +256,10 @@ export function ArrayPage() {
   const sdsBad = pf ? d.FEPorts.filter((p) => p.State && !/normal|connected/i.test(p.State)).length : 0;
   const feBad = pm ? d.Directors.filter((x) => (x.Busy ?? 0) >= BUSY_WARN).length : sdsBad;
   const replBad = d.ReplCrit + d.ReplWarn;
-  const counts: Record<string, number> = { groups: d.Slow, capacity: soon, frontend: feBad, replication: replBad };
+  const ld = loadOf(load.data);
+  const fullPools = d.PoolList.filter((p) => p.Total > 0 && p.Used / p.Total >= 0.9 && !(p.DaysLeft != null && p.DaysLeft < 90)).length;
+  const counts: Record<string, number> = { groups: d.Slow, capacity: soon + fullPools + ld.busyPools.length, frontend: feBad + ld.hotPorts, replication: replBad };
+  const critTab: Record<string, boolean> = { groups: d.Slow > 0, capacity: ld.busyPools.some((r) => r.Tone === "crit") || d.PoolList.some((p) => daysTone(p.DaysLeft) === "crit"), frontend: ld.hotCrit, replication: d.ReplCrit > 0 };
   const meta = [d.Model, d.Code && `code ${d.Code}`, d.Source && `from ${srcName(d.Source)}`, d.Site && `site ${d.Site}`].filter(Boolean).join(" · ");
   return (
     <div className="ar">
@@ -296,21 +310,22 @@ export function ArrayPage() {
           <div className="tabs" role="tablist" aria-label={`About ${title(d)}`} onKeyDown={tabKeys([...TABS], cur, go)}>
             {TABS.map((k) => (
               <button key={k} id={`ar-tab-${k}`} role="tab" type="button" aria-selected={cur === k} aria-controls="ar-panel" tabIndex={cur === k ? 0 : -1} onClick={() => go(k)}>
-                {label[k]}{counts[k] ? <small className={k === "replication" && d.ReplCrit ? "crit" : "warn"}>{num(counts[k])}</small> : null}
+                {label[k]}{counts[k] ? <span className={`ar-badge ${critTab[k] ? "b-crit" : "b-warn"}`} title={critTab[k] ? "in trouble" : "to watch"}>{num(counts[k])}</span> : null}
               </button>
             ))}
           </div>
         </div>
         <div id="ar-panel" role="tabpanel" aria-labelledby={`ar-tab-${cur}`} className="fadein" key={cur}>
+          <TabProblems d={d} tab={cur} ld={ld} />
           {cur === "groups" && <UnitsTab d={d} go={go} />}
-          {cur === "capacity" && <CapacityTab d={d} />}
-          {cur === "frontend" && <FrontEndTab d={d} />}
+          {cur === "capacity" && <CapacityTab d={d} ld={ld} />}
+          {cur === "frontend" && <><PortLoad ld={ld} platform={d.Platform} />{d.Platform !== "ontap" || ld.ports == null ? <FrontEndTab d={d} /> : <details className="ar-conn"><summary>Where each LIF logs in to the fabric ({num(d.FEPorts.length)})</summary><FrontEndTab d={d} /></details>}</>}
           {cur === "replication" && <ReplTab d={d} />}
           {cur === "hosts" && <HostsTab d={d} />}
           {cur === "changes" && <ChangesTab d={d} />}
         </div>
       </section>
-      {d.Platform === "ontap" && <NetAppPressure cluster={d.Name} />}
+      {d.Platform === "ontap" && <div id="ar-nodes"><NetAppPressure cluster={d.Name} /></div>}
       {d.Errors.length > 0 && <p className="note warn">Partly read: <ErrText list={d.Errors} /></p>}
     </div>
   );
@@ -353,7 +368,7 @@ function Reasons({ d, go }: { d: ArrayPageResp; go: (k: string) => void }) {
           <span className="muted">Why:</span>
           {rs.map((r, i) => (
             <span key={i} className="ar-reason">
-              {r.tab ? <button type="button" className={`linkish ${r.tone}`} onClick={() => go(r.tab!)}>{r.text}</button>
+              {r.tab ? <button type="button" className={`linkish ${r.tone}`} onClick={() => r.tab === "nodes" ? document.getElementById("ar-nodes")?.scrollIntoView({ behavior: "smooth" }) : go(r.tab!)}>{r.text}</button>
                 : r.href ? <Link className={r.tone || undefined} to={r.href}>{r.text}</Link> : <span className={r.tone || undefined}>{r.text}</span>}
             </span>
           ))}
@@ -449,23 +464,24 @@ function UnitsTab({ d, go }: { d: ArrayPageResp; go: (k: string) => void }) {
   );
 }
 
-function CapacityTab({ d }: { d: ArrayPageResp }) {
-  if (d.PoolList.length === 0) return <NotHere>No pool capacity read for this {sysWord(d.Platform)}.</NotHere>;
+function CapacityTab({ d, ld }: { d: ArrayPageResp; ld: Load }) {
+  if (d.PoolList.length === 0 && !ld.pools?.Rows?.length) return <NotHere>No pool capacity read for this {sysWord(d.Platform)}.</NotHere>;
   const word = d.Platform === "powermax" ? "SRP" : d.Platform === "ontap" ? "Aggregate" : d.Platform === "vast" ? "Space" : "Pool";
   return (
     <>
       <div className="scroll">
         <table className="st-tbl st-1l">
-          <thead><tr><th>{word}</th><th>Used</th><th className="n">Free</th>{d.Platform === "powermax" && <th className="n">Subscribed</th>}<th className="n">Growth / day</th><th className="n">Full in</th><th /></tr></thead>
+          <thead><tr><th>{word}</th><th>Used</th><th className="n">Free</th>{d.Platform === "powermax" && <th className="n">Subscribed</th>}<th className="n">Growth / day</th><th className="n">Full in</th><th>How busy</th><th /></tr></thead>
           <tbody>
             {d.PoolList.map((p) => (
-              <tr key={p.Name}>
+              <tr key={p.Name} className={ld.byPool.get(p.Name)?.Tone === "crit" || daysTone(p.DaysLeft) === "crit" ? "ar-hot" : undefined}>
                 <td className="mono">{d.Platform === "ontap" ? <Link to={objLink("netapp-aggr", { cluster: d.Name, aggr: p.Name })} title={`Open aggregate ${p.Name}: how busy it is, its volumes and who is noisy`}>{p.Name}</Link> : dellPoolHref(d.Platform, p.Array, p.Name) ? <Link to={dellPoolHref(d.Platform, p.Array, p.Name)}>{p.Name}</Link> : p.Name}</td>
                 <td><UsedBar used={p.Used} total={p.Total} /></td>
                 <td className="n">{p.Total > 0 ? bytes(p.Total - p.Used) : "–"}</td>
                 {d.Platform === "powermax" && <td className="n">{p.Subscribed && p.Total ? `${Math.round((p.Subscribed / p.Total) * 100)}%` : "–"}</td>}
                 <td className="n">{p.New || p.Stale ? <span className="muted">–</span> : p.GrowthPerDay > 0 ? bytes(p.GrowthPerDay) : <span className="muted">flat</span>}</td>
                 <td className={`n ${daysTone(p.DaysLeft)}`}><Days d={p.DaysLeft} young={p.New || p.Stale} /></td>
+                <td><PoolBusy r={ld.byPool.get(p.Name)} /></td>
                 <td className="n ar-poolacts">
                   <Link className="more" to={`/capacity${qs({ platform: p.Platform, pool: `${p.Platform}/${p.Array}/${p.Name}` })}`} title="Used per day and the date it is full">Forecast</Link>
                   <Link className="more" to={d.Platform === "powermax" ? `/capacity${qs({ view: "groups", array: p.Array })}` : `${arrayHref(p.Array, "groups")}&${qs({ uq: p.Name, usort: "-size" }).slice(1)}`}
@@ -566,7 +582,7 @@ function FrontEndTab({ d }: { d: ArrayPageResp }) {
           <tbody>
             {d.FEPorts.map((p, i) => (
               <tr key={`${p.Port}|${p.Switch}|${p.SwPort}|${i}`} className={busyTone(p.Busy) === "crit" ? "ar-hot" : undefined}>
-                <td className="mono">{d.Platform === "powermax" ? <Link to={pmaxPortHref(d.Name, p.Port)}>{p.Port}</Link> : p.Port}</td>
+                <td className="mono">{d.Platform === "powermax" ? <Link to={pmaxPortHref(d.Name, p.Port)}>{p.Port}</Link> : d.Platform === "ontap" && p.WWPN ? <Link to={naLIFHref(p.WWPN)}>{p.Port}</Link> : p.Port}</td>
                 <td className="mono">{d.Platform === "powermax" && p.Director ? <Link to={pmaxDirHref(d.Name, p.Director)}>{p.Director}</Link> : p.Director && d.Platform === "ontap" ? <Link to={objLink("netapp-node", { cluster: d.Name, node: p.Director })} title={`Open node ${p.Director}`}>{p.Director}</Link> : p.Director || <span className="muted">–</span>}</td>
                 {d.Platform === "powermax" ? <td className={`n ${busyTone(p.Busy)}`}>{pct(p.Busy)}</td> : <td>{p.State || <span className="muted">–</span>}</td>}
                 <td><SwitchPortLink sw={p.Switch} port={p.SwPort} fabric={p.Fabric} /></td>
@@ -810,5 +826,77 @@ function UnreadKnown({ d }: { d: ArrayPageResp }) {
       {total > luns.length && <div className="st-foot"><span>{num(luns.length)} of {num(total)} devices, most hosts first. <Link className="more" to={`/luns${qs({ array: d.Name })}`}>All in the LUN list</Link></span></div>}
       {d.HostsTotal > 0 && <HostsTab d={d} />}
     </>
+  );
+}
+
+/** The array-load answer, ready for the tabs: busy pools by name, the ports table and heatmap. */
+type Load = { pools?: ObjTable; ports?: ObjTable;
+  byPool: Map<string, ObjRow>; busyPools: ObjRow[]; hotPorts: number; hotCrit: boolean; resp?: ObjPageResp };
+
+function loadOf(r?: ObjPageResp): Load {
+  const pools = r?.Tables?.find((t) => t.Key === "pools"), ports = r?.Tables?.find((t) => t.Key === "ports");
+  const byPool = new Map<string, ObjRow>();
+  for (const row of pools?.Rows ?? []) byPool.set(row.Cells[0]?.Text ?? "", row);
+  const marked = (row: ObjRow) => row.Tone === "crit" || row.Cells.some((c) => c.Tone === "warn" || c.Tone === "crit");
+  const busyPools = (pools?.Rows ?? []).filter(marked);
+  // Hot physical ports and directors (a NetApp LIF shows its port's busy: not counted twice).
+  const portRows = (ports?.Rows ?? []).filter((row) => !row.Cells.some((c) => c.Text === "NetApp FC LIF"));
+  const hot = portRows.filter((row) => row.Cells.some((c, i) => ports!.Cols[i]?.Key === "busy" && (c.Tone === "warn" || c.Tone === "crit")));
+  return { pools, ports, byPool, busyPools, hotPorts: hot.length, hotCrit: hot.some((row) => row.Tone === "crit"), resp: r };
+}
+
+/** A pool's load in one cell: why it is marked (headroom, disks, latency), or its numbers when calm. */
+function PoolBusy({ r }: { r?: ObjRow }) {
+  if (!r) return <span className="muted">–</span>;
+  const [, head, disk, lat] = r.Cells;
+  const why = r.Cells[r.Cells.length - 1];
+  const href = r.Cells[0]?.Href;
+  const calm = [head?.Num != null ? `headroom ${Math.round(head.Num)}%` : "", disk?.Num != null ? `disks ${Math.round(disk.Num)}%` : "", lat?.Num != null ? `worst ${ms(lat.Num)}` : ""].filter(Boolean).join(", ");
+  const body = why?.Text ? <span className={why.Tone === "crit" ? "crit" : "warn"}><b>{why.Tone === "crit" ? "Busy" : "Watch"}:</b> {why.Text}</span> : <span className="muted">{calm || "–"}</span>;
+  return href ? <Link to={href} title="Open it: how busy it is, its volumes and who is noisy" className="ar-plink">{body}</Link> : body;
+}
+
+/** The problems a tab shows, at its top: health reasons that belong to it, busy pools, hot ports. */
+function TabProblems({ d, tab, ld }: { d: ArrayPageResp; tab: string; ld: Load }) {
+  type L = { tone: string; text: string; href?: string };
+  const lines: L[] = [];
+  for (const x of d.Health?.Deductions ?? []) {
+    if (reasonTab(x, d.Platform) !== tab || x.Severity === "info") continue;
+    if (tab === "capacity" && ld.busyPools.length && /^stress_|^na_headroom$/.test(x.Rule)) continue; // the pool lines below say it with numbers
+    if (tab === "frontend" && ld.hotPorts && /^stress_(port|director)$/.test(x.Rule)) continue;
+    lines.push({ tone: x.Severity, text: x.Detail ? `${x.Title}: ${x.Detail}` : x.Title });
+  }
+  if (tab === "capacity") {
+    for (const r of ld.busyPools.slice(0, 8)) {
+      const why = r.Cells[r.Cells.length - 1];
+      lines.push({ tone: r.Tone === "crit" ? "crit" : "warn", text: `${r.Cells[0].Text} is busy: ${why?.Text ?? ""}`, href: r.Cells[0].Href });
+    }
+    for (const p of d.PoolList) {
+      if (p.Total > 0 && p.Used / p.Total >= 0.9 && !(d.Health?.Deductions ?? []).some((x) => x.Title.includes(p.Name)))
+        lines.push({ tone: p.Used / p.Total >= 0.95 ? "crit" : "warn", text: `${p.Name} is ${Math.round((p.Used / p.Total) * 100)}% full`, href: d.Platform === "ontap" ? objLink("netapp-aggr", { cluster: d.Name, aggr: p.Name }) : dellPoolHref(d.Platform, p.Array, p.Name) || undefined });
+    }
+  }
+  if (tab === "frontend") for (const p of ld.resp?.Problems ?? []) lines.push({ tone: p.Tone ?? "warn", text: p.Text, href: p.Href });
+  if (!lines.length) return null;
+  lines.sort((a, b) => (a.tone === "crit" ? 0 : 1) - (b.tone === "crit" ? 0 : 1));
+  return (
+    <ul className="ar-tprobs" aria-label="Problems on this tab">
+      {lines.map((l, i) => (
+        <li key={i} className={l.tone}><span className={`ar-dot ${l.tone}`} aria-hidden="true" />{l.text}{l.href && <> <Link to={l.href}>Open</Link></>}</li>
+      ))}
+    </ul>
+  );
+}
+
+/** Front-end load: how busy every port is now and hour by hour over the last 24 hours. */
+function PortLoad({ ld, platform }: { ld: Load; platform: ArrayPlatform }) {
+  if (platform !== "ontap" && platform !== "powermax") return null;
+  if (!ld.ports) return null;
+  const heat = (ld.resp?.Series ?? []).filter((x) => x.Key === "heat");
+  return (
+    <div className="ar-pload">
+      <MemberCharts sets={heat} />
+      {(ld.ports.Rows?.length ?? 0) > 0 && <ObjTableView t={{ ...ld.ports, Title: platform === "ontap" ? "FC ports and LIFs, busiest first" : "Front-end ports and directors, busiest first" }} />}
+    </div>
   );
 }

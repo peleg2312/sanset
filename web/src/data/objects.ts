@@ -11,10 +11,13 @@ export type ObjMetric = {
 export type ObjCol = { Key: string; Label: string; Unit?: string; Title?: string };
 export type ObjCell = { Text?: string; Num?: number | null; Href?: string; Tone?: string; Hint?: string };
 export type ObjRow = { Cells: ObjCell[]; Tone?: string };
-export type ObjTable = { Key: string; Title: string; Note?: string; Cols: ObjCol[]; Rows: ObjRow[] | null; Total: number; Open: boolean; More?: string };
+export type ObjTable = { Key: string; Title: string; Note?: string; Cols: ObjCol[]; Rows: ObjRow[] | null; Total: number; Open: boolean; More?: string; Tab?: string };
+/** A line per member (LUN, volume, device, port, VM) of one metric (internal/api/obj_members.go). */
+export type ObjSeriesLine = { Name: string; Href?: string; Points: [number, number][]; Now: number; Avg: number; Peak: number };
+export type ObjSeriesSet = { Key: string; Title: string; Unit: string; Tab?: string; Note?: string; Lines: ObjSeriesLine[] | null; Others?: number };
 export type ObjPageResp = {
   Kind: string; KindLabel: string; Concept?: string; ConceptOf?: string; Name: string; Sub?: string; Up?: ObjLink[]; Verdict: ObjVerdict;
-  Facts?: ObjFact[]; Metrics?: ObjMetric[]; Problems?: ObjLine[]; Tables?: ObjTable[]; Actions?: ObjLink[]; Notes?: string[]; Range: string;
+  Facts?: ObjFact[]; Metrics?: ObjMetric[]; Problems?: ObjLine[]; Tables?: ObjTable[]; Actions?: ObjLink[]; Notes?: string[]; Series?: ObjSeriesSet[]; Range: string;
 };
 
 /** The UI address of an object page: /o/<kind>?k=v... (empty values left out). */
@@ -22,4 +25,21 @@ export function objLink(kind: string, params: Record<string, string | undefined 
   const p = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v) p.set(k, v);
   return `/o/${kind}?${p.toString()}`;
+}
+
+/** A NetApp FC LIF page, by WWPN (every path, port and login row has it) or by cluster, SVM and name. */
+export const naLIFHref = (wwpn: string) => objLink("netapp-lif", { wwpn });
+export const naLIFByName = (cluster: string, svm: string, lif: string) => objLink("netapp-lif", { cluster, svm, lif });
+/** A NetApp initiator group page. */
+export const naIgroupHref = (cluster: string, svm: string, igroup: string) => objLink("netapp-igroup", { cluster, svm, igroup });
+/** PowerMax initiator group and masking view pages. */
+export const pmaxIGHref = (array: string, ig: string) => objLink("pmax-ig", { array, ig });
+export const pmaxMViewHref = (array: string, name: string) => objLink("pmax-mview", { array, name });
+/** An array port's page from a zone member: NetApp "svm/lif" opens the LIF, a PowerMax "FA-1D:4" its port page. */
+export function arrayPortHref(array: string, port: string, platform?: string): string {
+  if (platform === "ontap") {
+    const i = port.indexOf("/");
+    return i > 0 ? naLIFByName(array, port.slice(0, i), port.slice(i + 1)) : objLink("netapp-lif", { cluster: array, lif: port });
+  }
+  return objLink("pmax-port", { array, port });
 }

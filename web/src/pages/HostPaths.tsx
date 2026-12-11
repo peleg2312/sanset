@@ -1,13 +1,32 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { enc, type ESXLUN } from "../api";
+import { enc, type ESXLUN, type HostALUA } from "../api";
 import { hostAriaQ } from "../queries";
 import { iops, ms } from "../format";
 
 /** Latency cell: amber from 5 ms, red from 20 ms (HBA); DAVG/KAVG use their own limits. */
 function latCls(v: number | null | undefined, warn = 5, bad = 20): string {
   return v == null ? "n" : v >= bad ? "n crit" : v >= warn ? "n warn" : "n";
+}
+
+/**
+ * The host's live paths by ALUA state (topology: zoning, masking, LUN maps). Aria's "Active" counts
+ * optimized and non-optimized paths alike; this splits them. NetApp: a LIF on the LUN's own node is
+ * active-optimized, on another reporting node active-non-optimized. PowerMax is active/active: all optimized.
+ */
+function AluaSplit({ a }: { a?: HostALUA }) {
+  if (!a || !a.Total) return null;
+  const opt = a.Optimized + a.ActiveActive;
+  return (
+    <div className="pb" style={{ display: "flex", gap: 24, flexWrap: "wrap", alignItems: "baseline", paddingTop: 0 }} aria-label="Paths by ALUA state">
+      <span title="I/O goes here: NetApp LIFs on the LUN's own node, and every PowerMax path (active/active)"><small className="muted">Active-optimized</small> <b>{opt}</b></span>
+      <span title="NetApp LIFs on the HA partner or another reporting node: used only when the optimized paths fail"><small className="muted">Active-non-optimized</small> <b className={a.NonOptimized && !a.Optimized && !a.ActiveActive ? "warn" : ""}>{a.NonOptimized}</b></span>
+      {a.Unknown > 0 && <span title="NetApp paths whose LUN node or LIF node is not known"><small className="muted">Not known</small> <b>{a.Unknown}</b></span>}
+      {a.Total > a.Live && <span title="Zoned and masked, but the HBA or the array port is not logged in"><small className="muted">Not live</small> <b className="warn">{a.Total - a.Live}</b></span>}
+      <span className="note">{a.Devices} device{a.Devices === 1 ? "" : "s"}{a.ActiveActive ? "; PowerMax paths are all active (active/active)" : ""}{a.Capped ? "; first 400 devices" : ""}</span>
+    </div>
+  );
 }
 
 const lunWorst = (l: ESXLUN) => Math.max(l.TotalMs ?? 0, (l.DeviceMs ?? 0) + (l.KernelMs ?? 0));
@@ -26,6 +45,7 @@ export function HostPathsCard({ vc, name }: { vc: string; name: string }) {
       <section className="pn" aria-labelledby="h-apaths">
         <div className="ph"><h2 id="h-apaths">Paths</h2><span className="note">from Aria</span></div>
         <p className="pb muted" style={{ margin: 0 }}>Aria has no path counts or HBA numbers for this host yet (aria.hosts off, the host not in Aria, or the first hourly read not done).</p>
+        <AluaSplit a={d.ALUA} />
       </section>
     );
   }
@@ -39,10 +59,11 @@ export function HostPathsCard({ vc, name }: { vc: string; name: string }) {
       <div className="ph"><h2 id="h-apaths">Paths</h2><span className="note">as ESXi reports them, through Aria</span></div>
       <div className="pb" style={{ display: "flex", gap: 24, flexWrap: "wrap", alignItems: "baseline" }}>
         <span><small className="muted">Paths</small> <b>{total ?? "?"}</b></span>
-        <span><small className="muted">Active</small> <b className={tone}>{active ?? "?"}</b></span>
+        <span title="ESXi counts optimized and non-optimized paths as active alike: the split is below"><small className="muted">Active</small> <b className={tone}>{active ?? "?"}</b></span>
         <span><small className="muted">Policy</small> <b className="mono">{d.Policy || "?"}</b></span>
-        {down > 0 && <span className={tone}><b>{down} path{down > 1 ? "s" : ""} not active (dead or standby) — Aria</b></span>}
+        {down > 0 && <span className={tone}><b>{down} path{down > 1 ? "s" : ""} standby or dead (Aria)</b></span>}
       </div>
+      <AluaSplit a={d.ALUA} />
       {d.HBAs.length > 0 && (
         <div className="scroll">
           <table>
