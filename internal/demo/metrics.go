@@ -123,6 +123,8 @@ func (m *Metrics) QueryRange(_ context.Context, q string, start, end time.Time, 
 	return ser, nil
 }
 
+var reMinOffset = regexp.MustCompile(` offset (\d+)s\b`)
+
 // query is the answer to one range query: the matching series and their points.
 func (m *Metrics) query(q string, start, end float64, step time.Duration) []metrics.Series {
 	// [28d], or any median: the normal (the noisy-neighbour page asks for a 7-day one).
@@ -178,6 +180,14 @@ func (m *Metrics) query(q string, start, end float64, step time.Duration) []metr
 	cms := compile(ms)
 	// "offset 29d": what was there a month ago; objects made since have nothing.
 	old := strings.Contains(q, " offset ")
+	// "offset 86400s": the same hours on an earlier day ("usual at this hour",
+	// internal/api/usual.go): the made-up numbers of that time.
+	shift := 0.0
+	if m := reMinOffset.FindStringSubmatch(q); m != nil {
+		n, _ := strconv.ParseFloat(m[1], 64)
+		shift = n
+		old = false
+	}
 	wk := weekly(q) && !normal // the decay report's [1w] windows (decay.go)
 	for n, g := range m.series(name, q) {
 		if n%256 == 255 {
@@ -203,7 +213,7 @@ func (m *Metrics) query(q string, start, end float64, step time.Duration) []metr
 			if gone && !normal && t-math.Max(win, 300) >= float64(cut.Unix()) {
 				continue // nothing in the window since its source went down
 			}
-			v := val(t)
+			v := val(t - shift)
 			if wk {
 				v = weeklyVal(func(x float64) float64 { return g.f(x) * m.decayFactor(name, g.labels, x) }, t, g.counter)
 			}
