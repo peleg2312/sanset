@@ -266,6 +266,8 @@ func runChecks(w *writer, at string) {
 	mp := w.mpNeeds()
 	var nPmon int
 	q("SELECT count(*) FROM pmon_switches", &nPmon)
+	var nMask int
+	q("SELECT (SELECT count(*) FROM pmax_masking_read) + (SELECT count(*) FROM (SELECT 1 FROM ontap_lun_maps LIMIT 1))", &nMask)
 	for _, c := range Checks {
 		ran, note := true, ""
 		switch c.needs {
@@ -283,6 +285,8 @@ func runChecks(w *writer, at string) {
 			ran, note = nOCP > 0, "needs an OpenShift cluster"
 		case "pflex":
 			ran, note = nPF > 0, "needs a PowerFlex system"
+		case "mask":
+			ran, note = nMask > 0 && nZones > 0, "needs zones and the masking (Unisphere masking views, or NetApp igroups and LUN maps)"
 		case "pmon":
 			ran, note = nPmon > 0, "needs a running-config backup of an MDS switch"
 		default:

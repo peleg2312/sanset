@@ -38,6 +38,8 @@ Every feature works without a model and lists its site assumptions in its doc.
 
 ### Research ideas 2026-12-10
 
+- Zoned vs masked (N4): per host, array and fabric, the ports the masking gives (PowerMax masking views; NetApp FC igroups + LUN maps, LIFs on the reporting nodes only) against the ports the zones reach (fcalias and smart zones resolved); checks `masked_not_zoned` (crit), `masked_one_fabric` (warn), `zoned_not_masked` (info), computed once per topology build (~0.1 s at full scale); `/api/checks?area=` and `/api/checks/{id}?ref=`, MCP `health_checks` area/ref, array link on the finding (docs/checks.md).
+
 - Per-path latency from SAN Analytics (idea 8): every 15 min one ITL pull query per analytics switch (no clear/differential, field sets by NX-OS release, port by port past 20000 rows, NVMe ITN views), differences summed per path (host HBA x array port) with ECT, DAL, I/O size, outstanding I/Os, errors and the 9.2(2) write delay split; slowest ITLs kept; imbalanced path (2x its siblings) = path problem; API `/api/paths/latency`, MCP `path_latency`, `PathLatency()` for the latency budget, VM/host/LUN pages and Fabric > Path latency (docs/path-latency.md).
 
 - Slow-drain protection coverage (idea 6): per switch DIRL, FPIN sent, portguard, slowport monitor and drop timeouts from the NX-OS release and daily config copy; per host HBA whether it acts on FPIN (ESXi and driver version table); 30-day repeat offenders ranked by stalls x VMs, unprotected first. Congestion > Protection, `/api/fabric/slowdrain`, MCP `slow_drain_coverage` (docs/slow-drain-protection.md).

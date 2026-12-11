@@ -454,19 +454,31 @@ var toolList = []Tool{
 			"datastores and RDMs not seen by every host of a cluster, UCS vHBAs on the wrong fabric. Without check: every check with its count. " +
 			"With check: that check's findings (object, detail, first seen, Triage: acknowledged, assigned, snoozed, in maintenance). " +
 			"Accepted findings (ignored in Settings) are left out; snoozed and in-maintenance ones are counted as Muted. " +
-			"Check source_field_drift lists source answers that dropped or retyped a field SANset reads (after an upgrade).",
+			"Check source_field_drift lists source answers that dropped or retyped a field SANset reads (after an upgrade). " +
+			"Zoned vs masked: masked_not_zoned (devices masked to a host that no zone reaches: PowerMax masking views, NetApp igroups and LUN maps " +
+			"on their reporting nodes), masked_one_fabric (reached on one fabric only), zoned_not_masked (leftover zone, or an HBA missing from the initiator group). " +
+			"area filters the summary (zoning, hosts, vmware, ucs, storage); ref keeps findings naming one object (host:vc/name, array:id, ontap:cluster, fabric:A).",
 		Schema: obj(map[string]any{
 			"check": pStr("check id from the list, e.g. host_one_fabric; empty for the summary"),
+			"area":  pStr("summary only: checks of one area, e.g. zoning"),
+			"ref":   pStr("with check: findings naming this object, e.g. host:vcsa-prod-01/esx-r01-01 or array:000197900486"),
 			"query": pStr("text in the finding"), "limit": pInt("rows, default 25, at most 100"), "offset": pInt("rows to skip"),
 		}),
 		run: func(ctx context.Context, s *Server, a args) (any, error) {
 			id := a.str("check")
 			if id == "" {
-				return s.get(ctx, "/api/checks", nil)
+				var q url.Values
+				if ar := a.str("area"); ar != "" {
+					q = url.Values{"area": {ar}}
+				}
+				return s.get(ctx, "/api/checks", q)
 			}
 			q := pageArgs(a, 25)
 			if t := a.str("query"); t != "" {
 				q.Set("q", t)
+			}
+			if t := a.str("ref"); t != "" {
+				q.Set("ref", t)
 			}
 			return s.get(ctx, "/api/checks/"+url.PathEscape(id), q)
 		},

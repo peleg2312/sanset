@@ -91,7 +91,7 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `openshift_volumes` | PVs and the array behind each claim |
 | `query_metrics` | one MetricsQL query over the whitelisted metric catalogue, last 1 h to 30 d, capped (docs/ask-tables.md) |
 | `draft_alert` | an alert rule from a sentence or a query, replayed over 30 days, as Grafana and vmalert YAML (docs/alert-drafts.md) |
-| `health_checks` | every check with its failing objects (docs/checks.md) |
+| `health_checks` | every check with its failing objects (docs/checks.md); area filters the summary, ref the findings of one host or array (zoned vs masked) |
 | `health_scores` | health score per array, fabric and cluster (docs/health-score.md) |
 | `noisy_neighbours` | who shares storage with a slow VM and is busy (docs/neighbours.md) |
 | `recent_changes` | what changed in the topology and ONTAP events, newest first (docs/changes.md) |

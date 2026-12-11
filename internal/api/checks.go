@@ -108,7 +108,50 @@ func (s *Server) checks(w http.ResponseWriter, r *http.Request, t *topology.Snap
 	if err != nil {
 		return nil, err
 	}
-	return s.withESXPathsCheck(r.Context(), s.withDriftCheck(r.Context(), resp, now), now), nil
+	return checksInArea(s.withESXPathsCheck(r.Context(), s.withDriftCheck(r.Context(), resp, now), now), r.URL.Query().Get("area")), nil
+}
+
+// checksInArea keeps the checks of one area (?area=zoning, hosts, vmware, ucs,
+// storage, multipath...), totals recounted; "" keeps every check.
+func checksInArea(in *checksResp, area string) *checksResp {
+	area = strings.ToLower(strings.TrimSpace(area))
+	if area == "" {
+		return in
+	}
+	out := &checksResp{BuiltAt: in.BuiltAt, Checks: []checkRow{}}
+	for _, c := range in.Checks {
+		if !strings.EqualFold(c.Area, area) {
+			continue
+		}
+		out.Checks = append(out.Checks, c)
+		out.Open += c.Open
+		out.Ignored += c.Ignored
+		out.Muted += c.Muted
+		out.Acked += c.Acked
+		switch {
+		case !c.Ran:
+			out.NotRun++
+		case c.Open > 0:
+			out.Failing++
+		default:
+			out.Passing++
+		}
+	}
+	return out
+}
+
+// hasRef says a finding names ref ("host:vc/esx-01", "array:000197900486",
+// "ontap:na1", "fabric:B"); "" matches every finding.
+func hasRef(f topology.Finding, ref string) bool {
+	if ref == "" {
+		return true
+	}
+	for _, r := range f.Refs {
+		if strings.EqualFold(r, ref) {
+			return true
+		}
+	}
+	return false
 }
 
 func loadChecks(ctx context.Context, t *topology.Snapshot, rules []config.CheckIgnore, x *triageIdx, now time.Time, keep ...func(topology.Finding) bool) (*checksResp, error) {
@@ -179,7 +222,8 @@ type findingRow struct {
 
 // checkFindings pages one check's findings: ?ignored=1 lists the ignored
 // ones instead, ?muted=1 the snoozed and in maintenance, ?unacked=1 leaves
-// acknowledged ones out, ?q= filters.
+// acknowledged ones out, ?q= filters, ?ref= keeps the findings naming one
+// object (host:vc/name, array:id, ontap:cluster, fabric:A).
 func (s *Server) checkFindings(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 	id := r.PathValue("id")
 	if id == driftCheckID {
@@ -215,10 +259,14 @@ func (s *Server) filterFindings(r *http.Request, all []topology.Finding) []findi
 	qv := r.URL.Query()
 	wantIgnored, wantMuted, unacked := qv.Get("ignored") == "1", qv.Get("muted") == "1", qv.Get("unacked") == "1"
 	q := strings.ToLower(strings.TrimSpace(qv.Get("q")))
+	ref := strings.TrimSpace(qv.Get("ref"))
 	rules := s.checkIgnores()
 	now := time.Now()
 	var rows []findingRow
 	for _, f := range all {
+		if !hasRef(f, ref) {
+			continue
+		}
 		ig := ignoredBy(rules, f)
 		if (ig != nil) != wantIgnored {
 			continue
