@@ -77,6 +77,7 @@ func main() {
 	ontapPrefer := flag.String("ontap-prefer", "", "with -ontap-rest both: write prefer: harvest on the direct sources (default direct)")
 	vcenters := flag.Bool("vcenter", false, "also serve one fake vCenter (SOAP) per vCenter and add vcenter sources next to Aria (docs/vcenter.md); off by default: the full-scale truth checks plant Aria's numbers")
 	truth := flag.String("truth", "", "write the ground truth of -fault combo (VM -> cause, also, side effects, decoys, plus a seeded sample of other VMs) as JSON to this file and exit (scripts/diag-accuracy.sh)")
+	lab := flag.Bool("lab", false, "also serve game days lab gear on 127.0.0.1: ONTAP REST lab cluster :19060, MDS NX-API lab switch :19061, vCenter simulator :19062, and write <dir>/gamelab.yaml (lab systems; export SANSET_LAB_PW="+sim.LabPassword+")")
 	faults := flag.String("fault", "", "partial outages, comma list: "+strings.Join(sim.FaultModes, ", ")+" (docs/simulation.md)")
 	flag.Parse()
 	var s sim.Scale
@@ -352,6 +353,11 @@ sources:
 	must(os.WriteFile(tok, []byte("sansim\n"), 0o600))
 	if *alerts != "" {
 		go postAlerts(e, *alerts, "sansim")
+	}
+	if *lab {
+		g, err := sim.StartLabGear(*dir, "127.0.0.1", 19060)
+		must(err)
+		log.Printf("lab gear: ONTAP %s, MDS %s, vCenter %s; settings %s", g.ONTAPURL, g.MDSURL, g.VC.URL(), filepath.Join(*dir, "gamelab.yaml"))
 	}
 	log.Printf("%d fake sources, %d Harvest exporters and the brain (GitLab + 3 MCP servers) on ports %d-%d; config %s", len(srcs), len(harvest), *port, p-1, filepath.Join(*dir, "config.yaml"))
 	select {}
