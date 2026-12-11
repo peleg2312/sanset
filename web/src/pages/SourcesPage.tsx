@@ -90,6 +90,9 @@ function Drift({ all, show }: { all: SourceStatus[]; show: (x: SourceStatus) => 
   );
 }
 
+/** What SANset's own certificates are (internal/api/clustercerts.go). */
+const OWN_KIND: Record<string, string> = { k3s: "k3s", agent: "upgrade agent", metrics: "metrics", sanset: "SANset", ingress: "ingress" };
+
 /** Certificates, licences and contracts with their end dates (docs/expiry.md). */
 function EndDates() {
   const [{ dates }, set] = useUrlState({ dates: "" });
@@ -110,13 +113,14 @@ function EndDates() {
       <div className="ph"><h2 id="h-exp">End dates</h2><span className="note" title="Source certificates are read when SANset connects; licences and contracts are entered in Settings.">Certificates, licences and contracts. Warns at {d.NoteDays}, {d.WarnDays} and {d.CritDays} days.</span>
         <Link className="more" to="/settings?tab=dates">Edit licences and contracts</Link></div>
       {d.Error && <p className="note warn">{d.Error}</p>}
+      {d.Items.some((x) => x.Own) && <p className="note pad">SANset&apos;s own certificates (k3s, upgrade agent, metrics, HTTPS) are read every hour. SANset never renews them: k3s renews its 12-month certificates only when k3s restarts. How to rotate: docs/expiry.md.</p>}
       {d.Items.length === 0 ? <div className="empty">No end dates known yet.</div> : (
         <table className="st-tbl">
           <thead><tr><th>What</th><th>Kind</th><th>Ends</th><th className="n">Days left</th><th>Note</th></tr></thead>
           <tbody>{shown.map((x, i) => (
             <tr key={i}>
-              <td><b>{x.Kind === "certificate" && x.Source ? srcName(x.Name) : x.Name}</b></td>
-              <td>{x.Kind}{x.Source ? ` (${typeName[x.Source] ?? x.Source})` : ""}</td>
+              <td><b>{x.Kind === "certificate" && x.Source && !x.Own ? srcName(x.Name) : x.Name}</b></td>
+              <td>{x.Kind}{x.Own ? ` (${OWN_KIND[x.Source ?? ""] ?? "SANset"})` : x.Source ? ` (${typeName[x.Source] ?? x.Source})` : ""}</td>
               <td style={{ whiteSpace: "nowrap" }}>{fmtDate(x.Ends)}</td>
               <td className="n">{x.Level === "ok" ? num(x.DaysLeft) : <span className={`tag ${lvlTag[x.Level]}`}>{x.DaysLeft < 0 ? "ended" : num(x.DaysLeft)}</span>}</td>
               <td className="note">{x.Note}</td>

@@ -395,6 +395,7 @@ func (s *Server) ApplyConfig(c *config.Config) {
 	s.OwnCertFile = c.API.TLS.CertFile
 	s.srcMu.Unlock()
 	s.SetExpiries(c.API.Expiries)
+	s.SetClusterCerts(c.API.ClusterCerts) // SANset's own certificates (clustercerts.go)
 	s.SetGoldenRules(c.API.GoldenRules)
 	SetThresholds(c.API.Thresholds)
 	s.SetTuner(c.API.Tuner) // rule tuner settings and decisions (tuner.go)

@@ -130,6 +130,8 @@ func main() {
 	}
 	ej, _ := json.Marshal(demo.Expiries(time.Now()))
 	fmt.Fprintf(&cfg, "  expiries: %s\n", ej)
+	// Made-up k3s certificates (docs/expiry.md).
+	cfg.WriteString("  cluster_certs: {demo: true}\n")
 	cfg.WriteString("\n" + demo.SitesYAML()) // data centers (docs/sites.md)
 	cfg.WriteString("\nsources:\n")
 	add := func(typ, name, extra string) {

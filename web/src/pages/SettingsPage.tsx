@@ -9,6 +9,7 @@ import { Failed } from "../components/Status";
 import { useUrlState } from "../components/urlState";
 import { MetricsTab, type MetricsView } from "./SettingsMetrics";
 import { UpgradeSection } from "./SettingsUpgrade";
+import { BackupsSection } from "./SettingsBackups";
 import { BrainTab, type BrainSetting } from "./SettingsBrain";
 import { AIActivityTab, AI_FEATURES } from "./SettingsAI";
 import { SitesTab, type SiteSetting } from "./SettingsSites";
@@ -918,6 +919,7 @@ function SystemTab({ s }: { s: Settings }) {
   return (
     <>
     <UpgradeSection />
+    <BackupsSection />
     <section className="pn">
       <div className="ph"><h2>System</h2></div>
       <table className="set-sys">

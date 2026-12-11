@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -463,6 +464,7 @@ type run struct {
 	savedRev    int
 	settings    string
 	hadSettings bool
+	backupCMs   map[string]map[string]string // state ConfigMaps saved by backup, by short name
 	err         error
 }
 
@@ -810,8 +812,8 @@ func (r *run) stage(ctx context.Context) (string, error) {
 }
 
 func (r *run) backup(ctx context.Context) (string, error) {
-	dir := filepath.Join(r.a.backupsDir(), time.Now().UTC().Format("20060102T150405Z"))
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	dir, id, err := r.a.newBackupDir(time.Now())
+	if err != nil {
 		return "", err
 	}
 	snap := "sanset-pre-" + r.target
@@ -849,15 +851,26 @@ func (r *run) backup(ctx context.Context) (string, error) {
 			return "", err
 		}
 	}
-	pruneBackups(r.a.backupsDir(), 5)
-	return fmt.Sprintf("etcd snapshot %s, Helm revision %d%s, values and settings saved in %s", snap, rev.Revision, note, dir), nil
+	// SANset's own state (statebackup.go): put back by the rollback when the
+	// live copy cannot be read, and listed on Settings > System for a restore.
+	cms, meta, err := r.a.saveState(ctx, dir, Backup{ID: id, Node: r.a.Cfg.NodeName, Taken: stamp(time.Now()), Kind: r.kind,
+		From: r.from, Target: r.target, By: r.by, HelmRevision: rev.Revision, EtcdSnapshot: snap})
+	if err != nil {
+		return "", fmt.Errorf("state backup: %w", err)
+	}
+	r.backupCMs = cms
+	pruneBackups(r.a.backupsDir(), keepBackups)
+	return fmt.Sprintf("etcd snapshot %s, Helm revision %d%s, values, settings, %d state ConfigMaps and %d Secret names (no values) saved in %s",
+		snap, rev.Revision, note, len(meta.ConfigMaps), len(meta.Secrets), dir), nil
 }
 
-func pruneBackups(dir string, keep int) {
+// pruneBackups keeps the newest keep backup folders (and any named in
+// also, such as the one a restore just read).
+func pruneBackups(dir string, keep int, also ...string) {
 	ents, _ := os.ReadDir(dir)
 	var names []string
 	for _, e := range ents {
-		if e.IsDir() {
+		if e.IsDir() && !slices.Contains(also, e.Name()) {
 			names = append(names, e.Name())
 		}
 	}
@@ -1052,7 +1065,7 @@ func (r *run) rollbackAuto(ctx context.Context) {
 
 // appDataConfigMaps are the ConfigMaps the api writes as it runs (the chart
 // makes them once and copies their data into each revision with lookup).
-var appDataConfigMaps = []string{"incidents", "memory", "plans", "advisories"}
+var appDataConfigMaps = []string{"incidents", "memory", "plans", "advisories", "signouts", "gamedays", "interop"}
 
 // keepAppData reads those ConfigMaps just before a helm rollback and returns
 // what puts them back after it: the rollback re-applies the old revision's
@@ -1063,6 +1076,8 @@ func (r *run) keepAppData(ctx context.Context) func(context.Context) string {
 		name := r.a.Cfg.Release + "-" + n
 		if m, err := r.a.kube.configMap(ctx, name); err == nil && m != nil {
 			saved[name] = m
+		} else if b, ok := r.backupCMs[n]; ok {
+			saved[name] = b // the live copy could not be read: the backup taken before the upgrade
 		}
 	}
 	return func(ctx context.Context) string {

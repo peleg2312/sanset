@@ -846,6 +846,16 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "settings_backups", Title: "Settings backups before upgrades",
+		Description: "Read only: the settings and state backups the upgrade agents took before each upgrade, rollback or restore " +
+			"(Settings overlay with triage and teams, state ConfigMaps, the names and keys of the Secrets, never their values), " +
+			"newest first, with node, versions, who and the Helm revision. Restoring is only on Settings > System (docs/upgrades.md).",
+		Schema: obj(map[string]any{}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			return s.get(ctx, "/api/system/backups", nil)
+		},
+	},
+	{
 		Name: "fabric_switch_health", Title: "MDS switch health",
 		Description: "Cisco MDS switch health checks, read every few hours with plain show commands: CPU, memory, bootflash free space, " +
 			"core files, CFS and zone locks held, FCNS vs FLOGI count, module software mismatch or failed module, credit-loss events in 7 days, " +

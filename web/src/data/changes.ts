@@ -36,7 +36,7 @@ export async function postTriage(req: TriageReq): Promise<TriageResp> {
   return r.json() as Promise<TriageResp>;
 }
 /** Certificates, licences and contracts ending (/api/expiries, docs/expiry.md). */
-export type ExpiryItem = { Kind: string; Name: string; Source?: string; Note?: string; Ends: string; DaysLeft: number; Level: "crit" | "warn" | "note" | "ok"; Manual?: boolean };
+export type ExpiryItem = { Kind: string; Name: string; Source?: string; Note?: string; Ends: string; DaysLeft: number; Level: "crit" | "warn" | "note" | "ok"; Manual?: boolean; Own?: boolean };
 export type Expiries = { Items: ExpiryItem[]; Crit: number; Warn: number; Note: number; NoteDays: number; WarnDays: number; CritDays: number; Error?: string };
 export type Expiry = { name: string; kind?: string; ends: string; note?: string };
 /** A change in a source's answers (docs/drift.md). */

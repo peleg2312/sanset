@@ -214,6 +214,9 @@ type Server struct {
 	triageX     *triageIdx      // triage, indexed; under srcMu
 	expiries    []config.Expiry // manual end dates (expiry.go); under srcMu
 	expCache    cache[*expiryResp]
+
+	clusterCerts clusterCertState // SANset's own certificates (clustercerts.go)
+
 	driftCache  cache[[]DriftItem]  // source answer changes (drift.go)
 	protCache   cache[*protResp]    // protection coverage gaps (protection.go)
 	goldenRules []config.GoldenRule // golden config rules (api.golden_rules); under srcMu
@@ -331,6 +334,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
 		metrics.WritePrometheus(w)
 		s.writeIncidentMetrics(w)
+		s.writeClusterCertMetrics(w) // sanset_cert_expiry_timestamp_seconds (clustercerts.go)
 	})
 	mux.HandleFunc("GET /api/incidents", s.incidentsList)
 	mux.HandleFunc("GET /api/incidents/{id}", s.incidentGet)

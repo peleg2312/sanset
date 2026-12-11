@@ -80,6 +80,12 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `api.expiries[].kind` | | `licence`, `support`, `certificate` or `other`. |
 | `api.expiries[].ends` | required | `YYYY-MM-DD`. |
 | `api.expiries[].note` | | |
+| `api.cluster_certs` | on | SANset's own certificates whose end the api reads hourly: k3s API server, cluster CA, kubelet, upgrade agent, vmauth (https), own HTTPS ([docs/expiry.md](expiry.md)). |
+| `api.cluster_certs.off` | `false` | `true`: do not read them. |
+| `api.cluster_certs.watch` | | More TLS endpoints to watch, e.g. the ingress in front of SANset. |
+| `api.cluster_certs.watch[].name` | required | Shown in the list and the metric's `name` label. |
+| `api.cluster_certs.watch[].address` | required | `host:port`. |
+| `api.cluster_certs.demo` | `false` | Made-up certificates (demo builds only). |
 | `api.golden_rules` | built-in rules | MDS config sections every switch must have alike ([docs/config-backup.md](config-backup.md)); overlay section `golden`. |
 | `api.golden_rules[].name` | | |
 | `api.golden_rules[].match` | | Top-level running-config line prefix, e.g. `ntp server`. |
