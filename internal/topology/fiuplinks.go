@@ -159,6 +159,9 @@ LEFT JOIN fabric_logins l ON l.wwpn = u.wwpn WHERE u.domain = ? AND u.fi = ? ORD
 				r.FIUplinksDown = append(r.FIUplinksDown, u.port)
 			}
 			r.FIUplinks = append(r.FIUplinks, u.port)
+			if u.sw != "" && u.swPort != "" {
+				r.FIUplinkMDS = append(r.FIUplinkMDS, u.sw+" "+u.swPort)
+			}
 			if u.pc != "" {
 				r.FIPortChannel = u.pc
 			}

@@ -94,7 +94,7 @@ var fabricHostGames = []Scenario{
 	{
 		ID: "midnight-copy", Title: "The midnight copy", Level: "hard", Platforms: []string{"fc"}, Minutes: 25,
 		Story: "\"Reads on {{vm}} take ages since the night shift started. Writes are a bit slow too.\"",
-		Cause: "fab-slow-drain-host", Accept: []string{"fab-overload", "fab-rxwait-host", "host-hba-one"}, Where: "host",
+		Cause: "fab-slow-drain-host", Accept: []string{"fab-overload", "fab-rxwait-host", "host-hba-one"}, Where: "host", AcceptWhere: []string{"switch"},
 		Root: &Root{Kind: "host-vm", Ask: "Which VM on the same ESXi host causes it?"},
 		Fix:  "Move the big reader off the host (vMotion), or cap its throughput (disk IOPS limit) and run its copy at a quieter time.",
 		Explain: "One VM on the same ESXi host reads far more than the host's FC links can carry (a backup or copy at full speed). The array sends its frames, the host side cannot take them as fast, " +
@@ -161,13 +161,13 @@ var fabricHostGames = []Scenario{
 	},
 	{
 		ID: "one-eye-shut", Title: "One eye shut", Level: "medium", Platforms: []string{"fc"}, Minutes: 20,
-		Story: "\"About half the I/O of {{vm}} is slow and half is fine. The network team checked the switch: no errors on our ports.\"",
+		Story: "\"Part of the I/O of {{vm}} is slow and the rest is fine. The network team checked the switch: no errors on our ports.\"",
 		Cause: "host-hba-one", Accept: []string{"host-kavg", "host-davg"}, Where: "host",
 		Fix: "Replace the SFP and the cable at the HBA end of that link (and update the HBA's firmware and driver if it is behind); the switch's own end is clean.",
-		Explain: "One HBA of the host is many times slower than the other, and its switch port is clean. Frames toward the HBA arrive damaged at the HBA's own receiver, which only the HBA counts: " +
+		Explain: "One HBA of the host is many times slower than the others, and its switch port is clean. Frames toward the HBA arrive damaged at the HBA's own receiver, which only the HBA counts: " +
 			"the switch never sees an error. With Round Robin about half of the VM's I/O takes that path and waits for retries. The few CRC errors in the other fabric are on the healthy HBA's side and far too few to matter.",
 		Hints: []string{
-			"Half fast, half slow: think paths.",
+			"Some I/O fast, some slow: think paths.",
 			"Compare the host's HBAs with each other.",
 			"Which end of a link counts errors on frames toward the host?",
 		},
@@ -179,7 +179,7 @@ var fabricHostGames = []Scenario{
 		),
 		Clues: []Clue{
 			whyTab("Find the step \"ESXi HBAs\" and read \"Latency through this HBA\" for each HBA.",
-				"One HBA is many times slower than the other, though both carry I/O.", "host-hba", "Latency through this HBA"),
+				"One HBA is many times slower than the others, though all carry I/O.", "host-hba", "Latency through this HBA"),
 			{Page: whyPage, Do: "Find the step \"Switch ports, host side\" and read both ports, the slow HBA's fabric and the other.",
 				Look:  "The slow HBA's port is clean: no CRC errors, no TxWait. The other fabric's port has a few CRC errors.",
 				Means: "The switch sees nothing wrong on the slow path, and the few errors are on the fast path."},
@@ -190,7 +190,7 @@ var fabricHostGames = []Scenario{
 	},
 	{
 		ID: "lost-credits", Title: "Lost credits", Level: "medium", Platforms: []string{"fc"}, Minutes: 20,
-		Story: "\"{{vm}} freezes for about a second, a few times an hour, then runs normally again.\"",
+		Story: "\"{{vm}} has been sluggish since this morning, with short freezes now and then.\"",
 		Cause: "fab-credit-loss", Accept: []string{"fab-slow-drain-host", "fab-crc", "fab-rxwait-host"}, Where: "switch",
 		Fix: "Replace the SFP (and clean or replace the cable) on that switch port and its far end; then watch the credit-loss counter stay at zero.",
 		Explain: "The link between the host-side switch port and the host (or its FI) loses buffer credits: the R_RDY signals that return credits get corrupted on a weak optic, so the port slowly runs out of credits until the switch resets the link's credits (credit-loss recovery), " +
@@ -218,7 +218,7 @@ var fabricHostGames = []Scenario{
 	},
 	{
 		ID: "narrow-door", Title: "The narrow door", Level: "medium", Platforms: []string{"fc"}, Minutes: 20,
-		Story: "\"{{vm}} is slow on {{host}} only. After a vMotion to another host it was fine, and it slowed again when DRS moved it back.\"",
+		Story: "\"{{vm}} is slow on its current host only. After a vMotion to another host it was fine, and it slowed again when DRS moved it back.\"",
 		Cause: "host-lun-qdepth", Accept: []string{"host-kavg", "host-queue"}, Where: "host",
 		Fix: "Set the HBA driver's LUN queue depth on that host back to the cluster's value (the other hosts run 64) and reboot it in a maintenance window; check the host profile so it stays.",
 		Explain: "On this one host the HBA driver's LUN queue depth was lowered (DQLEN 16, the other hosts 64). ESXi sends only 16 commands at once to the LUN; the rest wait in ESXi's device queue (QAVG). " +

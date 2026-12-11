@@ -103,9 +103,9 @@ var catalogue = []Scenario{
 			port("sanset_mds_port_crc_errors_total", "{{other_switch}}", "{{other_port}}", 6),
 			// The policy itself, as Harvest's QoS templates show it: on the LUN, 300 IOPS max, and the LUN held at it.
 			naLUN("lun_total_ops", 300),
-			Rule{Metric: "qos_workload_labels", Labels: map[string]string{"cluster": "{{na_cluster}}", "svm": "{{na_svm}}", "volume": "{{na_volume}}", "lun": "{{na_lun}}", "policy_group": "sanset_gd_throttle"}, Value: 1, Add: true},
-			Rule{Metric: "qos_policy_fixed_labels", Labels: map[string]string{"cluster": "{{na_cluster}}", "policy_group": "sanset_gd_throttle", "max_throughput": "300IOPS"}, Value: 1, Add: true},
-			Rule{Metric: "qos_policy_fixed_max_throughput_iops", Labels: map[string]string{"cluster": "{{na_cluster}}", "policy_group": "sanset_gd_throttle"}, Value: 300, Add: true},
+			Rule{Metric: "qos_workload_labels", Labels: map[string]string{"cluster": "{{na_cluster}}", "svm": "{{na_svm}}", "volume": "{{na_volume}}", "lun": "{{na_lun}}", "policy_group": "pg_sql_std"}, Value: 1, Add: true},
+			Rule{Metric: "qos_policy_fixed_labels", Labels: map[string]string{"cluster": "{{na_cluster}}", "policy_group": "pg_sql_std", "max_throughput": "300IOPS"}, Value: 1, Add: true},
+			Rule{Metric: "qos_policy_fixed_max_throughput_iops", Labels: map[string]string{"cluster": "{{na_cluster}}", "policy_group": "pg_sql_std"}, Value: 300, Add: true},
 		),
 		Lab: &Lab{
 			Needs: []string{"na_svm", "na_path"},
@@ -121,7 +121,7 @@ var catalogue = []Scenario{
 				winLoad("randrw", "8K", 32, 4),
 			},
 			Undo: append([]Step{
-				{Where: "ONTAP CLI", Say: "Put the LUN's policy back", Cmd: "lun modify -vserver {{na_svm}} -path {{na_path}} -qos-policy-group {{prev_qos}}"},
+				{Where: "ONTAP CLI", Say: "Put the LUN's policy back: the one you wrote down in Before ({{prev_qos}}; type it in the values above, \"none\" when it had none)", Cmd: "lun modify -vserver {{na_svm}} -path {{na_path}} -qos-policy-group {{prev_qos}}"},
 				{Where: "ONTAP CLI", Say: "Delete the game's policy", Cmd: "qos policy-group delete -policy-group gd_pol_1"},
 			}, stopLoad...),
 			Safety: []string{"Only the test LUN gets the policy; nothing else on the SVM changes.", "If the volume already has a QoS policy, stop: use another test LUN."},
@@ -204,10 +204,11 @@ var catalogue = []Scenario{
 	},
 	{
 		ID: "busy-neighbour", Title: "The busy neighbour", Level: "hard", Platforms: []string{"netapp"}, Minutes: 25,
-		Story: "\"{{vm}} gets slow every afternoon and nobody knows why.\"",
-		Cause: "na-aggr", Accept: []string{"na-disk", "na-node", "na-lun"}, Where: "backend",
+		Story: "\"{{vm}} got slow today. The app team swears its own load is the same as every day.\"",
+		Cause: "na-neighbour", Accept: []string{"na-aggr", "na-disk", "na-disks-busy"}, Where: "backend",
+		Root:    &Root{Kind: "aggr-volume", Ask: "Which volume on the aggregate is behind it?"},
 		Fix:     "Find the volume that rose first on the same aggregate and limit it (QoS max) or move one of them to another aggregate.",
-		Explain: "Another volume on the same aggregate started a heavy write job. The aggregate went past its optimal point, so every LUN on it slowed down, including this one, whose own I/O never changed.",
+		Explain: "Another volume on the same aggregate ({{root}}) started a heavy write job. The aggregate went past its optimal point, so every LUN on it slowed down, including this one, whose own I/O never changed.",
 		Hints: []string{
 			"Compare the LUN's IOPS with its normal: did its own load grow?",
 			"Go one level down from the LUN: the aggregate it lives on.",
@@ -217,6 +218,11 @@ var catalogue = []Scenario{
 		Sim: append(vmSlow(16, 12),
 			naLUN("lun_avg_write_latency", 15), naLUN("lun_avg_read_latency", 11),
 			Rule{Metric: "headroom_aggr_current_utilization", Labels: map[string]string{"cluster": "{{na_cluster}}", "aggr": "{{na_aggr}}"}, Value: 138},
+			// The neighbour: another volume on the aggregate writes many times its normal.
+			Rule{Metric: "volume_write_ops", Labels: map[string]string{"cluster": "{{na_cluster}}", "volume": "{{root}}"}, Value: 23500},
+			Rule{Metric: "volume_total_ops", Labels: map[string]string{"cluster": "{{na_cluster}}", "volume": "{{root}}"}, Value: 26000},
+			Rule{Metric: "sanset_vm_write_iops", Labels: map[string]string{"vm": "{{root_vm}}", "vc": "{{root_vc}}"}, Value: 21000},
+			naAggr("aggr_disk_busy", 78), naAggr("aggr_disk_max_busy", 83),
 			Rule{Metric: "sanset_mds_port_up", Query: []string{"changes("}, Labels: map[string]string{"instance": "{{other_switch}}", "port": "{{other_port}}"}, Value: 6},
 		),
 		Lab: &Lab{
@@ -232,7 +238,7 @@ var catalogue = []Scenario{
 				linuxLoad("gd-load-11", "randrw --rwmixread=70", "8k", 8, 2),
 			},
 			Undo: []Step{
-				{Where: "Test VM (Linux)", Say: "Stop fio on the neighbour (Ctrl-C) and remove its files", Cmd: "rm -f {{neighbour_dir}}/sanset-gd*"},
+				{Where: "Test VM (Linux)", Say: "Stop fio on the neighbour (Ctrl-C) and remove its files", Cmd: "rm -f {{neighbour_dir}}/gd-load-*"},
 				stopLoad[0],
 			},
 			Safety: []string{"Every volume on aggregate {{na_aggr}} slows down: the aggregate must hold test volumes only.", "A small test aggregate may never pass its optimal point; then SANset names the LUN or the disks instead."},
@@ -242,9 +248,9 @@ var catalogue = []Scenario{
 	{
 		ID: "narrow-pipe", Title: "Narrow pipe", Level: "medium", Platforms: []string{"fc"}, Minutes: 20,
 		Story: "\"Backups on {{vm}} crawl, and other VMs on {{host}} complain when they run.\"",
-		Cause: "fab-slow-drain-host", Accept: []string{"fab-overload", "fab-slow-drain-array"}, Where: "switch",
+		Cause: "fab-overload", Accept: []string{"fab-slow-drain-host", "fab-slow-drain-array"}, Where: "switch",
 		Fix:     "Give the host's link its full speed back, or spread the load over more ports: the port to the host is full.",
-		Explain: "The host's switch port was forced to a low speed. The array sends faster than that link can take, frames wait for credits, and the port spends a big share of its time at zero transmit credits (TxWait): slow drain toward the host. The array itself answers fast.",
+		Explain: "The host's switch port was forced to a low speed. The link now runs near line rate: the array sends faster than it can carry, frames wait for credits and the port spends a big share of its time at zero transmit credits (TxWait). A full link, not a slow host (that would be TxWait on a quiet link). The array itself answers fast.",
 		Hints: []string{
 			"The array answers in about a millisecond. The time is lost before it.",
 			"Look at the switch ports on the host side of the path.",
@@ -289,18 +295,19 @@ var catalogue = []Scenario{
 			"Port-channel members on the MDS side.",
 		},
 		Lab: &Lab{
-			Needs: []string{"switch", "pc_member"},
+			Needs: []string{"pc_switch", "pc_member"},
 			Asks:  []VarSpec{askDir},
 			Before: []Step{
-				{Where: "MDS CLI", Say: "See the port-channel and its members now", Cmd: "show port-channel database interface {{port}}"},
+				{Where: "MDS CLI", Say: "On {{pc_switch}} (where the FI's uplinks land): write down the member's state now", Cmd: "show interface {{pc_member}} brief"},
+				{Where: "MDS CLI", Say: "On {{pc_switch}}: see the port-channels and their members", Cmd: "show port-channel summary"},
 			},
 			Do: []Step{
-				{Where: "MDS CLI", Say: "Shut one member of the FI port-channel", Cmd: "configure terminal\ninterface {{pc_member}}\nshutdown\nend"},
+				{Where: "MDS CLI", Say: "On {{pc_switch}}: shut one member of the FI port-channel", Cmd: "configure terminal\ninterface {{pc_member}}\nshutdown\nend"},
 				linuxLoad("gd-load-6", "read", "1m", 32, 4),
 			},
 			Undo: append([]Step{
-				{Where: "MDS CLI", Say: "Bring the member back", Cmd: "configure terminal\ninterface {{pc_member}}\nno shutdown\nend"},
-				{Where: "MDS CLI", Say: "Check every member is up", Cmd: "show port-channel database interface {{port}}"},
+				{Where: "MDS CLI", Say: "On {{pc_switch}}: bring the member back", Cmd: "configure terminal\ninterface {{pc_member}}\nno shutdown\nend"},
+				{Where: "MDS CLI", Say: "On {{pc_switch}}: check every member is up again", Cmd: "show port-channel summary"},
 			}, stopLoad[0]),
 			Safety: []string{"Every blade behind this FI shares the port-channel: use a test FI or a quiet window.", "The other fabric keeps hosts connected."},
 			Wait:   "UCS Central inventory: when the next UCS read lands (up to the UCS interval), then the next topology build.",
@@ -308,7 +315,7 @@ var catalogue = []Scenario{
 	},
 	{
 		ID: "ghost-path", Title: "Ghost path", Level: "easy", Platforms: []string{"fc"}, Minutes: 10,
-		Story: "\"{{vm}} had a short hiccup this morning. The app team wants to know if it will happen again.\"",
+		Story: "\"{{vm}} had a hiccup a short while ago and still feels slower. The app team wants to know if it will happen again.\"",
 		Cause: "path-dead-events", Accept: []string{"na-ems-port"}, Where: "switch",
 		Fix:     "Put the HBA back in its zone and activate the zoneset.",
 		Explain: "The host's HBA was taken out of its zone. The switch told the host its targets were gone, ESXi marked those paths dead, and the LUN runs on the other fabric only: no redundancy left.",
@@ -386,6 +393,11 @@ var catalogue = []Scenario{
 		Herrings: []string{herringCRC},
 		Sim: append(vmSlow(14, 12),
 			Rule{Metric: "sanset_vm_outstanding_io", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 92},
+			// a flat ceiling: 150 IOPS in all, never more, peaks included
+			Rule{Metric: "sanset_vm_read_iops", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 62},
+			Rule{Metric: "sanset_vm_write_iops", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 88},
+			Rule{Metric: "sanset_vm_read_iops_peak", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 62},
+			Rule{Metric: "sanset_vm_write_iops_peak", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 88},
 			port("sanset_mds_port_crc_errors_total", "{{other_switch}}", "{{other_port}}", 3),
 		),
 		Lab: &Lab{
@@ -428,7 +440,7 @@ var catalogue = []Scenario{
 			},
 			Undo: []Step{
 				{Where: "PowerCLI (vCenter)", Say: "Put the limit back", Cmd: "Get-VM -Name '{{vm}}' | Get-VMResourceConfiguration | Set-VMResourceConfiguration -CpuLimitMhz {{prev_cpu_limit}}"},
-				{Where: "Test VM (Linux)", Say: "Stop the load", Cmd: "pkill stress-ng; pkill fio; rm -f {{test_dir}}/sanset-gd*"},
+				{Where: "Test VM (Linux)", Say: "Stop the load", Cmd: "pkill stress-ng; pkill fio; rm -f {{test_dir}}/gd-load-*"},
 			},
 			Safety: []string{"Only VM {{vm}} changes."},
 			Wait:   "Aria every 5 minutes: within 5-10 minutes.",
@@ -436,7 +448,7 @@ var catalogue = []Scenario{
 	},
 	{
 		ID: "dirty-fibre", Title: "Dirty fibre", Level: "hard", Platforms: []string{"fc"}, Minutes: 20,
-		Story: "\"{{vm}} has short freezes, a few seconds each, a few times an hour.\"",
+		Story: "\"{{vm}} has been slower since this morning, with short freezes now and then.\"",
 		Cause: "fab-crc", Accept: []string{"path-dead-events"}, Where: "switch",
 		Fix:     "Clean or replace the fibre and the SFP on that port; check the light levels (Optics page) on both ends.",
 		Explain: "The link between the host and its switch port corrupts frames. Every bad frame is a CRC error; the I/O times out and is retried, which shows as short freezes rather than steady slowness.",

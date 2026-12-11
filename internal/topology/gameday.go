@@ -46,6 +46,15 @@ ORDER BY v.name LIMIT ?`
 JOIN ontap_luns o ON o.cluster = o0.cluster AND o.svm = o0.svm AND o.volume = o0.volume AND o.id != o0.id JOIN luns l ON l.id = o.lun_id
 WHERE l0.naa = ? ORDER BY o.name LIMIT ?`
 		args = append(args, naa, limit)
+	case "aggr-volume": // other volumes on the aggregate under the VM's volume, each with a LUN a VM uses
+		q = `SELECT ov.name, ` + user + `, l.naa, ov.svm || '/' || ov.name FROM ontap_luns o0 JOIN luns l0 ON l0.id = o0.lun_id
+JOIN ontap_volumes v0 ON v0.cluster = o0.cluster AND v0.svm = o0.svm AND v0.name = o0.volume
+JOIN ontap_volumes ov ON ov.cluster = v0.cluster AND ov.aggr = v0.aggr AND NOT (ov.svm = v0.svm AND ov.name = v0.name)
+JOIN ontap_luns o ON o.cluster = ov.cluster AND o.svm = ov.svm AND o.volume = ov.name JOIN luns l ON l.id = o.lun_id
+WHERE l0.naa = ? AND v0.aggr != '' AND ov.name NOT IN (SELECT o1.volume FROM ontap_luns o1 JOIN luns l1 ON l1.id = o1.lun_id JOIN vm_paths p1 ON p1.lun_id = l1.id
+  JOIN vms v1 ON v1.id = p1.vm_id JOIN vcenters c1 ON c1.id = v1.vc_id WHERE c1.name = ? AND v1.name = ?)
+ORDER BY ov.name, o.name LIMIT ?`
+		args = append(args, naa, vc, name, limit*8)
 	case "sg-device":
 		q = `SELECT pv.dev_id, ` + user + `, l.naa, g0.sg FROM pmax_volumes p0 JOIN pmax_vol_sgs g0 ON g0.volume = p0.id
 JOIN pmax_vol_sgs g ON g.sg = g0.sg JOIN pmax_volumes pv ON pv.id = g.volume AND pv.array = p0.array AND pv.id != p0.id JOIN luns l ON l.id = pv.lun_id
@@ -78,6 +87,9 @@ WHERE c.name = ? AND v.name = ? GROUP BY l.naa ORDER BY 1 LIMIT ?`
 			return nil // a LUN no VM uses cannot slow anyone: not a candidate
 		}
 		if kind != "own-disk" && parts[0] == vc && parts[1] == name {
+			return nil
+		}
+		if len(out) >= limit {
 			return nil
 		}
 		seen[obj] = true
