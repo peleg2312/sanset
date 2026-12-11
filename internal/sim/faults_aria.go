@@ -16,7 +16,10 @@ const (
 	// stats query naming it is refused whole (404).
 	FaultAriaVanished = "aria-vanished"
 	// FaultAriaTokenExpiry: a token is refused (401) after 2 stats queries,
-	// as if it expired mid-cycle, until the next login.
+	// as if it expired mid-cycle, until the next login. The token that
+	// login gives lasts (a real one lasts hours), so a cycle meets the
+	// expiry once; each login gives a new token string, so batches that met
+	// the same 401 can tell another batch already logged in again.
 	FaultAriaTokenExpiry = "aria-token-expiry"
 	// FaultAriaPaging: the resource list has no pageInfo.totalCount and
 	// pages by at most 100, whatever pageSize was asked.
@@ -36,6 +39,10 @@ var ariaState sync.Map // "%p/idx" -> *ariaCounter
 type ariaCounter struct {
 	mu      sync.Mutex
 	queries int
+	logins  int
+	// expired: a query was refused since the last login; lasting: the
+	// current token was given after one, and does not expire.
+	expired, lasting bool
 }
 
 func (e *Estate) ariaCounter(idx int) *ariaCounter {
@@ -52,24 +59,31 @@ func (e *Estate) ariaGhost(vms []*VM, morefs []int) ([]*VM, []int) {
 	return append(vms, g), append(morefs, 999999)
 }
 
-// ariaLogin starts a new token (aria-token-expiry).
-func (e *Estate) ariaLogin(idx int) {
+// ariaLogin starts a new token and returns it (aria-token-expiry).
+func (e *Estate) ariaLogin(idx int) string {
 	c := e.ariaCounter(idx)
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.queries = 0
-	c.mu.Unlock()
+	c.logins++
+	c.lasting, c.expired = c.expired, false
+	return "sim-token-" + strconv.Itoa(c.logins)
 }
 
 // ariaRefuse answers a stats query that the faults refuse: 401 once the
-// token has served 2 queries, 404 for a batch naming the deleted VM.
+// token has served 2 queries (not the one given after an expiry), 404 for
+// a batch naming the deleted VM.
 func (e *Estate) ariaRefuse(w http.ResponseWriter, idx int, ids []string) bool {
 	if e.Fault(FaultAriaTokenExpiry) {
 		c := e.ariaCounter(idx)
 		c.mu.Lock()
 		c.queries++
-		n := c.queries
+		refuse := !c.lasting && c.queries > 2
+		if refuse {
+			c.expired = true
+		}
 		c.mu.Unlock()
-		if n > 2 {
+		if refuse {
 			http.Error(w, `{"message":"The provided token for auth scheme \"OpsToken\" is either invalid or has expired."}`, http.StatusUnauthorized)
 			return true
 		}
