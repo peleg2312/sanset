@@ -217,6 +217,7 @@ type Server struct {
 	lab           labState                  // game days lab mode config in effect (gamelab.go)
 	idleCache     cache[*idleSet]           // per snapshot, an hour (30-day windows)
 	healthCache   cache[*healthSet]         // health scores, per snapshot
+	objQueries    metrics.QueryCache        // object pages' range answers, 30 s (5 min for past windows) (obj.go)
 	latCache      cache[map[string]float64] // write latency now of every storage group and PowerFlex volume
 	// SAN health checks: the summary per snapshot and ignore rules
 	// generation, the findings per snapshot and check
