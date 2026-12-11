@@ -1,6 +1,7 @@
 package demo
 
 import (
+	"encoding/hex"
 	"fmt"
 	"strings"
 	"time"
@@ -136,9 +137,11 @@ func (e *Estate) openShift(sc Scale, newDev func(array, sg string, size int64, n
 						a := arrays[int(h32(key+"ar"))%len(arrays)]
 						pv.Driver, pv.StorageClass = "csi-powermax.dellemc.com", []string{"powermax-gold", "powermax-bronze"}[int(h32(key+"sc")%2)]
 						pv.NAA = newDev(a, sgName, size, "csi-"+pv.Name[:12])
-						var seq int64
-						fmt.Sscanf(pv.NAA[len(pv.NAA)-10:], "%x", &seq) // newDev: device id is 0x100 + its sequence
-						pv.Handle = fmt.Sprintf("csi-%s-pmax-%s-%s-%05X", strings.ReplaceAll(cl, "-", ""), pv.Name[4:12], a, 0x100+seq)
+						devID := ""
+						if b, err := hex.DecodeString(pv.NAA[len(pv.NAA)-10:]); err == nil { // the NAA ends in the device id's characters (pmaxNAA)
+							devID = string(b)
+						}
+						pv.Handle = fmt.Sprintf("csi-%s-pmax-%s-%s-%s", strings.ReplaceAll(cl, "-", ""), pv.Name[4:12], a, devID)
 						if frac(key+"gone") > 0.9993 {
 							// Created after the last Unisphere sync: no device yet.
 							pv.NAA = fmt.Sprintf("naa.60000970000%s5399%010x", a[len(a)-7:], h32(key))

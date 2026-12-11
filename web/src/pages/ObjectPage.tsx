@@ -2,9 +2,10 @@ import "uplot/dist/uPlot.min.css";
 import "./objects.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
+import { useUrlState } from "../components/urlState";
 import { useQuery } from "@tanstack/react-query";
 import uPlot from "uplot";
-import { api, num, type ObjCell, type ObjMetric, type ObjPageResp, type ObjTable } from "../api";
+import { api, num, type ObjCell, type ObjMetric, type ObjPageResp, type ObjSeriesSet, type ObjTable } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { fmtDateTime } from "../format";
 
@@ -132,8 +133,10 @@ function Cell({ c, unit }: { c: ObjCell; unit?: string }) {
   return <td className={unit ? "n" : undefined} title={c.Hint}><span className={cls}>{inner || <span className="muted">–</span>}</span></td>;
 }
 
-function Table({ t }: { t: ObjTable }) {
-  const [open, setOpen] = useState(t.Open);
+export function ObjTableView(props: { t: ObjTable; folded?: boolean }) { return <Table {...props} />; }
+
+function Table({ t, folded }: { t: ObjTable; folded?: boolean }) {
+  const [open, setOpen] = useState(folded ? t.Open : true);
   const [filter, setFilter] = useState("");
   const [more, setMore] = useState(25);
   const [sort, setSort] = useState<{ i: number; desc: boolean } | null>(null);
@@ -157,7 +160,7 @@ function Table({ t }: { t: ObjTable }) {
   return (
     <section className="pn ob-tbl" aria-labelledby={id}>
       <div className="ph">
-        <h2 id={id}><button type="button" className="linkish ob-fold" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "▾" : "▸"} {t.Title}</button><span className="count">{num(t.Total)}</span></h2>
+        <h2 id={id}>{folded ? <button type="button" className="linkish ob-fold" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "▾" : "▸"} {t.Title}</button> : t.Title}<span className="count">{num(t.Total)}</span>{t.Note && <span className="ob-i" title={t.Note} aria-label={t.Note}>i</span>}</h2>
         <div className="tools">
           {open && (t.Rows?.length ?? 0) > 10 && <input className="inp" placeholder="Filter" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label={`Filter ${t.Title}`} />}
           {t.More && <Link className="btn xs" to={t.More}>Open the full list</Link>}
@@ -165,7 +168,6 @@ function Table({ t }: { t: ObjTable }) {
       </div>
       {open && (
         <>
-          {t.Note && <p className="note ob-tnote">{t.Note}</p>}
           <div className="scroll">
             <table>
               <thead><tr>{t.Cols.map((c, i) => (
@@ -191,12 +193,170 @@ function Table({ t }: { t: ObjTable }) {
 const groupTitle: Record<string, string> = { latency: "Latency", load: "Load", iops: "IOPS", mbps: "Throughput", busy: "How busy", space: "Space", errors: "Errors", qos: "QoS", cp: "Consistency points", cpu: "CPU" };
 Object.assign(groupTitle, { domains: "CPU domains", fcp: "FC ports", b2b: "Back-to-back consistency points" }); // NetApp node and aggregate (obj_netapp.go)
 
+/** A tiny history line for a first-look tile. */
+export function Spark({ pts, tone, w = 120, h = 28 }: { pts?: [number, number][]; tone?: string; w?: number; h?: number }) {
+  if (!pts || pts.length < 2) return null;
+  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+  const x0 = xs[0], x1 = xs[xs.length - 1] || x0 + 1;
+  let lo = Math.min(...ys), hi = Math.max(...ys);
+  if (hi - lo < Math.abs(hi) * 0.05) { lo -= Math.abs(hi) * 0.05 || 1; hi += Math.abs(hi) * 0.05 || 1; }
+  const d = pts.map(([x, y], i) => `${i ? "L" : "M"}${(((x - x0) / (x1 - x0 || 1)) * w).toFixed(1)},${(h - 2 - ((y - lo) / (hi - lo || 1)) * (h - 4)).toFixed(1)}`).join("");
+  return <svg className={`ob-spark ${tone ?? ""}`} width="100%" height={h} viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" aria-hidden="true"><path d={d} /></svg>;
+}
+
+/** A first-look number: now, a sparkline, and one short line (normal, or the limit). */
+function FirstTile({ m, onOpen }: { m: ObjMetric; onOpen: () => void }) {
+  const lim = m.Limit && m.Now != null ? m.Now / m.Limit : null;
+  const x = m.Normal && m.Now != null && m.Normal > 0 ? m.Now / m.Normal : null;
+  const tip = [m.Note, `average ${fmtObj(m.Avg, m.Unit)}, ${m.Lower ? "low" : "peak"} ${fmtObj(m.Peak, m.Unit)}${m.PeakAt ? ` at ${fmtDateTime(m.PeakAt * 1000)}` : ""}`].filter(Boolean).join(". ");
+  return (
+    <button type="button" className={`ob-first ${m.Tone ?? ""}`} title={tip} onClick={onOpen}>
+      <small>{m.Label}</small>
+      <b className={m.Tone === "crit" ? "crit" : m.Tone === "warn" ? "warn" : undefined}>{fmtObj(m.Now, m.Unit)}</b>
+      <Spark pts={m.Points} tone={m.Tone} />
+      <span className="ob-sub">
+        {lim != null ? <span className={lim >= 0.95 ? "crit" : lim >= 0.8 ? "warn" : undefined}>{Math.round(lim * 100)}% of {m.LimitLabel ?? "limit"} {fmtObj(m.Limit, m.Unit)}</span>
+          : m.Normal != null ? <>normal {fmtObj(m.Normal, m.Unit)}{x != null && x >= 1.5 && !m.Lower ? <b className="ob-x"> ×{x.toFixed(1)}</b> : null}</>
+          : <>peak {fmtObj(m.Peak, m.Unit)}</>}
+      </span>
+      {m.Note && m.Tone && m.Tone !== "ok" && !/normal/i.test(m.Note) && !(lim != null && /limit|max/i.test(m.Note)) && <span className="ob-note">{m.Note}</span>}
+    </button>
+  );
+}
+
+const LINE_COLORS = ["#cf3f1c", "#4b3a9c", "#e8902a", "#2f6b3a", "#1f6f99", "#a35a0c", "#7a5c99", "#b0306a"];
+
+/** One member chart: a line per member (LUN, volume, device, port, VM), the busiest drawn strong,
+ *  with a legend that names each one, its now and average, and opens its page. */
+export function MemberChart({ set }: { set: ObjSeriesSet }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const plot = useRef<uPlot | null>(null);
+  const [hi, setHi] = useState<number | null>(null);
+  const lines = set.Lines ?? [];
+  const data = useMemo(() => {
+    const ts = [...new Set(lines.flatMap((l) => l.Points.map((p) => p[0])))].sort((a, b) => a - b);
+    const idx = new Map(ts.map((t, i) => [t, i]));
+    const cols = lines.map((l) => {
+      const c: (number | null)[] = new Array(ts.length).fill(null);
+      for (const [t, v] of l.Points) c[idx.get(t)!] = v;
+      return c;
+    });
+    return { ts, cols };
+  }, [lines]);
+  const color = (i: number) => (i < LINE_COLORS.length ? LINE_COLORS[i] : "#a59fb0");
+  useEffect(() => {
+    if (!ref.current || data.ts.length < 2) return;
+    const el = ref.current;
+    const series: uPlot.Series[] = [{}];
+    lines.forEach((l, i) => series.push({ label: l.Name, stroke: color(i), width: i < 5 ? 2 : 1, value: (_u, v) => fmtObj(v, set.Unit) }));
+    const u = new uPlot({
+      width: el.clientWidth || 600, height: 200, series, legend: { show: false },
+      axes: [{}, { size: 80, values: (_u, vs) => vs.map((v) => fmtObj(v, set.Unit)) }],
+      cursor: { drag: { x: false, y: false }, focus: { prox: 16 } }, focus: { alpha: 0.25 },
+      scales: { y: { range: (_u, lo, h) => [Math.min(0, lo), h > 0 ? h * 1.1 : 1] } },
+      hooks: { setSeries: [(_u, i) => setHi(i == null ? null : i - 1)] },
+    }, [data.ts, ...data.cols] as uPlot.AlignedData, el);
+    plot.current = u;
+    const ro = new ResizeObserver(() => u.setSize({ width: el.clientWidth, height: 200 }));
+    ro.observe(el);
+    return () => { ro.disconnect(); u.destroy(); plot.current = null; };
+  }, [data, lines, set.Unit]);
+  if (data.ts.length < 2) return null;
+  const focus = (i: number | null) => plot.current?.setSeries(i == null ? null : i + 1, { focus: true });
+  return (
+    <div className="ob-chart ob-mchart">
+      <h3>{set.Title}{set.Note && <span className="ob-i" title={set.Note}>i</span>}</h3>
+      <div ref={ref} />
+      <ol className="ob-legend" onMouseLeave={() => focus(null)}>
+        {lines.map((l, i) => (
+          <li key={l.Name} className={hi === i ? "on" : undefined} onMouseEnter={() => focus(i)}>
+            <i style={{ background: color(i) }} />
+            {l.Href ? <Link to={l.Href}>{l.Name}</Link> : <span>{l.Name}</span>}
+            <em title={`average ${fmtObj(l.Avg, set.Unit)}, peak ${fmtObj(l.Peak, set.Unit)}`}>{fmtObj(l.Now, set.Unit)}</em>
+          </li>
+        ))}
+        {(set.Others ?? 0) > 0 && <li className="muted">and {num(set.Others!)} quieter not drawn</li>}
+      </ol>
+    </div>
+  );
+}
+
+/** Member charts in a grid; a "heat" set is drawn as a heatmap (rows = members, columns = hours). */
+export function MemberCharts({ sets }: { sets: ObjSeriesSet[] }) {
+  if (!sets.length) return null;
+  const heat = sets.filter((x) => x.Key === "heat"), lines = sets.filter((x) => x.Key !== "heat");
+  return (
+    <>
+      {heat.map((x) => <Heatmap key={x.Key} set={x} />)}
+      {lines.length > 0 && <div className="ob-charts">{lines.map((x) => <MemberChart key={x.Key} set={x} />)}</div>}
+    </>
+  );
+}
+
+/** The colour of a % busy cell: sand when quiet, amber as it fills, red past 90%. */
+function heatColor(v: number | undefined): string {
+  if (v == null) return "transparent";
+  if (v >= 90) return "#cf3f1c";
+  if (v >= 70) return "#e8902a";
+  if (v >= 50) return "#f2b766";
+  if (v >= 30) return "#f6dcae";
+  return "#efe6da";
+}
+
+/** Rows = ports, columns = hours, colour = % busy. A row with an hour at 70% or more is flagged. */
+export function Heatmap({ set }: { set: ObjSeriesSet }) {
+  const lines = set.Lines ?? [];
+  const hours = [...new Set(lines.flatMap((l) => l.Points.map((p) => p[0])))].sort((a, b) => a - b).slice(-25);
+  if (!lines.length || !hours.length) return null;
+  const hh = (t: number) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit" });
+  return (
+    <div className="ob-heat">
+      <h3>{set.Title}{set.Note && <span className="ob-i" title={set.Note}>i</span>}</h3>
+      <div className="ob-heat-grid" style={{ gridTemplateColumns: `minmax(150px, 230px) repeat(${hours.length}, minmax(14px, 1fr)) 64px` }} role="table" aria-label={set.Title}>
+        <span className="ob-heat-h" role="columnheader">Port</span>
+        {hours.map((t, i) => <span key={t} className="ob-heat-h c" role="columnheader">{i % 3 === 0 ? hh(t) : ""}</span>)}
+        <span className="ob-heat-h c" role="columnheader">Peak</span>
+        {lines.map((l) => {
+          const by = new Map(l.Points.map((p) => [p[0], p[1]]));
+          return [
+            <span key={`${l.Name}-n`} className="ob-heat-n" role="rowheader">{l.Href ? <Link to={l.Href}>{l.Name}</Link> : l.Name}{l.Peak >= 70 && <span className={`ob-hot ${l.Peak >= 90 ? "b-crit" : "b-warn"}`}>hot</span>}</span>,
+            ...hours.map((t) => { const v = by.get(t); return <span key={`${l.Name}-${t}`} className="ob-heat-c" style={{ background: heatColor(v) }} title={`${l.Name} ${hh(t)}: ${v == null ? "no data" : `${Math.round(v)}% busy`}`} role="cell" />; }),
+            <span key={`${l.Name}-p`} className={`ob-heat-p ${l.Peak >= 90 ? "crit" : l.Peak >= 70 ? "warn" : ""}`} role="cell">{Math.round(l.Peak)}%</span>,
+          ];
+        })}
+      </div>
+      <p className="ob-heat-key">
+        {[["under 30%", 10], ["30-50%", 40], ["50-70%", 60], ["70-90%", 80], ["90% and over", 95]].map(([l, v]) => <span key={l as string}><i style={{ background: heatColor(v as number) }} />{l}</span>)}
+        {(set.Others ?? 0) > 0 && <span className="muted">{num(set.Others!)} quieter ports not drawn</span>}
+      </p>
+    </div>
+  );
+}
+
+// Which tab a table goes on when the API does not say (by its Key).
+const TAB_OF: Record<string, string> = {
+  vms: "vms", slow: "vms", pods: "vms", claims: "vms",
+  ports: "ports", fcp: "ports", lifs: "ports", siblings: "ports", hosts: "ports", igroups: "ports", masking: "ports", sdcs: "ports", zones: "ports", shared: "ports",
+  luns: "members", volumes: "members", devices: "members", members: "members", aggrs: "members", pools: "members", nodes: "members",
+  pds: "members", sds: "members", views: "members", datastores: "members", clusters: "members", arrays: "members",
+};
+const MEMBER_WORD: Record<string, string> = {
+  luns: "LUNs", volumes: "Volumes", devices: "Devices", members: "Members", aggrs: "Aggregates", pools: "Pools", nodes: "Nodes",
+  pds: "Protection domains", sds: "Storage servers", views: "Views", datastores: "Datastores", clusters: "Clusters", arrays: "Arrays",
+};
+const tabOf = (t: ObjTable) => t.Tab || TAB_OF[t.Key] || "about";
+
+type TabDef = { key: string; label: string; crit: number; warn: number };
+
+const toneCount = (tables: ObjTable[], tone: string) => tables.reduce((n, t) => n + (t.Rows ?? []).filter((r) => r.Tone === tone || r.Cells.some((c) => c.Tone === tone)).length, 0);
+
 export function ObjectPage() {
   const { kind = "" } = useParams();
   const loc = useLocation();
   const params = new URLSearchParams(loc.search);
-  const [rng, setRng] = useState(params.get("range") || "6h");
+  const [{ tab, range: rng }, set] = useUrlState({ tab: "", range: "6h" });
   params.delete("range");
+  params.delete("tab");
   const key = params.toString();
   const q = useQuery({
     queryKey: ["obj", kind, key, rng],
@@ -207,6 +367,8 @@ export function ObjectPage() {
   if (q.isError) return <Failed error={q.error} onRetry={() => q.refetch()} />;
   const d = q.data;
   const ms = d.Metrics ?? [];
+  const tables = d.Tables ?? [];
+  const series = d.Series ?? [];
   // One chart per group and unit.
   const groups = new Map<string, ObjMetric[]>();
   for (const m of ms) {
@@ -214,7 +376,40 @@ export function ObjectPage() {
     const g = `${m.Group}|${m.Unit}`;
     groups.set(g, [...(groups.get(g) ?? []), m]);
   }
+  // First look: the numbers in trouble first, then the page's own order, at most 6.
+  const rank = (m: ObjMetric) => (m.Tone === "crit" ? 0 : m.Tone === "warn" ? 1 : 2);
+  const first = ms.map((m, i) => ({ m, i })).sort((a, b) => rank(a.m) - rank(b.m) || a.i - b.i).slice(0, 6).sort((a, b) => a.i - b.i).map((x) => x.m);
+
+  const byTab = (k: string) => {
+    const all = tables.filter((t) => tabOf(t) === k);
+    const full = all.filter((t) => t.Total > 0 || (t.Rows?.length ?? 0) > 0);
+    return full.length ? full : all.slice(0, 1);
+  };
+  const tabs: TabDef[] = [];
+  const memberTables = byTab("members");
+  const add = (k: string, label: string, ts: ObjTable[], extraCrit = 0, extraWarn = 0) =>
+    tabs.push({ key: k, label, crit: toneCount(ts, "crit") + extraCrit, warn: toneCount(ts, "warn") + extraWarn });
+  const seriesOn = (k: string) => series.filter((x) => (x.Tab || "graphs") === k);
+  if (memberTables.length) add("members", MEMBER_WORD[memberTables[0].Key] ?? memberTables[0].Title, memberTables);
+  if (byTab("vms").length || seriesOn("vms").length) add("vms", "VMs", byTab("vms"));
+  if (byTab("ports").length || seriesOn("ports").length) add("ports", byTab("ports").every((t) => ["ports", "fcp", "lifs", "siblings"].includes(t.Key)) ? "Ports" : "Hosts and ports", byTab("ports"));
+  if (groups.size || seriesOn("graphs").length) add("graphs", "Graphs", [], ms.filter((m) => m.Tone === "crit").length, ms.filter((m) => m.Tone === "warn").length);
+  const about = byTab("about");
+  if ((d.Facts?.length ?? 0) || about.length || (d.Notes?.length ?? 0))
+    add("about", "About", about, (d.Facts ?? []).filter((f) => f.Tone === "crit").length, (d.Facts ?? []).filter((f) => f.Tone === "warn").length);
+  const keys = tabs.map((t) => t.key);
+  // Series for a tab that is not shown go on Graphs.
+  const seriesFor = (k: string) => series.filter((x) => { const t = keys.includes(x.Tab || "graphs") ? x.Tab || "graphs" : "graphs"; return t === k; });
+  const cur = keys.includes(tab) ? tab : (keys[0] ?? "");
+  const go = (k: string) => set({ tab: k });
   const v = d.Verdict;
+  const said = [v.Title, ...(v.Lines ?? []).map((l) => l.Text)].join("\n").toLowerCase();
+  const notSaid = (d.Problems ?? []).filter((p) => !said.includes(p.Text.toLowerCase()));
+  const problems = notSaid.filter((p) => p.Tone === "crit" || p.Tone === "warn");
+  const infos = notSaid.filter((p) => !(p.Tone === "crit" || p.Tone === "warn"));
+  const vlines = [...(v.Lines ?? []).filter((l) => !v.Title.toLowerCase().includes(l.Text.toLowerCase())), ...infos];
+  const rangeWords = RANGES.find((r) => r[0] === rng)?.[1] ?? rng;
+
   return (
     <div className="ob">
       <nav className="ob-up" aria-label="Where it sits">
@@ -225,7 +420,6 @@ export function ObjectPage() {
       <div className="pagehead">
         <div>
           <div className="ttl">{d.Concept && d.Concept !== d.KindLabel ? <span className="tag ob-concept" title={d.ConceptOf}>{d.Concept}</span> : null}<span className="tag info" title={d.ConceptOf}>{d.KindLabel}</span><h1>{d.Name}</h1></div>
-          {d.ConceptOf && <p className="note" style={{ margin: 0 }}>{d.ConceptOf}</p>}
           {d.Sub && <p className="note" style={{ margin: 0 }}>{d.Sub}</p>}
         </div>
         <div className="ob-acts">
@@ -234,56 +428,85 @@ export function ObjectPage() {
       </div>
 
       <section className={`pn ob-verdict ${v.Tone}`} aria-label="Is it normal">
-        <h2><Tone t={v.Tone} /> {v.Title}</h2>
-        {(v.Lines?.length ?? 0) > 0 && (
+        <div className="ob-vrow">
+          <h2><Tone t={v.Tone} /> {v.Title}</h2>
+          <div className="tools seg" role="group" aria-label="Time range">
+            {RANGES.map(([k, l]) => <button key={k} type="button" className={`btn xs${rng === k ? " primary" : ""}`} aria-pressed={rng === k} onClick={() => set({ range: k })}>{l}</button>)}
+          </div>
+        </div>
+        {vlines.length > 0 && (
           <ul>
-            {v.Lines!.map((l, i) => (
+            {vlines.map((l, i) => (
               <li key={i}><Tone t={l.Tone} /> <span>{l.Text}{l.Href && <> <Link to={l.Href}>{l.LinkText || "Open"}</Link></>}</span></li>
             ))}
           </ul>
         )}
+        {first.length > 0 && (
+          <div className="ob-firsts" aria-label="First look">
+            {first.map((m) => <FirstTile key={m.Key} m={m} onOpen={() => go("graphs")} />)}
+          </div>
+        )}
       </section>
 
-      {ms.length > 0 && (
-        <section className="pn" aria-labelledby="ob-h-now">
-          <div className="ph">
-            <h2 id="ob-h-now">Its numbers</h2>
-            <div className="tools seg" role="group" aria-label="Time range">
-              {RANGES.map(([k, l]) => <button key={k} type="button" className={`btn xs${rng === k ? " primary" : ""}`} aria-pressed={rng === k} onClick={() => setRng(k)}>{l}</button>)}
-            </div>
-          </div>
-          <div className="ob-tiles">{ms.map((m) => <Tile key={m.Key} m={m} />)}</div>
-          <p className="note ob-tnote">Now is the last sample; average and peak over the last {RANGES.find((r) => r[0] === rng)?.[1] ?? rng}; normal is the median of the 7 days before.</p>
-          <div className="ob-charts">
-            {[...groups.entries()].map(([g, list]) => <Chart key={g} ms={list} title={groupTitle[list[0].Group] ?? list[0].Group} />)}
-          </div>
-        </section>
-      )}
-
-      {(d.Problems?.length ?? 0) > 0 && (
-        <section className="pn" aria-labelledby="ob-h-prob">
-          <div className="ph"><h2 id="ob-h-prob">Problems</h2><span className="count">{d.Problems!.length}</span></div>
+      {problems.length > 0 && (
+        <section className="pn ob-probs" aria-labelledby="ob-h-prob">
+          <div className="ph"><h2 id="ob-h-prob">{problems.length === (d.Problems?.length ?? 0) ? "Problems" : "Other problems"}</h2><span className="count">{problems.length}</span></div>
           <ul className="ob-lines">
-            {d.Problems!.map((p, i) => <li key={i}><Tone t={p.Tone} /> <span>{p.Text}{p.Href && <> <Link to={p.Href}>{p.LinkText || "Open"}</Link></>}</span></li>)}
+            {problems.map((p, i) => <li key={i}><Tone t={p.Tone} /> <span>{p.Text}{p.Href && <> <Link to={p.Href}>{p.LinkText || "Open"}</Link></>}</span></li>)}
           </ul>
         </section>
       )}
 
-      {(d.Facts?.length ?? 0) > 0 && (
-        <section className="pn" aria-labelledby="ob-h-facts">
-          <div className="ph"><h2 id="ob-h-facts">About it</h2></div>
-          <dl className="ob-facts">
-            {d.Facts!.map((f, i) => (
-              <div key={i} title={f.Title}><dt>{f.Label}</dt><dd className={f.Tone === "crit" ? "crit" : f.Tone === "warn" ? "warn" : undefined}>{f.Href ? <Link to={f.Href}>{f.Value}</Link> : f.Value || <span className="muted">–</span>}</dd></div>
-            ))}
-          </dl>
+      {tabs.length > 0 && (
+        <section className="pn ob-tabs">
+          <div className="ph tabbed">
+            <div className="tabs" role="tablist" aria-label={`About ${d.Name}`}>
+              {tabs.map((t) => (
+                <button key={t.key} id={`ob-tab-${t.key}`} role="tab" type="button" aria-selected={cur === t.key} aria-controls="ob-panel" tabIndex={cur === t.key ? 0 : -1} onClick={() => go(t.key)}>
+                  {t.label}
+                  {t.crit > 0 ? <span className="ob-badge b-crit" title={`${t.crit} in trouble`}>{t.crit}</span> : t.warn > 0 ? <span className="ob-badge b-warn" title={`${t.warn} to watch`}>{t.warn}</span> : null}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div id="ob-panel" role="tabpanel" aria-labelledby={`ob-tab-${cur}`} className="ob-panel fadein" key={cur}>
+            {cur === "graphs" && (
+              <>
+                <MemberCharts sets={seriesFor("graphs")} />
+                {groups.size > 0 && <div className="ob-charts">{[...groups.entries()].map(([g, list]) => <Chart key={g} ms={list} title={groupTitle[list[0].Group] ?? list[0].Group} />)}</div>}
+                {ms.length > 0 && (
+                  <details className="ob-all">
+                    <summary>Every number in detail ({ms.length})</summary>
+                    <div className="ob-tiles">{ms.map((m) => <Tile key={m.Key} m={m} />)}</div>
+                    <p className="note ob-tnote">Now is the last sample; average and peak over the last {rangeWords}; normal is the median of the 7 days before.</p>
+                  </details>
+                )}
+              </>
+            )}
+            {(cur === "members" || cur === "vms" || cur === "ports") && (
+              <>
+                <MemberCharts sets={seriesFor(cur)} />
+                {byTab(cur).map((t) => <Table key={t.Key + t.Title} t={t} />)}
+              </>
+            )}
+            {cur === "about" && (
+              <>
+                {(d.Facts?.length ?? 0) > 0 && (
+                  <dl className="ob-facts">
+                    {d.Facts!.map((f, i) => (
+                      <div key={i} title={f.Title}><dt>{f.Label}</dt><dd className={f.Tone === "crit" ? "crit" : f.Tone === "warn" ? "warn" : undefined}>{f.Href ? <Link to={f.Href}>{f.Value}</Link> : f.Value || <span className="muted">–</span>}</dd></div>
+                    ))}
+                  </dl>
+                )}
+                {d.ConceptOf && <p className="note ob-tnote"><b>{d.Concept}:</b> {d.ConceptOf}</p>}
+                {about.map((t) => <Table key={t.Key + t.Title} t={t} folded />)}
+                {(d.Notes?.length ?? 0) > 0 && (
+                  <details className="ob-notes"><summary>What SANset cannot see here</summary><ul>{d.Notes!.map((n, i) => <li key={i}>{n}</li>)}</ul></details>
+                )}
+              </>
+            )}
+          </div>
         </section>
-      )}
-
-      {(d.Tables ?? []).map((t) => <Table key={t.Key} t={t} />)}
-
-      {(d.Notes?.length ?? 0) > 0 && (
-        <details className="pn ob-notes"><summary>What SANset cannot see here</summary><ul>{d.Notes!.map((n, i) => <li key={i}>{n}</li>)}</ul></details>
       )}
     </div>
   );

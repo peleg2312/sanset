@@ -23,6 +23,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -95,6 +96,7 @@ func pathISL(paths []topology.PathRow) bool {
 func (s *Server) hostFabHops(ctx context.Context, t *topology.Snapshot, d *topology.VMDetail, out *Diagnosis, all *[]DiagHop) {
 	hf := &hostFabDiag{isl: pathISL(d.Paths), neighbour: map[string]string{}}
 	out.hf = hf
+	out.ipOnly = ipOnlyPaths(d.Paths)
 	if s.Metrics == nil {
 		return
 	}
@@ -168,6 +170,12 @@ func fiID(it *DiagItem) string {
 	return dom + "/" + side
 }
 
+// ipOnlyPaths says whether every disk of a VM goes over IP (PowerFlex SDC:
+// rows with no HBA). No rows is not "IP only": nothing is known.
+func ipOnlyPaths(paths []topology.PathRow) bool {
+	return len(paths) > 0 && !slices.ContainsFunc(paths, func(p topology.PathRow) bool { return p.WWPN != "" })
+}
+
 // hbaHopOf builds "ESXi HBAs" from the host's per-HBA latency: each HBA
 // against the fastest other one that carries I/O. Pure, for tests.
 func hbaHopOf(host string, hbas []ESXHBA, paths []topology.PathRow) *DiagHop {
@@ -177,6 +185,11 @@ func hbaHopOf(host string, hbas []ESXHBA, paths []topology.PathRow) *DiagHop {
 		iops   float64
 		where  string
 		fabric string
+	}
+	// A VM whose disks all go over IP (PowerFlex SDC) uses no HBA: the host's
+	// FC HBAs carry other VMs' I/O, not its own, so they are no step of its path.
+	if ipOnlyPaths(paths) {
+		return nil
 	}
 	var rows []row
 	for _, h := range hbas {

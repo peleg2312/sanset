@@ -119,7 +119,9 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
 }) {
   const name = d.Name;
   const w = hops?.Write;
-  const speed = plainSpeed(w?.Now, w?.Normal);
+  // Writes, and reads too where they matter (slow, off their normal, or well over writes): a VM that is
+  // slow on reads only must not read "as usual" from its write number.
+  const speed = vmSpeedText(w, hops?.Read, !!dg?.VM.SlowRead);
   const slow = !!dg?.VM.Slow || vmSt === "crit";
   const v = dg?.Verdict;
   const culprit = slow ? culpritOf(dg, d, dg?.VC ?? "", disks) : undefined;
@@ -137,7 +139,7 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
   const checks: Check[] = [];
   checks.push({
     k: "speed", label: "Speed now", tone: hopsPending ? "pending" : vmSt,
-    text: hopsPending ? "checking…" : w?.Now != null ? <>Disks answer in {speed}</> : noAria ? "No speed data: Aria is not set up" : ariaDown || "Aria has no samples for it (powered off, a template, or just added)",
+    text: hopsPending ? "checking…" : w?.Now != null ? <>Disks answer{/^(reads|writes) /.test(speed) ? ": " : " in "}{speed}</> : noAria ? "No speed data: Aria is not set up" : ariaDown || "Aria has no samples for it (powered off, a template, or just added)",
     onOpen: () => open("why"), open: "Why",
   });
   const peak = dg?.VM.WritePeak;
@@ -241,13 +243,34 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
   return <Answer tone={tone} headline={headline} lines={lines} checks={checks} />;
 }
 
+type Lat = { Now: number | null; Normal: number | null } | undefined;
+
+/** Reads matter next to writes: slow, 1.5 times their normal or more, or 1.5 times the writes (and 1 ms or more). */
+export function readMatters(r: Lat, writeNow: number | null | undefined, slowRead: boolean): boolean {
+  if (r?.Now == null) return false;
+  if (slowRead) return true;
+  if (r.Normal != null && r.Normal > 0 && r.Now / r.Normal >= 1.5 && r.Now >= 1) return true;
+  return writeNow != null && r.Now >= 1 && r.Now >= 1.5 * writeNow;
+}
+
+/** "0.8 ms, as usual (1 ms)", with reads named next to writes where they matter. */
+export function vmSpeedText(w: Lat, r: Lat, slowRead: boolean): string {
+  const ws = plainSpeed(w?.Now, w?.Normal);
+  // Reads are always named when read: a summary with writes only hid them (both are what the VM feels).
+  if (r?.Now == null && !readMatters(r, w?.Now, slowRead)) return ws;
+  const rs = plainSpeed(r?.Now, r?.Normal);
+  if (!ws) return `reads ${rs}`;
+  return slowRead ? `reads ${rs}; writes ${ws}` : `writes ${ws}; reads ${rs}`;
+}
+
 /** The simple path: VM, ESXi host, SAN network (fabric A and B), array, storage. */
 export function vmStops(d: VMDetail, vc: string, disks: Disk[], plats: string[], fabrics: string[], hbas: number, upHBAs: number,
   fc: VMDetail["Paths"], dg: Diagnosis | undefined, vmSt: "crit" | "warn" | "ok" | "none", pending: boolean, openPath: () => void): Stop[] {
   const stops: Stop[] = [];
   const t = (k: string): Tone => (pending ? "pending" : stopTone(dg, k));
-  const w = dg?.VM.WriteNow;
-  stops.push({ key: "vm", title: "VM", name: d.Name, sub: w != null ? `${fmtMs(w)} per write` : "no speed data", tone: pending ? "pending" : vmSt });
+  const w = dg?.VM.WriteNow, r = dg?.VM.ReadNow;
+  const readsToo = r != null; // writes and reads both, whenever reads were read
+  stops.push({ key: "vm", title: "VM", name: d.Name, sub: w != null ? `${fmtMs(w)} per write${readsToo ? `, ${fmtMs(r)} per read` : ""}` : r != null ? `${fmtMs(r)} per read` : "no speed data", tone: pending ? "pending" : vmSt });
   stops.push({ key: "host", title: "ESXi host", term: "esxi", name: short(d.Host), sub: d.Cluster, tone: t("host"), to: `/hosts/${enc(vc)}/${enc(d.Host)}` });
   const ip = disks.some((x) => x.ip);
   if (hbas > 0) {
@@ -276,17 +299,26 @@ export function vmStops(d: VMDetail, vc: string, disks: Disk[], plats: string[],
     stops.push({ key: "array", title: plats.length === 1 ? `${plats[0]} array` : "Arrays", name: arrays.length === 1 ? (plats.length === 1 ? arrays[0] : arrayLabel(arrays[0])) : `${arrays.length} arrays`,
       sub: arrays.length === 1 ? undefined : arrays.map(arrayLabel).join(", "), tone: t("array"), to: arrays.length === 1 ? arrayLink(arrays[0]) : undefined, onOpen: arrays.length > 1 ? openPath : undefined });
   }
-  const groups = [...new Set(disks.map((x) => (x.platform === "powerflex" ? x.pfPool : x.platform === "netapp" ? x.na?.Volume ?? "" : x.group)).filter(Boolean))];
+  const groupOf = (x: (typeof disks)[number]) => (x.platform === "powerflex" ? x.pfPool : x.platform === "netapp" ? x.na?.Volume ?? "" : x.group) ?? "";
+  const groupHref = (x: (typeof disks)[number]) => x.platform === "powerflex" ? objLink("pflex-pool", { system: x.pfSystem, pool: x.pfPool })
+    : x.platform === "netapp" ? objLink("netapp-volume", { cluster: x.na?.Cluster, svm: x.na?.SVM, volume: x.na?.Volume })
+    : objLink("pmax-sg", { array: x.array, sg: x.group });
+  const groups = [...new Set(disks.map(groupOf).filter(Boolean))];
   // No numbers for its storage yet (array not pulled yet): grey "not measured yet", never a green tick.
   const sst = storageStopTone(t("storage"), dg?.ArrayUnread, pending);
   if (disks.length) {
     const one = plats.length === 1 ? plats[0] : "";
     const what = one === "PowerFlex" ? "Pool" : one === "NetApp" ? "Volume" : one === "PowerMax" ? "Storage group" : "Storage";
     const home = disks.find((x) => x.via === "datastore");
+    // The stop opens the group's own page (storage group, NetApp volume, PowerFlex pool), not a LUN page:
+    // the first group by the VM's home disk, "and N more" for the rest.
+    const first = disks.find((x) => x.via === "datastore" && groupOf(x)) ?? disks.find((x) => groupOf(x));
+    const gName = first ? groupOf(first) : "";
+    const more = groups.length - 1;
     stops.push({ key: "storage", title: what, term: one === "PowerMax" ? "sg" : one === "NetApp" ? "volume" : undefined,
-      name: groups.length === 1 ? groups[0] : groups.length ? `${groups.length} groups` : `${disks.length} LUNs`,
+      name: gName ? (more > 0 ? `${gName} and ${more} more` : gName) : `${disks.length} LUNs`,
       sub: sst.unread ? "not measured yet" : `${disks.length} disk${disks.length > 1 ? "s" : ""}${disks.some((x) => x.via === "rdm") ? `, ${disks.filter((x) => x.via === "rdm").length} RDM` : ""}`,
-      tone: sst.tone, to: home ? `/luns/${enc(home.naa)}` : undefined, onOpen: home ? undefined : openPath });
+      tone: sst.tone, to: first ? groupHref(first) : home ? `/luns/${enc(home.naa)}` : undefined, onOpen: first || home ? undefined : openPath });
   }
   return stops;
 }

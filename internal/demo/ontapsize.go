@@ -179,5 +179,6 @@ func (e *Estate) ontapInventory() {
 			inv.LunMaps = append(inv.LunMaps, ontap.LunMap{Cluster: naCluster, SVM: naSVM, Volume: l.Volume, LUN: l.LUN, Igroup: "ig_smart", Nodes: []string{naNodes[0], naNodes[1]}})
 		}
 	}
+	e.naIgroups(inv) // igroups and LUN maps for the ESXi LUNs (netapp_igroups.go)
 	e.Inputs.ONTAP = inv
 }
