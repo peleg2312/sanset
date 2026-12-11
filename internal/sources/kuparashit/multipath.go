@@ -422,6 +422,15 @@ func (h *Host) UnmarshalJSON(b []byte) error {
 	if v, ok := raw["fc_paths"]; ok {
 		h.ITs = parseITs(v)
 	}
+	nk := map[string]json.RawMessage{} // NVMe-oF controllers (nvme.go), under any spelling of the key
+	for k, v := range raw {
+		nk[normKey(k)] = v
+	}
+	for _, k := range nvmeContainerKeys {
+		if v, ok := nk[k]; ok && len(h.NVMe) == 0 {
+			h.NVMe = parseNVMe(v)
+		}
+	}
 	// HBAs.
 	for _, k := range hbaContainerKeys {
 		if v, ok := raw[k]; ok && records(v, func(key string, f map[string]json.RawMessage) {

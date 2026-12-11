@@ -591,3 +591,9 @@ policy pg_gold, FC LIFs lab_fc_01/02), a lab MDS switch (NX-API, :19061: fc1/1-8
 lab_z_esx01 VSAN 10 basic zoning, lab_z_esx02 VSAN 20 enhanced) and a vCenter simulator (:19062), all
 https, and writes `<dir>/gamelab.yaml` (the `game_lab` section; `export SANSET_LAB_PW=lab-only`). Used by
 `TestGameLab` and for trying lab mode (docs/gamedays.md, "Lab mode").
+
+## NVMe-oF hosts
+Every 20th ESXi cluster (index 3, 23, ...; not a NetApp one) reaches its PowerMax devices over NVMe/TCP: datastores
+are `eui.<nguid>`, two TCP controllers per host on 10.50.x and 10.51.x (the first host's second one inaccessible),
+and Unisphere 10.5 servers give the volume `nguid`. NetApp namespaces get NVMe/FC controllers per HBA and LIF,
+optimized on the namespace's node. The kuparashit export carries them as `NVMe Controllers` (docs/nvme-paths.md).

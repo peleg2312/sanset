@@ -708,10 +708,14 @@ func (s *Snapshot) impactFC(ctx context.Context, d *down, kinds map[string]bool,
 		// VMs on a host whose export lists no HBA WWPNs have no lane to place:
 		// a switch, port or array window may well cut them.
 		var n int
+		nvme := "" // a namespace the host reaches over NVMe/TCP has its lane (nvme.go): not unknown
+		if s.hasTable(ctx, "nvme_paths") {
+			nvme = " AND NOT EXISTS (SELECT 1 FROM nvme_paths np WHERE np.host_id = v.host_id AND np.lun_id = l.id)"
+		}
 		if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM vms v WHERE v.host_id IS NOT NULL
 AND NOT EXISTS (SELECT 1 FROM hbas h WHERE h.host_id = v.host_id)
 AND EXISTS (SELECT 1 FROM vm_datastores vd JOIN ds_devices dd ON dd.ds_id = vd.ds_id JOIN luns l ON l.naa = dd.naa
-  WHERE vd.vm_id = v.id AND NOT EXISTS (SELECT 1 FROM pflex_volumes f WHERE f.lun_id = l.id))`).Scan(&n); err != nil {
+  WHERE vd.vm_id = v.id AND NOT EXISTS (SELECT 1 FROM pflex_volumes f WHERE f.lun_id = l.id)`+nvme+`)`).Scan(&n); err != nil {
 			return nil, err
 		}
 		if n > 0 && im.Unknown == 0 {

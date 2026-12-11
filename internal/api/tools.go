@@ -1059,6 +1059,36 @@ var toolList = []Tool{
 		},
 	},
 	{
+		Name: "nvme_paths", Title: "NVMe-oF subsystems and paths",
+		Description: "NVMe/FC and NVMe/TCP paths of ESXi hosts (docs/nvme-paths.md). Without nqn, host or naa: the subsystems hosts are connected to " +
+			"(NQN, array or ONTAP cluster, transports, hosts, namespaces, paths by ANA state). With them: one row per host, controller and namespace " +
+			"(adapter, transport, target IP:port or array port WWPN, namespace id, ANA state optimized/non-optimized/inaccessible). " +
+			"NVMe/TCP paths use no HBA, FI or switch: fabric failures do not cut them. Answers 'which hosts use NVMe/TCP to this array', 'any NVMe path not optimized'.",
+		Schema: obj(map[string]any{
+			"nqn":       pStr("a subsystem NQN, exactly"),
+			"vcenter":   pStr("with host: the host's vCenter"),
+			"host":      pStr("an ESXi host name"),
+			"naa":       pStr("a device id (eui., uuid. or naa.)"),
+			"state":     pStr("'problem' for paths not optimized, or one ANA state"),
+			"transport": pEnum("fc, tcp or rdma", "fc", "tcp", "rdma"),
+			"query":     pStr("subsystem list only: part of an NQN, array or vendor"),
+			"limit":     pInt("rows, default 50, at most 100"), "offset": pInt("rows to skip"),
+		}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			if a.str("nqn")+a.str("host")+a.str("naa")+a.str("state")+a.str("transport") == "" {
+				return s.get(ctx, "/api/nvme/subsystems", url.Values{"q": {a.str("query")}})
+			}
+			q := pageArgs(a, 50)
+			for k, v := range map[string]string{"nqn": a.str("nqn"), "vc": a.str("vcenter"), "host": a.str("host"), "naa": a.str("naa"),
+				"state": a.str("state"), "transport": a.str("transport")} {
+				if v != "" {
+					q.Set(k, v)
+				}
+			}
+			return s.get(ctx, "/api/nvme/paths", q)
+		},
+	},
+	{
 		Name: "check_change", Title: "Check a change plan",
 		Description: "Checks a whole change plan (a CAB ticket or notes, pasted as text) step by step: which VMs lose every path or drop to one path, " +
 			"hosts whose cluster peers already miss a path, LUNs in a removal list that are still in use, PowerFlex SDS, protection domain, pool or gateway steps (rebuild, two SDSs of one domain), and steps that are safe alone but not in one window. " +

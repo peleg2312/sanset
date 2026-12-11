@@ -96,6 +96,9 @@ func (s *Snapshot) igroups(ctx context.Context, rows []PathRow) igroupView {
 // and an eui. id (PowerFlex, NVMe) is not known; a NetApp LUN whose HBAs are
 // zoned only to another vendor's ports is not known either.
 func transportOf(r *PathRow, ig igroupView) (string, string) {
+	if t, why, ok := nvmeTransport(r); ok { // ESXi's own NVMe controllers say (nvme.go)
+		return t, why
+	}
 	switch r.Platform {
 	case "powerflex":
 		return TransportIP, ""
@@ -153,7 +156,7 @@ func transportOf(r *PathRow, ig igroupView) (string, string) {
 // euiLike: an eui.* id, or a bare 32-hex id NormNAA wrote as naa.<hex> that
 // no NAA can be (an NAA of 32 digits is type 6): a PowerFlex or NVMe id.
 func euiLike(naa string) bool {
-	if strings.HasPrefix(naa, "eui.") {
+	if strings.HasPrefix(naa, "eui.") || strings.HasPrefix(naa, "uuid.") {
 		return true
 	}
 	h, ok := strings.CutPrefix(naa, "naa.")

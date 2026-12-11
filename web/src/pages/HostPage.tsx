@@ -1,5 +1,6 @@
 import { PageTabs } from "../components/PageTabs";
 import { fiQ, hostPortsQ, hostQ } from "../queries";
+import { NvmePaths } from "../components/NvmePaths";
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQueries, useQuery } from "@tanstack/react-query";
@@ -301,6 +302,7 @@ function HostPageNow() {
       <PathLatencyBlock host={`${d.VC}/${d.Name}`} />
       <HostPathsCard vc={d.VC} name={d.Name} />
       <PathIOCard vc={d.VC} host={d.Name} />
+      <NvmePaths params={{ vc: d.VC, host: d.Name }} show={["device", "subsystem"]} title="NVMe controllers" />
         </> },
         { key: "maint", label: "Before maintenance", ids: ["h-before"], node: <>
         <section className="pn" aria-labelledby="h-before">
