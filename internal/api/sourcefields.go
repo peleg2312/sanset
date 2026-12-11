@@ -316,7 +316,24 @@ func (s *Server) fieldsCached(ctx context.Context) *fieldsSet {
 // sourceFields answers /api/sources/fields: every source's line and
 // missing fields; ?source=<type>&instance=<name> (or ?all=1) adds every field.
 func (s *Server) sourceFields(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, s.fieldsView(r.Context(), r.URL.Query().Get("source"), r.URL.Query().Get("instance"), r.URL.Query().Get("all") == "1"))
+	out := s.fieldsView(r.Context(), r.URL.Query().Get("source"), r.URL.Query().Get("instance"), r.URL.Query().Get("all") == "1")
+	if r.URL.Query().Get("site") != "" {
+		// With site=: only the instances at that site, or at none known (docs/sites.md).
+		if ref, err := s.Snaps.Acquire(); err == nil {
+			defer ref.Release()
+			site, err := siteParam(w, r, ref.Snap)
+			if err != nil {
+				writeErr(w, http.StatusBadRequest, err)
+				return
+			}
+			names := nameSitesOf(r, ref.Snap)
+			out.Sources = slices.DeleteFunc(out.Sources, func(sf SourceFields) bool {
+				at := siteOfName(sf.Instance, names)
+				return at != "" && at != site
+			})
+		}
+	}
+	writeJSON(w, out)
 }
 
 func (s *Server) fieldsView(ctx context.Context, source, instance string, all bool) fieldsSet {

@@ -131,6 +131,12 @@ var speedFills = map[string]string{
 	"GET /api/brain/file":                           "/api/brain/file?path={brainfile}",
 	"GET /api/advisories/docs/{id}":                 "/api/advisories/docs/{advdoc}",
 	"GET /api/system/upgrade/check":                 "/api/system/upgrade/check?size=1000",
+	"GET /api/arrays/{name}/decommission":           "/api/arrays/{array}/decommission",
+	"GET /api/hosts/{vc}/{name}/paths/io":           "/api/hosts/{hvc}/{host}/paths/io?range=1h",
+	"GET /api/hosts/{vc}/{name}/paths/live":         "/api/hosts/{hvc}/{host}/paths/live",
+	"GET /api/migrations/{id}":                      "/api/migrations/{migration}",
+	"GET /api/migrations/{id}/csv":                  "/api/migrations/{migration}/csv",
+	"GET /api/ticket":                               "/api/ticket?kind=incident&id={incident}",
 }
 
 // routeMuxPatterns reads every pattern registered on mux from the router
@@ -348,6 +354,7 @@ func pickTargets(t testing.TB, get speedGetter) map[string]string {
 	set("pv", jstr(pvs, "Rows", 0, "PV"))
 	set("brainfile", jstr(ask("/api/brain"), "Docs", 0, "Path"))
 	set("advdoc", jstr(ask("/api/advisories"), "Docs", 0, "ID"))
+	set("migration", jstr(ask("/api/migrations"), "Migrations", 0, "ID"))
 	return tg
 }
 
@@ -447,6 +454,15 @@ func demoSpeedServer(t testing.TB, sc demo.Scale) (*Server, http.Handler) {
 	s.Memory = &MemoryConf{Engine: &memory.Engine{Store: &MemStore{}}, Seed: e.MemoryWithTuner()}
 	s.Investigations = &InvestigateConf{Book: &investigate.Book{Store: &MemStore{}}}
 	s.Games = &GameBook{Store: &MemStore{}}
+	// The migration tracker's sample, as the browser demo seeds it (cmd/sanset-wasm).
+	s.SetMigrations(&MigrationBook{Store: &MemStore{}, Seed: func() []Migration {
+		sm, ok := e.SampleMigration(time.Now())
+		if !ok {
+			return nil
+		}
+		return []Migration{{ID: "demo-web", Name: sm.Name, Old: []MigArray{{Platform: "powermax", Name: sm.Old}},
+			New: []MigArray{{Platform: "powermax", Name: sm.New}}, Created: sm.Created, By: "demo"}}
+	}})
 	h := s.Handler()
 	t.Logf("demo estate %+v ready in %v", sc, time.Since(t0).Round(time.Millisecond))
 	return s, h

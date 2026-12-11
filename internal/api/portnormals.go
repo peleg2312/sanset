@@ -567,6 +567,27 @@ func (s *Server) portAnomalies(w http.ResponseWriter, r *http.Request, t *topolo
 	if err != nil {
 		return nil, httpErr{http.StatusBadGateway, err}
 	}
+	site, err := siteParam(w, r, t) // sets the site header: the generic site filter then leaves the page alone
+	if err != nil {
+		return nil, err
+	}
+	if site != "" {
+		names := nameSitesOf(r, t)
+		c := *all
+		c.Rows = slices.DeleteFunc(slices.Clone(all.Rows), func(p PortOff) bool {
+			other := false
+			for _, v := range []string{p.Switch, p.Array, p.Host, p.Attached} {
+				switch at := siteOfName(v, names); {
+				case at == site:
+					return false
+				case at != "":
+					other = true
+				}
+			}
+			return other
+		})
+		all = &c
+	}
 	return portOffView(all, kind, q.Get("fabric"), q.Get("switch"), strings.TrimSpace(q.Get("q")), intParam(r, "offset", 0, 1<<30), intParam(r, "limit", 50, 500)), nil
 }
 

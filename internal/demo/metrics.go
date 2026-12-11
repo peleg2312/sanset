@@ -192,6 +192,12 @@ func (m *Metrics) query(q string, start, end float64, step time.Duration) []metr
 		old = false
 	}
 	wk := weekly(q) && !normal // the decay report's [1w] windows (decay.go)
+	// "max_over_time(<latency>[4h])": the highest latency in the window, not the
+	// value at its end, so a 4-hour heatmap cell sees the 01:00-04:00 backup
+	// window whatever hour the cells end at (heatpatterns.go reads those cells).
+	// Latency only, windows of 1 hour to under a day; checked every 30 minutes.
+	winMax := !peak && !normal && !burst && strings.Contains(q, "max_over_time(") && win >= 3600 && win < 86400 &&
+		(strings.Contains(name, "latency") || strings.Contains(name, "response_time"))
 	for n, g := range m.series(name, q) {
 		if n%256 == 255 {
 			jsyield.Maybe() // the browser demo's one thread
@@ -228,6 +234,13 @@ func (m *Metrics) query(q string, start, end float64, step time.Duration) []metr
 				v = val(-1)
 			case burst:
 				v *= 1.15 + 3*(wobble(g.labels["lun"]+g.labels["volume"]+name+"b", t)-0.83)
+			case winMax:
+				v = math.NaN()
+				for x := t - 1; x > t-win; x -= 1800 {
+					if y := val(x - shift); math.IsNaN(v) || y > v {
+						v = y
+					}
+				}
 			case peak:
 				// Hourly, not every 15 minutes: the made-up waves are hours long,
 				// and the daily report asks this for every VM (a quarter of the work).
