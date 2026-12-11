@@ -337,7 +337,7 @@ func (c *Client) once(ctx context.Context, method, path string, body []byte, v a
 	} else {
 		r = dr
 	}
-	if obs := observerFrom(ctx); obs != nil {
+	if obs := observerFrom(ctx); obs != nil && observes(obs, path) {
 		tee := &capped{max: MaxObserved}
 		if l, ok := obs.(interface{ ObserveLimit() int }); ok && l.ObserveLimit() > 0 {
 			tee.max = min(tee.max, l.ObserveLimit())

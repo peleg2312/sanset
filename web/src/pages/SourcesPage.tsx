@@ -4,7 +4,7 @@ import { Fragment, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { agoText, intervalText, lastSuccessText, SOURCE_TYPES, sourcesQ } from "../sourceview";
 import { Link, useLocation } from "react-router-dom";
-import { api, lists, fmtDate, fmtDateTime, num, srcName, type Expiries, type SourceStatus } from "../api";
+import { api, lists, fmtDate, fmtDateTime, num, srcName, type Expiries, type FieldsSet, type SourceFields, type SourceStatus } from "../api";
 import { numbersAge } from "../stalelate";
 import { useUrlState } from "../components/urlState";
 import { ErrLine, Failed, Loading } from "../components/Status";
@@ -88,6 +88,66 @@ function Drift({ all, show }: { all: SourceStatus[]; show: (x: SourceStatus) => 
   );
 }
 
+/** Expected source fields, checked on the answers the collector reads (docs/field-checks.md). */
+const fieldsQ = { queryKey: ["sources", "fields"], queryFn: ({ signal }: { signal: AbortSignal }) => api<FieldsSet>("/api/sources/fields", signal), staleTime: 60_000, retry: false };
+
+/** The fields line under a source: "fields: 41 found, 2 missing (x, y): pages affected: ...". */
+function FieldsLine({ f }: { f?: SourceFields }) {
+  if (!f || f.Found + f.Missing + f.Empty === 0) return null;
+  const main = (f.MissingFields ?? []).some((c) => c.Status === "missing" && (c.Main?.length ?? 0) > 0);
+  const bad = f.Missing + f.Empty > 0;
+  return (
+    <small style={{ display: "block" }} className={bad ? undefined : "muted"} title="Fields, keys and labels SANset expects in this source's answers, checked on the answers it reads anyway">
+      {bad && <span className={`tag ${main ? "crit" : "warn"}`}>{main ? "field missing" : "fields"}</span>} {f.Line}
+    </small>
+  );
+}
+
+/** Site assumptions: per source, expected fields missing or read under another spelling. */
+function Assumptions({ sets, show, all }: { sets: SourceFields[]; show: (x: SourceStatus) => void; all: SourceStatus[] }) {
+  const [full, setFull] = useState(false);
+  const checked = sets.filter((f) => f.Found + f.Missing + f.Empty > 0);
+  if (!checked.length) return null;
+  const off = checked.filter((f) => f.Missing + f.Empty > 0 || f.Alternatives > 0)
+    .sort((a, b) => b.Missing - a.Missing || a.Source.localeCompare(b.Source) || a.Instance.localeCompare(b.Instance));
+  const FOLD = 8;
+  const rows = full ? off : off.slice(0, FOLD);
+  const fields = checked.reduce((n, f) => n + f.Found + f.Missing + f.Empty, 0);
+  return (
+    <section className="pn" aria-labelledby="h-fields">
+      <div className="ph"><h2 id="h-fields">Site assumptions<small>{off.length}</small></h2>
+        <span className="note">{num(fields)} expected fields on {num(checked.length)} sources, checked about hourly on the answers SANset reads anyway.</span></div>
+      {off.length === 0 ? <div className="empty">Every expected field was found.</div> : (
+        <table className="st-tbl">
+          <thead><tr><th>Source</th><th>Fields</th></tr></thead>
+          <tbody>{rows.map((f) => {
+            const src = all.find((x) => x.Type === f.Source && x.Name === f.Instance);
+            const alts = f.AltFields ?? [];
+            return (
+              <tr key={`${f.Source}/${f.Instance}`}>
+                <td style={{ whiteSpace: "nowrap" }}>{src ? <button type="button" className="linkish" title="Show this source in Collectors" onClick={() => show(src)}>{srcName(f.Instance)}</button> : srcName(f.Instance)}
+                  <small className="muted" style={{ display: "block" }}>{typeName[f.Source] ?? f.Source}</small></td>
+                <td>
+                  <FieldsLine f={f} />
+                  {(f.MissingFields?.length ?? 0) > 0 && (
+                    <details className="src-detail"><summary>What each missing field empties</summary>
+                      <ul className="fld-list">{f.MissingFields!.map((c) => (
+                        <li key={c.Field}><code>{c.Field}</code> {c.Status === "empty" ? "comes but is always empty" : "missing"}{c.Pages?.length ? `: ${c.Pages.join(", ")}` : ""}{c.Doc ? <span className="muted"> ({c.Doc})</span> : null}</li>
+                      ))}</ul>
+                    </details>
+                  )}
+                  {alts.length > 0 && <small className="muted" style={{ display: "block" }}>read under another spelling: {alts.map((c) => c.Used).join(", ")}</small>}
+                </td>
+              </tr>
+            );
+          })}</tbody>
+        </table>
+      )}
+      {off.length > FOLD && <p className="note pad"><button type="button" className="linkish" onClick={() => setFull(!full)}>{full ? `Show the first ${FOLD}` : `Show all ${num(off.length)}`}</button></p>}
+    </section>
+  );
+}
+
 /** Certificates, licences and contracts with their end dates (docs/expiry.md). */
 function EndDates() {
   const [{ dates }, set] = useUrlState({ dates: "" });
@@ -133,7 +193,7 @@ function EndDates() {
   );
 }
 
-function Row({ s, age }: { s: SourceStatus; age?: SourceAge }) {
+function Row({ s, age, f }: { s: SourceStatus; age?: SourceAge; f?: SourceFields }) {
   const bad = s.Status === "failing" || s.Status === "late" || age?.Stale;
   return (
     <tr id={`src-${s.Name}`} className={bad ? "hot" : undefined}>
@@ -148,6 +208,7 @@ function Row({ s, age }: { s: SourceStatus; age?: SourceAge }) {
         <span className={`tag ${statusTag[s.Status] ?? "info"}`}>{srcState(s)}</span> {s.Status !== "paused" && <span title="Last success, site time">{lastSuccessText(s.LastSuccess)}</span>}
         {s.Why && <small className={s.Error ? "src-why" : "muted"} style={{ display: "block" }} title={s.ErrorDetail ? `${s.ErrorDetail}${s.ErrorAt ? ` (${fmtDateTime(s.ErrorAt * 1000)})` : ""}` : undefined}>{why(s.Why)}</small>}
         {s.Hint && <small className="muted" style={{ display: "block" }}><b>Check:</b> {s.Hint}</small>}
+        <FieldsLine f={f} />
         {s.ErrorDetail && <details className="src-detail"><summary>Error text</summary><code>{s.ErrorDetail}</code>{s.ErrorAt ? <span className="muted"> at {fmtDateTime(s.ErrorAt * 1000)}</span> : null}</details>}
         {(s.GapBuckets ?? 0) > 0 && (
           <small style={{ display: "block" }} className="muted" title="The gap checker compares stored samples with the source's objects every 5 minutes and asks the source again where it keeps history (Aria, Unisphere)">
@@ -181,6 +242,8 @@ function Row({ s, age }: { s: SourceStatus; age?: SourceAge }) {
 export function SourcesPage() {
   const [{ status, open }, set] = useUrlState({ status: "", open: "" });
   const q = useQuery(sourcesQ);
+  const fq = useQuery(fieldsQ);
+  const fieldsOf = new Map((fq.data?.Sources ?? []).map((f) => [`${f.Source}/${f.Instance}`, f]));
   const fresh = useFreshness();
   const ages = new Map((fresh.data?.Sources ?? []).map((a) => [`${a.Type}/${a.Name}`, a]));
   const isStale = (x: SourceStatus) => !!ages.get(`${x.Type}/${x.Name}`)?.Stale;
@@ -294,7 +357,7 @@ export function SourcesPage() {
                       {how[g.t] && <p className="note" style={{ margin: 0, padding: "8px 12px 2px", fontSize: 12.5 }}>{how[g.t]}.</p>}
                       <table className="src-sub">
                         <thead><tr><th>Source</th><th>Version</th><th>Every</th><th>Last success</th><th className="n">Last pull</th><th className="n">Objects</th><th className="n">Calls</th><th className="n">Failures, 1 h</th></tr></thead>
-                        <tbody>{g.list.filter(match).map((x) => <Row key={x.Name} s={x} age={ages.get(`${x.Type}/${x.Name}`)} />)}</tbody>
+                        <tbody>{g.list.filter(match).map((x) => <Row key={x.Name} s={x} age={ages.get(`${x.Type}/${x.Name}`)} f={fieldsOf.get(`${x.Type}/${x.Name}`)} />)}</tbody>
                       </table>
                     </td></tr>
                   )}
@@ -307,6 +370,7 @@ export function SourcesPage() {
         {byType.length === 0 && all.length > 0 && <div className="empty">{status === "stale" ? "No source has stale numbers now." : status ? `No source is ${status} now.` : "No sources match."} <button type="button" className="linkish" onClick={() => set({ status: "", open: "" })}>Show all</button></div>}
       </section>
       <Drift all={all} show={show} />
+      <Assumptions sets={fq.data?.Sources ?? []} show={show} all={all} />
       <EndDates />
       <details className="pn pn-fold">
         <summary><h2>What each system needs</h2><span className="note">versions, accounts, ports</span></summary>

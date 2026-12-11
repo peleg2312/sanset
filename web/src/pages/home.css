@@ -329,3 +329,6 @@ h1 > small { font: 500 15px Inter, sans-serif; color: var(--muted); margin-left:
 .src-detail { font-size: 12px; margin-top: 2px; }
 .src-detail summary { cursor: pointer; color: var(--muted); }
 .src-detail code { display: block; white-space: pre-wrap; word-break: break-word; max-width: 520px; font-size: 11.5px; padding: 4px 6px; background: rgba(30, 27, 46, 0.05); border-radius: 4px; }
+/* Sources: site assumptions (docs/field-checks.md) */
+.fld-list { margin: 4px 0 2px; padding-left: 18px; font-size: 12.5px; }
+.fld-list li { margin: 2px 0; }

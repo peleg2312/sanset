@@ -1515,6 +1515,23 @@ var toolList = []Tool{
 			return s.get(ctx, "/api/sources", nil)
 		},
 	},
+	{
+		Name: "source_fields", Title: "Expected source fields found or missing",
+		Description: "Site assumptions: for each source, which of the fields, keys and labels SANset expects in its answers were found, " +
+			"missing or read under another spelling in the last answers, and the pages a missing field empties. " +
+			"Give source (type: aria, unisphere, mds, harvest ...) and instance for every field of one source.",
+		Schema: obj(map[string]any{"source": pStr("source type, e.g. unisphere"), "instance": pStr("source name, e.g. unis03")}),
+		run: func(ctx context.Context, s *Server, a args) (any, error) {
+			q := url.Values{}
+			if v := a.str("source"); v != "" {
+				q.Set("source", v)
+			}
+			if v := a.str("instance"); v != "" {
+				q.Set("instance", v)
+			}
+			return s.get(ctx, "/api/sources/fields", q)
+		},
+	},
 }
 
 func pageArgs(a args, def int) url.Values {

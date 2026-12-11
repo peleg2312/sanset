@@ -31,12 +31,32 @@ func (c *Collector) driftWatch(src config.Source, job func(context.Context, time
 		d.Every = e
 	}
 	exportDrift(src.Type, src.Name, d.Open())
+	fw := probe.NewFieldWatch(src, c.cfg.Collector.InventoryDir) // site assumptions (fieldwatch.go)
+	if e := c.cfg.Collector.DriftEvery.Duration; e > 0 {
+		fw.Every = e
+	}
+	exportFields(src.Type, src.Name, fw.States())
 	return func(ctx context.Context, now time.Time) error {
-		if !d.Begin(now) {
-			return job(ctx, now)
+		sampled, watched := d.Begin(now), fw.Begin(now)
+		var obs httpx.Observer
+		switch {
+		case sampled && watched:
+			obs = &teeObserver{d: d, fw: fw}
+		case sampled:
+			obs = d
+		case watched:
+			obs = fw
 		}
-		err := job(httpx.WithObserver(ctx, d), now)
-		exportDrift(src.Type, src.Name, d.End(time.Now(), err == nil))
+		if obs != nil {
+			ctx = httpx.WithObserver(ctx, obs)
+		}
+		err := job(ctx, now)
+		if sampled {
+			exportDrift(src.Type, src.Name, d.End(time.Now(), err == nil))
+		}
+		if watched {
+			exportFields(src.Type, src.Name, fw.End(err == nil))
+		}
 		return err
 	}
 }

@@ -266,7 +266,7 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `collector.peer_service` | **chart** | Headless Service; standbys proxy `/topology.db` to the leader through it. |
 | `collector.election` | true inside Kubernetes | `false` outside Kubernetes (one collector). |
 | `collector.refill_max` | `24h` | How far back a missed window is refilled ([docs/gaps.md](gaps.md)). |
-| `collector.drift_every` | `1h` | How often one cycle per source is sampled for answer changes ([docs/drift.md](drift.md)). |
+| `collector.drift_every` | `1h` | How often one cycle per source is sampled for answer changes ([docs/drift.md](drift.md)); also how often each kind of call is checked for expected fields ([docs/field-checks.md](field-checks.md)). |
 | `collector.reemit` | `5m` | Last-value re-emit interval. |
 | `collector.topology_gap` | `5m` | Least time between two topology rebuilds after the first. |
 | `collector.topology_warmup` | `6m` | A new leader with a topology on disk waits this long before its first build. |

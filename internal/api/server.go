@@ -209,6 +209,7 @@ type Server struct {
 	expiries    []config.Expiry // manual end dates (expiry.go); under srcMu
 	expCache    cache[*expiryResp]
 	driftCache  cache[[]DriftItem]  // source answer changes (drift.go)
+	fieldsCache cache[*fieldsSet]   // expected source fields found or missing (sourcefields.go)
 	protCache   cache[*protResp]    // protection coverage gaps (protection.go)
 	goldenRules []config.GoldenRule // golden config rules (api.golden_rules); under srcMu
 	srcMu       sync.Mutex

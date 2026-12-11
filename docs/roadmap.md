@@ -38,6 +38,8 @@ Every feature works without a model and lists its site assumptions in its doc.
 
 ### Research ideas 2026-12-10
 
+- Site assumptions checked on the Sources page (I6): one registry of expected fields per source kind (the probe's list plus VAST, ONTAP REST and Harvest metrics and labels), checked by the collector about hourly on the answers it reads anyway (found, missing, always empty, other spelling), exported as `sanset_source_field_found`; Sources page line and Site assumptions section with the pages each missing field empties, `/api/sources/fields`, MCP `source_fields`, a Problem when a main page needs it, sansim `-fault drop-field` (docs/field-checks.md).
+
 - Per-path latency from SAN Analytics (idea 8): every 15 min one ITL pull query per analytics switch (no clear/differential, field sets by NX-OS release, port by port past 20000 rows, NVMe ITN views), differences summed per path (host HBA x array port) with ECT, DAL, I/O size, outstanding I/Os, errors and the 9.2(2) write delay split; slowest ITLs kept; imbalanced path (2x its siblings) = path problem; API `/api/paths/latency`, MCP `path_latency`, `PathLatency()` for the latency budget, VM/host/LUN pages and Fabric > Path latency (docs/path-latency.md).
 
 - Slow-drain protection coverage (idea 6): per switch DIRL, FPIN sent, portguard, slowport monitor and drop timeouts from the NX-OS release and daily config copy; per host HBA whether it acts on FPIN (ESXi and driver version table); 30-day repeat offenders ranked by stalls x VMs, unprotected first. Congestion > Protection, `/api/fabric/slowdrain`, MCP `slow_drain_coverage` (docs/slow-drain-protection.md).

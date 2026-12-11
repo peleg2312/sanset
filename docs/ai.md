@@ -100,6 +100,7 @@ Tools (`internal/api/tools.go`), all `readOnlyHint: true`:
 | `fpin_notices` | FPIN notices the PowerMax arrays logged (Unisphere 10.5 REST, docs/powermax-105.md): congestion, peer congestion, link integrity, delivery disruption per host HBA, array port and time; also in `events` as ArrayFPIN |
 | `new_log_patterns` | log templates new in the last 24 h or 5x their usual rate (Drain, counted by SANset; the model only labels them) |
 | `sources` | each source's version, last success and lag |
+| `source_fields` | expected source fields found, missing or under another spelling, and the pages a missing one empties |
 | `rollouts` | version rollouts (ESXi, HBA driver, NX-OS, PowerMaxOS, PowerFlex, UCS) with progress and fault rates after the change vs the old version; verdict fine / watch / stop (docs/rollouts.md) |
 | `advisories` | vendor advisories and end-of-support dates from the signed pack that hit polled versions: "6 of 24 PowerMax match DSA-2026-123 (fixed in ...)", the systems, the ones to check by hand (docs/advisories.md) |
 | `interop_check` | interop (HCL) check: each ESXi host's HBA model, driver, firmware, ESXi build and UCS release, and the array and switch versions it uses, against the imported compatibility rows (bad, off-list, unknown, listed), plus mixed drivers and firmware per cluster or UCS domain (docs/interop.md) |

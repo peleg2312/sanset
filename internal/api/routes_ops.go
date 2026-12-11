@@ -22,6 +22,7 @@ func (s *Server) opsRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/expiries", s.expiryList)
 	mux.HandleFunc("GET /api/protection", s.protection)
 	mux.HandleFunc("GET /api/sources", s.sources)
+	mux.HandleFunc("GET /api/sources/fields", s.sourceFields) // site assumptions (sourcefields.go)
 	mux.HandleFunc("GET /api/freshness", s.freshness)
 	mux.HandleFunc("GET /api/report", s.report)
 	// The estate as an Excel workbook or one CSV sheet (docs/report.md, "Estate export").
