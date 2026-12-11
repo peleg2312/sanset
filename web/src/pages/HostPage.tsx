@@ -23,7 +23,7 @@ import { Term } from "../components/Term";
 import { HostAnswer, hostStops } from "./HostAnswer";
 import { HostPathsCard } from "./HostPaths";
 import { HostVMs } from "./HostVMs";
-import { objLink } from "../api";
+import { congestionCauseText, objLink } from "../api";
 import { AsOfButton, TimeMachinePage, useAsOf } from "../components/TimeMachine";
 
 const HOST_PURPOSE = "One ESXi host: its HBAs, both fabrics, its VMs, and if it is safe to reboot.";
@@ -52,7 +52,8 @@ function portHealth(h: HBAHop, optics?: OpticsResp, cong?: CongestionResp, fpin?
   const o = optics?.Ports.find((p) => p.Switch === h.Switch && p.Port === h.Port);
   if (o && o.State !== "ok") parts.push({ text: `Rx ${o.State}${o.RxDBm ? ` ${o.RxDBm.toFixed(1)} dBm` : ""}`, tone: o.State === "bad" ? "crit" : "warn", title: o.Text });
   const c = cong?.Ports.find((p) => p.Switch === h.Switch && p.Port === h.Port);
-  if (c) parts.push({ text: c.Role === "culprit" ? (c.Cause === "over-utilization" ? "busy link" : "slow drain") : c.Role === "victim" ? "congested" : "congestion spreading", tone: c.Role === "culprit" ? "crit" : "warn", title: c.Text });
+  // The congestion page's words for the same port (its cause, not its role): a busy link is not slow drain.
+  if (c) parts.push({ text: c.Role === "culprit" ? (congestionCauseText[c.Cause] ?? c.Cause).toLowerCase() : c.Role === "victim" ? "congested" : "congestion spreading", tone: c.Role === "culprit" ? "crit" : "warn", title: c.Text });
   const fp = fpinCell(fpin?.Rows, h.WWPN); // FPIN notices the array logged about this HBA (Unisphere 10.5)
   if (fp) parts.push({ text: fp.text, tone: fp.crit ? "crit" : "warn", title: fp.title });
   if (!parts.length) {

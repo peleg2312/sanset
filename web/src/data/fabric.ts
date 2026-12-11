@@ -192,3 +192,17 @@ export type PMonSwitchRow = { switch: string; fabric: string; release: string; t
 export type PMonResp = { available: boolean; note: string; source: string; source_url: string; overrides: number; slowport_ms: number;
   reference: { counter: string; edge: PMonRefValue; core: PMonRefValue }[]; switches: PMonSwitchRow[]; findings: PMonFinding[];
   counts: Record<string, number>; total: number };
+
+/**
+ * A congested port's cause in one or two words, the same everywhere (congestion, fabric, host and VM pages):
+ * the API's congestion rule (txWaitCause) decides slow drain vs busy link, waiting on a link over the busy
+ * threshold being a busy link.
+ */
+export const congestionCauseText: Record<string, string> = {
+  "slow-drain": "Slow drain", "over-utilization": "Busy link", victim: "Held back", "isl-tx": "Far end congested", "isl-rx": "Holding credits",
+};
+
+/** The same rule from a port's own numbers (TxWait %, busy 0..1): waiting on a link at or over utilWarn is a busy link. */
+export function txWaitCauseText(util: number | null | undefined, utilWarn = 0.7): string {
+  return util != null && util >= utilWarn ? "busy link" : "slow drain";
+}
