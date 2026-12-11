@@ -128,7 +128,7 @@ VictoriaMetrics reads of series already stored, cached like the averages: no ext
 | hourly, with the VM list | `GET resources?resourceKind=HostSystem` (one page of 5,000) | host ids, names, VCID |
 | hourly | `GET resources/{id}/properties` and `/statkeys` of one host | the key spellings this Aria uses (like keyalias.go): `config\|storageDevice\|...` or `configuration\|storagedevice\|...`, any case |
 | hourly | `POST resources/properties/latest/query` (500 hosts per call, `instanced: true`); where it is missing (404/405/400) `GET resources/properties?resourceId=...` (50 per call, every property) | `...plugStoreTopology\|numberofPath`, `...multipathInfo\|numberofActivePath`, `...multipathInfo\|multipathPolicy`, `storageAdapter:<vmhba>\|port_WWN` |
-| every cycle | `POST resources/stats/query`, 100 hosts and at most 2,000 keys per call | `storageAdapter:<vmhba>\|totalRead/WriteLatency_average, numberRead/WriteAveraged_average, queueLatency_average, outstandingIOs_average`; `disk:<naa>\|device/kernel/queue/totalLatency_average` |
+| every cycle | `POST resources/stats/query`, 100 hosts and at most 2,000 keys per call | `storageAdapter:<vmhba>\|totalRead/WriteLatency_average, numberRead/WriteAveraged_average, queueLatency_average, outstandingIOs_average`; `disk:<naa>\|device/kernel/queue/totalLatency_average`; `cpu\|usage_average` (host CPU usage, `sanset_esx_cpu_usage_pct`: one key more per batch, game days 2026-12-11) |
 
 Host identity: the vCenter by VCID (as for VMs), the name exact (any case), else by its first DNS label when unique in
 that vCenter (FQDN vs short); with no vCenter, by name when only one vCenter has it. HBA WWNs are normalised
@@ -156,3 +156,35 @@ which Aria's default policy keeps off. The account needs read on HostSystem reso
 ## Progress
 Every job reports batches done/total, objects, bytes, calls, duration and lag (see metric names in CLAUDE.md).
 The Sources page shows live progress bars from these.
+
+## Game-day additions (2026-12-11, package D)
+
+Read-only, inside calls SANset already makes; no new call. Each is a field a game-day root question needs
+(docs/gamedays-review-2026-12-11.md, section 3).
+
+| Source | Field | Where it rides | Series |
+|---|---|---|---|
+| Aria | host `cpu\|usage_average` | the host stats query (`POST resources/stats/query`), one key more per 100-host batch | `sanset_esx_cpu_usage_pct{vc,host}` (host page: CPU against its 7-day median; "limit vs contention") |
+| vCenter direct | each virtual disk's `storageIOAllocation.limit` | `config.hardware.device`, already in the VM property list | `sanset_vm_disk_iops_limit{vc,vm,disk="scsi0:1"}`, only where a limit is set |
+| vCenter direct | `config.cpuAllocation` (limit, reservation) | one property more on the same `WaitForUpdatesEx` filter (changes only) | `sanset_vm_cpu_limit_mhz`, `sanset_vm_cpu_reservation_mhz`, `sanset_vm_vcpus`, only for VMs with a limit or reservation |
+| PowerFlex | Device `rebalanceReadBwc`, `rebalanceWriteBwc` | the per-disk `querySelectedStatistics` (Device) already asked for disk latency | `sanset_powerflex_sds_rebalance_bytes_per_second{system,pool,sds}` (summed per SDS and pool, only where it moves data) |
+| PowerFlex | SDS `sdsState`, `mdmConnectionState` | the SDS list of the inventory | `sanset_powerflex_sds_state{system,sds,state}` = 1, sent every cycle (no-gap rule 1) |
+| Harvest | `fc_lif_labels{state}` | Harvest's own poll (SANset's fc_lif template) | read live by the LIF, node and SVM pages and the diagnosis' target-port step |
+| Harvest | per-disk `disk_busy`, `disk_user_read_latency`, `disk_user_write_latency` | Harvest's Disk template; the stock template has `export_data: false` (only the aggregate's Aggregator and Max numbers are exported). The aggregate page shows the per-disk table when the series exist and says so when not | no SANset call |
+
+Left for review (each needs a call SANset does not make today, or a schema change):
+
+- **vCenter `VmReconfiguredEvent`** (who changed a VM's disk limit or CPU limit, and when): `EventManager.CreateCollectorForEvents`
+  filtered to `VmReconfiguredEvent` and `VmMigratedEvent` (vMotion), read from the last end each cycle, a page of 100. A new
+  call per vCenter per 5 minutes; with it the Changes table gets "VM reconfigured" and "vMotion" rows. The kuparashit export
+  has no events.
+- **ESXi path runtime name to target** (vmhba2:C0:**T1**:L5 to FA-1D:4): the vCenter source reads each path's `name`
+  already (`config.storageDevice.multipathInfo`); keeping the target number of each HBA-to-array-port pair in the export's
+  `fc_paths` (`"target": 1`) and in the topology's `esx_its` maps T exactly. Today the log step maps by HBA and lists every
+  array port that HBA reaches ("vmhba3 T0 = one of FA-2D:4, FA-3D:4"). Needs a field in the export and a column in esx_its.
+- **UCS server-port and IOM counters** (IOM-to-FI link errors behind one blade's vHBA): `etherServerIntFIo` state and
+  `etherErrStats` / `etherLossStats` of the server ports, `configResolveClass` per class, hourly for state and every
+  5 minutes for counters filtered to the server ports carrying vHBAs: 2-3 new calls per cycle per UCS Central. UCS Central
+  may not answer stats classes at all (as with `fcStats`); probe first.
+- **PowerFlex SDS join time**: the REST API reports no join time; the "SDS added" row needs the topology change history to
+  diff the SDS list (`pflex_sds`) between builds (internal/topology/changes.go).

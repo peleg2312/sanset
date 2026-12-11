@@ -281,6 +281,12 @@ type FIHealth struct {
 	// busiest landing port 0..1 (15 min) and CRC errors there in the last hour.
 	MDSUtil   *float64 `json:",omitempty"`
 	MDSErrors *float64 `json:",omitempty"`
+
+	// MDSDown: MDS ends of those uplinks that the switch reports down
+	// (sanset_mds_port_up, every 5 minutes), "mds-a-02 fc1/28 down since
+	// 20:33": seen before UCS Central's hourly inventory says so (fi_pcdown.go).
+	MDSDown []string `json:",omitempty"`
+	mdsEnds []string
 }
 
 // fiHealth reads the FI step of paths: states from the snapshot, faults and
@@ -305,6 +311,7 @@ func (s *Server) fiHealth(ctx context.Context, paths []topology.PathRow, try fun
 		}
 		h.Uplinks = uniq(append(h.Uplinks, p.FIUplinks...))
 		h.Down = uniq(append(h.Down, p.FIUplinksDown...))
+		h.mdsEnds = uniq(append(h.mdsEnds, p.FIUplinkMDS...))
 	}
 	if len(order) == 0 || s.Metrics == nil {
 		return fiList(by, order)
@@ -335,6 +342,11 @@ func (s *Server) fiHealth(ctx context.Context, paths []topology.PathRow, try fun
 			})
 		},
 	)
+	hs := make([]*FIHealth, 0, len(order))
+	for _, k := range order {
+		hs = append(hs, by[k])
+	}
+	s.fiMDSDown(ctx, hs) // members down on the MDS side, with since (fi_pcdown.go)
 	for _, k := range order {
 		h := by[k]
 		ports := map[string]bool{}

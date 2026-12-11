@@ -28,6 +28,7 @@ import { Purpose } from "../components/Purpose";
 import { practice } from "../practice";
 import { TeamNotes, notesQuery } from "../components/TeamNotes";
 import { LiveCheck } from "../components/LiveCheck";
+import { NaLunQoS } from "../components/NaLunQoS";
 import { Select } from "../components/Select";
 import { PathStrip } from "../components/Answer";
 import { TargetPorts } from "../components/TargetPorts";
@@ -615,6 +616,7 @@ function LunPageNow() {
         </> },
         { key: "load", label: "Load and VMs", node: <>
           <LoadBlock naa={d.NAA} h={h} kind={ds.length ? "datastore" : rdms.length ? "rdm" : "other"} vmRefs={rdms.length && !ds.length ? d.RDMVMRefs : d.VMRefs} />
+          {na && !na.NVMe && <NaLunQoS naa={d.NAA} />}
           <LunVMGraphs naa={d.NAA} />
         </> },
         { key: "paths", label: "Paths", ids: ["h-mask"], node: <>

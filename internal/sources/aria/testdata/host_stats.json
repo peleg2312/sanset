@@ -1,6 +1,7 @@
 {"values":[
 {"resourceId":"h-1","stat-list":{"stat":[
  {"statKey":{"key":"storageAdapter:vmhba2|totalReadLatency_average"},"timestamps":[1765087200000,1765087500000],"data":[0.8,0.9]},
+ {"statKey":{"key":"cpu|usage_average"},"timestamps":[1765087500000],"data":[38.5]},
  {"statKey":{"key":"storageAdapter:vmhba3|totalWriteLatency_average"},"timestamps":[1765087500000],"data":[1.4]},
  {"statKey":{"key":"storageAdapter:vmhba0|totalReadLatency_average"},"timestamps":[1765087500000],"data":[0.1]},
  {"statKey":{"key":"disk:naa.60000970000197900123533030303431|kernelLatency_average"},"timestamps":[1765087500000],"data":[0.05]},

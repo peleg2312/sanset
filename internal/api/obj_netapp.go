@@ -450,6 +450,9 @@ func objNetAppVolume(ctx context.Context, s *Server, t *topology.Snapshot, q url
 		pg := qos.Policies[qos.Volume]
 		add("QoS policy (on the volume)", qos.Volume, "", "")
 		add("QoS max", pg.maxText(), "", orStr(pg.MaxText, "qos_policy_fixed_max_throughput_*"))
+		if txt, tone, ok := qosUseText(p.Metrics, pg); ok {
+			add("QoS use", txt, tone, "The volume's IOPS and MB/s now (15 minutes) against its policy's max. A shared policy's max covers every volume in it together.")
+		}
 		if pg.MinIOPS > 0 || pg.MinMBs > 0 {
 			add("QoS min", (naQoSPolicy{MaxIOPS: pg.MinIOPS, MaxMBs: pg.MinMBs}).maxText(), "", "")
 		}
@@ -470,10 +473,13 @@ func objNetAppVolume(ctx context.Context, s *Server, t *topology.Snapshot, q url
 		lunNames = append(lunNames, l.Name)
 	}
 	lunIO, lunW, lunR := map[string]float64{}, map[string]float64{}, map[string]float64{}
+	var lunNorm map[string]float64
+	var lunRose map[string]time.Time
 	if len(lunNames) > 0 && s.Metrics != nil {
 		ls := naLUNSel([]string{cluster}, []string{volume}, lunNames)
 		by := "max by (" + naLUNBy + ") "
 		parallel(
+			func() { lunNorm, lunRose = s.naLUNNormRose(ctx, ls, rng) }, // vs normal and "Rose at" (obj_netapp_disks.go)
 			func() {
 				lunIO, _ = s.instantMax(ctx, by+naOps(func(m string) string { return "avg_over_time(" + m + ls + "[15m])" }), naLUNKey)
 			},
@@ -490,7 +496,8 @@ func objNetAppVolume(ctx context.Context, s *Server, t *topology.Snapshot, q url
 		Note: "IOPS and latency are each LUN's own (Harvest, 15-minute average).",
 		Cols: []ObjCol{{Key: "lun", Label: "LUN"}, {Key: "used", Label: "Used by"}, {Key: "size", Label: "Size", Unit: "bytes"},
 			{Key: "iops", Label: "IOPS", Unit: "iops"}, {Key: "w", Label: "Write latency", Unit: "ms"}, {Key: "r", Label: "Read latency", Unit: "ms"},
-			{Key: "qos", Label: "QoS"}}}
+			{Key: "qos", Label: "QoS"}, {Key: "x", Label: "IOPS vs normal", Unit: "x", Title: "IOPS now (15 minutes) against the LUN's median of 7 days"},
+			{Key: "rose", Label: "Rose at", Title: "The first 5 minutes in the window at 1.5 times its median or more (and at least 500 IOPS over it)"}}}
 	var naas []string
 	for _, l := range luns {
 		name := cText(l.Name)
@@ -534,10 +541,13 @@ func objNetAppVolume(ctx context.Context, s *Server, t *topology.Snapshot, q url
 					Href: "/luns/" + url.PathEscape(l.NAA), LinkText: "Open the LUN"})
 			}
 		}
-		row.Cells = append(row.Cells, qc)
+		row.Cells = append(row.Cells, qc, lunXCell(lunIO, lunNorm, lk(l.Name)), lunRoseCell(lunRose, lk(l.Name)))
 		lt.Rows = append(lt.Rows, row)
 	}
 	lt.Rows = objTop(lt.Rows, 3, 0)
+	if len(lunRose) == 0 { // an empty column is noise
+		lt = dropObjCol(lt, "rose")
+	}
 
 	// Problems from the numbers.
 	iops, thr, lat := metricOf(p.Metrics, "iops"), metricOf(p.Metrics, "throttle"), metricOf(p.Metrics, "lat")
@@ -951,6 +961,11 @@ func objNetAppAggr(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 		p.Actions = append(p.Actions, ObjLink{Name: "Its node", Href: naNodeHref(cluster, node)})
 	}
 	p.Notes = []string{"Headroom, disk busy and consistency points come from Harvest's Headroom, Disk and WAFL objects; a Harvest without them leaves those numbers out."}
+	if dt, ok := s.naAggrDisks(ctx, cluster, aggr); ok {
+		p.Tables = append(p.Tables, dt)
+	} else {
+		p.Notes = append(p.Notes, "Which disk is busy: Harvest's Disk template does not export per-disk series (export_data: false), so only the aggregate's average and busiest-disk numbers show.")
+	}
 	p.Verdict = naVerdict(p, fmt.Sprintf("%s looks normal: under its optimal point, disks not busy, no volume far over its normal.", aggr))
 	return p, nil
 }
@@ -1077,6 +1092,12 @@ func objNetAppNode(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 		lifs, err := t.Rows(ctx, `SELECT name, svm, wwpn, COALESCE(home_node,'') AS home_node, COALESCE(home_port,'') AS home_port, COALESCE(state,'') AS state,
   COALESCE(node,'') AS node, COALESCE(port,'') AS port FROM ontap_lifs WHERE cluster = ? AND (home_node = ? OR node = ?) ORDER BY name`, cluster, node, node)
 		if err == nil {
+			liveState := s.naLIFStates(ctx, cluster) // Harvest's state every poll over the hourly topology
+			for _, r := range lifs {
+				if v, ok := liveState[cluster+"/"+rowStr(r, "svm")+"/"+rowStr(r, "name")]; ok {
+					r["state"] = v
+				}
+			}
 			lt := ObjTable{Key: "lifs", Title: "FC LIFs", Total: len(lifs), Open: true,
 				Cols: []ObjCol{{Key: "lif", Label: "LIF"}, {Key: "svm", Label: "SVM"}, {Key: "wwpn", Label: "WWPN"}, {Key: "state", Label: "State"}, {Key: "home", Label: "Home"}, {Key: "now", Label: "Now on"}}}
 			for _, r := range lifs {
@@ -1193,6 +1214,12 @@ func objNetAppSVM(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 	}
 	p.Tables = append(p.Tables, vt)
 	if lifs, err := t.Rows(ctx, `SELECT name, wwpn, COALESCE(home_node,'') AS home_node, COALESCE(state,'') AS state, COALESCE(node,'') AS node FROM ontap_lifs WHERE cluster = ? AND svm = ? ORDER BY name`, cluster, svm); err == nil {
+		liveState := s.naLIFStates(ctx, cluster)
+		for _, r := range lifs {
+			if v, ok := liveState[cluster+"/"+svm+"/"+rowStr(r, "name")]; ok {
+				r["state"] = v
+			}
+		}
 		lt := ObjTable{Key: "lifs", Title: "FC LIFs", Total: len(lifs), Cols: []ObjCol{{Key: "lif", Label: "LIF"}, {Key: "wwpn", Label: "WWPN"}, {Key: "state", Label: "State"}, {Key: "node", Label: "Node"}}}
 		for _, r := range lifs {
 			st := cText(rowStr(r, "state"))

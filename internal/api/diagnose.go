@@ -83,6 +83,11 @@ type Diagnosis struct {
 	tsel          map[string]string // selectors for the timing range queries
 	ranked        []rankedCand      // the last ranking, for finishRigor
 	ipOnly        bool              // every disk goes over IP (PowerFlex SDC): no HBA, FI or SAN switch
+
+	// naPorts: cluster/node/port -> queue full and link errors (diagnose_platforms.go), for the tport step.
+	naPorts map[string]naPortNums
+	// naLIFState: cluster/lif -> the LIF's live oper state (fc_lif_labels), for the tport step.
+	naLIFState map[string]string
 }
 
 // DiagVM is the VM's own latency.

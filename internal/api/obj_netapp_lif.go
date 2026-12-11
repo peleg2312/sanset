@@ -77,11 +77,11 @@ func objNetAppLIF(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 	var lifs []naLIFRow
 	switch {
 	case wwpn != "":
-		lifs = naLIFs(ctx, t, "wwpn = ?", wwpn)
+		lifs = s.liveLIFs(ctx, t, "wwpn = ?", wwpn)
 	case cluster != "" && name != "" && svm != "":
-		lifs = naLIFs(ctx, t, "cluster = ? AND svm = ? AND name = ?", cluster, svm, name)
+		lifs = s.liveLIFs(ctx, t, "cluster = ? AND svm = ? AND name = ?", cluster, svm, name)
 	case cluster != "" && name != "":
-		lifs = naLIFs(ctx, t, "cluster = ? AND name = ?", cluster, name)
+		lifs = s.liveLIFs(ctx, t, "cluster = ? AND name = ?", cluster, name)
 	default:
 		return nil, objBad("cluster and lif (or wwpn) are needed")
 	}
@@ -268,7 +268,7 @@ func objNetAppLIF(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 	// Other LIFs of the SVM on the same node port: they share its port.
 	if node != "" {
 		same := ObjTable{Key: "siblings", Title: "Other LIFs of " + svm, Cols: []ObjCol{{Key: "lif", Label: "LIF"}, {Key: "state", Label: "State"}, {Key: "now", Label: "Now on"}, {Key: "wwpn", Label: "WWPN"}}}
-		for _, o := range naLIFs(ctx, t, "cluster = ? AND svm = ? AND name <> ?", cluster, svm, name) {
+		for _, o := range s.liveLIFs(ctx, t, "cluster = ? AND svm = ? AND name <> ?", cluster, svm, name) {
 			sc := cText(o.State)
 			if o.State != "" && o.State != "up" {
 				sc.Tone = "crit"
@@ -283,7 +283,7 @@ func objNetAppLIF(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 	if !haveMaps {
 		p.Notes = append(p.Notes, "LUN maps are not read from Harvest (lun_map_labels), so which LUNs answer on this LIF is not known.")
 	}
-	p.Actions = []ObjLink{{Name: "Target ports page", Href: "/targets"}, {Name: "Its SVM", Href: naSVMHref(cluster, svm)}}
+	p.Actions = []ObjLink{{Name: "Target ports page", Href: "/array-ports?array=" + url.QueryEscape(cluster)}, {Name: "Its SVM", Href: naSVMHref(cluster, svm)}}
 	sort.SliceStable(p.Problems, func(i, j int) bool { return toneRank(p.Problems[i].Tone) < toneRank(p.Problems[j].Tone) })
 	p.Verdict = naVerdict(p, fmt.Sprintf("%s looks normal: up, on its home port, logged in, and answering fast.", name))
 	return p, nil
@@ -400,7 +400,7 @@ func objNetAppIgroup(ctx context.Context, s *Server, t *topology.Snapshot, q url
 		zr, _ := t.Rows(ctx, `SELECT l.name, count(DISTINCT m1.wwpn) AS n FROM zone_members m1 JOIN zone_members m2 ON m2.zone_id = m1.zone_id JOIN ontap_lifs l ON l.wwpn = m2.wwpn
  WHERE m1.wwpn IN (`+ph+`) AND l.cluster = ? AND l.svm = ? GROUP BY l.name ORDER BY l.name`, append(args, cluster, svm)...)
 		byName := map[string]naLIFRow{}
-		for _, o := range naLIFs(ctx, t, "cluster = ? AND svm = ?", cluster, svm) {
+		for _, o := range s.liveLIFs(ctx, t, "cluster = ? AND svm = ?", cluster, svm) {
 			byName[o.Name] = o
 		}
 		for _, r := range zr {
@@ -433,4 +433,64 @@ func objNetAppIgroup(ctx context.Context, s *Server, t *topology.Snapshot, q url
 		p.Verdict.Tone, p.Verdict.Title = "ok", normal
 	}
 	return p, nil
+}
+
+// LIF oper state, live: Harvest's fc_lif_labels carries each FC LIF's state
+// every poll, while the topology has it from the last build (hourly). A LIF
+// that went down shows down here within a poll. Keyed cluster/svm/lif.
+
+// lifStateQ reads the state label of each LIF of the clusters, last 10 minutes.
+func lifStateQ(clusters []string) string {
+	return `max by (cluster, svm, vserver, lif, state) (last_over_time(fc_lif_labels{cluster=~` + metricRE(clusters) + `}[10m]))`
+}
+
+func lifStateKey(l map[string]string) string {
+	return l["cluster"] + "/" + orStr(l["svm"], l["vserver"]) + "/" + l["lif"] + "\x00" + strings.ToLower(l["state"])
+}
+
+// pickLIFStates folds lifStateQ's answer to one state per LIF: a LIF seen
+// with two states in the window (it just changed) shows the one that is not up.
+func pickLIFStates(m map[string]float64) map[string]string {
+	out := map[string]string{}
+	for k := range m {
+		lif, st, _ := strings.Cut(k, "\x00")
+		if st == "" {
+			continue
+		}
+		if old, ok := out[lif]; !ok || lifUp(old) && !lifUp(st) {
+			out[lif] = st
+		}
+	}
+	return out
+}
+
+func lifUp(st string) bool { return st == "" || st == "up" || st == "online" }
+
+// naLIFStates is the live state of every FC LIF of the clusters; nil when
+// Harvest sends none (the topology's state stands).
+func (s *Server) naLIFStates(ctx context.Context, clusters ...string) map[string]string {
+	if s.Metrics == nil || len(clusters) == 0 {
+		return nil
+	}
+	m, err := s.instant(ctx, lifStateQ(uniq(clusters)), lifStateKey)
+	if err != nil || len(m) == 0 {
+		return nil
+	}
+	return pickLIFStates(m)
+}
+
+// liveLIFs is naLIFs with each LIF's state taken from Harvest when it sends one.
+func (s *Server) liveLIFs(ctx context.Context, t *topology.Snapshot, where string, args ...any) []naLIFRow {
+	lifs := naLIFs(ctx, t, where, args...)
+	var cls []string
+	for _, l := range lifs {
+		cls = append(cls, l.Cluster)
+	}
+	st := s.naLIFStates(ctx, cls...)
+	for i := range lifs {
+		if v, ok := st[lifs[i].Cluster+"/"+lifs[i].SVM+"/"+lifs[i].Name]; ok {
+			lifs[i].State = v
+		}
+	}
+	return lifs
 }

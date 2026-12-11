@@ -159,6 +159,9 @@ func (m *Metrics) query(q string, start, end float64, step time.Duration) []metr
 	if name == "" {
 		name = naDeepName(q) // node_cpu_*, wafl_* (cases_ontap_deep.go)
 	}
+	if name == "" {
+		name = gdDataName(q) // disk_*, fc_lif_labels (gddata.go)
+	}
 	if ser, ok := m.slowDrainHistory(name, q, start, end, step); ok {
 		return ser // slow-drain protection's 30-day reads (slowdrain.go)
 	}
@@ -452,6 +455,9 @@ func (m *Metrics) series(name, q string) []gen {
 		return g
 	}
 	if g, ok := m.ucsSeries(name, q); ok { // UCS fabric interconnects (fi.go)
+		return g
+	}
+	if g, ok := m.gdDataSeries(name, q); ok { // game-day package D: host CPU, peer DQLEN, per-disk busy (gddata.go)
 		return g
 	}
 	if g, ok := m.esxSeries(name, q); ok { // ESXi hosts from Aria (esxhosts.go)

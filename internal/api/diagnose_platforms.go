@@ -115,6 +115,13 @@ type platformData struct {
 	ems []OntapEvent // ONTAP EMS events of the last day on the LUNs, their volumes, aggregates or nodes
 
 	deep naDeep // inside the ONTAP node: CPU domains, CPs, disks, FC port errors, SnapMirror, neighbours (diagnose_ontap_deep.go)
+
+	lifState map[string]float64 // cluster/svm/lif\x00state (fc_lif_labels, live; pickLIFStates)
+
+	// PowerFlex SDSs of the VM's pools (diagnose_pflex_sds.go): from the
+	// topology, the live state metric and per-SDS rebalance traffic.
+	pfSDS               map[string][]pfSDSRow // system/pool -> its SDSs (topology)
+	sdsStateNow, sdsReb map[string]float64    // system/sds\x00state; system/pool/sds -> bytes/s
 }
 
 // netappSerial is the ONTAP serial (hex) inside a NetApp device id, or "".
@@ -230,6 +237,7 @@ func (s *Server) platformQueries(q *queries, t *topology.Snapshot, d *topology.V
 		sk := func(l map[string]string) string { return l["system"] + "/" + l["pool"] + "/" + l["sds"] }
 		q.run("max by (system, pool, sds) (avg_over_time(sanset_powerflex_sds_disk_write_latency_ms"+ps+"[15m]))", sk, &p.sdsDisk)
 		q.run("max by (system, pool, sds) (max_over_time(sanset_powerflex_sds_disk_write_latency_ms"+ps+"[24h]))", sk, &p.sdsDiskPk)
+		p.pfSDSQueries(q, t, uniq(sys), ps, sk) // SDS state and per-SDS rebalance (diagnose_pflex_sds.go)
 	}
 
 	// VAST: the volume, its whole cluster (every volume shares the CNodes
@@ -334,6 +342,7 @@ func (s *Server) ontapQueries(q *queries, p *platformData) {
 	})), lkey, &p.naIONorm)
 	sub.run(by+"(avg_over_time(lun_remote_ops"+ls+"[15m]))", lkey, &p.naRemote)
 	sub.run(by+"(avg_over_time(lun_queue_full"+ls+"[15m]))", lkey, &p.naQFull)
+	sub.run(lifStateQ(uniq(clusters)), lifStateKey, &p.lifState) // LIF oper state every poll (obj_netapp_lif.go)
 	sub.run(by+"(avg_over_time(lun_write_partial_blocks"+ls+"[15m]))", lkey, &p.naPartial)
 	for i, mq := range naMix.queries(naLUNBy, ls) {
 		sub.run(mq, lkey, &p.naMixV[i])
@@ -521,6 +530,18 @@ func delayCenter(resource string) (code, name string) {
 // platformHops builds the PowerFlex and ONTAP hops.
 func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 	var hops []DiagHop
+	out.naPorts = p.naPortNumbers()
+	out.naLIFState = map[string]string{} // cluster/lif -> live state; a LIF name taken twice in a cluster shows the one not up
+	for k, v := range pickLIFStates(p.lifState) {
+		parts := strings.SplitN(k, "/", 3)
+		if len(parts) != 3 {
+			continue
+		}
+		ck := parts[0] + "/" + parts[2]
+		if old, ok := out.naLIFState[ck]; !ok || lifUp(old) && !lifUp(v) {
+			out.naLIFState[ck] = v
+		}
+	}
 	if len(p.pf) > 0 {
 		var vols, pools, disks []DiagItem
 		poolSeen := map[string]bool{}
@@ -561,6 +582,10 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 				}
 			}
 			pools = append(pools, DiagItem{Name: r.pool, Sub: "pool on " + r.system, Link: objHref("pflex-pool", "system", r.system, "pool", r.pool), Checks: []Check{reb, bal, deg, iopsCheck(ptr(p.poolIO, pk), ptr(p.poolIOn, pk))}})
+			if items := p.pfSDSItems(r.system, r.pool, pk); items != nil { // state, disk and rebalance per SDS (diagnose_pflex_sds.go)
+				disks = append(disks, items...)
+				continue
+			}
 			// The slowest disk of each SDS in the pool, worst first.
 			type sd struct {
 				sds string
@@ -595,7 +620,7 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 			out.NotCollected = append(out.NotCollected, "PowerFlex per-disk latency: the gateway did not report it (needs the SDS and device lists).")
 		}
 		out.NotCollected = append(out.NotCollected,
-			"PowerFlex network between this host (SDC) and the SDSs, SDS CPU, and data role-switching: the REST API does not report them. When the volume is slow and the pool and disks are fine, look there.")
+			"PowerFlex network between this host (SDC) and the SDSs, the SDS-to-SDS data network (every write is mirrored from one SDS to another before it is acknowledged), SDS CPU, and data role-switching: the REST API does not report them. When the volume is slow and the pool, the SDSs and their disks are fine, look there.")
 	}
 	if len(p.vs) > 0 {
 		hops = append(hops, p.vastHops(out)...)
@@ -1026,4 +1051,78 @@ func naWhereText(lun, where *Check, name, share, detail string) string {
 	}
 	return fmt.Sprintf("The LUN answers in %s (%s). Its volume spends %s per I/O in %s%s. %s",
 		msText(lun.Now), normText(lun.Normal), msText(where.Now), name, share, detail)
+}
+
+// naPortNums are one ONTAP FC target port's queue full answers per second
+// and its link errors (worst poll of the last hour); nil when not read.
+type naPortNums struct{ Full, Err *float64 }
+
+// naPortNumbers keys the node FC port numbers by cluster/node/port.
+func (p *platformData) naPortNumbers() map[string]naPortNums {
+	out := map[string]naPortNums{}
+	for k, v := range p.fcpFull {
+		v := v
+		n := out[k]
+		n.Full = &v
+		out[k] = n
+	}
+	for k, v := range p.deep.fcpErr {
+		v := v
+		n := out[k]
+		n.Err = &v
+		out[k] = n
+	}
+	return out
+}
+
+// naTportChecks adds to each NetApp LIF of the "Array target ports, per
+// path" step its home port's queue full and link errors, so the step names
+// the port (0e or 0f) that refuses commands or corrupts frames.
+func naTportChecks(h *DiagHop, ports []TargetPortHealth, nums map[string]naPortNums, lifState map[string]string) {
+	if h == nil || len(nums)+len(lifState) == 0 {
+		return
+	}
+	for i := range h.Items {
+		if i >= len(ports) || ports[i].Platform != "netapp" || ports[i].Name != h.Items[i].Name {
+			continue
+		}
+		if st, ok := lifState[ports[i].System+"/"+ports[i].Name]; ok {
+			c := Check{Label: "LIF state", Unit: "text", State: "ok", Note: st}
+			if !lifUp(st) {
+				c.State = "bad"
+				// A down LIF carries nothing: its busy and throughput are not a load.
+				for j := range h.Items[i].Checks {
+					if h.Items[i].Checks[j].State != "nodata" {
+						h.Items[i].Checks[j].State = "ok"
+					}
+				}
+			}
+			h.Items[i].Checks = append([]Check{c}, h.Items[i].Checks...)
+			h.Items[i].Status = worst(h.Items[i].Checks)
+		}
+		node, port, ok := strings.Cut(ports[i].Sub, " ")
+		if !ok {
+			continue
+		}
+		n, ok := nums[naKeyStr(ports[i].System, node, port)]
+		if !ok {
+			continue
+		}
+		it := &h.Items[i]
+		if n.Full != nil {
+			c := limitCheck("Queue full answers (port "+port+")", "per s", n.Full, nil, fcpFullWarn, fcpFullBad)
+			if c.State == "bad" || c.State == "warn" {
+				c.Note = "more commands outstanding than the port takes: hosts are told to wait"
+			}
+			it.Checks = append(it.Checks, c)
+		}
+		if n.Err != nil {
+			c := limitCheck("Link errors (port "+port+", worst minute of the last hour)", "count", n.Err, nil, naFcpErrWarn, naFcpErrBad)
+			if c.State != "ok" {
+				c.Note = "CRC, invalid words, loss of sync or signal, link failures"
+			}
+			it.Checks = append(it.Checks, c)
+		}
+		it.Status = worst(it.Checks)
+	}
 }

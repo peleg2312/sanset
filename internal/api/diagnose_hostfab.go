@@ -113,6 +113,11 @@ func (s *Server) hostFabHops(ctx context.Context, t *topology.Snapshot, d *topol
 		if h := hbaHopOf(d.Host, p.HBAs, d.Paths); h != nil {
 			*all = append(*all, *h)
 		}
+		if mh := hop("host-mp"); mh != nil {
+			if it, ok := hbaSplitItem(d.Host, p.HBAs); ok {
+				mh.Items = append(mh.Items, it)
+			}
+		}
 		if eh := hop("host-esx"); eh != nil {
 			naas := make([]string, 0, len(eh.Items))
 			for _, it := range eh.Items {
@@ -120,8 +125,11 @@ func (s *Server) hostFabHops(ctx context.Context, t *topology.Snapshot, d *topol
 			}
 			dq := s.lunQueueDepth(ctx, d.VC, d.Host, naas)
 			lunChecks(eh, d, dq)
+			dqPeerChecks(eh, s.lunQueueDepthPeers(ctx, d.VC, naas)) // DQLEN against the other hosts that see the LUN
 		}
 	}
+	naTportChecks(hop("tport"), out.tports, out.naPorts, out.naLIFState) // NetApp LIFs: their home port's queue full and link errors
+	logPathChecks(ctx, t, d, hop("log"))                                 // ESXi log: C:T:L to array port and zone, status in words (diagnose_logpaths.go)
 	// MDS: RxWait on the host-side ports, port-channel members.
 	hp := hop("host-port")
 	if hp != nil {
@@ -233,12 +241,24 @@ func hbaHopOf(host string, hbas []ESXHBA, paths []topology.PathRow) *DiagHop {
 		}
 		io := r.iops
 		ic := Check{Label: "IOPS through this HBA", Unit: "iops", Now: &io, State: "ok"}
-		q := Check{Label: "Queue latency in the HBA driver", Unit: "ms", Now: r.h.QueueMs, State: stateOf(r.h.QueueMs)}
+		q := Check{Label: "Queue latency in the HBA driver", Unit: "ms", Now: r.h.QueueMs, Warn: kavgWarn, Bad: kavgBad, State: stateOf(r.h.QueueMs)}
+		if r.h.QueueMs != nil {
+			switch {
+			case *r.h.QueueMs >= kavgBad:
+				q.State, q.Note = "bad", "I/O waits for a slot in the HBA driver's queue"
+			case *r.h.QueueMs >= kavgWarn:
+				q.State = "warn"
+			}
+		}
 		name := r.h.HBA
 		if r.h.WWPN != "" {
 			name += " …" + tail(r.h.WWPN, 5)
 		}
-		it := DiagItem{Name: name, Sub: r.where, Fabric: r.fabric, Checks: []Check{c, ic, q}}
+		cs := []Check{c, ic}
+		if mb := hbaMBps(r.h); mb != nil {
+			cs = append(cs, Check{Label: "MB/s through this HBA", Unit: "MB/s", Now: mb, State: "ok"})
+		}
+		it := DiagItem{Name: name, Sub: r.where, Fabric: r.fabric, Checks: append(cs, q)}
 		it.Status = worst(it.Checks)
 		h.Items = append(h.Items, it)
 	}
@@ -709,4 +729,117 @@ func betweenText(d *Diagnosis) (detail string, next []string) {
 	return "and no switch port on the path shows it. The host and the array log in on the same switch, so the time is spent between the HBA and the switch: on the FI's uplinks or port-channel, or inside the FI.",
 		[]string{"Check the FI's SAN port-channel: each member's load and errors on the MDS (show interface), uplinks down, pinning (FI page).",
 			"Open the SAN flows page and compare this host's other flows, and other hosts behind the same FI."}
+}
+
+// hbaMBps is an HBA's read + write MB/s; nil when neither was read.
+func hbaMBps(h ESXHBA) *float64 {
+	if h.ReadMBps == nil && h.WriteMBps == nil {
+		return nil
+	}
+	v := val0(h.ReadMBps) + val0(h.WriteMBps)
+	return &v
+}
+
+// hbaImbalanceX: one HBA carrying this many times the other's MB/s (with
+// both up and the host busy enough to tell) says the I/O is not spread over
+// the paths: a path policy other than Round Robin, dead paths on one side,
+// or one fabric's zoning missing.
+const (
+	hbaImbalanceX     = 3.0
+	hbaImbalanceMinMB = 20.0
+)
+
+// hbaSplit returns the busiest and the quietest HBA by MB/s (both with
+// numbers) and whether the split is out of balance.
+func hbaSplit(hbas []ESXHBA) (busy, quiet ESXHBA, bmb, qmb float64, off bool, ok bool) {
+	n := 0
+	qmb = math.Inf(1)
+	for _, h := range hbas {
+		mb := hbaMBps(h)
+		if mb == nil {
+			continue
+		}
+		n++
+		if *mb > bmb || n == 1 {
+			busy, bmb = h, *mb
+		}
+		if *mb < qmb {
+			quiet, qmb = h, *mb
+		}
+	}
+	if n < 2 {
+		return busy, quiet, 0, 0, false, false
+	}
+	off = bmb >= hbaImbalanceMinMB && bmb >= hbaImbalanceX*math.Max(qmb, 0.1)
+	return busy, quiet, bmb, qmb, off, true
+}
+
+// hbaSplitItem is the multipathing step's row for how the host's I/O spreads
+// over its HBAs: MB/s through each HBA (Aria), and the busiest one's share.
+func hbaSplitItem(host string, hbas []ESXHBA) (DiagItem, bool) {
+	busy, quiet, bmb, qmb, off, ok := hbaSplit(hbas)
+	if !ok {
+		return DiagItem{}, false
+	}
+	it := DiagItem{Name: "HBAs on " + host, Sub: "MB/s through each HBA (all VMs on the host)"}
+	var total float64
+	for _, h := range hbas {
+		mb := hbaMBps(h)
+		if mb == nil {
+			continue
+		}
+		total += *mb
+		it.Checks = append(it.Checks, Check{Label: h.HBA + " MB/s", Unit: "MB/s", Now: mb, State: "ok"})
+	}
+	share := 0.0
+	if total > 0 {
+		share = bmb / total * 100
+	}
+	c := Check{Label: "Busiest HBA's share of the host's MB/s", Unit: "%", Now: &share, State: "ok"}
+	if off {
+		c.State = "warn"
+		c.Note = fmt.Sprintf("%s %.0f MB/s, %s %.0f MB/s: the I/O is not spread over both fabrics", busy.HBA, bmb, quiet.HBA, qmb)
+	}
+	it.Checks = append(it.Checks, c)
+	it.Status = worst(it.Checks)
+	return it, true
+}
+
+// lunQueueDepthPeers is each LUN's median DQLEN over every host of the
+// vCenter that sees it (in practice its cluster): the value a host that
+// drifted from its peers (a driver parameter, a host profile not applied)
+// is held against.
+func (s *Server) lunQueueDepthPeers(ctx context.Context, vc string, naas []string) map[string]float64 {
+	if len(naas) == 0 {
+		return nil
+	}
+	m, _ := s.instant(ctx, "quantile by (naa) (0.5, max by (host, naa) (last_over_time(sanset_esx_lun_queue_depth{vc="+pql(vc)+",naa=~"+metricRE(naas)+"}[2h])))",
+		func(l map[string]string) string { return l["naa"] })
+	return m
+}
+
+// dqPeerChecks sets each DQLEN check's Normal to its peers' median and
+// warns when this host's queue depth is under half of it: the host was set
+// up unlike the others.
+func dqPeerChecks(h *DiagHop, peers map[string]float64) {
+	for i := range h.Items {
+		it := &h.Items[i]
+		c := findCheck(it, "Device queue depth (DQLEN)")
+		v, ok := peers[it.Name]
+		if c == nil || c.Now == nil || !ok || v <= 0 {
+			continue
+		}
+		c.Normal = &v
+		if *c.Now <= v/2 {
+			if c.State == "ok" {
+				c.State = "warn"
+			}
+			note := fmt.Sprintf("%.0f on this host, %.0f on the other hosts that see this LUN: this host is set up unlike its peers (driver parameter or host profile)", *c.Now, v)
+			if c.Note != "" {
+				note = c.Note + "; " + note
+			}
+			c.Note = note
+		}
+		it.Status = worst(it.Checks)
+	}
 }

@@ -153,6 +153,7 @@ var routeDocList = []routeDoc{
 	{Pat: "GET /api/luns", Sum: "LUNs with their use, size and latency, paged.", Query: "array kind limit mingb offset pfvolume platform q site slow sort vc"},
 	{Pat: "GET /api/luns/{naa}", Sum: "One LUN: where it lives, who uses it, can it be removed."},
 	{Pat: "GET /api/luns/{naa}/device-latency", Sum: "One LUN's latency read now from its array.", Resp: (*DeviceLatency)(nil)},
+	{Pat: "GET /api/luns/{naa}/netapp-qos", Sum: "A NetApp LUN's QoS policy (on the LUN or its volume), its use against the max, and misaligned writes.", Resp: (*LunQoS)(nil)},
 	{Pat: "GET /api/luns/{naa}/health", Sum: "One LUN's health: group latency, paths and VMs.", Resp: (*DeviceHealth)(nil)},
 	{Pat: "GET /api/luns/{naa}/latency", Sum: "One LUN's storage object latency with its normal band.", Query: "range"},
 	{Pat: "GET /api/luns/{naa}/load", Sum: "One LUN's load over a range.", Query: "range", Resp: (*LunLoad)(nil)},

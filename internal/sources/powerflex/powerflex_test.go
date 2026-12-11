@@ -544,3 +544,47 @@ func TestDeviceIDsNVMeNGUID(t *testing.T) {
 		t.Errorf("%v", got)
 	}
 }
+
+// Per-SDS rebalance (summed from its disks, same Device call) and each SDS's
+// state as a gauge: which SDS a rebalance moves data to, and which SDS failed.
+func TestSDSRebalanceAndState(t *testing.T) {
+	inv := &Inventory{Name: "pf1", System: "sys1",
+		SDSs:    []SDS{{ID: "5d5d000000000001", Name: "sds-a-01", State: "Normal", MDMConn: "Connected"}, {ID: "5d5d000000000002", Name: "sds-a-02", State: "Normal", MDMConn: "Disconnected"}},
+		Devices: []Device{{ID: "de00000000000001", SDSID: "5d5d000000000001", PoolID: "a1b2c3d400000000"}, {ID: "de00000000000003", SDSID: "5d5d000000000002", PoolID: "a1b2c3d400000000"}},
+	}
+	raw, err := os.ReadFile("testdata/stats.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st Stats
+	if err := json.Unmarshal(raw, &st); err != nil {
+		t.Fatal(err)
+	}
+	reb := sdsRebalance(inv, st, time.Unix(0, 0))
+	if len(reb) != 1 || reb[0].Value != 1310720*1024/5 {
+		t.Fatalf("rebalance %+v", reb)
+	}
+	sds := map[string]string{}
+	for _, l := range reb[0].Labels {
+		sds[l.Name] = l.Value
+	}
+	if sds["sds"] != "sds-a-02" {
+		t.Fatalf("labels %v", reb[0].Labels)
+	}
+	got := map[string]string{}
+	for _, s := range sdsStates(inv, time.Unix(0, 0)) {
+		var n, v string
+		for _, l := range s.Labels {
+			switch l.Name {
+			case "sds":
+				n = l.Value
+			case "state":
+				v = l.Value
+			}
+		}
+		got[n] = v
+	}
+	if got["sds-a-01"] != "Normal" || got["sds-a-02"] != "Disconnected" {
+		t.Fatalf("states %v", got)
+	}
+}

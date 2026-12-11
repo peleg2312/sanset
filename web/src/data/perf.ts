@@ -33,7 +33,7 @@ export type HeatPatterns = { Patterns: HeatPattern[]; Total: number; Checked: nu
 export type Measure = { Now: number | null; Normal: number | null };
 /** Average I/O size (KB) and reads as % of I/Os, 15-minute averages; left out when not reported. */
 export type IOMix = { IOKB?: number; ReadPct?: number };
-export type GroupHealth = Measure & IOMix & { Array: string; Name: string; IOPS: number | null; Read?: number | null };
+export type GroupHealth = Measure & IOMix & { Array: string; Name: string; IOPS: number | null; Read?: number | null; /** devices in the group (VM page: "1 of its 29 devices") */ Devices?: number };
 export type VolumeHealth = Measure & IOMix & { NAA: string; Platform: Platform; System: string; Pool: string; Name: string; Node: string; Read: number | null; IOPS: number | null };
 export type PortHealth = { Switch: string; Port: string; Util: number | null; CRC: number | null; TxWait?: number | null };
 export type FEPortHealth = { Array: string; Port: string; Busy: number | null; BusyWarn: number; BusyBad: number };
@@ -273,7 +273,9 @@ export type ESXHBA = { HBA: string; WWPN: string; Fabric: string; ReadMs: number
   /** MB/s through the HBA (Aria storageAdapter read/write). */
   ReadMBps?: number | null; WriteMBps?: number | null };
 export type ESXLUN = { NAA: string; DeviceMs: number | null; KernelMs: number | null; QueueMs: number | null; TotalMs: number | null };
-export type ESXPaths = { Read: boolean; Paths: number | null; Active: number | null; Policy: string; HBAs: ESXHBA[]; LUNs: ESXLUN[]; LUNNote: string; ALUA?: HostALUA };
+export type ESXPaths = { Read: boolean; Paths: number | null; Active: number | null; Policy: string; HBAs: ESXHBA[]; LUNs: ESXLUN[]; LUNNote: string; ALUA?: HostALUA;
+  /** Host page only: host CPU usage % now and its 7-day median, each VM's CPU ready % now, and an HBA imbalance (one HBA over 3x the other's MB/s). */
+  CPUUsage?: number; CPUUsageNormal?: number; VMReady?: Record<string, number>; HBAImbalance?: string };
 
 // Workload fingerprints (internal/fingerprint, docs/fingerprints.md): /api/fingerprints and /api/fingerprints/{kind}/{system}/{id}.
 export type FPContribution = { feature: string; label: string; base: number; now: number; z: number; share: number };
