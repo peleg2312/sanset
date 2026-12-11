@@ -125,6 +125,35 @@ data:
       - wid
     export_options:
       instance_keys: [file, lun, policy_group, qtree, svm, volume, wid, workload]
+  # NVMe namespace numbers, trimmed to what SANset reads (namespace_read_ops,
+  # _write_ops, _read_data, _write_data, _avg_read_latency, _avg_write_latency;
+  # labels svm, volume, namespace, path). Harvest's stock template also asks
+  # other_ops, avg_other_latency and the remote_* counters. Schedule and jitter
+  # come from restperf-sanset.yaml: one rows call per 5 min per cluster.
+  restperf-namespace.yaml: |
+    name: Namespace
+    query: api/cluster/counter/tables/namespace
+    object: namespace
+    counters:
+      - ^^id
+      - ^name => path
+      - ^svm.name => svm
+      - average_read_latency => avg_read_latency
+      - average_write_latency => avg_write_latency
+      - read_data
+      - read_ops
+      - write_data
+      - write_ops
+    plugins:
+      - LabelAgent:
+          split:
+            - path `/` ,,volume,namespace
+    export_options:
+      instance_keys:
+        - namespace
+        - path
+        - svm
+        - volume
   restperf-sanset.yaml: |
     collector: RestPerf
     schedule:
@@ -133,7 +162,9 @@ data:
       - data: {{ $h.perfSchedule }}
     jitter: {{ $h.jitter }}
     objects:
-      {{- toYaml $h.perfObjects | nindent 6 }}
+      {{- $po := deepCopy $h.perfObjects }}
+      {{- if not $h.namespacePerf }}{{ $_ := unset $po "Namespace" }}{{ end }}
+      {{- toYaml $po | nindent 6 }}
   {{- if $h.zapiFallback }}
   # The same objects through ZAPI, for clusters without the REST counters.
   zapi-sanset.yaml: |
@@ -181,7 +212,11 @@ data:
       - data: {{ $h.perfSchedule }}
     jitter: {{ $h.jitter }}
     objects:
-      {{- toYaml $h.perfObjects | nindent 6 }}
+      {{- /* sanset_namespace.yaml is a RestPerf template: ZapiPerf (ONTAP 9.8-9.11) takes Harvest's stock namespace.yaml */}}
+      {{- $zp := deepCopy $h.perfObjects }}
+      {{- if not $h.namespacePerf }}{{ $_ := unset $zp "Namespace" }}
+      {{- else if eq (toString (index $zp "Namespace")) "sanset_namespace.yaml" }}{{ $_ := set $zp "Namespace" "namespace.yaml" }}{{ end }}
+      {{- toYaml $zp | nindent 6 }}
   {{- end }}
 {{- range $h.pollers }}
 {{- $sel := dict "ctx" $ "component" (printf "harvest-%s" .name) }}
@@ -235,6 +270,7 @@ spec:
             - {name: config, mountPath: /opt/harvest/conf/restperf/sanset.yaml, subPath: restperf-sanset.yaml, readOnly: true}
             - {name: config, mountPath: /opt/harvest/conf/rest/9.10.0/sanset_fc_lif.yaml, subPath: rest-fc-lif.yaml, readOnly: true}
             - {name: config, mountPath: /opt/harvest/conf/restperf/9.12.0/sanset_workload_detail_volume.yaml, subPath: restperf-workload-detail-volume.yaml, readOnly: true}
+            - {name: config, mountPath: /opt/harvest/conf/restperf/9.12.0/sanset_namespace.yaml, subPath: restperf-namespace.yaml, readOnly: true}
             {{- if $h.zapiFallback }}
             - {name: config, mountPath: /opt/harvest/conf/zapi/sanset.yaml, subPath: zapi-sanset.yaml, readOnly: true}
             - {name: config, mountPath: /opt/harvest/conf/zapiperf/sanset.yaml, subPath: zapiperf-sanset.yaml, readOnly: true}
