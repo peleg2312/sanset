@@ -76,6 +76,17 @@ func main() {
 			log.Fatal(err)
 		}
 	}
+	// Team views (views.json next to settings.yaml, docs/views.md).
+	{
+		var vs []map[string]any
+		for _, v := range e.SampleViews() {
+			vs = append(vs, map[string]any{"ID": v.ID, "Name": v.Name, "Path": v.Path, "Query": v.Query, "By": v.By, "Saved": now})
+		}
+		b, _ := json.Marshal(map[string]any{"views": vs})
+		if err := os.WriteFile(filepath.Join(*out, "views.json"), b, 0o644); err != nil {
+			log.Fatal(err)
+		}
+	}
 	var srcs []demo.Source
 	var cfg strings.Builder
 	cfg.WriteString("metrics: {harvest: {same_db: true}}\n") // the demo serves Harvest's metrics itself

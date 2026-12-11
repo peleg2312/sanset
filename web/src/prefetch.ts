@@ -24,6 +24,7 @@ export const pages = {
   ReclaimPage: once(() => import("./pages/ReclaimPage")),
   HeatmapPage: once(() => import("./pages/HeatmapPage")),
   SourcesPage: once(() => import("./pages/SourcesPage")),
+  ApiDocsPage: once(() => import("./pages/ApiDocsPage")),
   VmList: once(() => import("./pages/VmList")),
   VmPage: once(() => import("./pages/VmPage")),
   HostPage: once(() => import("./pages/HostPage")),
@@ -125,6 +126,7 @@ function plan(path: string, search: URLSearchParams, qc: QueryClient): (() => un
     case "incidents": return [pages.IncidentsPage];
     case "investigations": return [pages.InvestigationsPage];
     case "sources": return [pages.SourcesPage];
+    case "api-docs": return [pages.ApiDocsPage];
     case "ocp": return [pages.OcpPage];
     case "o": return [pages.ObjectPage];
     case "arrays": return [pages.ArrayPage];

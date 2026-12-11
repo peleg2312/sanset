@@ -78,6 +78,8 @@ type Server struct {
 	Brain *BrainConf
 	// Plans keeps saved change plans for the follow-up (followup.go); nil: off.
 	Plans *PlanBook
+	// Views keeps the team's saved list views (views.go); nil: off.
+	Views *ViewBook
 	// Games keeps game day runs (gameday.go); nil: kept in memory on this replica.
 	Games     *GameBook
 	practice  practiceSet // per-run practice views of simulated games (gameday_routes.go)
@@ -341,6 +343,8 @@ func (s *Server) Handler() http.Handler {
 	s.fpinRoutes(mux) // FPIN notices from the arrays (fpin.go, docs/powermax-105.md)
 	s.siteRoutes(mux)
 	s.gamedayRoutes(mux)
+	s.viewRoutes(mux)   // team views (views.go, docs/views.md)
+	s.apiDocRoutes(mux) // OpenAPI reference (apidoc.go, docs/api.md)
 	s.routes = mux
 	if s.MCP != nil {
 		// Its own bearer tokens: the sign-in guard covers /api/ only.

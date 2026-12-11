@@ -38,6 +38,10 @@ Every feature works without a model and lists its site assumptions in its doc.
 
 ### Research ideas 2026-12-10
 
+- Shared saved views (M4): a list page with its filters, sort and columns from the URL, saved by name for the whole team; Team views in the filter bar of every list page (save, open, delete by owner or admin), `GET/POST/DELETE /api/views`, kept like saved plans (ConfigMap `<release>-views`, a file, or tab memory in the demo with three samples), 500 at most; personal My lists unchanged (docs/views.md).
+
+- API reference (M6): OpenAPI 3.1 at `/api/openapi.json` generated from the registered routes and a one-line-per-route table (`routes_doc.go`, a test fails for a route without one), answer shapes from Go types by reflection or captured from the demo estate; System > API reference (`/api-docs`) lists every route with search; auth and script/Grafana examples in docs/api.md.
+
 - Per-path latency from SAN Analytics (idea 8): every 15 min one ITL pull query per analytics switch (no clear/differential, field sets by NX-OS release, port by port past 20000 rows, NVMe ITN views), differences summed per path (host HBA x array port) with ECT, DAL, I/O size, outstanding I/Os, errors and the 9.2(2) write delay split; slowest ITLs kept; imbalanced path (2x its siblings) = path problem; API `/api/paths/latency`, MCP `path_latency`, `PathLatency()` for the latency budget, VM/host/LUN pages and Fabric > Path latency (docs/path-latency.md).
 
 - Slow-drain protection coverage (idea 6): per switch DIRL, FPIN sent, portguard, slowport monitor and drop timeouts from the NX-OS release and daily config copy; per host HBA whether it acts on FPIN (ESXi and driver version table); 30-day repeat offenders ranked by stalls x VMs, unprotected first. Congestion > Protection, `/api/fabric/slowdrain`, MCP `slow_drain_coverage` (docs/slow-drain-protection.md).

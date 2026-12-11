@@ -184,6 +184,14 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 		}
 		return out
 	}}
+	// Team views: the demo's three samples, kept in this tab.
+	s.Views = &api.ViewBook{Store: &api.MemStore{}, Seed: func() []api.SavedView {
+		var out []api.SavedView
+		for _, v := range e.SampleViews() {
+			out = append(out, api.SavedView{ID: v.ID, Name: v.Name, Path: v.Path, Query: v.Query, By: v.By, Saved: time.Now().UTC()})
+		}
+		return out
+	}}
 	// Incident memory: past incidents built like today's, closed out with
 	// fixes, and a few notes, so "Seen before" and a runbook draft show.
 	s.Memory = &api.MemoryConf{Engine: &memory.Engine{Store: &api.MemStore{}}, Seed: e.MemoryWithTuner()}
