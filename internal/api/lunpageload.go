@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -62,6 +63,10 @@ type loadSpec struct {
 	sel                   string
 	iops, rIOPS, wIOPS    loadQty
 	bps, rBps, wBps       loadQty
+	// bpsScale turns the source's throughput unit into bytes per second (Unisphere: MB/s);
+	// applied in Go, not in the query, so every metrics store (and the demo's fake one,
+	// which reads no arithmetic) gives the same number.
+	bpsScale float64
 }
 
 // loadSpecOf picks the object: the LUN's own numbers, else (PowerMax) its storage group's. hasDev says
@@ -72,26 +77,25 @@ func loadSpecOf(d *topology.LUNDetail, hasDev bool) (loadSpec, bool) {
 	case d.PowerMax != nil && hasDev && d.PowerMax.Device != "":
 		return loadSpec{Source: "Unisphere", Scope: "lun", Object: d.PowerMax.Device,
 			sel:  fmt.Sprintf("{array=%s,device=%s}", q(d.PowerMax.Array), q(d.PowerMax.Device)),
-			iops: qOne("sanset_powermax_device_io_rate"), bps: qScale(qOne("sanset_powermax_device_host_mbs"), 1<<20)}, true
+			iops: qOne("sanset_powermax_device_io_rate"), bps: qOne("sanset_powermax_device_host_mbs"), bpsScale: 1 << 20}, true
 	case d.PowerMax != nil && len(d.PowerMax.StorageGroups) > 0:
 		g := d.PowerMax.StorageGroups[0]
 		return loadSpec{Source: "Unisphere", Scope: "group", Object: g,
 			sel:  fmt.Sprintf("{array=%s,id=%s}", q(d.PowerMax.Array), q(g)),
 			iops: qOne("sanset_powermax_storage_group_host_ios"), rIOPS: qOne("sanset_powermax_storage_group_host_reads"), wIOPS: qOne("sanset_powermax_storage_group_host_writes"),
-			bps: qScale(qOne("sanset_powermax_storage_group_host_mbs"), 1<<20)}, true
+			bps: qOne("sanset_powermax_storage_group_host_mbs"), bpsScale: 1 << 20}, true
 	case d.PowerFlex != nil:
 		return loadSpec{Source: "PowerFlex", Scope: "lun", Object: d.PowerFlex.Name,
 			sel:   fmt.Sprintf("{system=%s,volume=%s}", q(d.PowerFlex.System), q(d.PowerFlex.Name)),
-			iops:  qSum("sanset_powerflex_volume_read_iops", "sanset_powerflex_volume_write_iops"),
+			// Totals are read + write, added in Go (sumParts).
 			rIOPS: qOne("sanset_powerflex_volume_read_iops"), wIOPS: qOne("sanset_powerflex_volume_write_iops"),
-			bps:  qSum("sanset_powerflex_volume_read_bytes_per_second", "sanset_powerflex_volume_write_bytes_per_second"),
 			rBps: qOne("sanset_powerflex_volume_read_bytes_per_second"), wBps: qOne("sanset_powerflex_volume_write_bytes_per_second")}, true
 	case d.NetApp != nil && d.NetApp.LUN != "":
 		n := d.NetApp
 		return loadSpec{Source: "Harvest", Scope: "lun", Object: n.LUN,
 			sel:  naLUNSel([]string{n.Cluster}, []string{n.Volume}, []string{n.LUN}),
 			iops: func(w func(string) string) string { return naOps(w) }, rIOPS: qOne("lun_read_ops"), wIOPS: qOne("lun_write_ops"),
-			bps: qSum("lun_read_data", "lun_write_data"), rBps: qOne("lun_read_data"), wBps: qOne("lun_write_data")}, true
+			rBps: qOne("lun_read_data"), wBps: qOne("lun_write_data")}, true // total MB/s = read + write, in Go
 	}
 	return loadSpec{}, false
 }
@@ -209,6 +213,38 @@ func (s *Server) loadLUNPageLoad(ctx context.Context, d *topology.LUNDetail, rng
 	if out.MaxKind == maxArray && !fine && step == 5*time.Minute && out.RangeMax != nil {
 		out.MaxKind = maxArray5 // Harvest polls every 5 minutes here: say what the max really is
 	}
+	// Units and totals in Go (see loadSpec.bpsScale): a total the spec has no query for is read + write.
+	if sp.bpsScale != 0 && sp.bpsScale != 1 {
+		for i, x := range qtys {
+			if x.q == nil || !strings.HasSuffix(x.name, "bps") {
+				continue
+			}
+			scaleMeasure(*x.dst, sp.bpsScale)
+			series[i] = scaleSeriesPts(series[i], sp.bpsScale)
+			maxSer[i] = scaleSeriesPts(maxSer[i], sp.bpsScale)
+			if out.Max != nil {
+				if v, ok := out.Max[x.name]; ok {
+					out.Max[x.name] = v * sp.bpsScale
+				}
+			}
+			if v, ok := out.RangeMax[x.name]; ok {
+				out.RangeMax[x.name] = v * sp.bpsScale
+				out.Series[x.name+"_max"] = maxSer[i]
+			}
+		}
+	}
+	if sp.iops == nil && (rio != nil || wio != nil) {
+		iops = sumMeasure(rio, wio)
+		if l := addSeriesPts(series[1], series[2]); l != nil {
+			out.Series["iops"] = l
+		}
+	}
+	if sp.bps == nil && (rb != nil || wb != nil) {
+		bps = sumMeasure(rb, wb)
+		if l := addSeriesPts(series[4], series[5]); l != nil {
+			out.Series["bps"] = l
+		}
+	}
 	keep := func(m *Measure) *Measure {
 		if m == nil || (m.Now == nil && m.Normal == nil) {
 			return nil
@@ -258,4 +294,62 @@ func countNil(qs ...loadQty) int {
 		}
 	}
 	return n
+}
+
+// scaleMeasure multiplies a measure's numbers in place.
+func scaleMeasure(m *Measure, f float64) {
+	if m == nil {
+		return
+	}
+	m.Now, m.Normal = scaled(m.Now, f), scaled(m.Normal, f)
+}
+
+// sumMeasure adds two measures (read + write); nil parts count as unknown, not 0.
+func sumMeasure(a, b *Measure) *Measure {
+	if a == nil {
+		a = &Measure{}
+	}
+	if b == nil {
+		b = &Measure{}
+	}
+	return &Measure{Now: sumPtr(a.Now, b.Now), Normal: sumPtr(a.Normal, b.Normal)}
+}
+
+// scaleSeriesPts multiplies every point of the series.
+func scaleSeriesPts(ser []Series, f float64) []Series {
+	out := make([]Series, len(ser))
+	for i, x := range ser {
+		pts := make([][2]float64, len(x.Points))
+		for j, p := range x.Points {
+			pts[j] = [2]float64{p[0], p[1] * f}
+		}
+		out[i] = Series{Labels: x.Labels, Points: pts}
+	}
+	return out
+}
+
+// addSeriesPts is one series: the first series of a and of b added point by point by time.
+func addSeriesPts(a, b []Series) []Series {
+	if len(a) == 0 && len(b) == 0 {
+		return nil
+	}
+	by := map[float64]float64{}
+	var ts []float64
+	for _, x := range [][]Series{a, b} {
+		if len(x) == 0 {
+			continue
+		}
+		for _, p := range x[0].Points {
+			if _, ok := by[p[0]]; !ok {
+				ts = append(ts, p[0])
+			}
+			by[p[0]] += p[1]
+		}
+	}
+	sort.Float64s(ts)
+	pts := make([][2]float64, len(ts))
+	for i, t := range ts {
+		pts[i] = [2]float64{t, by[t]}
+	}
+	return []Series{{Points: pts}}
 }

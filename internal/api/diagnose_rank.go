@@ -176,7 +176,8 @@ var candLabels = map[string][]string{
 }
 
 // lowerIsWorse: checks where a drop is the problem (no "as high as normal" test).
-var lowerIsWorse = []string{"Read cache hits", "Node CPU headroom"}
+// ("Node CPU headroom used" is not one: more of it used is worse.)
+var lowerIsWorse = []string{"Read cache hits"}
 
 func codeIn(code string, pats []string) bool {
 	for _, p := range pats {

@@ -39,11 +39,19 @@ export type NALUN = { Cluster: string; SVM: string; Volume: string; LUN: string;
 export type AluaState = "optimized" | "non-optimized" | "not known";
 export type AluaCount = { Optimized: number; NonOptimized: number; Unknown: number; Policy?: string };
 export type PathCount = AluaCount & { NAA: string; Total: number; Live: number };
-/** One short line for a NetApp device ("2 optimized, 2 non-optimized"); "" for other arrays or when nothing is counted. */
-export function aluaLine(c?: AluaCount | null): string {
-  if (!c || (c.Policy && c.Policy !== "alua")) return "";
-  return [c.Optimized && `${c.Optimized} optimized`, c.NonOptimized && `${c.NonOptimized} non-optimized`, c.Unknown && `${c.Unknown} not known`].filter(Boolean).join(", ");
+/**
+ * One short line on how a device's live paths split by ALUA state: NetApp "2 active-optimized, 2 active-non-optimized"
+ * (a LIF on the LUN's node is optimized; on another reporting node, non-optimized); PowerMax "4 active-optimized
+ * (active/active)" from the count's Live paths; "" when nothing is counted.
+ */
+export function aluaLine(c?: (AluaCount & { Live?: number }) | null): string {
+  if (!c) return "";
+  if (c.Policy === "active-active") return c.Live ? `${c.Live} active-optimized (active/active)` : "";
+  if (c.Policy && c.Policy !== "alua") return "";
+  return [c.Optimized && `${c.Optimized} active-optimized`, c.NonOptimized && `${c.NonOptimized} active-non-optimized`, c.Unknown && `${c.Unknown} not known`].filter(Boolean).join(", ");
 }
+/** A host's live paths by ALUA state, from the topology (api esxpaths.go). */
+export type HostALUA = { Devices: number; Optimized: number; NonOptimized: number; Unknown: number; ActiveActive: number; Live: number; Total: number; Capped?: boolean };
 export type Issue = { Kind: string; VC: string; Object: string; Detail: string };
 export type VMDetail = {
   VC: string; Name: string; URL: string; Host: string; Cluster: string; FI: string; HostURL: string;

@@ -3,7 +3,7 @@ import { ErrText } from "../components/ErrText";
 import "./fabric.css";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, enc, num, refLink, type CongestedPort, type CongestionResp } from "../api";
+import { api, congestionCauseText, enc, num, refLink, type CongestedPort, type CongestionResp } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { StaleNote } from "../components/Stale";
 import { LogEvents } from "../components/LogEvents";
@@ -29,9 +29,7 @@ export const congestionRoles: { role: CongestedPort["Role"]; title: string; note
   { role: "victim", title: "Victims", note: "held back, not the cause" },
 ];
 
-export const causeText: Record<string, string> = {
-  "slow-drain": "Slow drain", "over-utilization": "Busy link", victim: "Held back", "isl-tx": "Far end congested", "isl-rx": "Holding credits",
-};
+export const causeText = congestionCauseText;
 
 // One line each for a junior admin, on hover of the cause tag.
 const causeWhy: Record<string, string> = {

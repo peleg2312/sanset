@@ -119,7 +119,9 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
 }) {
   const name = d.Name;
   const w = hops?.Write;
-  const speed = plainSpeed(w?.Now, w?.Normal);
+  // Writes, and reads too where they matter (slow, off their normal, or well over writes): a VM that is
+  // slow on reads only must not read "as usual" from its write number.
+  const speed = vmSpeedText(w, hops?.Read, !!dg?.VM.SlowRead);
   const slow = !!dg?.VM.Slow || vmSt === "crit";
   const v = dg?.Verdict;
   const culprit = slow ? culpritOf(dg, d, dg?.VC ?? "", disks) : undefined;
@@ -241,13 +243,33 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
   return <Answer tone={tone} headline={headline} lines={lines} checks={checks} />;
 }
 
+type Lat = { Now: number | null; Normal: number | null } | undefined;
+
+/** Reads matter next to writes: slow, 1.5 times their normal or more, or 1.5 times the writes (and 1 ms or more). */
+export function readMatters(r: Lat, writeNow: number | null | undefined, slowRead: boolean): boolean {
+  if (r?.Now == null) return false;
+  if (slowRead) return true;
+  if (r.Normal != null && r.Normal > 0 && r.Now / r.Normal >= 1.5 && r.Now >= 1) return true;
+  return writeNow != null && r.Now >= 1 && r.Now >= 1.5 * writeNow;
+}
+
+/** "0.8 ms, as usual (1 ms)", with reads named next to writes where they matter. */
+export function vmSpeedText(w: Lat, r: Lat, slowRead: boolean): string {
+  const ws = plainSpeed(w?.Now, w?.Normal);
+  if (!readMatters(r, w?.Now, slowRead)) return ws;
+  const rs = plainSpeed(r?.Now, r?.Normal);
+  if (!ws) return `reads ${rs}`;
+  return slowRead ? `reads ${rs}; writes ${ws}` : `writes ${ws}; reads ${rs}`;
+}
+
 /** The simple path: VM, ESXi host, SAN network (fabric A and B), array, storage. */
 export function vmStops(d: VMDetail, vc: string, disks: Disk[], plats: string[], fabrics: string[], hbas: number, upHBAs: number,
   fc: VMDetail["Paths"], dg: Diagnosis | undefined, vmSt: "crit" | "warn" | "ok" | "none", pending: boolean, openPath: () => void): Stop[] {
   const stops: Stop[] = [];
   const t = (k: string): Tone => (pending ? "pending" : stopTone(dg, k));
-  const w = dg?.VM.WriteNow;
-  stops.push({ key: "vm", title: "VM", name: d.Name, sub: w != null ? `${fmtMs(w)} per write` : "no speed data", tone: pending ? "pending" : vmSt });
+  const w = dg?.VM.WriteNow, r = dg?.VM.ReadNow;
+  const readsToo = r != null && readMatters({ Now: r, Normal: dg?.VM.ReadNormal ?? null }, w, !!dg?.VM.SlowRead);
+  stops.push({ key: "vm", title: "VM", name: d.Name, sub: w != null ? `${fmtMs(w)} per write${readsToo ? `, ${fmtMs(r)} per read` : ""}` : r != null ? `${fmtMs(r)} per read` : "no speed data", tone: pending ? "pending" : vmSt });
   stops.push({ key: "host", title: "ESXi host", term: "esxi", name: short(d.Host), sub: d.Cluster, tone: t("host"), to: `/hosts/${enc(vc)}/${enc(d.Host)}` });
   const ip = disks.some((x) => x.ip);
   if (hbas > 0) {
