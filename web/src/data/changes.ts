@@ -60,7 +60,9 @@ export type ProtResp = {
 export type CheckIgnore = { check: string; object: string; reason: string; by?: string; at?: string };
 export type Finding = { Check: string; Object: string; Detail: string; FirstSeen: string; Refs: string[] | null; Ignored?: CheckIgnore; Key?: string; Triage?: TriageState };
 /** One recorded change: it happened between Since and At (two topology builds). */
-export type Change = { ID: number; At: string; Since: string; Kind: string; Action: string; Object: string; Detail: string; Refs: string[] | null };
+export type Change = { ID: number; At: string; Since: string; Kind: string; Action: string; Object: string; Detail: string; Refs: string[] | null;
+  /** Refs (LUNs) no longer in the map: named without a link, never a "not found" page. */
+  Gone?: string[] };
 export type ChangePage = { Rows: Change[] | null; Total: number; Kinds: Record<string, number>; From: string };
 export const changeKinds: [string, string][] = [
   ["login", "Logins"], ["port", "Ports"], ["zone", "Zoning"], ["masking", "Masking"], ["sg", "Storage groups"], ["device", "Devices"],

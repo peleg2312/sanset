@@ -209,8 +209,13 @@ type TopPortsResp struct {
 	// PortsRead: ports with any traffic number in the window (all kinds, fabrics, sites). 0 means
 	// nothing was read from the switches yet: "not read", not "no busy port".
 	PortsRead int
-	Errors    []string
-	At        time.Time
+	// SwitchPorts is the fabric pages' one port universe (UX audit F136): the
+	// physical ports of the polled switches (port-channels left out), as on
+	// /fabric, the switch page and Switch inventory, with the site and fabric
+	// filters. Channels: rows of Total that are port-channels, not ports.
+	SwitchPorts, Channels int
+	Errors                []string
+	At                    time.Time
 }
 
 var topWindows = map[string]time.Duration{"1h": time.Hour, "24h": 24 * time.Hour}
@@ -415,7 +420,13 @@ func topView(set *topSet, by, kind, win, fabric, q, site string, swSite map[stri
 	ql := strings.ToLower(q)
 	var rows []TopPort
 	for _, p := range set.Ports {
-		if site != "" && swSite[p.Switch] != site || fabric != "" && p.Fabric != fabric || topScore(p, by) <= 0 {
+		if site != "" && swSite[p.Switch] != site || fabric != "" && p.Fabric != fabric {
+			continue
+		}
+		if !isPortChannel(p.Port) {
+			out.SwitchPorts++
+		}
+		if topScore(p, by) <= 0 {
 			continue
 		}
 		if ql != "" && !strings.Contains(strings.ToLower(p.Switch+" "+p.Port+" "+p.Attached+" "+p.Host+" "+p.WWPN+" "+p.FI), ql) {
@@ -427,6 +438,9 @@ func topView(set *topSet, by, kind, win, fabric, q, site string, swSite map[stri
 		}
 		if kind == "all" || p.Kind == kind {
 			rows = append(rows, p)
+			if isPortChannel(p.Port) {
+				out.Channels++
+			}
 		}
 	}
 	sort.Slice(rows, func(i, j int) bool {
@@ -449,3 +463,6 @@ func topView(set *topSet, by, kind, win, fabric, q, site string, swSite map[stri
 	out.Ports = append(out.Ports, rows...)
 	return out
 }
+
+// isPortChannel: a logical port-channel interface, not a physical port.
+func isPortChannel(port string) bool { return strings.HasPrefix(strings.ToLower(port), "port-channel") }

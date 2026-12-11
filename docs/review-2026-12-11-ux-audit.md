@@ -596,3 +596,16 @@ remain), F107 (one row per pool on headroom; headroom still lists only pools wit
 written explained), F134 (ports-to-look-at and SAN flows labels; the three port totals remain), F135 (switch health
 adds the port counters; the Health tab's syslog line is unchanged); left: F110, F136. Tests:
 internal/api/wp8_counts_test.go.
+
+### Leftovers (branch leftovers)
+
+**Status:** done: chart y-axes sized to their labels on every uPlot chart, MB/s ticks in GB/s and TB/s (switch and
+fabric totals read "500 GB/s", not "00,000 MB/s"); a change's LUN that is no longer in the map (`Gone` on each change,
+e.g. naa…0111533030304646 unpresented) is named without a link on Home and What changed, and Home's brief no longer
+reads a NAA's digits as an array serial; F38 (a list's "max 5m" hidden when it equals the average); F110 (Reclaim's
+"Masked to no host" line: the same 7 groups, 21 devices, 11 TB as Capacity › Owners); F60 (aggregate and SVM volumes
+slowest first, SVM table gains latency, empty "Rose at" hidden); F68 (array load: one row per NetApp FC port, its LIFs
+nested, the port's MB/s and IOPS their sum); F136 (one port universe: Top ports "5,903 of 5,909 ports + 46
+port-channels", Optics names the switch ports with no optic; Port normals names its windows); F138 (UCS domain page
+/fabric/fi/<domain>: both FIs, their uplinks and every server's vHBA on each FI, linked from Fabrics, the FI list and
+the FI page's crumbs). Tests: internal/api/ux_leftovers_test.go, TestLinkCheckGoneLUN, web/test/axis.test.ts.

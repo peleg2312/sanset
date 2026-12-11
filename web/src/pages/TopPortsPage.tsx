@@ -101,7 +101,10 @@ export function TopPortsPage() {
   );
   // Nothing read from any switch in the window (PortsRead, all filters off): "not collected", for every ranking.
   const unread = d.PortsRead != null ? d.PortsRead === 0 : topPortsUnread(by, f.q, f.fabric, kinds, d.Total);
-  const sub = `${d.Total ? `${num(d.Total)} port${d.Total === 1 ? "" : "s"}` : unread ? "not read yet" : "no ports"}${f.kind ? ` · ${kindLabel[f.kind].toLowerCase()}` : ""}, ${windowText[d.Window] ?? d.Window}`;
+  // One port universe across the fabric pages (UX audit F136): "N of <switch ports>", port-channels apart, the window named.
+  const phys = d.Total - (d.Channels ?? 0);
+  const ports = d.Total ? `${num(phys)}${d.SwitchPorts ? ` of ${num(d.SwitchPorts)}` : ""} port${(d.SwitchPorts ?? phys) === 1 ? "" : "s"}${d.Channels ? ` + ${num(d.Channels)} port-channel${d.Channels === 1 ? "" : "s"}` : ""}` : unread ? "not read yet" : "no ports";
+  const sub = `${ports}${f.kind ? ` · ${kindLabel[f.kind].toLowerCase()}` : ""}, ${windowText[d.Window] ?? d.Window}`;
   return (
     <div className="fz tp">
       <div className="fz-head">

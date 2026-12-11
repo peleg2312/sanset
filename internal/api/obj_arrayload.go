@@ -32,6 +32,9 @@ type loadPort struct {
 	busy, mbs, iops, peak          float64
 	hasBusy, hasMBs, hasIOPS       bool
 	hours                          map[float64]float64
+	// lifs: a NetApp FC port's LIFs, nested under its row (UX audit F68:
+	// a busy port was listed twice, once as the port and once as its LIF).
+	lifs []*loadPort
 }
 
 func busyTone(v, warn, bad float64) string {
@@ -149,10 +152,14 @@ func objArrayLoad(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 		}
 		return m
 	}
+	// One row per NetApp FC port, its LIFs nested under it: the port's MB/s and IOPS are its LIFs' sum.
+	naPorts := map[string]*loadPort{}
 	for k, v := range naUtil {
 		x := strings.Split(k, "\x00")
-		ports = append(ports, &loadPort{array: x[0], kind: "NetApp FC port", name: x[1] + " " + x[2], owner: x[1], href: naNodeHref(x[0], x[1]),
-			busy: v, hasBusy: true, hours: naHours[k], peak: peakOf(naHours[k])})
+		lp := &loadPort{array: x[0], kind: "NetApp FC port", name: x[1] + " " + x[2], owner: x[1], href: naNodeHref(x[0], x[1]),
+			busy: v, hasBusy: true, hours: naHours[k], peak: peakOf(naHours[k])}
+		naPorts[k] = lp
+		ports = append(ports, lp)
 	}
 	for k, v := range naLIFIO {
 		x := strings.Split(k, "\x00")
@@ -164,11 +171,24 @@ func objArrayLoad(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 		if w, ok := naLIFW[k]; ok {
 			lp.mbs, lp.hasMBs = lp.mbs+w/1048576, true
 		}
-		if u, ok := naUtil[x[0]+"\x00"+x[3]+"\x00"+x[4]]; ok {
-			lp.busy, lp.hasBusy = u, true
-			lp.peak = peakOf(naHours[x[0]+"\x00"+x[3]+"\x00"+x[4]])
+		pk := x[0] + "\x00" + x[3] + "\x00" + x[4]
+		port := naPorts[pk]
+		if port == nil {
+			// A LIF whose port has no busy number: the port row still holds it.
+			port = &loadPort{array: x[0], kind: "NetApp FC port", name: strings.TrimSpace(x[3] + " " + x[4]), owner: x[3], href: naNodeHref(x[0], x[3])}
+			naPorts[pk] = port
+			ports = append(ports, port)
 		}
-		ports = append(ports, lp)
+		port.lifs = append(port.lifs, lp)
+		if lp.hasIOPS {
+			port.iops, port.hasIOPS = port.iops+lp.iops, true
+		}
+		if lp.hasMBs {
+			port.mbs, port.hasMBs = port.mbs+lp.mbs, true
+		}
+	}
+	for _, np := range naPorts {
+		sort.Slice(np.lifs, func(i, j int) bool { return np.lifs[i].iops > np.lifs[j].iops })
 	}
 	for k, v := range pmBusy {
 		x := strings.Split(k, "\x00")
@@ -211,7 +231,7 @@ func objArrayLoad(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 	})
 
 	pt := ObjTable{Key: "ports", Title: "Front-end ports, busiest first", Tab: "ports", Open: true, Total: len(ports),
-		Note: "% busy now is the 15-minute average; peak is the highest 5-minute sample of the last 24 hours. A NetApp LIF shows the busy of the FC port it sits on. A director's MB/s and IOPS are the sum of its ports'; the totals row adds the ports only.",
+		Note: "% busy now is the 15-minute average; peak is the highest 5-minute sample of the last 24 hours. A NetApp FC port's MB/s and IOPS are the sum of its LIFs, listed under it. A director's MB/s and IOPS are the sum of its ports'; the totals row adds the ports only.",
 		Cols: []ObjCol{{Key: "port", Label: "Port"}, {Key: "kind", Label: "What"}, {Key: "on", Label: "On"},
 			{Key: "busy", Label: "% busy now", Unit: "%"}, {Key: "peak", Label: "Peak (24 h)", Unit: "%", Title: "The highest 5-minute sample of the last 24 hours"},
 			{Key: "mbs", Label: "MB/s", Unit: "MB/s"}, {Key: "iops", Label: "IOPS", Unit: "iops"}}}
@@ -239,7 +259,7 @@ func objArrayLoad(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 			if bc.Tone == "crit" {
 				row.Tone = "crit"
 			}
-			if bc.Tone != "" && lp.kind != "NetApp FC LIF" {
+			if bc.Tone != "" {
 				hot++
 				if hot <= 8 {
 					p.Problems = append(p.Problems, ObjLine{Tone: bc.Tone, Text: fmt.Sprintf("%s %s%s is %.0f%% busy", lp.kind, lp.name, onArray(array, lp.array), lp.busy), Href: lp.href, LinkText: "Open it"})
@@ -259,6 +279,21 @@ func objArrayLoad(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 			ic = cNum(lp.iops)
 		}
 		row.Cells = append(row.Cells, bc, pc, mc, ic)
+		for _, l := range lp.lifs {
+			sub := ObjRow{}
+			if array == "" {
+				sub.Cells = append(sub.Cells, ObjCell{})
+			}
+			lm, li := ObjCell{}, ObjCell{}
+			if l.hasMBs {
+				lm = cNum(l.mbs)
+			}
+			if l.hasIOPS {
+				li = cNum(l.iops)
+			}
+			sub.Cells = append(sub.Cells, cLink(l.name, l.href), cText("FC LIF on it"), cText(strings.SplitN(l.name, "/", 2)[0]), ObjCell{}, ObjCell{}, lm, li)
+			row.Sub = append(row.Sub, sub)
+		}
 		pt.Rows = append(pt.Rows, row)
 	}
 	loadPortTotals(&pt, ports)

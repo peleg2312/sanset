@@ -156,7 +156,8 @@ export function arrayLabel(a: string): string {
 
 /** Server sentences name arrays by serial ("PowerMax 000120000020"): the same label, as everywhere else. */
 export function serialsShort(t: string): string {
-  return t.replace(/\b(?:PowerMax )?(\d{9,})\b/g, (_, a: string) => arrayLabel(a));
+  // Never the digits of a NAA ("naa.6000097000019790…" read "naa.PowerMax 6000…" on Home): only a serial on its own.
+  return t.replace(/(?<![.\w])(?:PowerMax )?(\d{9,})\b/g, (_, a: string) => arrayLabel(a));
 }
 
 /** A source's name for people. The collector's topology build reports as a kuparashit source named after its

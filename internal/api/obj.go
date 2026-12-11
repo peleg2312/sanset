@@ -125,6 +125,9 @@ type ObjCell struct {
 type ObjRow struct {
 	Cells []ObjCell
 	Tone  string `json:",omitempty"`
+	// Sub are rows nested under this one (a NetApp FC port's LIFs), drawn
+	// indented below it; sorting and filtering move them with their row.
+	Sub []ObjRow `json:",omitempty"`
 }
 
 // ObjTable is a list of related objects (LUNs in a volume, VMs on a datastore...).

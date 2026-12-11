@@ -31,7 +31,7 @@ function mainLink(c: Change): string {
   // A config change opens the switch's config diff of that day.
   if (c.Kind === "config") return `/fabric/${encodeURIComponent(c.Object)}?tab=changes&cfg=${c.At.slice(0, 10)}`;
   for (const pre of ["vm:", "host:", "lun:", "switch:", "port:", "ocp:"]) {
-    const r = (c.Refs ?? []).find((x) => x.startsWith(pre));
+    const r = (c.Refs ?? []).find((x) => x.startsWith(pre) && !c.Gone?.includes(x));
     if (r) return changeRefLink(r);
   }
   return "";
@@ -69,6 +69,8 @@ function refTargets(c: Change): Map<string, string> {
     switch (kind) {
       case "vm": case "host": put(tail, refLink(kind, key)); break;
       case "lun": {
+        // An unpresented or deleted LUN has no page any more: its name stays plain text.
+        if (c.Gone?.includes(r)) break;
         const to = refLink("lun", key);
         put(`…${key.slice(-10)}`, to);
         // PowerMax NAAs end in the device ID ("…5346000001fa34" is device 1FA34), which details list.

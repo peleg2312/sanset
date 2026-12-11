@@ -137,6 +137,8 @@ export type TopPort = {
   Member?: string;
 };
 export type TopPortsResp = { PortsRead?: number;
+  /** The fabric pages' one port universe (physical switch ports, as /fabric and Switch inventory) and the port-channel rows of Total (UX audit F136). */
+  SwitchPorts?: number; Channels?: number;
   Ports: TopPort[]; Total: number; Kinds: Record<string, number>; By: "load" | "errors" | "txwait"; Kind: string; Window: "1h" | "24h"; Fabric: string;
   UtilWarn: number; UtilBad: number; TxWait: boolean; Errors: string[] | null; At: string;
 };

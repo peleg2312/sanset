@@ -95,6 +95,7 @@ const MigrationList = page(pages.MigrationPage, "MigrationList");
 const MigrationPage = page(pages.MigrationPage, "MigrationPage");
 const FIPage = page(pages.FIPage, "FIPage");
 const FIListPage = page(pages.FIPage, "FIListPage");
+const FIDomainPage = page(pages.FIPage, "FIDomainPage");
 const TopPortsPage = page(pages.TopPortsPage, "TopPortsPage");
 const PortNormalsPage = page(pages.PortNormalsPage, "PortNormalsPage");
 const FabricMapPage = page(pages.FabricMapPage, "FabricMapPage");
@@ -145,6 +146,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="fabric/:name" element={<SwitchPage />} />
               <Route path="fabric/fi/:domain/:side" element={<FIPage />} />
               <Route path="fabric/fi" element={<FIListPage />} />
+              <Route path="fabric/fi/:domain" element={<FIDomainPage />} />
               <Route path="o/array-load" element={<Moved to="/array-ports" />} />
               <Route path="o/lun-vms" element={<Moved to={(sp) => (sp.get("naa") ? `/luns/${encodeURIComponent(sp.get("naa")!)}` : "/luns")} />} />
               <Route path="flows" element={<FlowsPage />} />
