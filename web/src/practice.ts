@@ -4,7 +4,7 @@
 const KEY = "sanset-practice";
 export const PRACTICE_HEADER = "X-SANset-Practice";
 
-export type Practice = { id: string; title: string; vm: string; vc: string };
+export type Practice = { id: string; title: string; vm: string; vc: string; blind?: boolean };
 
 export function practice(): Practice | null {
   try {
@@ -23,6 +23,11 @@ export function setPractice(p: Practice | null) {
     /* storage off: the game still runs, only the overlay is not seen */
   }
   window.dispatchEvent(new Event("sanset:practice"));
+}
+
+/** A detective (blind) game runs in this tab: pages show numbers, not SANset's reading of them. */
+export function blindPractice(): boolean {
+  return !!practice()?.blind;
 }
 
 /** Headers for an API call: the practice id when a simulated game runs in this tab. */

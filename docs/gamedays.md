@@ -151,6 +151,24 @@ settings overlay; in memory in the browser demo. 300 runs, 90 days.
 - Detective also blinds the object pages (`blindObj`: verdict, problem lines, metric notes) and "Who is hurting it"
   (`/api/contention` answers nodata); the LUN page says "Off" instead of "Cause". Before Start a simulated game shows
   no device or fabric picker.
+- Detective outside the game files (`s.gameBlind` on the practice server; `TestGameDayBlindPages`, `blind_test.go`):
+  - VM page "What changed" (`vmrises.go`): the biggest neighbour rise stays as "a VM on the same host" (or datastore),
+    with no VM name and no chart load name; the other neighbours go. A changed setting reads "a setting on its path"
+    with its time only (no object, no before and after). No "usual at this hour" judgement, so a herring is not
+    marked as one.
+  - Always (not only blind): a port's credit-loss recoveries per 5 minutes are a row (`port-creditloss`); the VM's
+    own IOPS or MB/s that FELL (an IOPS limit: 500 to 150) is a row (`fallOf`); ESXi log lines count for the VM only
+    when they name one of its devices or no device at all; the sample keeps the NMP status (`Failed: ... D:0x28`).
+  - Health scores (`blindHealth`): a deduction that names a cause reads "Pool SP_ESX: see the numbers" (or its
+    category), with no detail; symptoms ("3 volumes slow", "1 port down") stay. The array page's "Why:" line uses them.
+  - Fabric (`fabric.go`): a port with credit loss in the last hour is "errors" ("Credit loss: check the SFP and
+    cable"), checked before TxWait. Blind, errors, slow drain and busy become one state `look` ("Off normal") with no
+    cause; down, flapping and not zoned stay. The congestion answer keeps its numbers and drops Cause and Text.
+    The port card's "What it means / How to fix" (`CauseHelp`) is off in a blind practice tab.
+  - Object pages: a table's "Why it is marked" column is blanked (`blindObj`).
+  - LUN page: not blind, the NetApp "Why" names the biggest delay center or the misaligned share
+    (`device_why.go`, `VolumeHealth.Delay/DelayMs/Misaligned`); blind, it says how many layers are off normal and
+    marks no row as the cause. The browser knows a blind game from `Practice.blind` (`blindPractice()`).
 - A cause in the scenario's `Accept` list (a symptom of the root, or a vaguer name for it) earns half the cause points
   and no detective bonus; My games says "Partly solved". Fix choices always include the fixes of those near causes.
 - Root kind aggr-volume: another volume on the VM's NetApp aggregate (Case 04). The VM's own LUN, volume or the VM
