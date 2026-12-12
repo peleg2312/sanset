@@ -2,8 +2,10 @@ package vcenter
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
+	"net"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,8 +22,8 @@ import (
 // Real-time performance (interval 20 s): vCenter keeps about an hour of it
 // and reads it from the hosts on request. Only the counters below, only for
 // powered-on VMs and connected hosts, in big batches (VMs and hosts
-// together, up to 250 entities and 4,000 metric ids a call), two calls at
-// once. vpxd.stats.maxQueryMetrics limits queries vCenter answers from its
+// together, up to 250 entities and 4,000 metric ids a call), one call at a
+// time. vpxd.stats.maxQueryMetrics limits queries vCenter answers from its
 // database (historical intervals), not real-time ones; it is still read, and
 // a batch vCenter refuses for its size drops the batch size to it at once
 // (then halves). Every 5 minutes the collector asks from the end of the
@@ -109,8 +111,19 @@ const unlimitedCap = 1024
 
 // RealtimeMaxMetrics is SANset's own cap of metric ids per real-time
 // QueryPerf (an "*" instance counts once), and RealtimeMaxEntities its cap
-// of VMs and hosts per call: about 250 VMs (14 ids each) or 95 hosts a
-// call, answers of 1-2 MB before gzip. vCenter does not apply
+// of VMs and hosts per call: about 250 VMs (10 ids each) or 100 hosts a
+// call, answers of 1-2 MB before gzip. Gilad 2026-12-12: the least struggle
+// for vCenter, not the fewest calls. VMware's own guide for large-scale
+// retrieval says neither one entity per call nor one giant call; telegraf's
+// vSphere input asks 256 real-time objects a call, one call at a time, and
+// notes 256 as vCenter 6.5+'s real-time object limit. So 250, one at a time
+// (queryShape): vpxd never builds two answers at once, each stays small,
+// and no vCenter refuses it for its size. 500 and 1,000 a call were tried
+// the same day and left (fewer calls, bigger answers, above that limit). A vCenter that
+// does not like big calls gets smaller ones on its own (runBatches): a call
+// slower than SlowQuery halves the batch from the next cycle on; a call
+// that fails or takes longer than QueryTimeout is split in two and asked
+// again at once, and the batch stays halved for the process. vCenter does not apply
 // vpxd.stats.maxQueryMetrics to real-time queries (KB 2107096: a limit on
 // database queries; telegraf's vSphere input also leaves real-time queries
 // out of it); should one refuse anyway, the batch size drops to that limit.
@@ -118,6 +131,14 @@ const (
 	RealtimeMaxMetrics  = 4000
 	RealtimeMaxEntities = 250
 )
+
+// QueryTimeout bounds one real-time QueryPerf of several entities: past it
+// the call is dropped and its batch split (runBatches).
+const QueryTimeout = 60 * time.Second
+
+// SlowQuery: a real-time QueryPerf that takes longer than this halves the
+// metric ids per call from the next cycle on (and again if still slow).
+const SlowQuery = 10 * time.Second
 
 // readSetup reads the counter ids and vpxd.stats.maxQueryMetrics (and
 // VirtualCenter.FQDN when needFQDN: the source's URL is an IP).
@@ -269,6 +290,19 @@ func tooBig(err error) bool {
 	return strings.Contains(s, "queryspec") || strings.Contains(s, "maxquerymetrics")
 }
 
+// splittable: a failed QueryPerf worth asking again in halves. Not when
+// vCenter cannot be reached or the session is refused: halves fail the same.
+func splittable(err error) bool {
+	if IsNotAuthenticated(err) {
+		return false
+	}
+	var op *net.OpError
+	if errors.As(err, &op) && op.Op == "dial" {
+		return false
+	}
+	return true
+}
+
 // queryPerf asks one batch in CSV form (the smallest answer) and parses it.
 func queryPerf(ctx context.Context, v *vim25.Client, batch []querySpec, start time.Time, maxSample int32) (map[string]entityData, error) {
 	req := types.QueryPerf{This: *v.ServiceContent.PerfManager}
@@ -341,6 +375,10 @@ func runBatches(ctx context.Context, c *Client, bs [][]querySpec, start time.Tim
 	var mu sync.Mutex
 	var firstErr error
 	failed := 0
+	// A vCenter that fails every call must not get more calls for it: at
+	// most maxSplits failed batches a cycle are split and asked again.
+	splits := 0
+	const maxSplits = 8
 	for len(bs) > 0 && ctx.Err() == nil {
 		var again [][]querySpec
 		sem := make(chan struct{}, max(conc, 1))
@@ -351,13 +389,47 @@ func runBatches(ctx context.Context, c *Client, bs [][]querySpec, start time.Tim
 			go func(b []querySpec) {
 				defer func() { <-sem; wg.Done() }()
 				var res map[string]entityData
+				t0 := time.Now()
 				err := c.Call(ctx, func(ctx context.Context, v *vim25.Client, _ int) error {
 					var err error
-					res, err = queryPerf(ctx, v, b, start, 0)
+					cctx := ctx
+					if len(b) > 1 {
+						var cancel context.CancelFunc
+						cctx, cancel = context.WithTimeout(ctx, QueryTimeout)
+						defer cancel()
+					}
+					res, err = queryPerf(cctx, v, b, start, 0)
 					return err
 				})
+				took := time.Since(t0)
 				mu.Lock()
 				defer mu.Unlock()
+				if err != nil && len(b) > 1 && ctx.Err() == nil && !tooBig(err) && splittable(err) && splits < maxSplits {
+					splits++
+					// Too slow or refused for another reason (a SOAP fault,
+					// a 5xx, a cut answer): ask it again in two halves, and
+					// keep the batch halved for the rest of the process.
+					n := 0
+					for _, s := range b {
+						n += len(s.ids)
+					}
+					if n <= *limit {
+						*limit = max(n/2, 1)
+					}
+					again = append(again, b[:len(b)/2], b[len(b)/2:])
+					return
+				}
+				if err == nil && took > SlowQuery && len(b) > 1 {
+					// vCenter answered, but slowly: smaller calls from the next
+					// cycle on (this answer is kept).
+					n := 0
+					for _, s := range b {
+						n += len(s.ids)
+					}
+					if n <= *limit {
+						*limit = max(n/2, 1)
+					}
+				}
 				if err != nil && tooBig(err) && len(b) > 1 {
 					n := 0
 					for _, s := range b {

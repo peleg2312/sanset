@@ -23,7 +23,7 @@
 .gd-seg button:hover { color: #fff; background: #ffffff10; }
 .gd-seg button[aria-selected="true"] { background: var(--sand); color: var(--ink); }
 
-.gd-note { padding: 8px 12px; border-radius: 10px; background: #fbf0dc; color: var(--warning); font-size: 13.5px; margin: 0 0 14px; }
+.gd-note { padding: 8px 12px; border-radius: 10px; background: #fbf0dc; color: var(--ink); font-size: 13.5px; margin: 0 0 14px; }
 
 /* Two columns: the work on the left, a sticky panel on the right */
 .gd-setup, .gd-play { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
@@ -99,9 +99,9 @@
 .gd-start { width: 100%; justify-content: center; margin-top: 12px; height: 40px; font-size: 14.5px; }
 .btn.primary.gd-start:not(:disabled) { background: linear-gradient(90deg, #c8461f, #b53a55); border-color: transparent; box-shadow: 0 3px 12px #e4572e40; }
 .gd-ready { margin: 10px 0 0; padding: 8px 10px; border-radius: 9px; background: #e9f1e8; color: var(--ok); font-size: 13px; font-weight: 500; }
-.gd-warn { color: var(--critical); font-weight: 500; margin: 8px 0 0; font-size: 13.5px; }
+.gd-warn { color: var(--ink); font-weight: 500; margin: 8px 0 0; font-size: 13.5px; }
 .gd-ok { color: var(--ok); font-weight: 500; }
-.gd-miss { color: var(--critical); font-weight: 600; }
+.gd-miss { color: var(--ink); font-weight: 600; }
 .gd-rel { font-size: 13px; margin: 4px 0; }
 .gd-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 8px 0; }
 
@@ -132,7 +132,7 @@
 .gd-pill { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; background: #f3ebe2; color: var(--ink-2); white-space: nowrap; }
 .gd-pill.running { background: #fff0e0; color: #a3480f; }
 .gd-pill.solved { background: #e9f1e8; color: var(--ok); }
-.gd-pill.partly { background: #fdf1dc; color: var(--warning); }
+.gd-pill.partly { background: #fdf1dc; color: var(--ink); }
 .gd-pill.missed { background: #fbe3dc; color: var(--critical-ink, #b4350f); }
 .gd-pill.gave-up, .gd-pill.stopped { background: #efe9f3; color: #5b3f9c; }
 
@@ -198,7 +198,7 @@
 .gd-say { font-size: 14px; }
 .gd-cmd { display: flex; gap: 8px; align-items: flex-start; margin-top: 4px; }
 .gd-cmd pre { flex: 1; margin: 0; padding: 10px 12px; background: var(--ink); color: #f8f3ec; border-radius: 9px; font: 12.5px/1.5 var(--mono); white-space: pre-wrap; word-break: break-all; }
-.gd-safety { margin: 6px 0 8px; padding: 8px 12px 8px 30px; color: var(--warning); background: #fdf5e6; border-radius: 9px; font-size: 13.5px; }
+.gd-safety { margin: 6px 0 8px; padding: 8px 12px 8px 30px; color: var(--ink); background: #fdf5e6; border-radius: 9px; font-size: 13.5px; }
 .gd-labd summary, .gd-vars summary { cursor: pointer; font-weight: 600; margin: 8px 0; }
 .gd-check { display: inline-flex; gap: 6px; align-items: center; font-size: 13.5px; }
 

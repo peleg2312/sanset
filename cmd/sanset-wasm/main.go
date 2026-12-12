@@ -247,6 +247,7 @@ func sources(e *demo.Estate) ([]demo.Source, []config.Source) {
 	}
 	add("aria", "aria-01", 5*time.Minute)
 	add("aria", "aria-02", 5*time.Minute)
+	add("vcenter", demo.DirectSource, 5*time.Minute) // one vCenter read directly, not through Aria (demo/vcdirect.go)
 	for i := 1; i <= 5; i++ {
 		add("unisphere", fmt.Sprintf("unis%02d", i), 5*time.Minute)
 		cfg[len(cfg)-1].Unisphere.PerfSource, cfg[len(cfg)-1].Unisphere.PerfSourceArrays = e.TelemetrySetting(cfg[len(cfg)-1].Name) // demo/telemetry.go

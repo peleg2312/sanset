@@ -96,7 +96,7 @@ export function NvmePage() {
           {!f.q && <NoRedundancy hosts={weak} total={nWeak} />}
           <section className="pn">
             <div className="ph"><h2>Subsystems<span className="count">{num(all.length)}</span></h2>
-              <FilterInput className="input sm" value={f.q} onCommit={(v) => set({ q: v })} placeholder="NQN, subsystem or array" aria-label="Filter subsystems" /></div>
+              <FilterInput className="inp search sm nv-q" value={f.q} onCommit={(v) => set({ q: v })} placeholder="NQN, subsystem or array" aria-label="Filter subsystems" /></div>
             <div className="scroll">
               <table className="st-tbl">
                 <thead><tr><th>Subsystem</th><th>Array</th><th>Transport</th><th className="n">Hosts</th><th className="n">Namespaces</th><th className="n">Paths</th><th>Path state</th></tr></thead>

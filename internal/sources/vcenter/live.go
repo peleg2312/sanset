@@ -16,6 +16,11 @@ import (
 // real-time samples (20 s each).
 const LiveWindow = 5 * time.Minute
 
+// LiveHour is the longest live read: real-time (20 s) samples stay on the
+// hosts for about an hour, older ones only as 5-minute rollups. The VM
+// chart's 1 h view asks this (180 samples, still one QueryPerf call).
+const LiveHour = time.Hour
+
 // LiveVM is one VM's last 5 minutes at 20-second resolution, read on demand.
 type LiveVM struct {
 	VC, VM, MOID, Host string
@@ -70,6 +75,12 @@ func (col *Collector) FindVM(vm string) *VM {
 // Live reads one VM's last 5 minutes of 20-second samples: one QueryPerf
 // call on the source's own session and call budget.
 func (col *Collector) Live(ctx context.Context, vm string, now time.Time) (*LiveVM, error) {
+	return col.LiveFor(ctx, vm, now, LiveWindow)
+}
+
+// LiveFor is Live over the last window (LiveWindow up to LiveHour).
+func (col *Collector) LiveFor(ctx context.Context, vm string, now time.Time, window time.Duration) (*LiveVM, error) {
+	window = min(max(window, LiveWindow), LiveHour)
 	v := col.FindVM(vm)
 	if v == nil {
 		return nil, ErrNoVM
@@ -91,7 +102,7 @@ func (col *Collector) Live(ctx context.Context, vm string, now time.Time) (*Live
 	var res map[string]entityData
 	err = col.c.Call(ctx, func(ctx context.Context, cl *vim25.Client, _ int) error {
 		var err error
-		res, err = queryPerf(ctx, cl, []querySpec{spec}, now.Add(-LiveWindow), 16)
+		res, err = queryPerf(ctx, cl, []querySpec{spec}, now.Add(-window), int32(window/(20*time.Second))+1)
 		return err
 	})
 	if err != nil {

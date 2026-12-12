@@ -57,7 +57,7 @@ answers from memory after that. The heaviest read is the VMs' weekly average
 
 ## Where it shows
 
-- Performance hub > **Slowly getting worse** (`/decay`): filter by kind and
+- Why slow > **Slowly getting worse** (`/decay`): filter by kind and
   name, 5-week sparkline per row, "How this works" lists the thresholds and how
   many objects each measure compared.
 - Morning brief: the 2 worst steady rows at 1.5x or more, as to-do lines,

@@ -93,6 +93,8 @@ func (o *OnDemand) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				"ResponseTime": 0.5*rd + 0.5*wr, "ReadResponseTime": rd, "WriteResponseTime": wr, "IoRate": iops, "HostMBs": iops * 0.032}})
 		}
 		answer(w, map[string]any{"Array": q.Get("array"), "Device": q.Get("device"), "Points": pts})
+	case "/ondemand/vcenter/vm": // one VM's last 5 minutes at 20 s (vcdirect.go)
+		o.serveLiveVM(w, r, now)
 	case "/ondemand/vcenter/paths": // per-path I/O of one host (ondemand_paths.go)
 		o.servePaths(w, r, now)
 	case "/fingerprints.json", "/fingerprints/object": // workload fingerprints (fingerprints.go)

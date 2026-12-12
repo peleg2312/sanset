@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, arrayLabel, type Facets } from "../api";
 import { FilterInput } from "./FilterInput";
@@ -113,4 +113,43 @@ export function useClusterOpts(f: FacetFilter = {}, of: "VMs" | "Hosts" = "VMs")
   return useMemo(() => (q.data?.Clusters ?? []).filter((c) => c[of] > 0 || !f.array).map((c) => (
     { value: `${c.VC}|${c.Name}`, label: c.Name, hint: f.vc ? undefined : c.VC, count: c[of] }
   )), [q.data, of, f.vc, f.array]);
+}
+
+/**
+ * "More filters": the secondary filters of a bar that would not fit on one line (a 1180 px laptop), in a
+ * small panel under one button. `on` counts the filters set inside, shown on the button (tinted like a
+ * set Select). The children are the usual Selects; their popups are portals, so a pick in one does not
+ * count as a click outside.
+ */
+export function MoreFilters({ on, children, label = "More filters", short = "Filters", className }: { on: number; children: ReactNode; label?: string; short?: string; className?: string }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const id = useId();
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => {
+      const t = e.target as Element;
+      if (box.current?.contains(t) || t.closest?.(".ss-pop")) return;
+      setOpen(false);
+    };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !document.querySelector(".ss-pop")) { setOpen(false); btn.current?.focus(); }
+    };
+    document.addEventListener("pointerdown", away, true);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("pointerdown", away, true); document.removeEventListener("keydown", esc); };
+  }, [open]);
+  return (
+    <div className={`mf${className ? ` ${className}` : ""}`} ref={box}>
+      <button ref={btn} type="button" className={`ss-sel sm mf-btn${open ? " open" : ""}`} data-on={on ? "" : undefined} aria-expanded={open} aria-controls={open ? id : undefined}
+        title={label} aria-label={on ? `${label}: ${on} set` : label} onClick={() => setOpen(!open)}>
+        <svg className="mf-ic" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M2 3.5h10M4 7h6M6 10.5h2" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
+        <span className="ss-val">{short}</span>
+        {on > 0 && <span className="mf-n">{on}</span>}
+        <svg className="ss-chev" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+      </button>
+      {open && <div className="mf-pop" id={id} role="group" aria-label={label}>{children}</div>}
+    </div>
+  );
 }

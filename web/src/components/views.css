@@ -11,4 +11,4 @@
 .tv-pop form { display: flex; gap: 6px; }
 .tv-pop form .inp { flex: 1 1 auto; min-width: 0; }
 .tv-pop .note { margin: 6px 0 0; }
-.tv-pop .tv-err { color: var(--critical-ink); }
+.tv-pop .tv-err { color: var(--ink); }

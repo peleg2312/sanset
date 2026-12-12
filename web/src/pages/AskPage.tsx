@@ -188,7 +188,7 @@ function Waiting({ onStop }: { onStop: () => void }) {
   const s = Math.floor((now - t0) / 1000);
   return (
     <p className="note ask-wait" role="status">
-      Looking it up…{s >= 3 && <span className="ask-secs"> {waitText(s)}</span>}
+      Looking it up<span className="ask-dots" aria-hidden="true"><i /><i /><i /></span>{s >= 3 && <span className="ask-secs"> {waitText(s)}</span>}
       <button type="button" className="btn xs" onClick={onStop}>Stop</button>
     </p>
   );

@@ -11,7 +11,7 @@
 .tm-tbl td { vertical-align: top; font-size: 13px; }
 .tm-tbl tr.tm-chg td { background: #fff7e6; }
 .tm-then { font-weight: 500; }
-.tm-unsure { color: var(--warning); cursor: help; }
+.tm-unsure { color: var(--ink); cursor: help; }
 .tm-sec { padding: 6px 16px 14px; }
 .tm-sec + .tm-sec { border-top: 1px solid var(--line-2); }
 .tm-sec h3 { margin: 8px 0; font-size: 14px; }

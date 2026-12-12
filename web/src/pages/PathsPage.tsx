@@ -11,6 +11,8 @@ import "./fabric.css";
 // to the same array is a path problem (cable, SFP, switch port, array port), not the array.
 export function PathsPage() {
   const [win, setWin] = useState("30m");
+  const [all, setAll] = useState(false); // one screen first (PR 359 rule); the rest on request
+  const SHOW = 50;
   const q = useQuery(pathLatencyQ({ window: win, limit: 500 }));
   return (
     <div className="fz">
@@ -23,7 +25,7 @@ export function PathsPage() {
         <section className="pn">
           <div className="ph"><h2>Slow and imbalanced paths</h2><span className="note">{q.data.Total} paths{q.data.Imbalanced ? `, ${q.data.Imbalanced} imbalanced` : ""}</span></div>
           {q.data.Note && <p className="note">{q.data.Note}</p>}
-          {(q.data.Paths?.length ?? 0) > 0 ? <div className="pb"><PathRows rows={q.data.Paths!} showHost /></div> : <p className="pb note">No slow or imbalanced path now.</p>}
+          {(q.data.Paths?.length ?? 0) > 0 ? <div className="pb"><PathRows rows={all ? q.data.Paths! : q.data.Paths!.slice(0, SHOW)} showHost />{!all && q.data.Paths!.length > SHOW && <p className="note"><button type="button" className="btn sm" onClick={() => setAll(true)}>Show {q.data.Paths!.length - SHOW} more paths</button></p>}</div> : <p className="pb note">No slow or imbalanced path now.</p>}
         </section>
       )}
     </div>

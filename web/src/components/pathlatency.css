@@ -7,3 +7,12 @@
 .pl-table tr.crit td { background: rgba(207, 63, 28, 0.06); }
 .pl-table td.warn { color: #8a5a00; }
 .pl-luns { margin: 6px 0 0; }
+/* Per-path rows read HBA → switch port → array port (Dec 12). Colour only on the problem parts. */
+.pl-chain td { vertical-align: middle; }
+.pl-chain .pl-arr { color: var(--muted); padding: 4px 2px; }
+.pl-chain .pl-wwpn { font-size: 12px; }
+.pl-chain .pl-fab { display: inline-block; width: 18px; text-align: center; font-weight: 700; font-size: 11px; }
+.pl-chain tr.crit td { background: none; }
+.pl-chain tr.crit td:first-child { box-shadow: inset 3px 0 0 var(--critical); }
+.pl-chain .pl-hot { color: #a3300d; font-weight: 700; }
+.pl-tog { margin-left: 6px; vertical-align: 1px; }

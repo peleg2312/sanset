@@ -1,0 +1,169 @@
+/* UI polish pass (Dec 12): signin. Motion = transform/opacity only; prefers-reduced-motion turns it off (styles.css top). */
+/* Sign-in and wait screen (components/Auth.tsx): a dusk scene behind one card. Every element's resting style is its
+   final look; keyframes only say where it starts, so with reduced motion (animation: none) the scene is complete. */
+.signin { position: relative; min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 32px 20px 17vh; overflow: hidden; background: var(--sand); }
+.dusk { position: absolute; inset: 0; z-index: 0; pointer-events: none; animation: signin-fade 360ms var(--ease-out, ease-out) 250ms both; }
+.dusk-scene { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.dusk-sky-1 { stop-color: #f8f3ec; }
+.dusk-sky-2 { stop-color: #f8ecdf; }
+.dusk-sky-3 { stop-color: #f6d5ba; }
+.dusk-sky-4 { stop-color: #f1bd97; }
+.dusk-sun-1 { stop-color: #f7b13c; }
+.dusk-sun-2 { stop-color: #e4572e; }
+.dusk-glow { fill: #f5a524; opacity: .13; }
+.dusk-ground { fill: #efe3d4; }
+.dusk-h1 { fill: #e4572e; }
+.dusk-h2 { fill: #9c2f6b; opacity: .55; }
+.dusk-h3 { fill: #5b3f9c; opacity: .45; }
+.dusk-stars { display: none; }
+.dusk-paths path { stroke-width: 1.6; stroke-linecap: round; stroke-dasharray: 1; stroke-dashoffset: 0; }
+.dusk-a { stroke: #4b3a9c; opacity: .5; }
+.dusk-b { stroke: #e8902a; opacity: .75; }
+.dusk-na { fill: #4b3a9c; opacity: .7; }
+.dusk-nb { fill: #e8902a; }
+.dusk-nodes circle { stroke: #fff6ea; stroke-width: 1.5; }
+/* The sun rises once (slowly), then the A and B paths draw in towards it and their ends light up. */
+.dusk-sunrise { animation: signin-sun 2400ms cubic-bezier(.2, .7, .2, 1) 250ms both; }
+.dusk-paths path { animation: signin-draw 1500ms cubic-bezier(.4, 0, .2, 1) 700ms both; }
+.dusk-paths path:nth-child(2) { animation-delay: 820ms; }
+.dusk-paths path:nth-child(3) { animation-delay: 760ms; }
+.dusk-paths path:nth-child(4) { animation-delay: 880ms; }
+.dusk-nodes { animation: signin-fade 300ms ease-out 2200ms both; }
+@keyframes signin-fade { from { opacity: 0; } }
+@keyframes signin-sun { from { opacity: 0; transform: translateY(80px); } }
+@keyframes signin-draw { from { stroke-dashoffset: 1; } }
+
+[data-theme="dark"] .signin { background: #16141f; }
+[data-theme="dark"] .dusk-sky-1 { stop-color: #16141f; }
+[data-theme="dark"] .dusk-sky-2 { stop-color: #1c1929; }
+[data-theme="dark"] .dusk-sky-3 { stop-color: #36223c; }
+[data-theme="dark"] .dusk-sky-4 { stop-color: #5e2a38; }
+[data-theme="dark"] .dusk-glow { fill: #e4572e; opacity: .12; }
+[data-theme="dark"] .dusk-ground { fill: #121019; }
+[data-theme="dark"] .dusk-stars { display: inline; fill: #ece8f3; opacity: .55; }
+[data-theme="dark"] .dusk-a { stroke: #ada0f2; opacity: .5; }
+[data-theme="dark"] .dusk-na { fill: #ada0f2; }
+[data-theme="dark"] .dusk-b { opacity: .9; }
+[data-theme="dark"] .dusk-nodes circle { stroke: #16141f; }
+[data-theme="dark"] .dusk-h2 { opacity: .7; }
+[data-theme="dark"] .dusk-h3 { fill: #8d80c4; opacity: .5; }
+
+/* The card. */
+.signin-card { position: relative; z-index: 1; width: min(384px, 100%); background: #fff; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; box-shadow: 0 1px 2px rgba(30, 27, 46, .06), 0 22px 48px -18px rgba(30, 27, 46, .28); animation: ss-rise 320ms var(--ease-out, ease-out) 80ms both; }
+/* Before the first API answer: a fast answer comes first, so no card flashes on every page load. */
+.signin-card.signin-wait { animation: signin-fade 220ms ease-out 600ms both; }
+.signin-brand { position: relative; display: flex; align-items: center; gap: 10px; padding: 15px 24px 17px; font: 700 21px Sora, Inter, sans-serif; color: #fff;
+  background:
+    radial-gradient(90% 260% at 100% 130%, rgba(228, 87, 46, .42) 0%, rgba(156, 47, 107, .26) 32%, rgba(91, 63, 156, 0) 62%),
+    linear-gradient(90deg, #1e1b2e 0%, #221c34 50%, #2c203f 100%); }
+.signin-brand::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: linear-gradient(90deg, var(--sun-1) 0%, var(--sun-2) 30%, var(--sun-3) 66%, var(--sun-4) 100%); }
+.signin-body { display: flex; flex-direction: column; gap: 14px; padding: 22px 26px 22px; }
+.signin-body h1 { font-size: 22px; }
+.signin-head .muted, .signin-body p { margin: 0; }
+.signin-head .muted { margin-top: 4px; font-size: 14px; color: var(--muted); }
+.signin-wait .signin-body p { line-height: 1.5; color: var(--ink-2); }
+
+.signin-field { display: flex; flex-direction: column; gap: 6px; }
+.signin-field > span, .signin-field > label { font-size: 13.5px; font-weight: 600; color: var(--ink-2); }
+.signin-field input { width: 100%; height: 40px; font: inherit; color: var(--ink); padding: 0 12px; border: 1px solid #ddd0c1; border-radius: 9px; background: var(--sand-2); transition: border-color var(--dur-1, 140ms) ease-out, background-color var(--dur-1, 140ms) ease-out; }
+.signin-field input::placeholder { color: #9a90a6; }
+.signin-field input:hover { border-color: #cdbfae; }
+.signin-field input:focus { outline: none; border-color: #c8461f; background: #fff; box-shadow: 0 0 0 3px rgba(245, 165, 36, .28); }
+.signin-pw { position: relative; }
+.signin-pw input { padding-right: 46px; }
+/* Long-hidden Edge/IE reveal button would double the eye. */
+.signin-pw input::-ms-reveal { display: none; }
+.signin-eye { position: absolute; top: 4px; right: 4px; width: 32px; height: 32px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--muted); cursor: pointer; transition: color var(--dur-1, 140ms) ease-out, background-color var(--dur-1, 140ms) ease-out; }
+.signin-eye:hover { color: var(--ink); background: var(--line-2); }
+.signin-eye:focus-visible { outline: 2px solid var(--ink); outline-offset: 0; box-shadow: none; }
+.signin-eye[aria-pressed="true"] { color: var(--ink); }
+.signin-caps { margin: 0; font-size: 13px; color: var(--ink); display: flex; align-items: center; gap: 7px; }
+.signin-caps:empty { display: none; }
+.signin-caps::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--warning); flex: none; }
+
+.signin-msg:empty { display: none; }
+.signin-error { margin: 0; padding: 9px 12px; border: 1px solid var(--line); border-radius: 9px; background: #fff; box-shadow: inset 3px 0 0 var(--critical); color: var(--ink); font-size: 14px; line-height: 1.4; animation: signin-fade var(--dur-2, 220ms) ease-out both; }
+
+.signin-go { display: inline-flex; align-items: center; justify-content: center; gap: 9px; height: 42px; margin-top: 2px; padding: 0 18px; border: 0; border-radius: 9px; background: var(--ink); color: #fff; font: 600 15px Inter, sans-serif; cursor: pointer; transition: background-color var(--dur-1, 140ms) ease-out, transform var(--dur-1, 140ms) ease-out; }
+.signin-go:hover { background: #342d4a; }
+.signin-go:active { transform: translateY(1px); }
+.signin-go:disabled { cursor: wait; background: #463c55; }
+.signin-go:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; box-shadow: 0 0 0 4px #fff; }
+.signin-wait .signin-go { align-self: flex-start; height: 34px; font-size: 14px; }
+
+.signin-spin { width: 15px; height: 15px; flex: none; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .35); border-top-color: #fff; animation: signin-spin 800ms linear infinite; }
+.signin-connecting { display: flex; align-items: center; gap: 10px; color: var(--ink-2); }
+.signin-connecting .signin-spin { border-color: var(--line); border-top-color: var(--sun-2); }
+@keyframes signin-spin { to { transform: rotate(360deg); } }
+
+.signin-trust { display: flex; align-items: center; gap: 8px; margin: 0; padding: 11px 26px; border-top: 1px solid var(--line-2); background: var(--sand-2); color: var(--muted); font-size: 12.5px; }
+.signin-trust svg { flex: none; color: var(--ok); }
+
+/* A wrong password: one short shake. Two names, so a second wrong password shakes again. */
+.signin-card.shake-a { animation: signin-shake-a 380ms cubic-bezier(.36, .07, .19, .97) both; }
+.signin-card.shake-b { animation: signin-shake-b 380ms cubic-bezier(.36, .07, .19, .97) both; }
+@keyframes signin-shake-a { 0%, 100% { transform: none; } 15% { transform: translateX(-8px); } 35% { transform: translateX(7px); } 55% { transform: translateX(-5px); } 75% { transform: translateX(3px); } }
+@keyframes signin-shake-b { 0%, 100% { transform: none; } 15% { transform: translateX(-8px); } 35% { transform: translateX(7px); } 55% { transform: translateX(-5px); } 75% { transform: translateX(3px); } }
+
+/* Dark: the card is the panel colour, the inputs sit a step darker. */
+[data-theme="dark"] .signin-card { box-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 22px 48px -18px rgba(0, 0, 0, .7); }
+[data-theme="dark"] .signin-field input { border-color: #4a4358; background: #1b1926; }
+[data-theme="dark"] .signin-field input:hover { border-color: #5c546c; }
+[data-theme="dark"] .signin-field input:focus { border-color: #f5a524; background: #16141f; }
+[data-theme="dark"] .signin-field input::placeholder { color: #8a819a; }
+[data-theme="dark"] .signin-go { background: #f2e8da; color: #1e1b2e; }
+[data-theme="dark"] .signin-go:hover { background: #fff5e8; }
+[data-theme="dark"] .signin-go:disabled { background: #cfc6b8; }
+[data-theme="dark"] .signin-go .signin-spin { border-color: rgba(30, 27, 46, .25); border-top-color: #1e1b2e; }
+[data-theme="dark"] .signin-go:focus-visible { outline-color: #f6dcb4; box-shadow: none; }
+
+@media (max-width: 560px) {
+  .signin { padding: 20px 14px 14vh; justify-content: flex-start; }
+  .signin-body { padding: 20px 20px; }
+  .signin-trust { padding: 11px 20px; }
+}
+@media (max-height: 640px) {
+  .signin { padding-bottom: 32px; }
+}
+
+/* Name and sign-out in the header: initials in a small sun-ringed disc. */
+.user-ini { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: rgba(255, 255, 255, .1); box-shadow: inset 0 0 0 1.5px var(--sun-1); color: #fff; font: 600 10.5px Inter, sans-serif; letter-spacing: .02em; flex: none; }
+.top .user { gap: 8px; }
+.top .user .who { display: inline-flex; align-items: center; gap: 8px; }
+
+/* Page not found (pages/NotFound.tsx) and the page error (components/PageBoundary.tsx): the same small sunset. */
+.nf { animation: ss-rise var(--dur-3, 320ms) var(--ease-out, ease-out) both; }
+.nf-head { display: flex; align-items: center; gap: 16px; }
+.nf-art, .pb-art { flex: none; display: block; }
+.nf-art .sun, .pb-art .sun { fill: #f5a524; }
+.nf-art .hl, .pb-art .hl { fill: #e4572e; }
+.nf-art .h2, .pb-art .h2 { fill: #9c2f6b; opacity: .6; }
+.nf-art .pa { stroke: #4b3a9c; }
+.nf-art .pb { stroke: #e8902a; }
+.nf-art .gap { fill: var(--sand); stroke: #4b3a9c; }
+.nf-art path { animation: signin-draw 900ms cubic-bezier(.4, 0, .2, 1) 150ms both; stroke-dasharray: 1; }
+[data-theme="dark"] .nf-art .pa { stroke: #ada0f2; }
+[data-theme="dark"] .nf-art .gap { stroke: #ada0f2; }
+.nf-head h1 { margin: 0; }
+.nf-head .note { margin: 4px 0 0; }
+
+.pb-err { width: 100%; display: flex; gap: 18px; align-items: flex-start; max-width: 640px; margin: 8vh auto 0; padding: 20px 22px; background: #fff; border: 1px solid var(--line); border-radius: 14px; box-shadow: inset 3px 0 0 var(--critical), 0 1px 2px rgba(30, 27, 46, .04); animation: ss-rise var(--dur-3, 320ms) var(--ease-out, ease-out) both; }
+.pb-err h1 { font-size: 20px; margin: 2px 0 6px; }
+.pb-err p { margin: 0; color: var(--ink-2); }
+.pb-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+.pb-err details { margin-top: 12px; font-size: 13px; color: var(--muted); }
+.pb-err summary { cursor: pointer; }
+.pb-err details code { display: block; margin-top: 6px; font: 12.5px var(--mono); color: var(--ink-2); background: var(--line-2); border-radius: 6px; padding: 6px 8px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.pb-art .cloud { fill: #e8ddd0; }
+[data-theme="dark"] .pb-art .cloud { fill: #4a4358; }
+@media (max-width: 560px) { .pb-err { flex-direction: column; gap: 10px; margin-top: 4vh; } }
+[data-theme="dark"] .dusk-sun-1 { stop-color: #f7b13c; }
+[data-theme="dark"] .dusk-sun-2 { stop-color: #e4572e; }
+[data-theme="dark"] .dusk-b { stroke: #e8902a; }
+[data-theme="dark"] .dusk-nb { fill: #e8902a; }
+/* A new release is news, not a fault: the sun's colour on the edge. */
+.pb-err.pb-upd { box-shadow: inset 3px 0 0 var(--sun-1), 0 1px 2px rgba(30, 27, 46, .04); }
+/* The small sunsets keep their colours in dark (the build would dim literal fills). */
+[data-theme="dark"] .nf-art .sun, [data-theme="dark"] .pb-art .sun { fill: #f5a524; }
+[data-theme="dark"] .nf-art .hl, [data-theme="dark"] .pb-art .hl { fill: #e4572e; }
+[data-theme="dark"] .nf-art .pb { stroke: #e8902a; }
