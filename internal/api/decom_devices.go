@@ -106,8 +106,14 @@ func writeDecomCSV(w http.ResponseWriter, resp *DecomResp, rows []DecomDev) {
 		if d.PeakIOPS != nil {
 			peak = strconv.FormatFloat(*d.PeakIOPS, 'f', 1, 64)
 		}
-		cw.Write([]string{d.Ref, d.NAA, strings.Join(d.Groups, " "), strconv.FormatFloat(float64(d.Bytes)/(1<<30), 'f', 1, 64), d.IO, days, peak, d.IOScope,
-			strconv.Itoa(d.Hosts), strconv.Itoa(d.VMs), strconv.Itoa(d.PVs), strconv.Itoa(d.Masked), strings.Join(d.Datastores, " "), d.Cluster, d.Owner})
+		// csvCell as the other CSVs: a digit-only device id ("00123") or NAA keeps
+		// its zeros and digits in Excel, and a name starting with = + - @ stays text.
+		rec := []string{d.Ref, d.NAA, strings.Join(d.Groups, " "), strconv.FormatFloat(float64(d.Bytes)/(1<<30), 'f', 1, 64), d.IO, days, peak, d.IOScope,
+			strconv.Itoa(d.Hosts), strconv.Itoa(d.VMs), strconv.Itoa(d.PVs), strconv.Itoa(d.Masked), strings.Join(d.Datastores, " "), d.Cluster, d.Owner}
+		for i, c := range rec {
+			rec[i] = csvCell(c)
+		}
+		cw.Write(rec)
 	}
 	cw.Flush()
 }
