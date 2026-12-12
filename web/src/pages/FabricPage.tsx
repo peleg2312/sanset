@@ -186,7 +186,6 @@ export function FabricList() {
     return { optics: n(oq.data?.Ports.filter((p) => p.State !== "ok")), cong: n(cq.data?.Ports), health: new Map((sq.data?.Switches ?? []).map((x) => [x.Switch, x])) };
   }, [oq.data, cq.data, sq.data]);
   const [open, setOpen] = useState("");
-  const [headAll, setHeadAll] = useState(false);
   const nav = useNavigate();
   const pr = usePresent();
   if (q.isPending || hq.isPending) return <Loading what="the fabric" />;
@@ -242,13 +241,16 @@ export function FabricList() {
   // Everything the Fabric hub knows is wrong, per fabric, so the headline and the fabric cards never say "normal" while
   // a switch fails its health checks or optics are weak (each part links to its page).
   type Part = { n: number; text: string; one?: string; to: string; crit?: boolean };
-  const fabParts = (f: string): Part[] => {
-    const inF = (x: { Fabric: string }) => !f || x.Fabric === f;
+  // A site's card counts only its own switches (sws); the header counts everything.
+  const fabParts = (f: string, side?: { Site?: string; Switches: string[] }): Part[] => {
+    const sws = side && sides.some((y) => y.Fabric === f && y !== side) ? new Set(side.Switches) : null;
+    const onSw = (n?: string) => !sws || (n != null && sws.has(n));
+    const inF = (x: { Fabric: string; Switch?: string; Name?: string; A?: string; B?: string }) => (!f || x.Fabric === f) && (x.A != null ? onSw(x.A) || onSw(x.B) : onSw(x.Switch ?? x.Name));
     const fq = f ? `?fabric=${f}` : "";
     const hs = (sq.data?.Switches ?? []).filter(inF);
     const hwBad = (mq.data?.Switches ?? []).filter((x) => inF(x) && x.FanBad + x.PowerBad + x.TempHot > 0).length;
     const isl = (mq.data?.Links ?? []).filter((l) => inF(l) && l.Level !== "ok");
-    const portN = f ? sides.find((x) => x.Fabric === f)?.Problems ?? 0 : (h.ProblemsTotal ?? (h.Problems ?? []).length);
+    const portN = side ? (side as { Problems?: number }).Problems ?? 0 : f ? sides.find((x) => x.Fabric === f)?.Problems ?? 0 : (h.ProblemsTotal ?? (h.Problems ?? []).length);
     return [
       { n: hs.filter((x) => x.State === "fail").length, text: "switches failing health", one: "switch failing health", to: `/switch-health?state=fail${f ? `&fabric=${f}` : ""}`, crit: true },
       { n: hwBad, text: "switches with hardware faults", one: "switch with a hardware fault", to: "/switch-inventory?show=faults", crit: true },
@@ -261,19 +263,22 @@ export function FabricList() {
     ].filter((x) => x.n > 0);
   };
   const allParts = mds ? fabParts("") : [];
-  // Calm header (Dec 12): the three biggest problems, the rest one click away. The cards below say the same per fabric.
-  const headParts = headAll ? allParts : allParts.slice(0, 3);
   // Fabric setup findings: the same count and link as the Fabric menu badge (counts.go fabric_setup).
   const setup = counts.data?.Counts?.fabric_setup;
-  const hbaOff = setup?.Known ? setup.N : 0;
-  const partLinks = (ps: Part[]) => ps.map((x, i) => <Fragment key={x.text}>{i > 0 && " · "}<Link className={x.crit ? "crit" : "warn"} to={x.to}>{num(x.n)} {x.n === 1 ? x.one ?? x.text : x.text}</Link></Fragment>);
   // Configured but not read yet is not "not configured".
   const mdsNote = has(pr, ["MDS"]) ? "No MDS switch read yet." : "No MDS switch configured.";
   const ucsNote = has(pr, ["UCS"]) ? "No fabric interconnect read yet." : "No UCS domain configured.";
   return (
     <div className="fz">
       <div className="fz-head">
-        <div><h1>Fabrics and zones<small title={parts.length ? `ports: ${parts.join(" · ")}` : "CRC and TxWait over the last hour, load over the last 15 minutes"}>{!mds ? mdsNote.slice(0, -1).replace(/^No/, "no") : allParts.length || hbaOff ? <>{partLinks(headParts)}{allParts.length > headParts.length && <> · <button type="button" className="linkish" onClick={() => setHeadAll(true)}>{allParts.length - headParts.length + (setup?.Known && setup.N > 0 ? 1 : 0)} more</button></>}{setup?.Known && setup.N > 0 && (headAll || allParts.length <= 3) && <>{allParts.length > 0 && " · "}<Link className="crit" to={setup.Link ?? "/checks"} title={[setup.What, ...(setup.Parts ?? []).map((x) => x.Label)].join("\n")}>{setup.Label}</Link></>}</> : "switches, ISLs, ports and optics all normal"}</small></h1><Purpose /></div>
+        <div><h1>Fabrics and zones<small title={parts.length ? `ports: ${parts.join(" · ")}` : "CRC and TxWait over the last hour, load over the last 15 minutes"}>{!mds ? mdsNote.slice(0, -1).replace(/^No/, "no") : allParts.length || (setup?.Known && setup.N > 0) ? "things to look at below" : "switches, ports and optics all normal"}</small></h1><Purpose /></div>
+        {/* Calm header (Dec 12, Gilad "doesn't look good"): a clean title, then one row of small status chips. */}
+        {mds && (allParts.length > 0 || (setup?.Known && setup.N > 0)) && (
+          <ul className="fz-sum" aria-label="What to look at">
+            {allParts.map((x) => <li key={x.text}><Link to={x.to}><span className={`fz-sdot ${x.crit ? "crit" : "warn"}`} aria-hidden="true" /><b>{num(x.n)}</b> {x.n === 1 ? x.one ?? x.text : x.text}</Link></li>)}
+            {setup?.Known && setup.N > 0 && <li><Link to={setup.Link ?? "/checks"} title={[setup.What, ...(setup.Parts ?? []).map((x) => x.Label)].join("\n")}><span className="fz-sdot crit" aria-hidden="true" />{setup.Label}</Link></li>}
+          </ul>
+        )}
         {count("drain") + count("busy") > 0 && <div className="fz-acts"><Link className="btn sm" to="/congestion">See congestion</Link></div>}
       </div>
       <StaleNote types={["mds"]} />
@@ -287,16 +292,16 @@ export function FabricList() {
             <div>
               <h2 title={x.Switches.length > 1 ? `${short(x.Switches[0])} to ${short(x.Switches[x.Switches.length - 1])}` : undefined}>Fabric {x.Fabric}{x.Site ? ` (${x.Site})` : ""}<small>{x.Switches.length} switch{x.Switches.length === 1 ? "" : "es"}</small></h2>
               {(() => {
-                const ps = fabParts(x.Fabric);
+                const ps = fabParts(x.Fabric, x);
                 const n = ps.reduce((t, p) => t + p.n, 0);
                 // One answer per fabric. The parts below mix switches, ISLs and ports (a busy port is also a
                 // congestion port), so their sum is no count of anything: say healthy or not, the parts say why.
                 const crit = ps.some((p) => p.crit);
-                return <button type="button" className={`more ${n ? (crit ? "crit" : "warn") : ""}`} onClick={() => set({ fabric: x.Fabric, kind: "", page: 0 })} title={n ? `${ps.map((p) => `${p.n} ${p.text}`).join(", ")}. Click to list this fabric's problem ports.` : undefined}>{!n ? "Healthy" : crit ? "Not healthy" : "Needs a look"}</button>;
+                return <button type="button" className={`tag fz-state ${n ? (crit ? "crit" : "warn") : "ok"}`} onClick={() => set({ fabric: x.Fabric, kind: "", page: 0 })} title={n ? `${ps.map((p) => `${p.n} ${p.text}`).join(", ")}. Click to list this fabric's problem ports.` : undefined}>{!n ? "Healthy" : crit ? "Not healthy" : "Needs a look"}</button>;
               })()}
             </div>
-            {fabParts(x.Fabric).length > 0 && <div className="fz-why">{partLinks(fabParts(x.Fabric))}</div>}
-            <SwitchChips names={x.Switches} look={(n) => lookOf(countsOf(h, n))} tone={(n) => swTone(countsOf(h, n), perSwitch.health.get(n)?.State)} />
+            {fabParts(x.Fabric, x).length > 0 && <ul className="fz-plist">{fabParts(x.Fabric, x).map((pt) => <li key={pt.text}><Link to={pt.to}><span className={`fz-sdot ${pt.crit ? "crit" : "warn"}`} aria-hidden="true" /><b>{num(pt.n)}</b> {pt.n === 1 ? pt.one ?? pt.text : pt.text}</Link></li>)}</ul>}
+            <div className="fz-swrow"><small title="Each switch, with how many of its ports to look at">Switches</small><SwitchChips names={x.Switches} look={(n) => lookOf(countsOf(h, n))} tone={(n) => swTone(countsOf(h, n), perSwitch.health.get(n)?.State)} /></div>
             <div className="fz-facts fz-facts-line">
               <span><small>Ports used</small> <b>{num(x.PortsUsed)} / {num(x.Ports)}</b></span>
               <span><small>Logins</small> <b>{num(x.Logins)}</b></span>

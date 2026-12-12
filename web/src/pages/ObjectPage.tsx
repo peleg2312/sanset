@@ -6,6 +6,7 @@ import { Link, useLocation, useParams } from "react-router-dom";
 import { useUrlState } from "../components/urlState";
 import { useQuery } from "@tanstack/react-query";
 import uPlot from "uplot";
+import { hoverTip } from "../components/hoverTip";
 import { api, num, type DefMarker, type ObjCapacity, type ObjCell, type ObjMetric, type ObjPageResp, type ObjSeriesSet, type ObjTable } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { fmtDateTime } from "../format";
@@ -232,15 +233,15 @@ function TotalChart({ ms, title, win, marks = [] }: { ms: ObjMetric[]; title: st
   const when = at != null && data.ts[at] != null ? data.ts[at] : null;
   return (
     <div className="ob-chart ob-tchart">
-      <h3>{title}{when != null && <span className="muted"> · {new Date(when * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>}</h3>
-      <ul className="ob-tleg">
+      <h3>{title} <span className="muted ob-at">{when != null ? new Date(when * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }) : "now"}</span></h3>
+      <ul className={`ob-tleg${when != null ? " hov" : ""}`}>
         {ms.map((m, i) => {
           const v = when != null ? data.cols[i][at!] : m.Now;
           return (
             <li key={m.Key} title={m.Note || undefined}>
               <i style={{ background: TOTAL_COLORS[i % TOTAL_COLORS.length] }} />
               <span>{m.Label}</span>
-              <b className={when == null && (m.Tone === "crit" || m.Tone === "warn") ? m.Tone : undefined}>{fmtObj(v, m.Unit)}</b>
+              <b className={m.Tone === "crit" || m.Tone === "warn" ? m.Tone : undefined}>{fmtObj(v, m.Unit)}</b>
               {m.NormalLo != null && m.NormalHi != null && <em>usual {fmtSpan(m.NormalLo, m.NormalHi, m.Unit)}</em>}
               {m.Limit != null && <em>{m.LimitLabel ?? "limit"} {fmtObj(m.Limit, m.Unit)}</em>}
             </li>
@@ -281,7 +282,7 @@ export function CapacityPanel({ c }: { c: ObjCapacity }) {
       width: el.clientWidth || 400, height: 150, legend: { show: false },
       series: [{}, { label: "used", stroke: "#4b3a9c", width: 1.75, fill: "#4b3a9c18" }, { label: "trend", stroke: "#4b3a9c", dash: [4, 4], width: 1.25 }, { label: "size", stroke: "#b4350f", dash: [6, 4], width: 1 }],
       axes: [{}, { size: 72, values: (_u, vs) => vs.map((v) => fmtObj(v, "bytes")) }],
-      cursor: { drag: { x: false, y: false } },
+      cursor: { drag: { x: false, y: false } }, plugins: [hoverTip({ fmt: (v) => fmtObj(v, "bytes"), skip: () => false, time: (t) => new Date(t * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) })],
       scales: { y: { range: (): uPlot.Range.MinMax => [0, c.Size * 1.05] } },
     }, [ts, used, ahead, size] as uPlot.AlignedData, el);
     const ro = new ResizeObserver(() => u.setSize({ width: el.clientWidth, height: 150 }));
@@ -522,6 +523,7 @@ export function MemberChart({ set, win }: { set: ObjSeriesSet; win?: [number, nu
       width: el.clientWidth || 600, height: 160, series, legend: { show: false },
       axes: [{}, { size: 80, values: (_u, vs) => vs.map((v) => fmtObj(v, set.Unit)) }],
       cursor: { drag: { x: false, y: false }, focus: { prox: 16 } }, focus: { alpha: 0.25 },
+      plugins: [hoverTip({ fmt: (v) => fmtObj(v, set.Unit), skip: () => false })],
       scales: { ...(win ? { x: { time: true, range: (): uPlot.Range.MinMax => [win[0], win[1]] } } : {}), y: { range: (_u, lo, h) => [Math.min(0, lo), h > 0 ? h * 1.1 : 1] } },
       hooks: { setSeries: [(_u, i) => setHi(i == null ? null : i - 1)] },
     }, [data.ts, ...data.cols] as uPlot.AlignedData, el);
