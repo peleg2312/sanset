@@ -48,12 +48,18 @@ type ariaStale struct {
 	known   map[string]string // vCenter -> Aria, when known
 	since   time.Time         // the oldest last answer among the stale Arias (zero: never or unknown)
 	vcs     map[string]time.Time
+	// fed: vCenters whose VM numbers a vcenter source delivers now (short
+	// names, vcShort): never stale because an Aria is down.
+	fed map[string]bool
 }
 
 func (a ariaStale) down() bool { return a.all || a.orphans || len(a.vcs) > 0 }
 
 // covers reports whether vc's VM numbers are stale.
 func (a ariaStale) covers(vc string) bool {
+	if a.fed[vcShort(vc)] {
+		return false // vCenter's own numbers (collector vcCover), not Aria's
+	}
 	if a.all {
 		return true
 	}
@@ -75,6 +81,12 @@ func (s *Server) ariaStaleNow() ariaStale {
 
 func (f *freshnessResp) ariaStale() ariaStale {
 	out := ariaStale{known: f.Aria}
+	for vc := range f.VCenter {
+		if out.fed == nil {
+			out.fed = map[string]bool{}
+		}
+		out.fed[vcShort(vc)] = true
+	}
 	for _, a := range f.Sources {
 		if a.Type != "aria" {
 			continue
@@ -101,8 +113,11 @@ func (f *freshnessResp) ariaStale() ariaStale {
 				out.since = at
 			}
 		}
+		if len(a.Covers) == 0 && len(a.ByVCenter) > 0 {
+			continue // every vCenter it reports is fed by a vcenter source now
+		}
 		if len(a.Covers) == 0 { // which vCenters it covers is not known
-			if len(f.Aria) > 0 {
+			if len(f.Aria) > 0 || len(f.VCenter) > 0 {
 				out.orphans = true
 			} else {
 				out.all = true

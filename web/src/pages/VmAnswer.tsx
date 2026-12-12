@@ -140,7 +140,10 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
   // The Aria that reports this VM's vCenter, when it is stale or never answered:
   // "no speed data yet" read as a new VM, not as Aria being down.
   const fresh = useFreshness().data;
-  const ariaSrc = fresh?.Sources.find((s) => s.Type === "aria" && s.Name === fresh.Aria?.[d.VC]);
+  // A VM a vcenter source feeds has no Aria numbers on purpose (vCenter's own win): Aria is not named for it.
+  const vcSrc = fresh?.VCenter?.[d.VC];
+  const ariaSrc = vcSrc ? undefined : fresh?.Sources.find((s) => s.Type === "aria" && s.Name === fresh.Aria?.[d.VC]);
+  const noSamples = vcSrc ? `vCenter ${vcSrc} has no samples for it` : "Aria has no samples for it";
   const ariaDown = ariaSrc?.Stale
     ? `No speed data: Aria ${ariaSrc.Name} ${ariaSrc.AgeSeconds != null ? `has sent nothing new for ${ageText(ariaSrc.AgeSeconds)}` : "has never answered"}${ariaSrc.Reason ? ` (${ariaSrc.Reason})` : ""}`
     : "";
@@ -149,7 +152,7 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
   const checks: Check[] = [];
   checks.push({
     k: "speed", label: "Speed now", tone: hopsPending ? "pending" : vmSt,
-    text: hopsPending ? "checking…" : w?.Now != null ? <>Disks answer{/^(reads|writes) /.test(speed) ? ": " : " in "}{speed}</> : noAria ? "No speed data: Aria is not set up" : ariaDown || "Aria has no samples for it (powered off, a template, or just added)",
+    text: hopsPending ? "checking…" : w?.Now != null ? <>Disks answer{/^(reads|writes) /.test(speed) ? ": " : " in "}{speed}</> : noAria ? "No speed data: Aria is not set up" : ariaDown || `${noSamples} (powered off, a template, or just added)`,
     onOpen: () => open("why"), open: "Why",
   });
   // Writes and reads: a VM slow on reads only must not read "1.4 ms at its worst" next to 14 ms reads now.
@@ -245,7 +248,7 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
     lines.push({ label: "What to do", body: <>{r.todo}{topLink ? <> <Link to={topLink.to}>{topLink.label}</Link></> : null}</> });
   } else if (w?.Now == null && hops?.Read?.Now == null) {
     tone = "none";
-    headline = noAria ? <>SANset cannot tell how fast {name} is: Aria is not set up.</> : <>No speed data for {name}: Aria has no samples for it. It may be powered off, a template, or just added.</>;
+    headline = noAria ? <>SANset cannot tell how fast {name} is: Aria is not set up.</> : <>No speed data for {name}: {noSamples}. It may be powered off, a template, or just added.</>;
     lines.push({ label: "What it means", body: "The storage path is checked below, but not the VM's own speed." });
   } else if (dg?.Stale?.length) {
     // Its array's numbers are old (Unisphere not answering): a hung Unisphere in an outage is exactly when

@@ -87,6 +87,19 @@ func TestEveryRelease(t *testing.T) {
 			if col.How[ObjVolume] != want.volHow {
 				t.Errorf("volumes read by %q, want %q", col.How[ObjVolume], want.volHow)
 			}
+			// Every release reads all it can give: 4.x has no per-view or
+			// per-volume ad hoc query, so its expected count leaves those out
+			// (vast-02 read "late, 16%" every cycle).
+			if r.Pull.Progress < 0.999 {
+				t.Errorf("progress %.2f (objects %d), want 1: how %v", r.Pull.Progress, r.Pull.Objects, col.How)
+			}
+			if k == 1 { // more volumes than topn gives (site: thousands over 100): still complete
+				col.TopN = 3
+				r2, err := col.Cycle(context.Background(), now.Add(5*time.Minute))
+				if err != nil || r2.Pull.Progress < 0.999 || r2.Pull.Objects == 0 {
+					t.Errorf("4.x with top 3: progress %.2f objects %d err %v", r2.Pull.Progress, r2.Pull.Objects, err)
+				}
+			}
 			byName := map[string][]float64{}
 			for _, s := range r.Samples {
 				byName[s.Name] = append(byName[s.Name], s.Value)

@@ -602,6 +602,10 @@ type ArrayHealth struct {
 	// write-pending limit), srdf (SRDF/S write time), array or group (slow
 	// groups of their own), "" (nothing slow).
 	Cause string `json:",omitempty"`
+	// NoNumbers: an array in the topology with no storage group latency
+	// now (its Unisphere lacks the field, or the array answers nothing):
+	// listed and counted, not dropped (Home said "18 PowerMax" for 24).
+	NoNumbers bool `json:",omitempty"`
 
 	worstSlow bool // Worst is a slow group
 }
@@ -905,6 +909,27 @@ func arraysNotIn(ps []arrayReadings) (notIn []string, all bool) {
 	return notIn, has > 0 && len(notIn) == has
 }
 
+// addNoNumbers lists the PowerMax arrays of the topology that have no
+// storage group latency now (a missing metric field on their Unisphere, a
+// broken array): NoNumbers, with what IOPS they do have. An array is never
+// dropped from Home for a missing metric.
+func addNoNumbers(arrays map[string]*ArrayHealth, known map[string]string, gIOPS map[string]float64) {
+	var iops map[string]float64
+	for arr := range known {
+		if arr == "" || arrays[arr] != nil {
+			continue
+		}
+		if iops == nil {
+			iops = map[string]float64{}
+			for k, v := range gIOPS {
+				g, _, _ := strings.Cut(k, "/")
+				iops[g] += v
+			}
+		}
+		arrays[arr] = &ArrayHealth{Array: arr, NoNumbers: true, IOPS: iops[arr]}
+	}
+}
+
 func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate, error) {
 	e := &Estate{SlowMs: lim().SlowMs, SlowRatio: lim().SlowRatio, At: time.Now()}
 	gkey := func(l map[string]string) string { return l["array"] + "/" + l["id"] }
@@ -924,7 +949,13 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 	sync := map[string]rdfSync{}
 	var fis fiBad
 	var hostFIs map[string][]string
+	var pmaxArrays map[string]string // every PowerMax array of the topology -> its Unisphere
 	parallel(
+		func() {
+			if so, err := t.SourceObjects(ctx); err == nil {
+				pmaxArrays = so.Arrays
+			}
+		},
 		func() { // UCS fabric interconnects (fihome.go); best effort
 			if hostFIs, _ = t.HostFIs(ctx); len(hostFIs) > 0 {
 				fis, _ = s.badFIs(ctx, t)
@@ -1068,6 +1099,7 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 			e.Groups = append(e.Groups, GroupHealth{Array: arr, Name: g, Measure: Measure{ptr(gNow, k), ptr(gNorm, k)}, IOPS: ptr(gIOPS, k)})
 		}
 	}
+	addNoNumbers(arrays, pmaxArrays, gIOPS)
 	for k, b := range dirBusy {
 		arr, _, _ := strings.Cut(k, "/")
 		if a := arrays[arr]; a != nil && (a.Busy == nil || b > *a.Busy) {
