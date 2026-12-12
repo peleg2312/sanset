@@ -3,6 +3,7 @@ package gameday
 import (
 	"context"
 	"fmt"
+	"hash/fnv"
 	"maps"
 	"regexp"
 	"slices"
@@ -69,16 +70,116 @@ func (o *Overlay) on(r Rule, ts float64) bool {
 func (o *Overlay) begins(r Rule) time.Time { return o.Start.Add(r.From) }
 
 // laid is the value rule r gives a point whose real value is base; scale
-// is the counter scale for the point (counterScale).
-func laid(r Rule, base, scale float64) float64 {
+// is the counter scale for the point (counterScale); j is the series' own
+// jitter (jitterOf: 0 for a rule without Jitter).
+func laid(r Rule, base, scale, j float64) float64 {
 	switch {
 	case r.Factor != 0:
-		return base * r.Factor
+		return base * (1 + (r.Factor-1)*(1+j))
 	case r.Plus:
 		return base + r.Value*scale
 	}
-	return r.Value * scale
+	return r.Value * scale * (1 + j)
 }
+
+// jitterOf is a rule's per-object spread for a series with labels l: a
+// number in [-r.Jitter, r.Jitter] fixed by the labels, so the same object
+// reads the same on every page and every refresh.
+func jitterOf(r Rule, l map[string]string) float64 {
+	if r.Jitter == 0 {
+		return 0
+	}
+	keys := slices.Sorted(maps.Keys(l))
+	h := fnv.New32a()
+	for _, k := range keys {
+		if k == "instance" {
+			continue
+		}
+		_, _ = h.Write([]byte(k + "=" + l[k] + ";"))
+	}
+	return r.Jitter * (2*float64(h.Sum32()%10000)/9999 - 1)
+}
+
+// hasMetric says whether q reads metric: by name, or by a __name__ matcher
+// ({__name__=~"sanset_powerflex_volume_(read|write)_iops"}, the LUN page's
+// "Load now").
+func hasMetric(q, metric string) bool {
+	if strings.Contains(q, metric) {
+		return true
+	}
+	for _, m := range matchersOf(q, "__name__") {
+		if m.match(metric) {
+			return true
+		}
+	}
+	return false
+}
+
+// metricAt is where q names metric (its __name__ matcher when it names it so).
+func metricAt(q, metric string) int {
+	if i := strings.Index(q, metric); i >= 0 {
+		return i
+	}
+	return strings.Index(q, "__name__")
+}
+
+// aggOp is how q folds its members into one series: "max", "sum", "avg",
+// "wavg" (sum(latency x IOPS) / sum(IOPS), a latency weighted by I/O),
+// or "" (something else).
+func aggOp(q string) string {
+	t := strings.TrimLeft(q, "( ")
+	if strings.Contains(q, ") / sum(") || strings.Contains(q, ")/sum(") || strings.Contains(q, ") / (sum(") {
+		return "wavg"
+	}
+	for _, op := range []string{"max", "sum", "avg"} {
+		if strings.HasPrefix(t, op+"(") || strings.HasPrefix(t, op+" (") || strings.HasPrefix(t, op+" by") || strings.HasPrefix(t, op+" without") {
+			return op
+		}
+	}
+	return ""
+}
+
+// aggCovers says whether q's series of members (folded with max, sum or
+// avg, so the series carries none of the rule's labels) hold the rule's
+// object: every label matcher of q is on a label the rule has and passes
+// (the pool's volumes {system="x",pool="p"}, a group's devices
+// {array="a",device=~"d1|d2"}), and at most one of the rule's labels, the
+// member's own name, has no matcher. A query that also selects on a label
+// the rule does not carry (a host's VMs by host) says nothing about it.
+func aggCovers(q string, labels map[string]string) (covers, single bool) {
+	if len(labels) == 0 {
+		return false, false
+	}
+	seen := map[string]bool{}
+	eq := true
+	for _, m := range reMatcher.FindAllStringSubmatch(q, -1) {
+		k := m[1]
+		v, ok := labels[k]
+		if k == "__name__" || !ok && (k == "instance" || k == "job") {
+			continue
+		}
+		if !ok || !(matcher{op: m[2], val: unquoteProm(m[3])}).match(v) {
+			return false, false
+		}
+		seen[k] = true
+		eq = eq && m[2] == "="
+	}
+	if len(seen) == 0 || len(labels)-len(seen) > 1 {
+		return false, false
+	}
+	// one member named exactly ({system="x",volume="v"}, only its pool
+	// left out): the series is that member's own
+	for k := range labels {
+		if !seen[k] && memberKeys[k] {
+			return true, false
+		}
+	}
+	return true, eq
+}
+
+// memberKeys are the labels that name one member of a parent (a pool's
+// volume, a host's HBA): a read that leaves one out folds the members.
+var memberKeys = map[string]bool{"volume": true, "lun": true, "device": true, "vm": true, "disk": true, "wwpn": true, "hba": true, "sds": true, "lif": true, "port": true, "naa": true}
 
 func (o *Overlay) apply(q string, ser []metrics.Series, start, end time.Time, step time.Duration) []metrics.Series {
 	w := window(q)
@@ -106,12 +207,12 @@ func (o *Overlay) apply(q string, ser []metrics.Series, start, end time.Time, st
 	// last so they win; rules of one metric keep their order.
 	var hit []Rule
 	for _, r := range rules {
-		if strings.Contains(q, r.Metric) {
+		if hasMetric(q, r.Metric) {
 			hit = append(hit, r)
 		}
 	}
 	rules = hit
-	slices.SortStableFunc(rules, func(a, b Rule) int { return strings.Index(q, b.Metric) - strings.Index(q, a.Metric) })
+	slices.SortStableFunc(rules, func(a, b Rule) int { return metricAt(q, b.Metric) - metricAt(q, a.Metric) })
 	// "a or (b + c)": the answer is a's series when a has any, so only a's
 	// rules lay over it; b's and c's Plus rules on top of a's would count
 	// the same load twice (a LUN's 2.4k extra writes read as 4.8k).
@@ -121,6 +222,8 @@ func (o *Overlay) apply(q string, ser []metrics.Series, start, end time.Time, st
 			rules = alt
 		}
 	}
+	op := aggOp(q)
+	avgOf := map[int][]Rule{} // a series of members averaged: the set values of the members it holds
 	for _, r := range rules {
 		qOK := queryHas(q, r.Query)
 		if !qOK && len(r.Labels) == 0 {
@@ -136,21 +239,47 @@ func (o *Overlay) apply(q string, ser []metrics.Series, start, end time.Time, st
 		}
 		hit := false
 		for i := range ser {
-			if !ruleHits(q, qOK, r, ser[i].Labels) {
+			direct, agg := ruleHits(q, qOK, r, ser[i].Labels)
+			if !direct && !agg {
 				continue
 			}
 			hit = true
+			if agg {
+				// a series of members: max takes the member's value when it
+				// is the highest, sum adds a member's load, an average
+				// (plain or by I/O) takes the mean of the members' values
+				switch {
+				case r.Drop || r.Factor != 0:
+				case !r.Plus && (op == "avg" || op == "wavg"):
+					avgOf[i] = append(avgOf[i], r)
+				case op == "max" || op == "sum" && r.Plus:
+					pts := slices.Clone(ser[i].Points)
+					for j, p := range pts {
+						if !o.on(r, p[0]) && !inPeak(p[0]) {
+							continue
+						}
+						v := laid(r, p[1], scale(p[0]), 0)
+						if op == "max" {
+							v = max(p[1], r.Value*scale(p[0]))
+						}
+						pts[j][1] = v
+					}
+					ser[i].Points = pts
+				}
+				continue
+			}
 			if r.Drop {
 				ser[i].Points = slices.DeleteFunc(slices.Clone(ser[i].Points), func(p [2]float64) bool { return o.on(r, p[0]) })
 				continue
 			}
+			jit := jitterOf(r, ser[i].Labels)
 			pts := make([][2]float64, len(ser[i].Points))
 			copy(pts, ser[i].Points)
 			for j, p := range pts {
 				if !o.on(r, p[0]) && !inPeak(p[0]) {
 					continue
 				}
-				v := laid(r, p[1], scale(p[0]))
+				v := laid(r, p[1], scale(p[0]), jit)
 				if w == "peak" && v < p[1] {
 					continue // a worst over 24 h is never lowered
 				}
@@ -167,15 +296,35 @@ func (o *Overlay) apply(q string, ser []metrics.Series, start, end time.Time, st
 			if step <= 0 {
 				step = time.Minute
 			}
+			jit := jitterOf(r, r.Labels)
 			for t := start; !t.After(end); t = t.Add(step) {
 				if ts := float64(t.Unix()); o.on(r, ts) || inPeak(ts) {
-					pts = append(pts, [2]float64{ts, laid(r, 0, scale(ts))})
+					pts = append(pts, [2]float64{ts, laid(r, 0, scale(ts), jit)})
 				}
 			}
 			if len(pts) > 0 {
 				ser = append(ser, metrics.Series{Labels: maps.Clone(r.Labels), Points: pts})
 			}
 		}
+	}
+	for i, rs := range avgOf {
+		if i >= len(ser) {
+			continue
+		}
+		pts := slices.Clone(ser[i].Points)
+		for j, p := range pts {
+			n, sum := 0, 0.0
+			for _, r := range rs {
+				if o.on(r, p[0]) || w == "peak" && o.begins(r).Before(time.Unix(int64(p[0]), 0)) {
+					n++
+					sum += r.Value * counterScale(q, r.Metric, time.Unix(int64(p[0]), 0).Sub(o.begins(r)))
+				}
+			}
+			if n > 0 {
+				pts[j][1] = max(p[1], sum/float64(n))
+			}
+		}
+		ser[i].Points = pts
 	}
 	return ser
 }
@@ -244,21 +393,27 @@ func parseWindow(w string) (time.Duration, error) {
 
 var reWindow = regexp.MustCompile(`(\d+)(ms|s|m|h|d|w|y)`)
 
-// ruleHits says whether rule r rewrites a series with labels l. A series
-// that carries any of the rule's labels must carry all of them with the
-// rule's values (a list of VMs, vm=~"a|b|c": only the game's VM changes).
-// A series that carries none of them (an aggregate such as max(...) of one
-// VM) changes when the query itself names the rule's object (r.Query).
-func ruleHits(q string, qOK bool, r Rule, l map[string]string) bool {
+// ruleHits says whether rule r rewrites a series with labels l (direct),
+// or holds a member of it (agg: a max, sum or average over members, which
+// carries none of the rule's labels; aggCovers). A series that carries
+// any of the rule's labels must carry all of them with the rule's values
+// (a list of VMs, vm=~"a|b|c": only the game's VM changes). A series that
+// carries none of them (an aggregate such as max(...) of one VM) changes
+// when the query itself names the rule's object (r.Query).
+func ruleHits(q string, qOK bool, r Rule, l map[string]string) (direct, agg bool) {
 	for k := range r.Labels {
 		if _, ok := l[k]; ok {
-			return labelsMatch(l, r.Labels)
+			return labelsMatch(l, r.Labels), false
 		}
 	}
 	if len(r.Labels) == 0 {
-		return qOK
+		return qOK, false
 	}
-	return qOK && len(r.Query) > 0
+	if qOK && len(r.Query) > 0 {
+		return true, false
+	}
+	covers, single := aggCovers(q, r.Labels)
+	return single, covers && !single
 }
 
 func queryHas(q string, parts []string) bool {

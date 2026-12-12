@@ -1134,9 +1134,15 @@ func naTportChecks(h *DiagHop, ports []TargetPortHealth, nums map[string]naPortN
 			if !lifUp(st) {
 				c.State = "bad"
 				// A down LIF carries nothing: its busy and throughput are not a load.
+				// The node port's busy % and latency and the MDS port's numbers
+				// belong to the port it shares with other LIFs: not shown on it.
 				for j := range h.Items[i].Checks {
-					if h.Items[i].Checks[j].State != "nodata" {
-						h.Items[i].Checks[j].State = "ok"
+					ck := &h.Items[i].Checks[j]
+					switch {
+					case ck.Label == "Busy" || ck.Label == "Latency" || strings.HasPrefix(ck.Label, "MDS port"):
+						ck.Now, ck.Peak, ck.State, ck.Note = nil, nil, "nodata", "LIF down"
+					case ck.State != "nodata":
+						ck.State = "ok"
 					}
 				}
 			}

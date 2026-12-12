@@ -20,7 +20,7 @@ import { liveEvery, trackUpdates } from "./live";
 import { ApiError } from "./api";
 import { basename, demo } from "./base";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
-import { Moved } from "./components/Moved";
+import { DeviceMoved, Moved } from "./components/Moved";
 import { Layout } from "./components/Layout";
 import { AuthGate } from "./components/Auth";
 import { Home } from "./pages/Home";
@@ -159,6 +159,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="switch-inventory" element={<SwitchInventoryPage />} />
               <Route path="zones" element={<ZonesPage />} />
               <Route path="devices" element={<DevicesPage />} />
+              <Route path="devices/:naa" element={<DeviceMoved />} />
               <Route path="replication" element={<ReplicationPage />} />
               <Route path="advisories" element={<AdvisoriesPage />} />
               <Route path="interop" element={<InteropPage />} />

@@ -134,7 +134,7 @@ var pmaxPflexGames = []Scenario{
 		Story: "\"{{vm}} has been stuck at the same low speed for about an hour. The app team swears they changed nothing.\"",
 		Cause: "pmax-io-limit", AcceptFull: []string{"pmax-group-load"}, Where: "array",
 		Root: &Root{Kind: "sg-device", Ask: "Which device in the storage group uses up its host I/O limit, and which VM on it?"},
-		Fix:  "Move the busy device to a storage group of its own (with its own host I/O limit), so it stops eating the budget the group's devices share.",
+		Fix:  "Move that device to a storage group of its own, with a host I/O limit of its own.",
 		Explain: "The host I/O limit sits on the storage group, so every device in it shares one budget. One device of the group (another datastore) started a heavy job: " +
 			"its VM sends about half the group's usual IOPS on top, which takes the group up to the limit set long ago, and PowerMax now holds back the I/O of every device in the group, {{vm}}'s too. " +
 			"The limit is the mechanism; the device and the VM on it that use it up are the root.",
@@ -154,7 +154,7 @@ var pmaxPflexGames = []Scenario{
 				from(port("sanset_mds_port_crc_errors_total", "{{other_switch}}", "{{other_port}}", 5), -2*time.Hour),
 			}),
 		Clues: []Clue{
-			whyTab("Find the step \"PowerMax storage group\" and read \"Load against its host I/O limit\".",
+			whyTab("Find the step \"PowerMax storage group\" and read \"Load against its host I/O limit\" (in Detective: \"Host I/O limit\" next to the group's \"IOPS\").",
 				"The group runs right at its limit (the note gives both numbers): PowerMax holds its I/O back on purpose. But {{vm}} itself does what it always did, so something else in the group spends the budget.",
 				"group", "Load against its host I/O limit"),
 			{Page: groupDevs + "&sort=-iops", Do: "Click the storage group {{pmax_sg}} to open its devices, and sort them by IOPS (or read \"IOPS vs normal\").",
@@ -289,6 +289,9 @@ var pmaxPflexGames = []Scenario{
 			[]Rule{
 				pfVol("write_latency_ms", "{{pf_volume}}", 12),
 				pfVol("read_latency_ms", "{{pf_volume}}", 8),
+				// the pool's disks are where the time goes: every SDS's slowest disk waits
+				{Metric: "sanset_powerflex_sds_disk_write_latency_ms", Labels: map[string]string{"system": "{{pf_system}}", "pool": "{{pf_pool}}"}, Value: 6.5, Jitter: 0.15},
+				{Metric: "sanset_powerflex_sds_disk_read_latency_ms", Labels: map[string]string{"system": "{{pf_system}}", "pool": "{{pf_pool}}"}, Value: 4.5, Jitter: 0.15},
 				from(Rule{Metric: "sanset_vm_cpu_ready_pct", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 6}, -2*time.Hour),
 			}),
 		Clues: []Clue{

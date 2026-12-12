@@ -476,6 +476,7 @@ function Play({ id, home }: { id: string; home: GameHome }) {
             <div className={`gd-clock${late && !over ? " late" : ""}`} aria-label={`time played ${clock(secs)}, par ${v.par} minutes`}><small className="gd-clock-l">{over ? "time played" : "elapsed"} (m:ss)</small>{clock(secs)}<small>par {v.par} min{!over && (late ? ` · ${Math.floor(secs / 60 - v.par)} min over` : ` · ${Math.ceil(v.par - secs / 60)} min left`)}</small></div>
           </div>
           <blockquote className="gd-quote">{v.story.replace(/^"|"$/g, "")}</blockquote>
+          {needRoot && !over && <p className="gd-small gd-answerwhat">You answer: the cause, where it is, the exact root ({(r.roots ?? []).length} choices){(r.root_vms ?? []).length > 0 ? ", and the VM behind that root" : ""}, and the fix.</p>}
           <p className="muted gd-small">Test objects: {r.objects.join(", ")} · started {fmtDateTime(new Date(r.start))}{r.master ? ` · set up by ${r.master} for ${r.player}` : ""}</p>
           {!over && (r.mode === "sim" || r.blind) && isPlayer && (
             mine ? <div className="gd-cta"><span>You are in the practice view (the red bar at the top).</span><Link className="btn primary sm" to={`/vms/${enc(r.vc)}/${enc(r.vm)}`}>Start at the VM page of {r.vm}</Link></div>
@@ -524,7 +525,7 @@ function Play({ id, home }: { id: string; home: GameHome }) {
                 {needRoot && (
                   <li className="gd-rootq">
                     <span className="gd-lbl">The root: which one exactly?</span>
-                    <p className="gd-small gd-rootask">{v.root_ask && v.root_ask !== "Pick the exact root" ? v.root_ask : "The cause says what kind of problem it is. The root names the one object behind it: pick it from these."} <span className="muted">({(r.roots ?? []).length} choices)</span></p>
+                    <p className="gd-small gd-rootask">{v.root_ask && !v.root_ask.startsWith("Pick the exact root") ? v.root_ask : "The cause says what kind of problem it is. The root names the one object behind it: pick it from these."}{(r.root_vms ?? []).length > 0 ? " Then pick the VM behind it (second list below)." : ""} <span className="muted">({(r.roots ?? []).length} choices)</span></p>
                     <PickList name="root" label="The exact root" groups={[{ group: "", items: r.roots ?? [] }]} value={root} onChange={setRoot} filter={(r.roots ?? []).length > 8} />
                     {(r.root_vms ?? []).length > 0 && (
                       <>

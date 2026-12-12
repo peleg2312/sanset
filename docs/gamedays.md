@@ -352,10 +352,27 @@ Schema in `internal/gameday/gameday.go` (types `Rule`, `Spread`, `InvRule`, `Cha
   object latency rules (`lun_` on `{{na_lun}}`, `volume_` on `{{na_volume}}`, `sanset_powermax_device_` on the game
   device, `sanset_powerflex_volume_` on `{{pf_volume}}`) to the scope's other objects. Copies go before the game's
   own rules. No Spread: an array, back-end or array-port cause spreads to its device, others stay with the VM
-  (`api spreadGameRules`, at most 200 VMs a scope).
+  (`api spreadGameRules`, at most 800 VMs a scope: at 200 the VMs past the 200th of a big pool or group, such as
+  app-0221 and pf-app-221 on the root's own datastore, kept their normal latency). Copies carry `Jitter` 0.12.
+- **Parents follow their members** (review 2026-12-12). A read that folds members into one series (`max(...)`,
+  `sum(...)`, `avg(...)`, or a latency weighted by I/O, `sum(a * b) / sum(b)`) carries none of a member rule's labels:
+  it gets the rule when every matcher of the read is on a label the rule has and passes, and at most one rule label,
+  the member's own name (`volume`, `lun`, `device`, `vm`, `wwpn`...), has none (`Overlay aggCovers`): a pool's
+  volumes `{system, pool}`, a group's devices `{array, device=~"a|b"}`, an aggregate's volumes `{cluster,
+  volume=~"..."}`, a host's HBAs `{vc, host}`. max takes the member's value when it is higher, sum adds a Plus load,
+  an average takes the mean of the members' set values. A read naming one member exactly is that member's.
+  A query that selects its metric by `__name__=~"..._(read|write)_iops"` (the LUN page's "Load now") is matched by
+  the regex. `api parentRules`: an HBA rule on a whole host becomes one rule per HBA WWPN (its Plus split over them);
+  a PowerMax group's set response time puts its device on the game's path at 1.05x it (when the game sets none), and a
+  device rule under the group's pulls the group down to 0.95x it; an aggregate's `aggr_disk_busy` sets each of its
+  disks (`disk_busy`, Jitter 0.08). `cappedGroup`: a group with a host I/O limit rule and its IOPS set under it scales
+  its devices' and VMs' IOPS and MB/s to the share the limit leaves after the game's Plus loads, so they never add up
+  past the cap. `memberLabels` gives PowerFlex volume rules their pool. `lifDownRules`: an `lif-down` LIF's node port
+  (when all its LIFs are down) and its MDS port (when all its logins are) read idle from the LIF's down time.
+- **Jitter** (`Rule.Jitter`): a set Value or Factor differs by up to +-Jitter per object, fixed by the series' labels.
 - **Inventory** (`Scenario.Inv`, kinds in `gameday.InvKinds`): `zone-member-removed` {zone, wwpn}, `path-dead` {host,
   hba or wwpn, naa?}, `psp` {host, value, naa?}, `dqlen` {host, value, naa?}, `pc-member-down` {switch, member},
-  `lif-down` {cluster, lif, host?}, `sds-down` {system, sds}, `sds-added` {system, sds, like?}. The practice view
+  `lif-down` {cluster, lif, host?: its FDISC login goes and every host's paths through it read dead}, `sds-down` {system, sds}, `sds-added` {system, sds, like?}. The practice view
   reads the live snapshot through temporary SQLite views on its own connections (`topology.OpenShadowed`,
   `api/gameday_inv.go`); the file is never written, nobody else sees them, and a new snapshot rebuilds them.
 - **Changes** (`Scenario.Changes`): rows added to the change history at `At` after the overlay start, with refs
@@ -371,16 +388,27 @@ Runtime (`internal/api/gameday_routes.go`):
   `run`, `start`, `player`, `title` of the game in the way. My games lists the caller's own runs only. A practice-view
   read carrying another player's game id answers 403 "this game belongs to X" (it used to fall back to normal data).
 - **Plan.** `GET /api/gameday/plan` sends commands, values and test objects only with `master=1` (the lab setup
-  screen), and never while the caller plays a simulated game of that scenario.
+  screen), and never while the caller plays a simulated game of that scenario. In sim mode a VM whose path SANset
+  already marks warn or bad (`pathTrouble`) does not fit (`whyBusy`, with the findings): the demo's permanent
+  incidents (the slow pool of 000197900745, the NetApp case volumes) would contradict the ticket. A lab plan warns.
 - **Detective.** `blinded()` keeps a text check's value (path policy, paths, SATP, queue depth) and the object a number
-  belongs to ("port 0e", "device 04E53"); only SANset's explanation after ": " goes.
+  belongs to ("port 0e", "device 04E53"); only SANset's explanation after ": " goes. A limit is shown as a fact
+  (`blindLimit`): "Virtual disk IOPS limit" keeps "scsi0:2 at 150 IOPS" without "the VM does 150" and with no state;
+  "Load against its host I/O limit" becomes "Host I/O limit (Unisphere)" with the limit alone (the group's IOPS stay
+  in their own cell). SANset's own scorecard ("SANset did not name it") gives its verdict titles, never codes.
+- **Root.Also**: other vars that are the root just as well (wrong-side: either owner LIF), full points; the reveal
+  names them all. Kinds with a VM step say so: `root_ask` "Pick the exact root, then the VM behind it", and the case
+  file lists what the answer needs.
 - **Memory** stays on, read only, in the practice view (notes and similar incidents answered 503 in a game).
 
 Tests: `TestOverlayResourceMatcher`, `TestOverlayPlusFactorFrom`, `TestCounterLongWindow`, `TestEventsHosts`
 (internal/gameday); `TestBlindKeepsValues`, `TestGameDayClientsAndPlan`, `TestGameDayInventoryOverlay`, and the
 consistency checks in `TestGameDaySimulated` (`gameday_consist_test.go`: read + write = total, I/O size 0.5 KB-1 MB,
 worst 20 s >= average, volume >= its LUNs, group IOPS <= its host I/O limit, pool >= its volume, headroom >= 90 at
-90% CPU, DAVG near the VM's latency past the host, half the Spread siblings above 1.5x normal). A check fails only
+90% CPU, DAVG near the VM's latency past the host, half the Spread siblings above 1.5x normal; and parents against
+members: the host's HBAs together >= the game VM and the root VM, a group's response time <= its slowest device's, a
+capped group's devices add up to no more than the limit, the pool's worst volume >= each volume, a volume's "Load now"
+= the pool table's IOPS, the aggregate's IOPS = its volumes added up, its worst volume >= each volume). A check fails only
 where the normal view passes it. Scenarios that still fail are on `knownBadConsistency` until package C fixes their Sims.
 
 ## NetApp cases (review 2026-12-11, package C)
@@ -394,7 +422,7 @@ the optimal point's when CPU or disks are past it, DAVG near the VM's latency) a
 |---|---|---|
 | 01 quiet-throttle | NoRoot: the policy sits on the VM's own LUN | LUN held at the 300 IOPS max (read 180 + write 120, 16/8 KB), policy on the LUN, every VM on the datastore at 0.12x its IOPS (Spread device) |
 | 02 crooked-writes | device-vm: the VM on the datastore whose new app writes 2.4k misaligned 4 KB writes | LUN misaligned 46%, the root VM the slowest writer; the other VMs on the LUN slowed (Spread device) |
-| 03 wrong-side | path-lif: the owner LIF that went down first | both owner LIFs down (fc_lif_labels, Inv lif-down with the host's paths) and carrying nothing (fcp_lif_* 0), the root 15 minutes earlier (lif.down rows in History), remote ops 85% of the usual load (Factor) |
+| 03 wrong-side | path-lif: either owner LIF (`Root.Also`; the first is `{{root}}`, the other `{{root_mate}}`, both named in History) | both owner LIFs down (fc_lif_labels, Inv lif-down with the host's paths) and carrying nothing (fcp_lif_* 0), the root 15 minutes earlier (lif.down rows in History), remote ops 85% of the usual load (Factor) |
 | 04 busy-neighbour | aggr-volume | the root volume's LUN and VM write 21k x 32 KB (rootLoad), aggregate headroom 138% and its latency 2x optimal |
 | 21 dinner-rush | volume-lun + VM | 12.6k x 8 KB reads (rootLoad), aggregate disks 84%, headroom 112%; the volume's LUNs (0.8) and the aggregate's (0.5) slowed |
 | 22 flush-hour | volume-lun + VM | 2.6k x 256 KB writes (650 MB/s), back-to-back CPs; LUN siblings and aggregate slowed |
@@ -424,6 +452,8 @@ metric it answers with (Plus rules on the others counted the load twice), and an
   vmhba3) sit in one UCS domain no case uses. `demo.Estate.Unfit()` names the VMs a game should skip (a case's
   host, group, array or UCS domain, a faulted domain, a host with fewer active paths, slow VMs);
   `TestGameDaySimulated` plays on the others.
+- An RDM set shared by several VMs is named after all of them (`na-sql-01-03_rdm01`, `vol_na-sql-01-03_rdm`), so the
+  third VM's page does not read another VM's disks. `/devices/<naa>` redirects to the LUN page.
 - Numbers add up: a PowerMax device carries the I/O of the VMs on it (never fewer IOPS than they send it), and a SAN
   Analytics flow carries its HBA's share of the host's VMs' IOPS, as Aria's per-HBA numbers do.
 

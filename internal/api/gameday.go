@@ -514,6 +514,7 @@ const (
 	whySim   = "This one has no simulated version: play it in the lab."
 	whyLab   = "This one cannot be made safely on test gear: play it simulated."
 	whyNeigh = "This case needs a VM with more neighbours around it than this one has: pick another test VM."
+	whyBusy  = "SANset already sees something off on this VM's path, so a simulated problem would mix with a real one: pick a test VM whose path is quiet"
 )
 
 func (s *Server) buildPlan(ctx context.Context, t *topology.Snapshot, sc gameday.Scenario, d *topology.VMDetail, naa, fabric string, typed map[string]string, mode string) *gamePlan {
@@ -551,10 +552,16 @@ func (s *Server) buildPlan(ctx context.Context, t *topology.Snapshot, sc gameday
 	}
 	// A VM whose path SANset already finds off before the game mixes its
 	// real trouble with the game's numbers: say so (unblinded diagnosis).
+	// A simulated game refuses it: its ticket ("the array is idle") and
+	// SANset's own verdict would be wrong from the start.
 	if p.Fits {
 		if off := s.pathTrouble(t, d); len(off) > 0 {
-			p.Warnings = append(p.Warnings, "SANset already sees something off on this VM's path ("+strings.Join(firstN(off, 3), "; ")+
-				"): the game's numbers would mix with it. A VM with a quiet path makes a fairer game.")
+			if mode == "sim" {
+				p.Fits, p.Why = false, whyBusy+" ("+strings.Join(firstN(off, 3), "; ")+")."
+			} else {
+				p.Warnings = append(p.Warnings, "SANset already sees something off on this VM's path ("+strings.Join(firstN(off, 3), "; ")+
+					"): the game's numbers would mix with it. A VM with a quiet path makes a fairer game.")
+			}
 		}
 	}
 	// Values typed on the page, and the defaults of the ones read off the gear.
@@ -778,6 +785,9 @@ func (s *Server) gameViewOf(r GameRun, user string) gameView {
 	v.Story, _ = gameday.Fill(sc.Story, r.Vars)
 	if sc.Root != nil {
 		v.RootAsk = "Pick the exact root" // the same words for every case: the question must not say what it is
+		if len(r.RootVMs) > 0 {
+			v.RootAsk = "Pick the exact root, then the VM behind it"
+		}
 	}
 	if !open { // the player sees only the VM and its host: the other test objects would point at the answer
 		r.Objects = slices.DeleteFunc(slices.Clone(r.Objects), func(o string) bool {
@@ -796,7 +806,7 @@ func (s *Server) gameViewOf(r GameRun, user string) gameView {
 	v.FixOpts = fixOptions(sc, r.ID)
 	if r.End != nil || v.IsMaster {
 		explain, _ := gameday.Fill(sc.Explain, r.Vars)
-		v.Reveal = &gameReveal{Title: sc.Title, Root: r.Vars["root"], Cause: sc.Cause, CauseTxt: gameday.CauseName(sc.Cause), Where: sc.Where, Fix: sc.Fix, Explain: explain, Herrings: sc.Herrings, Walkthrough: clues}
+		v.Reveal = &gameReveal{Title: sc.Title, Root: rootWas(sc, r), Cause: sc.Cause, CauseTxt: gameday.CauseName(sc.Cause), Where: sc.Where, Fix: sc.Fix, Explain: explain, Herrings: sc.Herrings, Walkthrough: clues}
 	}
 	if r.Mode == "lab" && sc.Lab != nil && (r.End != nil || v.IsMaster || r.Master == "") {
 		lab := gameday.Lab{Wait: sc.Lab.Wait}
@@ -970,7 +980,11 @@ const (
 // right; without the right root it counts as near (half), as Accept does.
 func scoreAnswer(sc gameday.Scenario, r GameRun, a GameAnswer) *GameScore {
 	g := &GameScore{Max: 120, Minutes: a.At.Sub(r.Start).Minutes()}
-	rootObj := sc.Root != nil && a.Root != "" && a.Root == r.Vars["root"]
+	rootObj := sc.Root != nil && a.Root != "" && rootNamed(sc, r, a.Root)
+	rootName := r.Vars["root"]
+	if rootObj {
+		rootName = a.Root
+	}
 	vmStep := sc.Root != nil && len(r.RootVMs) > 0
 	g.RootVMOK = vmStep && a.RootVM != "" && (a.RootVM == r.Vars["root_vc"]+"/"+r.Vars["root_vm"] || a.RootVM == r.Vars["root_vm"])
 	g.RootOK = rootObj && (!vmStep || g.RootVMOK)
@@ -1009,9 +1023,9 @@ func scoreAnswer(sc gameday.Scenario, r GameRun, a GameAnswer) *GameScore {
 	switch {
 	case sc.Root == nil:
 	case !vmStep:
-		add(g.RootOK, rootPts, "the exact root ("+r.Vars["root"]+")", "the root was "+r.Vars["root"])
+		add(g.RootOK, rootPts, "the exact root ("+rootName+")", "the root was "+rootWas(sc, r))
 	default:
-		add(rootObj, rootObjPts, "the root ("+r.Vars["root"]+")", "the root was "+r.Vars["root"])
+		add(rootObj, rootObjPts, "the root ("+rootName+")", "the root was "+rootWas(sc, r))
 		add(rootObj && g.RootVMOK, rootPts-rootObjPts, "the VM behind it ("+r.Vars["root_vm"]+")", "the VM behind it was "+r.Vars["root_vm"])
 	}
 	add(g.FixOK, pf, "the fix", "the fix: "+sc.Fix)
@@ -1039,6 +1053,36 @@ func scoreAnswer(sc gameday.Scenario, r GameRun, a GameAnswer) *GameScore {
 	}
 	g.Points = max(g.Points, 0)
 	return g
+}
+
+// rootNamed: the answer is the game's root, or one the scenario counts as
+// the root just as well (Root.Also).
+func rootNamed(sc gameday.Scenario, r GameRun, ans string) bool {
+	if ans == r.Vars["root"] {
+		return true
+	}
+	if sc.Root == nil {
+		return false
+	}
+	for _, x := range sc.Root.Also {
+		if v, miss := gameday.Fill(x, r.Vars); len(miss) == 0 && v == ans {
+			return true
+		}
+	}
+	return false
+}
+
+// rootWas names the root (and the ones that count as well) for the scorecard.
+func rootWas(sc gameday.Scenario, r GameRun) string {
+	names := []string{r.Vars["root"]}
+	if sc.Root != nil {
+		for _, x := range sc.Root.Also {
+			if v, miss := gameday.Fill(x, r.Vars); len(miss) == 0 && !slices.Contains(names, v) {
+				names = append(names, v)
+			}
+		}
+	}
+	return strings.Join(names, " or ")
 }
 
 func layerName(k string) string {

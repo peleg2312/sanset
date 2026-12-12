@@ -136,6 +136,129 @@ func gameConsistency(srv, ps *Server, sc gameday.Scenario, v map[string]string) 
 			return d >= w*0.5-1, fmt.Sprintf("DAVG %.1f, VM write %.1f", d, w), ok1 && ok2
 		})
 	}
+	// Parents follow their members (review 2026-12-12): a fold over members
+	// (max, sum, I/O-weighted) agrees with the members' own rows.
+	byKey := func(s *Server, q, key string) map[string]float64 {
+		m, err := s.instant(ctx, q, func(l map[string]string) string { return l[key] })
+		if err != nil {
+			return nil
+		}
+		return m
+	}
+	maxOf := func(m map[string]float64) (float64, bool) {
+		x, ok := 0.0, false
+		for _, v := range m {
+			if !math.IsNaN(v) {
+				x, ok = max(x, v), true
+			}
+		}
+		return x, ok
+	}
+	col := func(q string, args ...any) []string {
+		if srv.Snaps == nil {
+			return nil
+		}
+		ref, err := srv.Snaps.Acquire()
+		if err != nil {
+			return nil
+		}
+		defer ref.Release()
+		rows, err := ref.Snap.Rows(ctx, q, args...)
+		if err != nil {
+			return nil
+		}
+		var o []string
+		for _, r := range rows {
+			for _, x := range r {
+				o = append(o, fmt.Sprint(x))
+			}
+		}
+		return o
+	}
+	re := func(xs []string) string { return strings.Join(xs, "|") }
+	// the host's HBAs together carry at least the VM on it
+	for _, w := range [][3]string{{v["vc"], v["host"], v["vm"]}, {v["root_vc"], v["root_host"], v["root_vm"]}} {
+		hs, vs := sel("vc", w[0], "host", w[1]), sel("vc", w[0], "vm", w[2])
+		if hs == "" || vs == "" {
+			continue
+		}
+		check("host's HBAs together >= the VM "+w[2], func(s *Server) (bool, string, bool) {
+			var hba, vmIO float64
+			ok := true
+			for _, d := range []string{"read", "write"} {
+				h, ok1 := one(s, "sum(max by (vc, host, hba) (sanset_esx_hba_"+d+"_iops"+hs+"))")
+				x, ok2 := one(s, last("sanset_vm_"+d+"_iops", vs))
+				hba, vmIO, ok = hba+h, vmIO+x, ok && ok1 && ok2
+			}
+			return hba >= vmIO*0.9-10, fmt.Sprintf("HBAs %.0f IOPS, VM %.0f", hba, vmIO), ok
+		})
+	}
+	// PowerMax: the group's response time is not above every device's, and
+	// a group held at its host I/O limit holds its devices under it too
+	if v["pmax_array"] != "" && v["pmax_sg"] != "" {
+		devs := col(`SELECT p.dev_id FROM pmax_vol_sgs g JOIN pmax_volumes p ON p.id = g.volume WHERE p.array = ? AND g.sg = ? ORDER BY p.dev_id`, v["pmax_array"], v["pmax_sg"])
+		ds := `{array="` + v["pmax_array"] + `",device=~"` + re(devs) + `"}`
+		g := sel("array", v["pmax_array"], "id", v["pmax_sg"])
+		for _, d := range []string{"read", "write"} {
+			check("group "+d+" response time <= its slowest device", func(s *Server) (bool, string, bool) {
+				gl, ok1 := one(s, "max(sanset_powermax_storage_group_"+d+"_response_time"+g+")")
+				dl, ok2 := maxOf(byKey(s, "max by (device) (sanset_powermax_device_"+d+"_response_time"+ds+")", "device"))
+				return gl <= dl*1.05+0.2, fmt.Sprintf("group %.1f ms, slowest device %.1f ms", gl, dl), ok1 && ok2 && len(devs) > 0
+			})
+		}
+		check("capped group: its devices sum to no more than the limit", func(s *Server) (bool, string, bool) {
+			lim, ok1 := one(s, last("sanset_powermax_sg_host_io_limit_iops", sel("array", v["pmax_array"], "sg", v["pmax_sg"])))
+			sum := 0.0
+			m := byKey(s, "max by (device) (sanset_powermax_device_io_rate"+ds+")", "device")
+			for _, x := range m {
+				sum += x
+			}
+			return lim <= 0 || sum <= lim*1.05, fmt.Sprintf("devices %.0f IOPS, limit %.0f", sum, lim), ok1 && len(m) > 0
+		})
+	}
+	// PowerFlex: the pool's worst volume is at least each volume; a volume's
+	// "Load now" (its LUN page) is what the pool's volume table shows
+	if v["pf_system"] != "" && v["pf_pool"] != "" {
+		ps := sel("system", v["pf_system"], "pool", v["pf_pool"])
+		for _, d := range []string{"read", "write"} {
+			check("pool's worst volume "+d+" latency >= each volume", func(s *Server) (bool, string, bool) {
+				worst, ok1 := one(s, "max(sanset_powerflex_volume_"+d+"_latency_ms"+ps+")")
+				each, ok2 := maxOf(byKey(s, "max by (volume) (sanset_powerflex_volume_"+d+"_latency_ms"+ps+")", "volume"))
+				return worst >= each*0.95, fmt.Sprintf("worst %.1f ms, a volume %.1f ms", worst, each), ok1 && ok2
+			})
+		}
+		for _, vol := range []string{v["pf_volume"], v["root_pf_volume"]} {
+			vs := sel("system", v["pf_system"], "volume", vol)
+			if vs == "" {
+				continue
+			}
+			check("volume "+vol+" Load now = the pool table's IOPS", func(s *Server) (bool, string, bool) {
+				load, ok1 := one(s, `sum by (system, volume) (avg_over_time({__name__=~"sanset_powerflex_volume_(read|write)_iops",system=~"`+v["pf_system"]+`",volume=~"`+vol+`"}[15m]))`)
+				r, ok2 := one(s, "max(avg_over_time(sanset_powerflex_volume_read_iops"+vs+"[15m]))")
+				w, ok3 := one(s, "max(avg_over_time(sanset_powerflex_volume_write_iops"+vs+"[15m]))")
+				return near(load, r+w), fmt.Sprintf("Load now %.0f, table %.0f", load, r+w), ok1 && ok2 && ok3
+			})
+		}
+	}
+	// NetApp: the aggregate's volumes together, and its worst volume
+	if v["na_cluster"] != "" && v["na_aggr"] != "" {
+		vols := col(`SELECT DISTINCT name FROM ontap_volumes WHERE cluster = ? AND aggr = ? ORDER BY name`, v["na_cluster"], v["na_aggr"])
+		vs := `{cluster="` + v["na_cluster"] + `",volume=~"` + re(vols) + `"}`
+		check("aggregate's IOPS = its volumes added up", func(s *Server) (bool, string, bool) {
+			tot, ok1 := one(s, "sum(max by (svm, vserver, volume) (volume_total_ops"+vs+"))")
+			sum := 0.0
+			m := byKey(s, "max by (volume) (volume_total_ops"+vs+")", "volume")
+			for _, x := range m {
+				sum += x
+			}
+			return near(tot, sum), fmt.Sprintf("aggregate %.0f, volumes %.0f", tot, sum), ok1 && len(m) > 0 && len(vols) > 0
+		})
+		check("aggregate's worst volume latency >= each volume", func(s *Server) (bool, string, bool) {
+			worst, ok1 := one(s, "max(volume_avg_latency"+vs+")")
+			each, ok2 := maxOf(byKey(s, "max by (volume) (volume_avg_latency"+vs+")", "volume"))
+			return worst >= each*0.95, fmt.Sprintf("worst %.1f, a volume %.1f", worst, each), ok1 && ok2 && len(vols) > 0
+		})
+	}
 	// Spread: what shares the saturated resource is slower too
 	if len(sc.Spread) > 0 {
 		ref, err := srv.Snaps.Acquire()

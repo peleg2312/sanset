@@ -108,12 +108,12 @@ func rootVolLatency(avg, w, r float64) []Rule {
 }
 
 // vmVolLatency: the VM's own volume; last, so it wins. Its own page asks
-// volume="..."; a max(...) over a list of volumes that holds it (the
-// aggregate's "Worst volume latency", volume=~"a|b|c") is the VM's volume too.
+// volume="..."; a max(...) or an I/O-weighted latency over a list of volumes
+// that holds it (the aggregate's "Worst volume latency", volume=~"a|b|c")
+// folds it with the others (Overlay aggCovers).
 func vmVolLatency(avg, w, r float64) []Rule {
 	l := map[string]string{"cluster": "{{na_cluster}}", "volume": "{{na_volume}}"}
-	return slices.Concat(volLatency(l, []string{`volume="{{na_volume}}"`}, avg, w, r),
-		volLatency(l, []string{`volume=~`, "{{na_volume}}"}, avg, w, r))
+	return volLatency(l, []string{`volume="{{na_volume}}"`}, avg, w, r)
 }
 
 // daily marks a rule as a routine at this hour every day ("usual at this hour").
@@ -125,7 +125,7 @@ func daily(r Rule) Rule {
 // txwaitTicks is TxWait (2.5 µs ticks) for pct % of 15 minutes.
 func txwaitTicks(pct float64) float64 { return pct / 100 * 900 / 2.5e-6 }
 
-const herringCRC = "A few CRC errors on a port in the other fabric: real, but too few to slow anything."
+const herringCRC = "A few CRC errors on another host's port in the other fabric (Top ports, by errors): real, but too few to slow anything, and not on this VM's path."
 
 var catalogue = []Scenario{
 	{
@@ -225,11 +225,12 @@ var catalogue = []Scenario{
 		ID: "wrong-side", Title: "Wrong side of the cluster", Level: "hard", Platforms: []string{"netapp", "fc"}, Minutes: 25,
 		Story: "\"Since the network work about an hour ago, {{vm}} is slower. The network team says their side is fine.\"",
 		Cause: "na-indirect", Accept: []string{"path-dead-events", "na-ems-port"}, Where: "array-port",
-		Root: &Root{Kind: "path-lif", Ask: "Which FC LIF went down first?"},
-		Fix:  "Bring the LIFs on the LUN's own node back up (fix their ports or cables), so I/O takes the optimized paths again; then rescan the hosts.",
+		Root: &Root{Kind: "path-lif", Ask: "Which FC LIF is down?", Also: []string{"{{lif_owner_a}}", "{{lif_owner_b}}"}},
+		Fix:  "Fix the ports or cables under those LIFs and set them up again, so I/O takes the optimized paths; then rescan the hosts.",
 		Explain: "The work took the FC LIFs of the node that owns the LUN ({{na_node}}) down: first {{root}}, which cost nothing yet because the owner's LIF in the other fabric still " +
 			"carried the I/O, then that one too. ESXi still has paths through the partner node (ALUA non-optimized), so I/O works but crosses the cluster interconnect: " +
-			"the LUN shows most of its I/O through the partner node, at its usual IOPS. The dead-path log lines are a symptom, not the cause.",
+			"the LUN shows most of its I/O through the partner node, at its usual IOPS. Either of the owner's two LIFs is the root (both are down, and both must come back). " +
+			"The dead-path log lines are a symptom, not the cause.",
 		Hints: []string{
 			"The host logged paths going dead, yet the VM still runs: which paths are left?",
 			"Look at the NetApp LUN step: how much I/O arrives through the partner node?",
@@ -252,7 +253,7 @@ var catalogue = []Scenario{
 		},
 		Changes: []ChangeRow{
 			{At: -15 * time.Minute, Kind: "ems", Action: "changed", Object: "{{na_cluster}} {{root}}", Detail: "lif.down (FC LIF) on {{na_cluster}}:{{root}}, node {{root_node}} port {{root_port}}, error", Refs: []string{"lun:{{naa}}"}},
-			{At: 0, Kind: "ems", Action: "changed", Object: "{{na_cluster}} {{root_node}}", Detail: "lif.down (FC LIF) on {{na_cluster}}: the second FC LIF of node {{root_node}}, error", Refs: []string{"lun:{{naa}}"}},
+			{At: 0, Kind: "ems", Action: "changed", Object: "{{na_cluster}} {{root_mate}}", Detail: "lif.down (FC LIF) on {{na_cluster}}:{{root_mate}}, node {{root_node}}, error", Refs: []string{"lun:{{naa}}"}},
 		},
 		Logs: []LogLine{{App: "vobd", Msg: "[esx.problem.storage.redundancy.degraded] Path redundancy to storage device {{naa}} degraded. Path vmhba2:C0:T2:L4 is down.", Every: 20 * time.Minute}},
 		Lab: &Lab{

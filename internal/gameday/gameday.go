@@ -99,6 +99,10 @@ type Rule struct {
 	// "pmax_sg_iops" is a limit a quarter over the group's usual IOPS.
 	// FillRules does the multiplication; a game without the var drops the rule.
 	Of string `json:"of,omitempty"`
+	// Jitter, when not 0: a set Value or a Factor differs a little per
+	// object (up to +-Jitter of it, fixed by the series' labels), so the
+	// neighbours a Spread slows do not all read the same 8.5 ms.
+	Jitter float64 `json:"jitter,omitempty"`
 }
 
 // LogLine is an ESXi log line a simulated game adds, every Every from the start.
@@ -268,6 +272,10 @@ type Scenario struct {
 type Root struct {
 	Kind string `json:"kind"`
 	Ask  string `json:"ask"` // the question the player answers
+	// Also: other candidates (game vars, "{{lif_owner_b}}") that are the
+	// root just as well and earn full root points: the evidence cannot
+	// tell them apart (both owner LIFs down).
+	Also []string `json:"-"`
 }
 
 // RootKind is one Root.Kind: what the candidates are, the root_* vars the

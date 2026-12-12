@@ -332,14 +332,31 @@ func (b *invBuild) rule(r gameday.InvRule) error {
 			return err
 		}
 		sh.setWhere("cluster = "+lit(a["cluster"])+" AND name = "+lit(a["lif"]), "state", lit("down"))
-		if a["host"] == "" {
-			return nil
-		}
 		ws, err := b.strs(`SELECT lower(wwpn) FROM ontap_lifs WHERE cluster = ? AND name = ?`, a["cluster"], a["lif"])
 		if err != nil || len(ws) == 0 {
 			return cmp.Or(err, fmt.Errorf("no LIF %s", a["lif"]))
 		}
-		return b.pathsDead(a["host"], a["vc"], a["naa"], "lower(target_wwpn) IN "+litList(ws))
+		// A down LIF is logged out of the fabric (its FDISC login goes; the
+		// switch port stays up for the node port's other LIFs), so every
+		// route to it and every host's paths through it read dead, not only
+		// the game host's.
+		if fl, err := b.table("fabric_logins"); err == nil {
+			fl.drop = append(fl.drop, "lower(wwpn) IN "+litList(ws))
+		}
+		hosts, err := b.rows(`SELECT DISTINCT h.name AS host, c.name AS vc FROM esx_its e JOIN hosts h ON h.id = e.host_id JOIN vcenters c ON c.id = h.vc_id
+ WHERE lower(e.target_wwpn) IN ` + litList(ws) + ` ORDER BY h.name LIMIT 400`)
+		if err != nil {
+			return err
+		}
+		if a["host"] != "" && !slices.ContainsFunc(hosts, func(r map[string]any) bool { return rowStr(r, "host") == a["host"] }) {
+			hosts = append(hosts, map[string]any{"host": a["host"], "vc": a["vc"]})
+		}
+		for _, h := range hosts {
+			if err := b.pathsDead(rowStr(h, "host"), rowStr(h, "vc"), a["naa"], "lower(target_wwpn) IN "+litList(ws)); err != nil && rowStr(h, "host") == a["host"] {
+				return err
+			}
+		}
+		return nil
 	case gameday.InvSDSDown:
 		if err := need(a, "system", "sds"); err != nil {
 			return err

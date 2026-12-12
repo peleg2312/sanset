@@ -662,17 +662,25 @@ func Build(sc Scale) *Estate {
 				if shareLeft == 0 {
 					k := w.rdmMin + int(h32(vmName)%uint32(w.rdmMax-w.rdmMin+1))
 					rdmSet = nil
+					// A set shared by several VMs is named after all of them
+					// (na-sql-01-03_rdm01): named after the first alone, the
+					// third VM's page read "na-sql-01_rdm01" as if it were another VM's disk.
+					share := 1 + int(h32(vmName+"s")%3)
+					setName := vmName
+					if last := min(i+share, n) - 1; last > i {
+						setName = vmName + "-" + strings.TrimPrefix(fmt.Sprintf(w.vmFmt, vmCount[w.vmPrefix]+last-i), w.vmPrefix)
+					}
 					for j := 0; j < k; j++ {
-						size, rname := int64(100+h32(vmName+fmt.Sprint(j))%900)<<30, fmt.Sprintf("%s_rdm%02d", vmName, j+1)
+						size, rname := int64(100+h32(vmName+fmt.Sprint(j))%900)<<30, fmt.Sprintf("%s_rdm%02d", setName, j+1)
 						if plat == "netapp" {
-							rdmSet = append(rdmSet, newNA(rname, size, "vol_"+strings.ToLower(vmName)+"_rdm"))
+							rdmSet = append(rdmSet, newNA(rname, size, "vol_"+strings.ToLower(setName)+"_rdm"))
 							continue
 						}
 						rsg := sg + "_RDM"
 						group(array, rsg)
 						rdmSet = append(rdmSet, newDev(array, rsg, size, rname))
 					}
-					shareLeft = 1 + int(h32(vmName+"s")%3)
+					shareLeft = share
 					// The new devices must be visible to every host in the cluster.
 					for _, hn := range hosts {
 						hh := ex.ESX[hn]

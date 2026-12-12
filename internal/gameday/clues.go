@@ -57,7 +57,7 @@ var clues = map[string][]Clue{
 			Means: "With the owner's LIFs down, ESXi uses the paths that are left: the partner node's (ALUA non-optimized).", Hop: "tport", Check: "LIF state"},
 		{Page: "/history", Do: "Open History (the change log) for the last hours, or the LIF pages, to see when each LIF went down.",
 			Look:  "One LIF went down about a quarter of an hour before the other; the VM slowed only when the second one went.",
-			Means: "Answer: indirect I/O through the partner node, at the array front end; root = the LIF that went first. Fix: bring the owning node's LIFs (their ports) back up."},
+			Means: "Answer: indirect I/O through the partner node, at the array front end; root = a LIF of the owning node (either of the two counts). Fix: repair their ports and set them up again."},
 	},
 	"busy-neighbour": {
 		whyTab("Read \"Write latency\" in the step \"NetApp LUN\".",
@@ -168,7 +168,7 @@ var clues = map[string][]Clue{
 	"the-ceiling": {
 		whyTab("Read the VM's \"Write latency\", then the steps about switch ports: their TxWait (time at zero credits).",
 			"The VM is slow, but the switch ports show no wait for it. Look at the array.", "vm", "Write latency"),
-		{Page: whyPage, Do: "Find the step \"PowerMax storage group\" and read \"Load against its host I/O limit\" and \"Time over its host I/O limit\".",
+		{Page: whyPage, Do: "Find the step \"PowerMax storage group\" and read \"Load against its host I/O limit\" (in Detective: \"Host I/O limit\" next to the group's \"IOPS\") and \"Time over its host I/O limit\".",
 			Look:  "The group runs at its limit (the note gives both numbers) and is over it most of the time.",
 			Means: "The storage group hits a ceiling that is set on it, so PowerMax holds I/O back on purpose.", Hop: "group", Check: "Load against its host I/O limit"},
 		{Page: "/vms/{{vc_q}}/{{vm_q}}", Do: "On the VM page, read \"What changed\" and the IOPS chart.",
