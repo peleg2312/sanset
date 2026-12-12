@@ -107,7 +107,7 @@ func TestHarness(t *testing.T) {
 		t.Skip("builds a demo estate")
 	}
 	s, _ := Default()
-	if err := s.Only("why-ora-prod-db71,table-orphan-luns-1tb,impact-fabric-b,why-exch-mbx374"); err != nil {
+	if err := s.Only("why-ora-prod-db71,table-orphan-luns-1tb,impact-fabric-b,why-app-0453"); err != nil {
 		t.Fatal(err)
 	}
 	env, err := NewEnv(context.Background(), s.Estate)
