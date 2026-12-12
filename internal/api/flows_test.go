@@ -129,7 +129,7 @@ func TestFlowVerdictNoDAL(t *testing.T) {
 	if v := verdict(FlowRow{ECTMs: &ect, DALMs: &dal, IOPS: 50}); v != "fabric" {
 		t.Errorf("low DAL: %q", v)
 	}
-	if !flowShown("", "unsplit") || flowShown("fabric", "unsplit") {
-		t.Error("unsplit is listed by default, not under fabric")
+	if !flowShown("", "unsplit") || flowShown("fabric", "unsplit") || flowShown("array", "unsplit") || !flowShown("unsplit", "unsplit") || flowShown("unsplit", "fabric") {
+		t.Error("unsplit is listed by default and under its own filter, not under fabric or array")
 	}
 }

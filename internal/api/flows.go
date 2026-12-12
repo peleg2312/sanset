@@ -61,19 +61,20 @@ type FlowRow struct {
 	ReadMs, WriteMs            *float64
 	NormalMs                   *float64 // ECT over the last 7 days
 	IOPS                       float64
-	Verdict                    string       // array | fabric | normal | idle
+	Verdict                    string       // array | fabric | unsplit (slow, switch gives no DAL) | normal | idle
 	Trend                      [][2]float64 `json:",omitempty"` // ECT over the chosen range, page rows only
 }
 
 type flowsResp struct {
-	Window   string
-	Switches []FlowSwitch
-	Rows     []FlowRow
-	Total    int
-	Off      int          // flows off baseline (all switches in the answer)
-	OffArray int          // of those, time spent in the array
-	Scatter  [][2]float64 // DAL, ECT of every flow with I/O
-	Errors   []string
+	Window     string
+	Switches   []FlowSwitch
+	Rows       []FlowRow
+	Total      int
+	Off        int          // flows off baseline (all switches in the answer)
+	OffArray   int          // of those, time spent in the array
+	OffUnsplit int          // of those, no DAL from the switch: where the time goes is not known
+	Scatter    [][2]float64 // DAL, ECT of every flow with I/O
+	Errors     []string
 }
 
 type flowSet struct {
@@ -141,8 +142,11 @@ func (s *Server) flows(w http.ResponseWriter, r *http.Request) {
 		off := row.Verdict == "array" || row.Verdict == "fabric" || row.Verdict == "unsplit"
 		if off {
 			resp.Off++
-			if row.Verdict == "array" {
+			switch row.Verdict {
+			case "array":
 				resp.OffArray++
+			case "unsplit":
+				resp.OffUnsplit++
 			}
 		}
 		if row.ECTMs != nil && row.DALMs != nil && len(resp.Scatter) < 5000 {
@@ -177,7 +181,7 @@ func flowShown(show, verdict string) bool {
 	switch show {
 	case "all":
 		return true
-	case "array", "fabric":
+	case "array", "fabric", "unsplit":
 		return verdict == show
 	}
 	return verdict == "array" || verdict == "fabric" || verdict == "unsplit"
