@@ -19,12 +19,12 @@
 .dr-verdict b.crit { color: var(--ink); }
 .dr-verdict b.crit::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--critical); margin-right: 8px; vertical-align: 2px; }
 .dr-verdict b.ok { color: var(--ok); }
-.dr-stale { font-size: 13px; font-weight: 600; color: var(--warning); }
+.dr-stale { font-size: 13px; font-weight: 600; color: var(--ink); }
 .dr-verdict .note { font-size: 13px; }
 .dr-counts { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 3px 16px; font-size: 13px; color: var(--ink-2); }
 .dr-counts b { font-weight: 600; font-variant-numeric: tabular-nums; }
-.dr-counts .crit b { color: var(--critical); }
-.dr-counts .warn b { color: var(--warning); }
+.dr-counts .crit b { color: var(--ink); }
+.dr-counts .warn b { color: var(--ink); }
 .dr-counts .zero { color: var(--muted); }
 .dr-counts .zero b { color: var(--muted); font-weight: 500; }
 /* Tables: two narrow ones share a row; wide ones take the full width. Text wraps, never runs past the panel. */
@@ -42,8 +42,8 @@
 .dr-tbl .r { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .dr-tbl td a { font-weight: 500; }
 .dr-tbl td.dr-sev { font-weight: 600; white-space: nowrap; }
-.dr-sev.crit { color: var(--critical); }
-.dr-sev.warn { color: var(--warning); }
+.dr-sev.crit { color: var(--ink); }
+.dr-sev.warn { color: var(--ink); }
 .dr-sev a { color: inherit; font-weight: inherit; }
 .dr-new { display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 4px; font: 600 10px/15px Inter, sans-serif; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-2); background: #f3ece3; vertical-align: 1px; }
 .dr-open:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 3px; }
@@ -57,8 +57,8 @@
 .hs-tiles .hs-tile b { font-size: 21px; line-height: 1.2; }
 .hs-tiles .hs-tile > small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .hs-tiles .hs-tile .rp-t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-.hs-tiles .hs-tile .hs-n.poor { color: var(--critical); font-weight: 600; }
-.hs-tiles .hs-tile .hs-n.fair { color: var(--warning); font-weight: 600; }
+.hs-tiles .hs-tile .hs-n.poor { color: var(--ink); font-weight: 600; }
+.hs-tiles .hs-tile .hs-n.fair { color: var(--ink); font-weight: 600; }
 .hs-tiles .hs-tile .hs-low { display: flex; align-items: baseline; gap: 7px; min-width: 0; max-width: 100%; }
 .hs-tiles .hs-tile .hs-low b { flex: none; }
 .hs-tiles .hs-tile .hs-low small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 12.5px Inter, sans-serif; color: var(--ink-2); }
@@ -136,6 +136,6 @@ a.hs-badge b { font: 700 14px Inter, sans-serif; }
 /* ux5 t7-morning: the live open-problem count, the same as the header pill and Home. */
 .dr-now { margin: 4px 0 10px; font-size: 14px; }
 .dr-now a { color: inherit; }
-.dr-now b { color: var(--critical); }
+.dr-now b { color: var(--ink); }
 .dr-prev { font-size: 11.5px; color: var(--muted); font-weight: 400; }
 .dr-head .ss-chips { margin-right: 4px; }

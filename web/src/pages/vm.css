@@ -11,8 +11,8 @@
 .vml-kpi:last-child { border-right: 0; }
 .vml-kpi:hover { background: var(--sand-2); color: var(--ink); }
 .vml-kpi b { font: 700 19px/1.2 Sora, sans-serif; color: var(--ink); font-variant-numeric: tabular-nums; }
-.vml-kpi.crit b { color: var(--critical); }
-.vml-kpi.warn b { color: var(--warning); }
+.vml-kpi.crit b { color: var(--ink); }
+.vml-kpi.warn b { color: var(--ink); }
 .vml-kpi span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Causes: compact rows, chips on one line */
@@ -97,7 +97,7 @@
 .diag .verdict.warn .pd { color: var(--ink); font-weight: 500; }
 /* Risk line right under the headline: the same gap as a detail line, not an extra 6px */
 .diag .verdict h3 + .pd { margin-top: 0; }
-.diag .verdict .pd a { color: var(--warning); font-weight: 600; margin-left: 4px; white-space: nowrap; }
+.diag .verdict .pd a { color: var(--ink); font-weight: 600; margin-left: 4px; white-space: nowrap; }
 
 /* SAN path problem list: one short line each */
 .vmp .probs li { padding: 7px 0; }
@@ -213,8 +213,8 @@
 .vl-t { font-size: 12px; color: var(--muted); }
 .vl-v { font-size: 15px; font-variant-numeric: tabular-nums; display: inline-flex; flex-wrap: wrap; gap: 2px 12px; align-items: baseline; }
 .vl-v .vml-half i { font-style: normal; font-size: 12px; color: var(--muted); }
-.vl-v .crit { color: var(--critical); }
-.vl-v .warn { color: var(--warning); }
+.vl-v .crit { color: var(--ink); }
+.vl-v .warn { color: var(--ink); }
 .vl-note { flex-basis: 100%; margin: 0; }
 .disklist .dl-load { white-space: nowrap; }
 .disklist .dl-load .sub { white-space: normal; }
@@ -231,7 +231,7 @@
 .vdc-disk small { color: inherit; opacity: .75; font-size: 11.5px; }
 .vdc-sw { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
 .vdc-disk[aria-pressed="false"] .vdc-sw { opacity: .35; }
-.ans-prob.crit { color: var(--critical-ink); font-weight: 600; }
+.ans-prob.crit { color: var(--ink); font-weight: 600; }
 .ans-prob .muted { font-weight: 400; }
 
 /* What changed, last 6 hours (components/VmRises.tsx) */
@@ -245,4 +245,4 @@
 .vdc-worst { display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: baseline; margin: 0 0 6px; font-size: 13px; }
 .vdc-worst > b { font-family: Sora, Inter, sans-serif; font-weight: 600; }
 .vdc-worst small { color: var(--muted); }
-.vdc-worst .warn b { color: var(--critical-ink); }
+.vdc-worst .warn b { color: var(--ink); }
