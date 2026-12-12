@@ -31,6 +31,8 @@ type SampleEstate struct {
 	FIs       []string
 	PowerFlex []string
 	TripPort  string // port the port monitor error-disables (default Ports[0])
+
+	Plants []SamplePlant // host-side problems on hosts of their own (esxlog.go)
 }
 
 // Sample is a Store over generated lines.
@@ -251,6 +253,7 @@ func SampleLines(e SampleEstate, now, from, to time.Time) []Line {
 	if len(e.FIs) > 0 {
 		add(now.Add(-5*time.Hour), e.FIs[0], "svc_sam_dme", fmt.Sprintf(": [WARN][0x%x][F0727][sam:dme:SwFcSanPc] fc port %s on fabric interconnect is down: link failure", 0xd2000, "fc1/31"))
 	}
+	samplePlants(e.Plants, now, add)
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Time.Before(out[j].Time) })
 	return out
 }

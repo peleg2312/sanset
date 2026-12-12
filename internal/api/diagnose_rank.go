@@ -141,6 +141,12 @@ var caseDeps = []struct {
 	{[]string{"host-lun-qdepth"}, []string{"host-kavg", "host-queue"}, "a small device queue makes I/O wait in ESXi"},
 	{[]string{"fi-uplink-down"}, []string{"fi-uplink-busy", "fi-pc-imbalance"}, "the uplinks left carry the load of the ones down"},
 	{[]string{"@fabric", "host-psp-not-rr"}, []string{"host-wide", "host-peer-outlier"}, "every VM behind that path waits, so the host stands out from its peers"},
+	// ESXi log, host side (diagnose_esxlog.go): a full thin pool, a held
+	// reservation or a failing heartbeat make commands wait and time out.
+	{[]string{"host-thinprov-space", "host-reservation-conflict", "host-vmfs-heartbeat"}, []string{"host-scsi-aborts", "host-queue", "host-kavg", "host-wide", "host-peer-outlier", "host-lun-one", "host-davg"},
+		"commands the array refuses or does not answer are retried and time out in the host"},
+	{[]string{"path-dead-events", "host-queue-full", "@array", "@fabric"}, []string{"host-scsi-aborts"}, "commands time out while paths fail or the array answers slowly, and ESXi aborts them"},
+	{[]string{"host-scsi-aborts"}, []string{"host-queue", "host-kavg", "host-wide", "host-peer-outlier", "host-lun-one", "host-davg"}, "aborted commands wait for their timeout and are retried, so the host's queues fill"},
 }
 
 // candLabels: the check a code rests on (the hop is the candidate's key).
@@ -173,6 +179,11 @@ var candLabels = map[string][]string{
 	"na-cpu-protocol": {"Busiest CPU domain"}, "na-cpu-raid": {"Busiest CPU domain"}, "na-disks-busy": {"Aggregate disk busy"},
 	"na-cp-nvlog-full": {"CPs started by a full NVLog", "Time in consistency points"}, "na-cp-deferred-b2b": {"Deferred back-to-back"},
 	"na-cp-time": {"Time in consistency points"},
+
+	// ESXi log (diagnose_events.go, diagnose_esxlog.go)
+	"path-dead-events": {"Paths dead", "All paths down"}, "host-scsi-aborts": {"Commands aborted"},
+	"host-thinprov-space": {"Array thin pool"}, "host-vmfs-heartbeat": {"VMFS heartbeat"},
+	"host-reservation-conflict": {"Reservation conflicts"},
 }
 
 // lowerIsWorse: checks where a drop is the problem (no "as high as normal" test).

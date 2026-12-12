@@ -234,6 +234,7 @@ func (e *Estate) hotVMs() map[string]bool {
 	out := map[string]bool{}
 	po := e.PeerOutlierHost()
 	facts := e.pathFacts()
+	elh := e.esxLogHotVMs() // ESXi log faults (faults_esxlog.go)
 	for i, v := range e.VMs {
 		// Slow when its own storage is: a hot group, a rebuilding PowerFlex
 		// system, a hot ONTAP aggregate; or its host's HBA port is slow
@@ -241,6 +242,7 @@ func (e *Estate) hotVMs() map[string]bool {
 		// in a cluster with a hot group is not slow (docs/simulation.md).
 		f := facts[i]
 		hot := f.hotSG || f.pfReb || f.naHot || f.drain || f.vastSlow || v.Host == po
+		hot = hot || elh[v.VC+"/"+v.Name]
 		if slow, ok := e.Clash[v.VC+"/"+v.Name]; ok {
 			hot = slow
 		}

@@ -152,6 +152,10 @@ normal array puts it in the fabric or the host.
 | `host-psp-not-rr` | The host sends a PowerMax or NetApp LUN's I/O down one path (MRU or FIXED, not Round Robin) ([multipath.md](multipath.md)) | the VM slow, array and fabric fine, a LUN's path policy bad (kuparashit multipath records) |
 | `path-dead-events` | Paths to the VM's device dying, or the device all paths down / lost (ESXi syslog, docs/events.md) | a dead or lost path in the last hour, or APD/PDL/lost access in 24 h |
 | `host-queue-full` | The array answers QUEUE FULL (D:0x28) or BUSY: ESXi throttles the device's queue (ESXi syslog) | 10 or more in the last hour for one of the VM's devices on its host |
+| `host-thinprov-space` | The array's thin pool behind the VM's device is out of space: writes that need new space fail and are retried, the VM freezes (ESXi syslog, any array) | sense `0x7 0x27 0x7` (space allocation failed) for one of the VM's devices on its host in 24 h; the soft threshold (`0x6 0x38 0x7`, `thinprov.atquota`) alone is a warning, a risk |
+| `host-reservation-conflict` | The array answers RESERVATION CONFLICT (D:0x18): another host holds a SCSI reservation on the VM's device (ESXi syslog) | 10 or more in the last hour for one of the VM's devices on its host; not for a raw device mapped to 2 or more VMs (a guest cluster such as WSFC reserves it by design) |
+| `host-vmfs-heartbeat` | VMFS heartbeat I/O to the VM's datastore times out or miscompares (ATS) while the paths stay up: the host drops and regains the datastore, VMs freeze for seconds (ESXi syslog) | 3 or more heartbeat failures (distinct minutes: ATS miscompare, HB timed out, "lost access to volume" with no dead path, APD or PDL on the host within 3 minutes) in 24 h on the VM's datastore, one in the last hour; 1 is a warning |
+| `host-scsi-aborts` | ESXi aborts or resets commands to the VM's device (H:0x5, H:0x8, "state in doubt", "Power-on Reset"): each waits for its timeout; the note says where they land (one device, one HBA, the host) (ESXi syslog) | 5 or more in the last hour for one of the VM's devices on its host (warn 2); after `host-queue-full`, `path-dead-events` and any array or fabric cause, of which it is a side effect |
 | `host-lun-qdepth` | The LUN's device queue depth is too small: I/O waits in ESXi's queue, before the HBA | queue depth check bad (DQLEN 32 or less, QAVG 2 ms or more); before `host-kavg`, which it explains |
 | `host-lun-one` | One of the VM's LUNs (datastore or RDM) is slow, its others fine: below the host, for that LUN only (its array object or its paths) | the LUN at 10 ms and 4x the median of the VM's other LUNs (DAVG + KAVG); before `host-davg` |
 | `host-hba-one` | One HBA of the host is slow, the other fine: that HBA's path (the HBA, its FI lane, its switch port) | an HBA at 5 ms and 3x the fastest other HBA carrying I/O; after every switch-port cause (a port at fault is named first) |
@@ -256,6 +260,9 @@ fallback when nothing else decides.
    | `path-dead-events` | `port-one-of-n`, `pmax-fe-port`, `host-hba-one`, `host-queue`, `host-kavg` | the paths left carry it all |
    | any array finding | `host-queue`, `host-queue-full`, `host-kavg`, `host-lun-one`, `host-wide` | queues fill because the array is slow; the host's other VMs share it |
    | `host-queue-full` | `host-queue`, `host-kavg` | refused commands queue in the host |
+   | `host-thinprov-space`, `host-reservation-conflict`, `host-vmfs-heartbeat` | `host-scsi-aborts`, `host-queue`, `host-kavg`, `host-wide`, `host-peer-outlier`, `host-lun-one`, `host-davg` | refused or unanswered commands are retried and time out in the host |
+   | `path-dead-events`, `host-queue-full`, any array or fabric finding | `host-scsi-aborts` | commands time out while paths fail or the array answers slowly |
+   | `host-scsi-aborts` | `host-queue`, `host-kavg`, `host-wide`, `host-peer-outlier`, `host-lun-one`, `host-davg` | aborted commands wait for their timeout and are retried |
    | `host-lun-qdepth` | `host-kavg`, `host-queue` | a small device queue |
    | `fi-uplink-down` | `fi-uplink-busy`, `fi-pc-imbalance` | the uplinks left carry the load |
    | any fabric fault, `host-psp-not-rr` | `host-wide`, `host-peer-outlier` | every VM behind that path waits |
@@ -368,6 +375,12 @@ signal), and SnapVX copy cost (Unisphere has no performance number for it: the s
   ([Cisco](https://www.cisco.com/c/en/us/td/docs/dcn/whitepapers/identifying-san-congestion-victims-with-cisco-mds-rxwait-counter.html)).
 - ESXi: DAVG (device), KAVG and QAVG (queued in the kernel), queue depth
   ([Broadcom KB 1008205](https://knowledge.broadcom.com/external/article?legacyId=1008205)).
+- ESXi log, host side: SCSI aborts and resets
+  ([KB 446792](https://knowledge.broadcom.com/external/article/446792/high-storage-latency-and-scsi-io-aborts.html)),
+  thin pool out of space ([KB 391999](https://knowledge.broadcom.com/external/article/391999/vms-freeze-due-to-out-of-space-issue-wit.html),
+  [KB 343252](https://knowledge.broadcom.com/external/article/343252/space-utilization-on-thinprovisioned-dev.html)),
+  ATS heartbeat miscompares ([KB 326437](https://knowledge.broadcom.com/external/article/326437/esxi-host-loses-connectivity-to-a-vmfs-d.html)),
+  reservation conflicts ([KB 323126](https://knowledge.broadcom.com/external/article/323126/resolving-scsi-reservation-conflicts.html)).
 
 ## Inside the 5 minutes (VM page chart)
 Aria gives a VM 5-minute averages, and an average hides a 20-second stall. The VM page's disk chart (latency, IOPS,
@@ -452,6 +465,11 @@ step = the source's resolution when the range is 6 h or less. Each device is a c
 - ESXi syslog (only with events on, docs/events.md): vmkernel NMP lines with `H:0x.. D:0x.. P:0x..` and
   `naa.` / `vmhbaN:C:T:L`, vobd `pathstate.dead`, `redundancy`, `apd`, `permanentloss`, "Lost access to volume".
   The step "ESXi log (syslog)" shows per device QUEUE FULL, dead paths, APD/PDL and other failed commands.
+  Host-side lines (docs/events.md): aborts and resets (`H:0x5`, `H:0x8`, "state in doubt", "Power-on Reset",
+  "Cancelled from device layer"), thin pool sense `0x6 0x38 0x7` / `0x7 0x27 0x7` and vob `thinprov.atquota`,
+  VMFS heartbeat ("ATS Miscompare", "HB at offset ... timed out", `vmfs.heartbeat.*`, sense `0xe 0x1d 0x0`), and
+  `D:0x18` reservation conflicts; the step shows each only when logged. Raw-device sharing (`luns.rdm_vm_count`,
+  topology) excludes guest-cluster disks from reservation conflicts.
 - UCS (docs/ucs.md): `sanset_ucs_fc_port_rx_bytes_total`, `_tx_bytes_total`, the error counters
   (`crc_errors`, `rx_discards`, `tx_discards`, `link_failures`), `sanset_ucs_fc_uplink_speed_gbps`,
   `sanset_ucs_fault`; uplink state, port-channel and pinning from the topology; the MDS end from

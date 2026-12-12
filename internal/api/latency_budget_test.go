@@ -202,6 +202,8 @@ func layerFamily(code string) []string {
 		return []string{layerPath, layerArray, layerUnexplained}
 	case "host-queue-full": // the array refuses commands: they wait in the host, not in its service time
 		return []string{layerHost, layerUnexplained}
+	case "host-thinprov-space": // writes the full pool refuses are retried in the host, not in the array's service time
+		return []string{layerHost, layerUnexplained}
 	}
 	switch whereOf(code) {
 	case whereHost:

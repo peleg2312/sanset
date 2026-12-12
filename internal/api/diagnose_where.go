@@ -146,6 +146,12 @@ var caseWhere = map[string]string{
 	"fi-pc-imbalance":     whereFabric, // one member of the FI's port-channel carries the load
 	"fab-rxwait-host":     whereFabric, // the switch holds the FI's frames back (congestion spreading)
 	"fab-noisy-neighbour": whereFabric, // another host fills the array port
+
+	// ESXi log, host side (diagnose_esxlog.go)
+	"host-scsi-aborts":          whereSAN,  // commands time out below the host: the LUN, the array or the HBA's lane
+	"host-thinprov-space":       whereBack, // the array's thin pool is out of space
+	"host-vmfs-heartbeat":       whereSAN,  // heartbeat I/O to the LUN times out or miscompares, paths up
+	"host-reservation-conflict": whereHost, // another host holds the reservation; this one retries
 }
 
 var prefixWhere = []struct{ prefix, where string }{
