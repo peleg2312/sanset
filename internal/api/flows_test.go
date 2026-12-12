@@ -119,3 +119,17 @@ func TestFlowShown(t *testing.T) {
 		}
 	}
 }
+
+// A slow flow whose switch exports no DAL is not blamed on the fabric.
+func TestFlowVerdictNoDAL(t *testing.T) {
+	ect, dal := 12.0, 1.0
+	if v := verdict(FlowRow{ECTMs: &ect, IOPS: 50}); v != "unsplit" {
+		t.Errorf("no DAL: %q", v)
+	}
+	if v := verdict(FlowRow{ECTMs: &ect, DALMs: &dal, IOPS: 50}); v != "fabric" {
+		t.Errorf("low DAL: %q", v)
+	}
+	if !flowShown("", "unsplit") || flowShown("fabric", "unsplit") {
+		t.Error("unsplit is listed by default, not under fabric")
+	}
+}

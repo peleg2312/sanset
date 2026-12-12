@@ -29,6 +29,7 @@ export const ms = (v: number | null | undefined) => (v == null ? "–" : `${v < 
 export const verdictText: Record<string, [string, string]> = {
   array: ["Array", "crit"],
   fabric: ["Fabric/host", "warn"],
+  unsplit: ["Slow, no DAL", "warn"],
   normal: ["Normal", "info"],
   idle: ["No I/O", "info"],
 };

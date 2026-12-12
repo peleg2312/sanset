@@ -138,7 +138,7 @@ func (s *Server) flows(w http.ResponseWriter, r *http.Request) {
 			row.Initiator.WWPN, row.Target.WWPN, row.Target.Switch, row.Target.Port, row.Target.Array, row.Target.FEPort}, " ")), f) {
 			continue
 		}
-		off := row.Verdict == "array" || row.Verdict == "fabric"
+		off := row.Verdict == "array" || row.Verdict == "fabric" || row.Verdict == "unsplit"
 		if off {
 			resp.Off++
 			if row.Verdict == "array" {
@@ -180,7 +180,7 @@ func flowShown(show, verdict string) bool {
 	case "array", "fabric":
 		return verdict == show
 	}
-	return verdict == "array" || verdict == "fabric"
+	return verdict == "array" || verdict == "fabric" || verdict == "unsplit"
 }
 
 func flowKey(l map[string]string) string {
@@ -254,11 +254,22 @@ func (s *Server) loadFlows(ctx context.Context, t *topology.Snapshot) (*flowSet,
 		}
 		vsan, _ := strconv.Atoi(p[3])
 		ri, wi := now["read_ios_total"][k], now["write_ios_total"][k]
-		row := FlowRow{Switch: p[0], Side: p[1], Port: p[2], VSAN: vsan, Fabric: p[6], IOPS: ri + wi,
-			ECTMs:   div(now["read_time_us_total"][k]+now["write_time_us_total"][k], ri+wi),
-			DALMs:   div(now["read_dal_us_total"][k]+now["write_dal_us_total"][k], ri+wi),
-			ReadMs:  div(now["read_time_us_total"][k], ri),
-			WriteMs: div(now["write_time_us_total"][k], wi),
+		// A counter the switch does not export (DAL needs a recent NX-OS) is
+		// absent, not zero: a zero DAL would read "the time is outside the
+		// array" and blame the fabric.
+		has := func(m string) bool { _, ok := now[m][k]; return ok }
+		row := FlowRow{Switch: p[0], Side: p[1], Port: p[2], VSAN: vsan, Fabric: p[6], IOPS: ri + wi}
+		if has("read_time_us_total") || has("write_time_us_total") {
+			row.ECTMs = div(now["read_time_us_total"][k]+now["write_time_us_total"][k], ri+wi)
+		}
+		if has("read_dal_us_total") || has("write_dal_us_total") {
+			row.DALMs = div(now["read_dal_us_total"][k]+now["write_dal_us_total"][k], ri+wi)
+		}
+		if has("read_time_us_total") {
+			row.ReadMs = div(now["read_time_us_total"][k], ri)
+		}
+		if has("write_time_us_total") {
+			row.WriteMs = div(now["write_time_us_total"][k], wi)
 		}
 		row.NormalMs = finite(normal, k)
 		row.Verdict = verdict(row)
@@ -273,7 +284,7 @@ func (s *Server) loadFlows(ctx context.Context, t *topology.Snapshot) (*flowSet,
 		seen[id] = len(set.rows)
 		set.rows = append(set.rows, row)
 	}
-	rank := map[string]int{"array": 0, "fabric": 1, "normal": 2, "idle": 3}
+	rank := map[string]int{"array": 0, "fabric": 1, "unsplit": 2, "normal": 3, "idle": 4}
 	sort.SliceStable(set.rows, func(i, j int) bool {
 		a, b := set.rows[i], set.rows[j]
 		if rank[a.Verdict] != rank[b.Verdict] {
@@ -308,7 +319,10 @@ func verdict(r FlowRow) string {
 	if ect < lim().SlowMs || (r.NormalMs != nil && ect < lim().SlowRatio**r.NormalMs) {
 		return "normal"
 	}
-	if r.DALMs != nil && *r.DALMs >= 0.6*ect {
+	if r.DALMs == nil { // the switch gave no DAL: where the time goes is not known
+		return "unsplit"
+	}
+	if *r.DALMs >= 0.6*ect {
 		return "array"
 	}
 	return "fabric"
