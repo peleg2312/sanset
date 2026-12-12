@@ -674,8 +674,8 @@ export function Home() {
         <ul className="hm-rows">
           {pools.slice(0, top).map((p) => (
             <li key={p.Platform + p.Array + p.Name}>
-              <span className="hm-pt"><Link to={objectHref("array", { name: p.Array, platform: p.Platform })}>{arrayLabel(p.Array)}</Link> {poolHref(p.Platform, p.Array, p.Name) ? <Link className="note" to={poolHref(p.Platform, p.Array, p.Name)}>{p.Name}</Link> : <span className="note">{p.Name}</span>}{" "}
-                <Link className="note" to={`/capacity?pool=${enc(`${p.Platform}/${p.Array}/${p.Name}`)}`} title="Its forecast on the Capacity page">forecast</Link></span>
+              <span className="hm-pt"><Link to={objectHref("array", { name: p.Array, platform: p.Platform })}>{arrayLabel(p.Array)}</Link> {poolHref(p.Platform, p.Array, p.Name) ? <Link className="note" to={poolHref(p.Platform, p.Array, p.Name)}>{p.Name}</Link> : <span className="note">{p.Name}</span>}{/* No "forecast" link while the pool has no trend yet (fresh install): there is no forecast to open. */}
+                {(p.DaysLeft != null || usedOf(p) >= POOL_FULL) && <>{" "}<Link className="note" to={`/capacity?pool=${enc(`${p.Platform}/${p.Array}/${p.Name}`)}`} title="Its forecast on the Capacity page">forecast</Link></>}</span>
               {usedOf(p) >= POOL_FULL ? <b className="hm-r crit">{Math.round(usedOf(p) * 100)}% used</b>
                 : p.DaysLeft == null ? <b className="hm-r" title="Under 7 days of history: no forecast yet">{Math.round(usedOf(p) * 100)}% used</b>
                 : <b className={`hm-r${p.DaysLeft! < 90 ? " crit" : ""}`}>{Math.round(p.DaysLeft!)} days</b>}

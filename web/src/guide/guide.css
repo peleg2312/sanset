@@ -80,3 +80,5 @@
 .gd-diagram { display: block; width: 100%; height: auto; margin: 10px 0 6px; background: var(--gx-sand); border: 1px solid var(--gx-line); border-radius: 12px; padding: 10px; box-sizing: border-box; }
 .gx-text table th { font-weight: 600; color: var(--gx-ink); background: var(--gx-sand2); }
 .gx-text h4 { margin: 16px 0 4px; font: 600 15px Sora, Inter, sans-serif; color: var(--gx-ink); }
+/* uxr-shell: the four question cards sit 2 x 2 (they broke 3 + 1 at 1180 px). */
+.gx .gd-cards { grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); } /* .gx: Game days also has a .gd-cards */

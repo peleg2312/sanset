@@ -243,7 +243,7 @@ export function HeatmapPage() {
           <div className="empty">{wp ? "No write-pending numbers from Unisphere for this choice." : "No latency data for this choice. Try All platforms, All rows or a longer range."}</div>
         ) : (
           <div className="scroll pb">
-            <div ref={grid} className="heat fz-heat" style={{ gridTemplateColumns: `minmax(200px, 290px) repeat(${d.Cells.length}, minmax(12px, 1fr))` }} role="grid" aria-label="Latency heatmap" onKeyDown={onKey}>
+            <div ref={grid} className="heat fz-heat" style={{ gridTemplateColumns: `minmax(170px, 290px) repeat(${d.Cells.length}, minmax(10px, 1fr))` }} role="grid" aria-label="Latency heatmap" onKeyDown={onKey}>
               <div role="row" style={{ display: "contents" }}>
                 <span role="columnheader" />
                 {d.Cells.map((t, i) => <span key={t} role="columnheader" className="hx">{i === lastI ? "now" : i % labelEvery === 0 && lastI - i >= labelEvery ? axis(i) : ""}</span>)}

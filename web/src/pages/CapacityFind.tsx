@@ -276,7 +276,7 @@ export function FindView() {
     <>
       <Overview win={win} warn={warn} platform={platform} array={array} vc={vc} onStatus={(s) => update({ status: s, kind: "pool" })} />
       <section className="pn pb st-1l" aria-label="Find capacity">
-        <ListFilters f={{ q, array, vc }} set={(kv) => update(kv as Record<string, string>)} placeholder="Find array, pool, group, owner, datastore"
+        <ListFilters f={{ q, array, vc }} set={(kv) => update(kv as Record<string, string>)} placeholder="Find pool, group, owner"
           arrays={arrayOpts} vcs={vcOpts} clear={[]}>
           <Select size="sm" label="Platform" prefix="Platform" value={platform} onChange={(v) => update({ platform: v })}
             options={[{ value: "", label: "All" }, ...Object.entries(platformName).filter(([v]) => hasPlatform(present, v)).map(([v, l]) => ({ value: v, label: l }))]} />

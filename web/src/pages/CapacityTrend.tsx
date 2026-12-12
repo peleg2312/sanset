@@ -1,8 +1,10 @@
 import "uplot/dist/uPlot.min.css";
 import { useEffect, useMemo, useRef } from "react";
 import uPlot from "uplot";
+import { UPlot24 } from "../uplot24";
 import { hoverTip } from "../components/hoverTip";
 import { bytes, type Pool } from "../api";
+import { fmtDayMonth } from "../format";
 import { estateDaily } from "../data/estatetrend";
 import { fitAxis } from "../axis";
 
@@ -30,16 +32,16 @@ export function EstateTrend({ pools, win }: { pools: Pool[]; win: string }) {
       ahead[ahead.length - 1] = u0;
       for (let k = 7; k <= 90; k += 7) { ts.push(t0 + k * 86400); total.push(null); lines.forEach((l) => l.push(null)); ahead.push(Math.min(size, u0 + perDay * k)); }
     }
-    const u = new uPlot({
+    const u = new UPlot24({
       width: el.clientWidth || 600, height: 180,
       series: [{}, { label: "Estate used", stroke: "#1e1b2e", width: 2, fill: "#1e1b2e10", value: (_u, v) => (v == null ? "–" : bytes(v)) },
         ...plats.map(([, l, c]) => ({ label: l, stroke: c, width: 1.5, value: (_u: uPlot, v: number | null) => (v == null ? "–" : bytes(v)) })),
         { label: "Trend ahead", stroke: "#1e1b2e", dash: [4, 4], width: 1.25, value: (_u, v) => (v == null ? "–" : bytes(v)) },
         { label: "Size of the pools", stroke: "#b4350f", dash: [6, 4], width: 1, value: (_u, v) => (v == null ? "–" : bytes(v)) }],
-      axes: [{}, { size: fitAxis(56), values: (_u, vs) => vs.map((v) => bytes(v)) }],
+      axes: [{ space: 60, values: (_u, vs) => vs.map((t) => fmtDayMonth(t * 1000)) }, { size: fitAxis(56), values: (_u, vs) => vs.map((v) => bytes(v)) }],
       legend: { live: false }, cursor: { drag: { x: false, y: false } },
       // Values read out in a box inside the plot (hoverTip), so the legend never changes width under the cursor.
-      plugins: [hoverTip({ fmt: (v) => bytes(v), skip: (l) => !l || l === "Size of the pools", time: (t) => new Date(t * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) })],
+      plugins: [hoverTip({ fmt: (v) => bytes(v), skip: (l) => !l || l === "Size of the pools", time: (t) => fmtDayMonth(t * 1000) })],
       scales: { y: { range: (): uPlot.Range.MinMax => [0, size * 1.05] } },
     }, [ts, total, ...lines, ahead, ts.map(() => size)] as uPlot.AlignedData, el);
     const ro = new ResizeObserver(() => u.setSize({ width: el.clientWidth, height: 180 }));

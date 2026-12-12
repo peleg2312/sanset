@@ -62,16 +62,20 @@ export const vmColumns = [
 // The full set needs ~1,110 px of table: a 1440 px screen (VM_WIDE_PX). Narrower: no Read latency or
 // vCenter column; the vCenter goes under the VM name instead (names repeat across vCenters).
 export const VM_WIDE_PX = 1440;
+const colKey = (c: { id?: string; accessorKey?: string }) => c.id ?? c.accessorKey ?? "";
+const vmNarrowSize: Record<string, number> = { lat: 142, spark: 86, iops: 72, mbps: 70, datastore: 140, RDMs: 56, Fabrics: 88 };
 export const vmNarrow = [
-  vmCol.accessor("Name", { id: "name", header: "VM", size: 150, cell: (c) => (
+  vmCol.accessor("Name", { id: "name", header: "VM", size: 172, cell: (c) => (
     <span><a href={href(`/vms/${enc(c.row.original.VC)}/${enc(c.getValue())}`)}><b>{c.getValue()}</b></a><span className="sub">{c.row.original.VC}{c.row.original.Site ? ` · site ${c.row.original.Site}` : ""}</span></span>
   ) }),
-  ...vmColumns.filter((c: { id?: string }) => c.id !== "name" && c.id !== "rlat" && c.id !== "vc"),
+  ...vmColumns
+    .filter((c: { id?: string }) => c.id !== "name" && c.id !== "rlat" && c.id !== "vc")
+    // At 1180 px: Fabrics and RDMs give room to the VM name and Write ("12.8 ms ×7.6" was cut).
+    .map((c: { id?: string; accessorKey?: string }) => { const w = vmNarrowSize[colKey(c)]; return w ? { ...c, size: w } : c; }),
 ] as never[];
 // No Aria: no latency or IOPS columns (they would all read "not known").
 // No switch or UCS: no Fabrics column (every row would read "not known").
 const ariaCols = ["lat", "rlat", "spark", "iops", "mbps"];
-const colKey = (c: { id?: string; accessorKey?: string }) => c.id ?? c.accessorKey ?? "";
 const colSets = new Map<string, typeof vmColumns>();
 const vmCols = (wide: boolean, aria: boolean, fabric: boolean) => {
   const k = `${wide}${aria}${fabric}`;
@@ -132,6 +136,9 @@ const hostColumns = [
   hostCol.display({ id: "esxi", header: "ESXi", size: 130, meta: { title: "ESXi release and build (from the vCenter export), and whether the host is near its LUN or path maximum" }, cell: (c) => esxiCell(c.row.original.ESXi) }),
   hostCol.accessor("VMs", { header: "VMs", size: 80, meta: { num: true }, cell: (c) => num(c.getValue() as number) }),
 ] as ColumnDef<HostListRow, unknown>[];
+// Under VM_WIDE_PX: the host name keeps its width ("esx0001.corp.local" was cut), the short columns give way.
+const hostNarrowSize: Record<string, number> = { name: 190, cluster: 112, vc: 124, paths: 96, FI: 120, HBAs: 56, LUNs: 76, esxi: 112, VMs: 56 };
+const hostNarrow = hostColumns.map((c) => { const w = hostNarrowSize[colKey(c as { id?: string; accessorKey?: string })]; return w ? { ...c, size: w } : c; });
 
 export type Cluster = { VC: string; Name: string; Hosts: number; VMs: number; Site?: string };
 
@@ -419,7 +426,7 @@ export function VmList() {
             key="hosts"
             queryKey={["hosts", f.q, f.vc, f.cluster, paths, sort]}
             url={hostUrl}
-            columns={hostColumns}
+            columns={isWide ? hostColumns : hostNarrow}
             sort={sort}
             onSort={(s) => set("sort", s)}
             sortable={{ name: "name", vc: "vc", cluster: "cluster", paths: "paths", FI: "fi", HBAs: "hbas", LUNs: "-luns", VMs: "-vms" }}

@@ -32,7 +32,7 @@
 .qs-vms th:nth-child(1) { width: 17%; } .qs-vms th:nth-child(2) { width: 14%; } .qs-vms th:nth-child(3) { width: 72px; }
 .qs-vms th:nth-child(4), .qs-vms th:nth-child(5), .qs-vms th:nth-child(6), .qs-vms th:nth-child(7), .qs-vms th:nth-child(8) { width: 70px; }
 .qs-rows th:nth-child(1) { width: 112px; } .qs-rows th:nth-child(2) { width: 12%; } .qs-rows th:nth-child(3) { width: 19%; }
-.qs-rows th:nth-child(n+4):nth-child(-n+9) { width: 76px; }
+.qs-rows th:nth-child(n+4):nth-child(-n+9):not(:nth-child(6)) { width: 76px; }
 .qs-rows th:nth-child(6) { width: 116px; }
 .qs-vms th:nth-child(8) { width: 84px; }
 .qs-sub { display: block; font-size: 12px; color: var(--muted); font-weight: 400; }
@@ -86,6 +86,23 @@ main .qs-hh { font-size: 11px; color: var(--muted); text-align: left; }
 main .qs-hd { font-size: 11.5px; color: var(--muted); white-space: nowrap; padding-right: 6px; }
 main .qs-hc { height: 14px; border-radius: 2px; background: var(--fabric-a); }
 main .qs-hc[data-n="0"] { background: var(--line); opacity: 0.5 !important; }
+/* look chips and limit states: a chip never breaks its label or count over two lines */
+main .qs-chips .ss-chip, main .qs-looks .seg button { white-space: nowrap; }
+main .qs-looks .seg { flex-wrap: wrap; max-width: 100%; }
+main .qs-pager { display: flex; align-items: center; gap: 8px; }
+main .qs-pager .btn:first-of-type { margin-left: 6px; }
+main .qs-empty { margin: 14px; padding: 22px 18px; border: 1px dashed var(--line); border-radius: 10px; background: #fff; }
+main .qs-empty b { font: 600 15px Sora, sans-serif; color: var(--ink); }
+main .qs-empty p { margin: 6px 0 0; max-width: 640px; }
+/* the Why column: a long tag stays on one line inside the cell */
+main .qs-why .tag { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: top; }
+@media (max-width: 1320px) {
+  .qs-vms th:nth-child(1) { width: 15%; } .qs-vms th:nth-child(2) { width: 13%; }
+}
+/* the checks above Limits in place share .qs-chk with the editor's checkbox label: keep them blocks in ink */
+main li.qs-chk { display: block; color: var(--ink); }
+/* ten columns: under ~1300 px the table scrolls sideways rather than squeezing Why to nothing */
+main .qs-rows { min-width: 1080px; }
 
 /* Dashed "full at" handles, and VMs too big for the top tier */
 main .qs-ov .qs-f { cursor: ew-resize; pointer-events: all; }

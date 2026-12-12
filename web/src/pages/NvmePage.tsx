@@ -75,7 +75,7 @@ export function NvmePage() {
   const params = { nqn: f.nqn, state: f.state, transport: f.transport };
   const filtered = !!(f.nqn || f.state || f.transport);
   return (
-    <div>
+    <div className="nv-page">
       <h1>NVMe paths<small>{subs.data ? `${num(all.length)} subsystem${all.length === 1 ? "" : "s"}` : "…"}</small></h1>
       <Purpose />
       {!subs.data ? <Loading what="NVMe subsystems" /> : !all.length && !f.q ? (
@@ -91,7 +91,7 @@ export function NvmePage() {
                 : <>Every NVMe path that has a state is usable.</>}
               lines={[
                 ...(down && nWeak ? [{ label: "Paths", body: <><button type="button" className="linkish" onClick={() => set({ state: "inaccessible", nqn: "" })}>{num(down)} NVMe path{down === 1 ? " is" : "s are"} inaccessible</button>: the host lost that controller for the namespace.</> }] : []),
-                { label: "What this shows", body: <>Each subsystem ESXi hosts connect to, named by its NQN. {tcp ? `${num(tcp)} use NVMe/TCP: those paths have no HBA, FI or switch, so fabric failures do not cut them. ` : ""}NVMe/FC paths use the same HBAs and zoning as SCSI.</> }]} />
+                { label: "What this shows", body: <>Each subsystem ESXi hosts connect to, named by its NQN. {tcp ? `${num(tcp)} ${tcp === 1 ? "uses" : "use"} NVMe/TCP: those paths have no HBA, FI or switch, so fabric failures do not cut them. ` : ""}NVMe/FC paths use the same HBAs and zoning as SCSI.</> }]} />
           )}
           {!f.q && <NoRedundancy hosts={weak} total={nWeak} />}
           <section className="pn">

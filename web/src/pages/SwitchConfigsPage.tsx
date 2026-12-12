@@ -62,16 +62,16 @@ function CompareView({ tabs }: { tabs: ReactNode }) {
       {!d.Available ? <div className="pn"><div className="pb note">No running-config copy yet. The collector reads one per switch per day (01:00-03:00 UTC).</div></div> : (
         <>
           <section className="pn">
-            <div className="ph"><h2 title="Parts of the config every switch should have the same">Golden rules<span className="count">{bad ? `${num(bad)} not met` : "all met"}</span></h2><span className="note">{d.Defaults ? "built-in rules; change them in Settings > Golden rules" : "from Settings > Golden rules"}. Reference = the most common lines.</span></div>
+            <div className="ph"><h2 title="Parts of the config every switch should have the same">Golden rules<span className="count">{bad ? `${num(bad)} not met` : "all met"}</span></h2><span className="note">{d.Defaults ? "Built-in rules; change them in " : "From "}<Link to="/settings?tab=golden">Settings, Golden rules</Link>. Reference = the most common lines.</span></div>
             <table className="st-tbl">
               <thead><tr><th>Rule</th><th title="The config lines this rule compares: this line and the lines under it">Config section</th><th>Scope</th><th className="r" title="Switches whose lines match the reference">Alike</th><th title="Switches that differ; −missing +extra lines against the reference">Differs</th></tr></thead>
               <tbody>
                 {rules.map((r) => (
                   <tr key={r.rule.name}>
                     <td>{r.rule.name}</td>
-                    <td className="mono">{r.rule.match.trim()}</td>
-                    <td>{r.rule.fabric ? `Fabric ${r.rule.fabric}` : "Both fabrics"}</td>
-                    <td className={`r${r.off.length ? " scp-warn" : ""}`}>{num(r.agree)} / {num(r.switches)}</td>
+                    <td className="mono" style={{ whiteSpace: "nowrap" }}>{r.rule.match.trim()}</td>
+                    <td style={{ whiteSpace: "nowrap" }}>{r.rule.fabric ? `Fabric ${r.rule.fabric}` : "Both fabrics"}</td>
+                    <td className={`r${r.off.length ? " scp-warn" : ""}`} style={{ whiteSpace: "nowrap" }}>{num(r.agree)} / {num(r.switches)}</td>
                     <td>{r.off.length === 0 ? <span className="tag ok">none</span> : r.off.map((o, i) => <span key={o.switch}>{i > 0 && ", "}{sw(o.switch)} <span className="note" title={[o.missing.length && `${o.missing.length} line${o.missing.length === 1 ? "" : "s"} missing: ${o.missing.join(" | ")}`, o.extra.length && `${o.extra.length} extra: ${o.extra.join(" | ")}`].filter(Boolean).join("\n")}>(−{o.missing.length} +{o.extra.length})</span></span>)}</td>
                   </tr>
                 ))}

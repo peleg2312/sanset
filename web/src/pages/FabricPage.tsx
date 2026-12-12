@@ -274,7 +274,7 @@ export function FabricList() {
   return (
     <div className="fz">
       <div className="fz-head">
-        <div><h1>Fabrics and zones<small title={parts.length ? `ports: ${parts.join(" · ")}` : "CRC and TxWait over the last hour, load over the last 15 minutes"}>{!mds ? mdsNote.slice(0, -1).replace(/^No/, "no") : allParts.length || (setup?.Known && setup.N > 0) ? "things to look at below" : "switches, ports and optics all normal"}</small></h1><Purpose /></div>
+        <div><h1>Fabrics and zones<small title={parts.length ? `ports: ${parts.join(" · ")}` : "CRC and TxWait over the last hour, load over the last 15 minutes"}>{!mds ? mdsNote.slice(0, -1).replace(/^No/, "no") : `${num(sw.length)} switch${sw.length === 1 ? "" : "es"}${allParts.length || (setup?.Known && setup.N > 0) ? "" : ", ports and optics all normal"}`}</small></h1><Purpose /></div>
         {/* On the title row, so it does not take a row of its own under the chips. */}
         {count("drain") + count("busy") > 0 && <div className="fz-acts"><Link className="btn sm" to="/congestion">See congestion</Link></div>}
         {/* Calm header (Dec 12, Gilad "doesn't look good"): a clean title, then one row of small status chips. */}
@@ -911,7 +911,7 @@ export function SwitchPage() {
                   <>{port ? `Port ${port}` : `${num(shown.length)} ports to look at`} <button type="button" className="btn xs" onClick={() => set({ port: "", ports: "" })}>Show all</button></>
                 ) : (
                   <>
-                    {loginsUnread(d) ? <span title={loginsUnreadWhy(d)}>{d.FlogiState ? `logins not read on this switch: ${d.FlogiState}` : "logins not read on this switch"}</span> : <>{num(used.length)} of {num(ports.length)} with a login</>}
+                    {loginsUnread(d) ? <span title={loginsUnreadWhy(d)}>{d.FlogiState ? `logins not read on this switch: ${d.FlogiState}` : "logins not read on this switch"}</span> : <>{num(used.length)} of {num(ports.length)} with a login{ports.length > d.Ports ? <span title="The ports-up tile counts physical ports only"> (incl. {num(ports.length - d.Ports)} port-channel{ports.length - d.Ports === 1 ? "" : "s"})</span> : null}</>}
                     {used.length > 0 && used.length < ports.length && (
                       <button type="button" className="btn xs" aria-pressed={all} onClick={() => set({ ports: all ? "" : "all" })}>{all ? "Only with a login" : `All ${num(ports.length)}`}</button>
                     )}

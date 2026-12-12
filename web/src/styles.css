@@ -1079,3 +1079,11 @@ main .set-src tr.off b, main .set-na tr.off td b { text-decoration-line: line-th
 .tp-line button.link { font-weight: 600; }
 .tp-line button.link:hover { color: var(--fabric-b-ink); }
 details.imp-caveat > summary::after { color: var(--ink-2); }
+
+/* uxr-shell: Check a change verdicts stay ink (calm rule); the verdict colour moves to a dot before the word. */
+.plan-v-safe, .plan-v-check, .plan-v-stop { color: var(--ink); }
+.plan-v-safe::before, .plan-v-check::before, .plan-v-stop::before, b.plan-v-unknown::before { content: ""; display: inline-block; width: 7px; height: 7px; margin: 0 6px 1px 0; border-radius: 50%; vertical-align: middle; background: var(--muted); }
+.plan-v-safe::before { background: #1d7a46; }
+.plan-v-check::before { background: #c98a1a; }
+.plan-v-stop::before { background: var(--critical); }
+@media (forced-colors: active) { .plan-v-safe::before, .plan-v-check::before, .plan-v-stop::before, b.plan-v-unknown::before { forced-color-adjust: none; } }

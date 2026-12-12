@@ -3,6 +3,7 @@
 import "uplot/dist/uPlot.min.css";
 import { useEffect, useRef } from "react";
 import uPlot from "uplot";
+import { UPlot24 } from "../uplot24";
 import { fitAxis } from "../axis";
 import { hoverTip } from "./hoverTip";
 
@@ -28,7 +29,7 @@ export function ChangeChart({ t }: { t: Timeline }) {
     if (x.length < 2) return;
     const align = (pts: [number, number][]) => { const m = new Map(pts); return x.map((k) => m.get(k) ?? null); };
     const since = t.Since;
-    const plot = new uPlot({
+    const plot = new UPlot24({
       width: el.current.clientWidth, height: HEIGHT, legend: { show: false }, cursor: { points: { size: 5 } },
       plugins: [hoverTip({ fmt: (v, i) => (i === 1 ? (v >= 1000 ? `${(v / 1000).toFixed(1)} GB/s` : `${Math.round(v)} MB/s`) : `${Math.round(v)}%`), time: hhmm })],
       scales: { pct: { range: (_u, _lo, hi) => [0, Math.max(10, Math.min(100, Math.ceil((hi || 0) / 10) * 10))] } },
