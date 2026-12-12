@@ -33,7 +33,7 @@ func (e *Estate) ariaStatKeys(w http.ResponseWriter, r *http.Request) {
 	}
 	keys := []string{"virtualDisk|totalReadLatency_average", "virtualDisk|totalWriteLatency_average",
 		"virtualDisk|readLatency_peak", "virtualDisk|writeLatency_peak", "virtualDisk|numberReadAveraged_average",
-		"virtualDisk|numberWriteAveraged_average", "virtualDisk|read_average", "virtualDisk|write_average", "cpu|readyPct"}
+		"virtualDisk|numberWriteAveraged_average", "virtualDisk|read_average", "virtualDisk|write_average", "cpu|readyPct", "cpu|usage_average"}
 	if e.Fault(FaultAriaAggregateKeys) {
 		keys = append(keys, "virtualDisk:scsi0:0|vDiskOIO", "virtualDisk:scsi0:1|vDiskOIO", ariaAggOIO)
 	} else {

@@ -91,9 +91,13 @@ func TestCycleAgainstFake(t *testing.T) {
 		t.Error("no cpu ready samples")
 	}
 	// Only what SANset reads is stored: per-disk series are off by default
-	// (the live view shows disks), VM and host CPU/memory usage and HBA
-	// outstanding I/Os are not asked in the cycle.
-	for _, n := range []string{"sanset_vm_disk_read_latency_ms", "sanset_vm_cpu_usage_pct", "sanset_vm_mem_active_mb", "sanset_esx_cpu_usage_pct", "sanset_esx_hba_outstanding_io"} {
+	// (the live view shows disks), VM memory, host CPU/memory usage and HBA
+	// outstanding I/Os are not asked in the cycle. VM CPU usage is (the VM
+	// page's CPU chart).
+	if len(byName(r.Samples, "sanset_vm_cpu_usage_pct")) == 0 {
+		t.Error("no VM cpu usage samples (the VM page's CPU chart)")
+	}
+	for _, n := range []string{"sanset_vm_disk_read_latency_ms", "sanset_vm_mem_active_mb", "sanset_esx_cpu_usage_pct", "sanset_esx_hba_outstanding_io"} {
 		if k := len(byName(r.Samples, n)); k > 0 {
 			t.Errorf("%d %s samples: not used anywhere, should not be read", k, n)
 		}

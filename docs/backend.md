@@ -207,7 +207,7 @@ when there are more hits than asked; a datastore hit carries `Page`, its LUN's p
 Series names (labels in brackets), from the collectors:
 
 - Aria: `sanset_vm_{read,write}_latency_ms`, `..._peak_ms`, `sanset_vm_{read,write}_iops`, `..._kbps`,
-  `sanset_vm_outstanding_io`, `sanset_vm_cpu_ready_pct` [`vm`, `vc`, `aria_id`, `instance`]. `vm` is the VM name and
+  `sanset_vm_outstanding_io`, `sanset_vm_cpu_ready_pct`, `sanset_vm_cpu_usage_pct` [`vm`, `vc`, `aria_id`, `instance`]. `vm` is the VM name and
   `vc` the kuparashit vCenter name: VM names repeat across vCenters. The collector reads each VM's `VMEntityVCID`
   and maps it through Aria's vCenter adapter instances (`VCURL` host, full or first DNS label, or adapter name,
   case-insensitive; `aria.vcenters` overrides) to the topology's vCenter names; unmapped VMs get `vc=""` and one
