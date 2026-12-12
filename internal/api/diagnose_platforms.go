@@ -109,6 +109,9 @@ type platformData struct {
 	aggrOf                         map[string]float64 // cluster/svm/volume/aggr -> 1
 
 	oio, ready, hostNow, hostNorm map[string]float64
+	// The VM's own limits from vCenter (sanset_vm_disk_iops_limit by disk,
+	// sanset_vm_cpu_limit_mhz) and its IOPS now: limits.go-style checks in hostChecks.
+	diskLimit, cpuLimit, vmRIOPS, vmWIOPS map[string]float64
 
 	pfMixV, naMixV [4]map[string]float64 // I/O size and read share (iomix.go)
 
@@ -201,6 +204,10 @@ func (s *Server) platformQueries(q *queries, t *topology.Snapshot, d *topology.V
 	one := func(map[string]string) string { return "" }
 	q.run("max(avg_over_time(sanset_vm_outstanding_io"+vmSel+"[15m]))", one, &p.oio)
 	q.run("max(avg_over_time(sanset_vm_cpu_ready_pct"+vmSel+"[15m]))", one, &p.ready)
+	q.run("min by (disk) (last_over_time(sanset_vm_disk_iops_limit"+strings.TrimSuffix(vmSel, "}")+`,disk!=""}[1h]))`, func(l map[string]string) string { return l["disk"] }, &p.diskLimit)
+	q.run("min(last_over_time(sanset_vm_cpu_limit_mhz"+vmSel+"[1h]))", one, &p.cpuLimit)
+	q.run("max(avg_over_time(sanset_vm_read_iops"+vmSel+"[15m]))", one, &p.vmRIOPS)
+	q.run("max(avg_over_time(sanset_vm_write_iops"+vmSel+"[15m]))", one, &p.vmWIOPS)
 	if len(p.hostVMs) > 0 {
 		sel := p.vi.sel(p.hostVMs)
 		q.run("max by (vc, vm) (avg_over_time(sanset_vm_write_latency_ms"+sel+"[15m]))", vmKeyOf, &p.hostNow)
@@ -792,7 +799,43 @@ func (p *platformData) hostChecks() []Check {
 			others.State, others.Note = "bad", fmt.Sprintf("%d of the %d other VMs on %s are slow", n, len(p.hostNow), p.host)
 		}
 	}
-	return []Check{oio, rdy, others}
+	return append([]Check{oio, rdy, others}, p.limitChecks()...)
+}
+
+// limitChecks are the VM's own limits set in vCenter, only where one is
+// set: each capped virtual disk ("scsi0:1: 150 IOPS limit, the VM does 150",
+// bad when the VM's IOPS sit at 90% of the disk's limit or more: ESXi holds
+// the rest back in its queue) and its CPU limit (a value to read next to CPU ready).
+func (p *platformData) limitChecks() []Check {
+	var out []Check
+	if len(p.diskLimit) > 0 {
+		disks := make([]string, 0, len(p.diskLimit))
+		for d := range p.diskLimit {
+			disks = append(disks, d)
+		}
+		sort.Strings(disks)
+		low := math.Inf(1)
+		var parts []string
+		for _, d := range disks {
+			low = min(low, p.diskLimit[d])
+			parts = append(parts, fmt.Sprintf("%s at %s IOPS", d, kNum(p.diskLimit[d]))) // no ": " (Detective keeps a note up to it)
+		}
+		// a text check: the cell reads the disks and their limits (Detective keeps a text check's value)
+		c := Check{Label: "Virtual disk IOPS limit (vCenter)", Unit: "text", Now: &low, State: "ok", Note: strings.Join(parts, ", ")}
+		r, ok1 := p.vmRIOPS[""]
+		w, ok2 := p.vmWIOPS[""]
+		if io := r + w; ok1 || ok2 {
+			c.Note += fmt.Sprintf("; the VM does %s IOPS", kNum(io))
+			if io >= 0.9*low {
+				c.State = "bad"
+			}
+		}
+		out = append(out, c)
+	}
+	if v, ok := p.cpuLimit[""]; ok && v > 0 {
+		out = append(out, Check{Label: "CPU limit (vCenter)", Unit: "MHz", Now: &v, State: "ok", Note: "a cap set on the VM: it never gets more CPU than this"})
+	}
+	return out
 }
 
 func iopsCheck(now, norm *float64) Check {

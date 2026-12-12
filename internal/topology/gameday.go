@@ -152,10 +152,19 @@ WHERE cluster = ? AND svm = ? AND (? = 0 OR lower(wwpn) IN ` + hostZonedTargets 
 		q = `SELECT member, '', '', '', channel, switch, COALESCE(state,'') FROM port_channel_members WHERE switch = ? ORDER BY channel, member LIMIT ?`
 		args = append(args, v["pc_switch"], limit)
 	case "zone-member": // the zones that hold one of the game host's HBAs
-		q = `SELECT DISTINCT z.name, '', '', '', z.fabric, zm.wwpn, COALESCE(z.vsan, 0) FROM zones z JOIN zone_members zm ON zm.zone_id = z.id
+		// then the zones of other hosts' HBAs to the same array ports (a host
+		// has one zone per HBA and array, often only two): they are offered,
+		// never the root (NotRoot: their member is not {{hba_wwpn}})
+		q = `SELECT name, '', '', '', fabric, wwpn, vsan FROM (
+SELECT DISTINCT z.name, z.fabric, zm.wwpn, COALESCE(z.vsan, 0) AS vsan, 0 AS o FROM zones z JOIN zone_members zm ON zm.zone_id = z.id
 JOIN hbas hb ON hb.wwpn = zm.wwpn JOIN hosts h ON h.id = hb.host_id JOIN vcenters c ON c.id = h.vc_id
-WHERE c.name = ? AND h.name = ? ORDER BY z.fabric, z.name LIMIT ?`
-		args = append(args, vc, v["host"], limit)
+WHERE c.name = ? AND h.name = ?
+UNION ALL
+SELECT * FROM (SELECT DISTINCT z.name, z.fabric, zm.wwpn, COALESCE(z.vsan, 0), 1 FROM zones z JOIN zone_members zm ON zm.zone_id = z.id
+JOIN hbas hb ON hb.wwpn = zm.wwpn JOIN hosts h ON h.id = hb.host_id
+JOIN zone_members zt ON zt.zone_id = z.id AND lower(zt.wwpn) = lower(?)
+WHERE h.name != ? ORDER BY z.name LIMIT 6)) ORDER BY o, fabric, name LIMIT ?`
+		args = append(args, vc, v["host"], v["target_wwpn"], v["host"], limit)
 	case "sds": // the SDSs of the protection domain under the game's pool
 		q = `SELECT DISTINCT s.name, '', '', '', COALESCE(s.pd_id,''), COALESCE(s.state,''), COALESCE(s.fault_set,'') FROM pflex_volumes f JOIN luns l ON l.id = f.lun_id
 JOIN pflex_pools p ON p.system = f.system AND p.pool_id = f.pool_id JOIN pflex_sds s ON s.system = p.system AND s.pd_id = p.pd_id

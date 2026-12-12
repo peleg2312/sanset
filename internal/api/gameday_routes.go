@@ -325,6 +325,9 @@ func (s *Server) gamedayStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	vars := map[string]string{}
+	for k, x := range plan.simVars {
+		vars[k] = x
+	}
 	for _, v := range plan.Vars {
 		vars[v.Key] = v.Value
 	}

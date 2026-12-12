@@ -1063,6 +1063,14 @@ func diagVerdict(d *Diagnosis) Verdict {
 
 	// 5. Host or guest: the VM is slow and the SAN is not.
 	if slow {
+		// An IOPS limit on one of its virtual disks (vCenter): ESXi holds the
+		// I/O over the limit back on purpose, the SAN answers fast.
+		if _, c := find("vm", "Virtual disk IOPS limit", "bad"); c != nil {
+			set("vm", "vm-iops-limit", "An IOPS limit on the VM's virtual disk holds it back: "+c.Note,
+				"vCenter caps one of its virtual disks (Limit - IOPs). ESXi holds every I/O over the limit back in its own scheduler, so the VM waits while the array and the fabric answer fast and sit nearly idle.",
+				"In vCenter: VM > Edit Settings > the disk > Limit - IOPs: raise it or set it to Unlimited (or check the storage policy that sets it).",
+				"Ask who set it and why (Events: Reconfigure VM).")
+		}
 		// Queue depth too small, one LUN of several, one HBA of several: before
 		// the general KAVG/DAVG causes they make precise (diagnose_hostfab.go).
 		hostFabHostVerdict(vmNow, find, set)

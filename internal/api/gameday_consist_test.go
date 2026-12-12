@@ -15,11 +15,7 @@ import (
 // each other (docs/gamedays-review-2026-12-11.md, R2/R3). Review package C
 // makes their Sims consistent and empties this list; a scenario on it only
 // logs its findings, any other fails.
-var knownBadConsistency = map[string]bool{
-	// DAVG stays at its normal value while the VM waits past the host
-	"narrow-pipe": true, "ghost-path": true, "dirty-fibre": true, "queue-full": true,
-	"burst-at-the-door": true, "lost-credits": true,
-}
+var knownBadConsistency = map[string]bool{}
 
 // gameConsistency reads the game's numbers in its practice view (ps) and,
 // for each check, in the normal view (srv): a check fails when the normal
