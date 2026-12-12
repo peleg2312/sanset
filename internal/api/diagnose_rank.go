@@ -169,6 +169,8 @@ var caseDeps = []struct {
 	{[]string{"na-aggr-full"}, []string{"na-back-to-back-cp", "na-cp-*", "na-aggr", "na-disks-busy", "na-suspend", "na-disk"}, "with little free space each consistency point reads before it writes and runs long"},
 	{[]string{"pmax-srp-full"}, []string{"pmax-write-pending", "pmax-wp-limit", "pmax-sg-write-pending", "pmax-pool"}, "writes wait for the array to allocate space, so they pile up in cache"},
 	{[]string{"pf-sdc-disconnected"}, []string{"pf-sds-network", "pf-pool-load", "host-queue", "host-kavg"}, "I/O sent on a stale map fails and is retried"},
+	// OpenShift PVs (diagnose_ocp.go): a node with paths gone, no multipath or fenced explains its wait.
+	{[]string{"ocp-path-lost", "ocp-no-multipath", "ocp-node-fenced"}, []string{"ocp-node-over-device"}, "the node's I/O to the PV runs on fewer paths, or none"},
 	// PowerFlex settings and maintenance (diagnose_pflex_risk.go).
 	{[]string{"pf-volume-limit"}, []string{"host-queue", "host-kavg", "host-wide", "host-lun-one", "host-davg"}, "I/O held back at the cap waits in the host's queues"},
 	{[]string{"pf-rebuild-unthrottled"}, []string{"pf-disk", "pf-pool-load", "pf-sds-network", "pf-degraded"}, "the unthrottled rebuild keeps the disks and the SDS network busy"},
@@ -221,6 +223,9 @@ var candLabels = map[string][]string{
 	// Array state (diagnose_arrays.go)
 	"na-takeover": {"Nodes' work it carries"}, "na-aggr-full": {"Aggregate space used"},
 	"pmax-srp-full": {"SRP space used"}, "pf-sdc-disconnected": {"Volumes behind a disconnected SDC"},
+	// OpenShift PVs (diagnose_ocp.go; evidence lines of the PV page)
+	"ocp-node-over-device": {"Node await"}, "ocp-path-lost": {"Paths on"}, "ocp-no-multipath": {"Multipath devices on"},
+	"ocp-node-fenced": {"Taint on"}, "ocp-attach-stale": {"Attached to"},
 	// PowerFlex settings and maintenance (diagnose_pflex_risk.go)
 	"pf-volume-limit": {"Share of its host limit"}, "pf-rebuild-unthrottled": {"Rebuild I/O priority", "Rebalance I/O priority"},
 	"pf-sds-maintenance": {"SDS in instant maintenance"},

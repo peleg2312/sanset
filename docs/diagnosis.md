@@ -182,6 +182,11 @@ normal array puts it in the fabric or the host.
 | `vm-iops-limit` | An IOPS limit on one of the VM's virtual disks (vCenter) holds its I/O back | the VM's IOPS at 90 % or more of a disk's limit (`sanset_vm_disk_iops_limit`); before the queue causes |
 | `host-cpu` | The VM waits for CPU | CPU ready warn or bad |
 | `host-guest` | Inside the host or guest, SAN clean | the VM slow and nothing above |
+| `ocp-node-over-device` | OpenShift PV (PV page, not a VM): the PV is slow on its node while its array object is fine; the time is lost in the node's multipath, HBA or iSCSI NIC, or the fabric (the OpenShift twin of `host-over-group`) | the node's dm-multipath device of the PV waits 10 ms or more and 3x the array object's latency (PowerMax device or group, NetApp LUN or namespace) at 20 IOPS or more (`sanset_ocp_node_dev_await_ms`, node-exporter through the cluster's Thanos, 5 min) |
+| `ocp-path-lost` | OpenShift PV: a node lost some paths to the PV's LUN and runs on the rest; the next failure takes the PV offline | the node reaches the LUN on fewer sd devices than at least 2 other nodes reach the same target ports, gone for 15 minutes (`node_disk_info` ID_PATH, hourly; topology `ocp_node_luns`); named instead of `ocp-node-over-device` on the same node |
+| `ocp-no-multipath` | OpenShift PV: the node uses the PV's LUN through one sd device with no dm-multipath device (multipathd off or `find_multipaths` not `no` on its MachineConfigPool) | 2 or more sd devices of the LUN, no `node_disk_device_mapper_info{uuid="mpath-<wwid>"}`, on a cluster where other nodes have multipath devices (same hourly read) |
+| `ocp-node-fenced` | OpenShift PV: a node holding the PV is fenced (`node.kubernetes.io/out-of-service`, Dell CSM podmon taint); its pods are being force-detached | the node's `spec.taints` (hourly nodes list) and the PV in its `status.volumesAttached` or paths |
+| `ocp-attach-stale` | OpenShift PV: still attached to a node none of its pods runs on; moving the pod can fail with Multi-Attach | the PV in the node's `status.volumesAttached` with no pod of its claim on that node (`spec.nodeName`), for 30 minutes over two reads |
 
 "A group slow" means bad, or off normal and carrying at least half the VM's
 latency. A bad array-side fault (rebuild, slow disk, busy director, queue full)
@@ -278,6 +283,7 @@ fallback when nothing else decides.
    | `na-aggr-full` | every CP finding, `na-aggr`, disks busy, `na-suspend`, `na-disk` | with little free space each CP reads before it writes and runs long |
    | `pmax-srp-full` | write pending, WP limit, group WP, pool | writes wait for space allocation and pile up in cache |
    | `pf-sdc-disconnected` | `pf-sds-network`, `pf-pool-load`, `host-queue`, `host-kavg` | I/O sent on a stale map fails and is retried |
+   | `ocp-path-lost`, `ocp-no-multipath`, `ocp-node-fenced` | `ocp-node-over-device` on the same node | the node's I/O to the PV runs on fewer paths, or none (PV page) |
    | `pf-volume-limit` | `host-queue`, `host-kavg`, `host-wide`, `host-lun-one`, `host-davg` | I/O held back at the cap waits in the host's queues |
    | `pf-rebuild-unthrottled` | `pf-disk`, `pf-pool-load`, `pf-sds-network`, `pf-degraded` | the unthrottled rebuild keeps the disks and SDS network busy |
    | `pf-sds-maintenance` | `pf-disk`, `pf-pool-load`, `pf-sds-network`, `pf-rebalance`, `pf-rebuild`, `pf-degraded`, `pf-rebuild-unthrottled` | the SDSs left carry the data of the one in maintenance |
@@ -445,6 +451,14 @@ signal), and SnapVX copy cost (Unisphere has no performance number for it: the s
   [KB 343252](https://knowledge.broadcom.com/external/article/343252/space-utilization-on-thinprovisioned-dev.html)),
   ATS heartbeat miscompares ([KB 326437](https://knowledge.broadcom.com/external/article/326437/esxi-host-loses-connectivity-to-a-vmfs-d.html)),
   reservation conflicts ([KB 323126](https://knowledge.broadcom.com/external/article/323126/resolving-scsi-reservation-conflicts.html)).
+- OpenShift PVs (`ocp-*`, [research/kb-2026-12-12/ocp.md](research/kb-2026-12-12/ocp.md) #1, #2, #3, #5, #13): node-side
+  diskstats and udev ids from node-exporter ([diskstats_linux.go](https://github.com/prometheus/node_exporter/blob/master/collector/diskstats_linux.go)),
+  DM-MPIO on RHCOS required by Dell CSM and Trident ([CSM PowerMax prerequisites](https://dell.github.io/csm-docs/docs/getting-started/installation/openshift/powermax/prerequisite),
+  [Trident worker node prep](https://docs.netapp.com/us-en/trident/trident-use/worker-node-prep.html)),
+  [multipath troubleshooting](https://docs.redhat.com/en/documentation/Red_Hat_Enterprise_Linux/8/html/configuring_device_mapper_multipath/troubleshooting-dm-multipath),
+  stale attachments and force detach ([Red Hat 3568581](https://access.redhat.com/node/3568581),
+  [Trident force detach](https://docs.netapp.com/us-en/trident/trident-reco/force-detach.html)),
+  fencing taints ([CSM resiliency](https://dell.github.io/csm-docs/v2/resiliency/design)).
 
 ## Inside the 5 minutes (VM page chart)
 Aria gives a VM 5-minute averages, and an average hides a 20-second stall. The VM page's disk chart (latency, IOPS,
@@ -574,6 +588,14 @@ step = the source's resolution when the range is 6 h or less. Each device is a c
   (system 0's SDS in maintenance in instant maintenance; with `-day bad`), and for the checks `powerflex-rebuild-disabled`
   and `unisphere-metro-bias` (internal/sim/metro.go).
 
+- OpenShift PV page (`internal/api/diagnose_ocp.go`, docs/openshift.md "Node paths and latency"): topology
+  `ocp_node_luns`, `ocp_node_attached`, `ocp_node_fenced` (one SQLite read each, filtered to the PV and its
+  cluster) and, per device of the PV under multipath, two queries `last_over_time(sanset_ocp_node_dev_await_ms|_iops
+  {instance=<cluster>,naa=<device>}[15m])`. The array side is the page's own latency numbers. Site assumptions:
+  node-exporter's `instance` label is the node name (or a `node` label is set), and it sees /run/udev (serial and
+  path labels). sansim fault modes (internal/sim/faults_ocp_nodes.go, on ocp-1): `ocp-node-over-device`,
+  `ocp-path-lost`, `ocp-no-multipath`, `ocp-node-fenced`, `ocp-attach-stale`.
+
 ## Demo VMs (`internal/demo`)
 
 One VM per cause. A case VM keeps its own name (`app-1373`, `exch-mbx240`, ...):
@@ -624,6 +646,7 @@ slow-drain host's VM.
 | fab-path-aborts | `fab-path-aborts`: 18 aborted I/Os per 15 minutes on its fabric A HBA's first path, its other paths clean |
 | fab-write-host-delay | `fab-write-host-delay`: on one fabric A path the host takes 4.5 ms to send write data after XFER_RDY; the path loses 5 ms outside the array |
 | host-scsi-aborts, host-thinprov-space, host-vmfs-heartbeat, host-reservation-conflict | the ESXi log causes, each on a host of its own (cases_esxlog.go) |
+| ocp-node-over-device, ocp-path-lost, ocp-no-multipath, ocp-node-fenced, ocp-attach-stale | not VMs: one PowerMax PV each on ocp-prod-01, on workers 21, 22, 23, 24 and 20 that no other PV uses (`Estate.PVScenarios`, cases_ocp.go; its PV page names the cause, TestDemoPVDiagnosis): 18 ms on the node with the array under 1 ms; 2 of 4 paths; 4 sd devices, no multipath; out-of-service taint; still attached to worker-20 for 2 hours while its pod runs on worker-03 |
 | &lt;code&gt; | every other code in the table above, with the same key |
 | combo-xcopy-feq | cause `pmax-xcopy`; side effect `pmax-fe-queue` (FE director queues fill 8 min after the copies start) |
 | combo-drives | cause `pmax-drives`; side effects `pmax-be-director` (+6 min), `pmax-write-pending` (+10 min) |

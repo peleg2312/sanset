@@ -172,6 +172,13 @@ var caseWhere = map[string]string{
 	"fab-timeout-drops":    whereFabric, // the switch drops frames past the timeout on a port of the path
 	"fab-path-aborts":      whereFabric, // I/Os aborted on one host-to-array path
 	"fab-write-host-delay": whereFabric, // the host side (HBA, FI) slow to send write data after XFER_RDY
+
+	// OpenShift PVs, on the PV page (diagnose_ocp.go): the node takes the host's place.
+	"ocp-node-over-device": whereHost,   // the node's multipath, HBA or iSCSI NIC (or the fabric), array fine
+	"ocp-path-lost":        whereFabric, // paths from the node to the array are gone
+	"ocp-no-multipath":     whereHost,   // the node runs the LUN on one sd device
+	"ocp-node-fenced":      whereHost,   // the node is fenced off its storage
+	"ocp-attach-stale":     whereHost,   // the PV is still attached to another node
 }
 
 var prefixWhere = []struct{ prefix, where string }{

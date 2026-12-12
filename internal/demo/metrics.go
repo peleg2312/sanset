@@ -567,6 +567,9 @@ func (m *Metrics) series(name, q string) []gen {
 		}
 		return out
 	}
+	if g, ok := m.ocpNodeSeries(name); ok { // OpenShift node-side await (cases_ocp.go)
+		return g
+	}
 	if g, ok := m.vmConfSeries(name, q); ok { // VM configuration from vCenter (cases_vmconf.go)
 		return g
 	}

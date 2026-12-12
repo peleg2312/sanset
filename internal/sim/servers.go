@@ -1791,6 +1791,9 @@ func (e *Estate) openShiftBase(idx int) http.Handler {
 		if w, thanosDone = e.ocpThanosFault3(w, idx); thanosDone {
 			return
 		}
+		if e.ocpNodeQuery(w, r, idx) { // node-exporter: node paths and latency (faults_ocp_nodes.go)
+			return
+		}
 		q := r.URL.Query().Get("query")
 		used := strings.Contains(q, "kubelet_volume_stats_used_bytes")
 		if !used && !strings.Contains(q, "kubelet_volume_stats_capacity_bytes") {
@@ -1837,8 +1840,10 @@ func (e *Estate) openShiftBase(idx int) http.Handler {
 				"spec":   map[string]any{"volumes": []any{map[string]any{"name": "d", "persistentVolumeClaim": map[string]any{"claimName": p.claim}}}},
 				"status": map[string]any{"phase": "Running"}})
 		}
+		e.ocpPodNodes(idx, items) // spec.nodeName (faults_ocp_nodes.go)
 		writeJSON(w, map[string]any{"kind": "PodList", "metadata": map[string]any{"continue": next}, "items": items})
 	})
+	mux.HandleFunc("GET /api/v1/nodes", e.ocpNodes(idx)) // faults_ocp_nodes.go
 	return e.ocpOAuth(idx, mux)
 }
 

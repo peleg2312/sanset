@@ -912,6 +912,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	sdcHostLUNs(w, &st, in.PowerFlex, pfRows, sdcOn, hostID, newOCPNodeIndex(in.OpenShift))
 	ipLanes(w, &st)
 	buildOpenShift(w, &st, in.OpenShift, lunID, pfRows)
+	buildOCPNodes(w, in.OpenShift) // node paths, multipath, attachments, fencing (ocpnodes.go)
 	for _, u := range in.ocpUnread(at) {
 		w.exec("INSERT INTO ocp_unread(name,why) VALUES(?,?)", u[0], u[1])
 	}
