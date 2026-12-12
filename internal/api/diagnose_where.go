@@ -431,7 +431,7 @@ func budget(d *Diagnosis, v *Verdict) []TimeSlice {
 var logTimeCodes = map[string]bool{"host-thinprov-space": true, "host-scsi-aborts": true, "host-vmfs-heartbeat": true,
 	"host-reservation-conflict": true, "host-queue-full": true, "path-dead-events": true,
 	// link errors: a corrupt frame costs a timeout and a retry, not array time
-	"na-fcp-link-errors": true, "fab-crc": true, "fab-credit-loss": true, "fi-port-errors": true, "fab-timeout-drops": true, "fab-path-aborts": true}
+	"fab-crc": true, "fab-credit-loss": true, "fi-port-errors": true, "fab-timeout-drops": true, "fab-path-aborts": true}
 
 // arrayParts splits the array's latency a by the array's own breakdown.
 // ONTAP: the volume's delay centers (Harvest WorkloadDetail), scaled to a.
