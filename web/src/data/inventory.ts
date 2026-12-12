@@ -5,7 +5,8 @@ import type { ArrayUnread } from "./arrays";
 
 // Types mirror the Go JSON (field names as in internal/topology).
 export type VMRow = { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; DatastoreNAA: string; RDMs: number; Paths: number; BlindPaths: number; Fabrics: number; Site?: string };
-export type HostRow = { VC: string; Name: string; Cluster: string; FI: string; HBAs: number; LUNs: number; VMs: number; Site?: string };
+export type HostRow = { VC: string; Name: string; Cluster: string; FI: string; HBAs: number; LUNs: number; VMs: number; Site?: string;
+  /** Hosts list: ESXi release and config-max state; null = not read. */ ESXi?: HostESXi | null };
 export type LUNRow = {
   /** Its array or cluster is not read: array, size and groups are unknown, not absent. */
   NotRead?: ArrayUnread; NAA: string; Kind: string; RDMNoHosts: boolean; Hosts: number; Datastores: number; RDMVMs: number; VMs: number; DatastoreNames: string; SizeBytes: number; Array: string; Device: string; Group: string; RDMNames: string;
@@ -102,11 +103,18 @@ export type HBAHop = { WWPN: string; Fabric: string; Switch: string; Port: strin
 export type HostDetail = HostRow & { URL: string; WWPNs: string[] | null; Fabric: HBAHop[] | null; VMNames: string[] | null; Issues: Issue[] | null; UsedLUNs: number; SeenLUNs: number; VMList: { Name: string; Datastore: string; DatastoreNAA?: string; RDMs: number; FC?: boolean }[] | null;
   Arrays?: HostArray[] | null;
   /** The host already runs with a path down (one fabric, no path, or an HBA down); absent when not, or not known. */
-  Degraded?: HostDegraded | null };
+  Degraded?: HostDegraded | null;
+  /** ESXi release and LUN / path counts against the config maximum; null = not read. */
+  ESXi?: HostESXi | null };
 /** Why a host is already one failure from losing storage (api topology/degraded.go). Line: one plain sentence. */
 export type HostDegraded = { State: "none" | "one" | "degraded"; Line: string; Down?: DownHBA[] | null };
 /** An HBA that carries no path. Switch/Port only when it logs in; UCSDomain/FISide its fabric interconnect. */
 export type DownHBA = { WWPN: string; Fabric: string; Why: string; Switch?: string; Port?: string; UCSDomain?: string; FISide?: string };
+/** A host's ESXi release ("8.0U3", build) and its LUNs and paths against the ESXi configuration maximum. */
+export type HostESXi = { Version: string; Release: string; Build: string; LUNs: number; Paths: number | null; MaxLUNs: number; MaxPaths: number; LimitNote?: string; State: "ok" | "near" | "over" };
+/** One virtual disk of a VM (GET /api/vsphere/vm-disks). */
+export type VDisk = { Unit: string; Datastore: string; SizeKB: number | null; Provision: string; RDM: string; RDMMode: string; Sharing: string; BusSharing: string; Mode: string };
+export type VMDisksResp = { Read: boolean; Disks: VDisk[] };
 /** An array a host reaches (behind the LUNs it sees): PowerMax serial, NetApp cluster or PowerFlex system. */
 export type HostArray = { Name: string; Platform: "powermax" | "netapp" | "powerflex"; LUNs: number };
 export type DeleteCheck = { Verdict: string; Reason: string; Checked: string[]; Missing: string[]; Hold?: string[] };

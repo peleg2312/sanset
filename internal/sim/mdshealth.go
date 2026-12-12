@@ -38,7 +38,8 @@ func mdsHealth(i int, cmd string, vsan int, ports []swPort, now int64) (any, boo
 			session = "cli [netops1]"
 		}
 		return map[string]any{"TABLE_zone_status": map[string]any{"ROW_zone_status": map[string]any{"vsan_id": fmt.Sprint(vsan),
-			"default_zone": "deny", "distribute": "full", "mode": "enhanced", "merge_control": "allow", "session": session}}}, true
+			"default_zone": "deny", "distribute": "full", "mode": "enhanced", "merge_control": "allow", "session": session,
+			"smart_zoning": "enabled"}}}, true // smart zoning on, as at the site (docs/simulation.md)
 	case "show fcns database local":
 		var rows []any
 		for n, p := range ports {

@@ -230,6 +230,9 @@ func (m *Metrics) queryRaw(q string, start, end float64, step time.Duration) []m
 	if rolloutQuery(q) {
 		return out
 	}
+	if ser, ok := m.naHealthSeries(q, start, end, step); ok {
+		return ser // NetApp disks, aggregate and RAID state, takeover load, volumes that fill (netapp_health.go)
+	}
 	if ser, ok := m.takeoverSeries(q, start, end, step); ok {
 		return ser // an unplanned ONTAP takeover (defchange.go)
 	}
@@ -539,6 +542,9 @@ func (m *Metrics) series(name, q string) []gen {
 		return out
 	}
 	if g, ok := m.vmConfSeries(name, q); ok { // VM configuration from vCenter (cases_vmconf.go)
+		return g
+	}
+	if g, ok := m.dellGapSeries(name, q); ok { // alerts, SRP efficiency, PowerFlex provisioned, SL compliance (dellgaps.go)
 		return g
 	}
 	if g, ok := m.ontapDeepSeries(name, q); ok { // inside the ONTAP node (cases_ontap_deep.go)
@@ -1007,6 +1013,7 @@ func (m *Metrics) series(name, q string) []gen {
 			if f := e.arrAggrFullOf(k.cluster, k.aggr); f > 0 { // the full aggregate case (cases_arrays.go)
 				total = u / f
 			}
+			u, total = naAggrSpaceDemo(k.cluster, k.aggr, u, total) // the overcommitted aggregate (netapp_health.go)
 			perDay := 0.001 * total
 			if i == 0 {
 				perDay = 0.01 * total

@@ -241,6 +241,7 @@ func (e *Estate) harvestBase(idx int) http.Handler {
 		line("aggr_space_total", al, float64(used*int64(140+fnvIdx(k.aggr+al["cluster"], 60))/100))
 		line("aggr_labels", al, 1)
 	}
+	e.ontapHealthLines(idx, vols, line)            // nodes with HA partners, disks, volume used (harvest_health.go)
 	body := e.ontapFaultBody(idx, vols, b.Bytes()) // ONTAP fault modes (faults_ontap.go)
 	body = e.ontapLIFFaultBody(idx, body)          // faults_feports.go
 	body = e.ontapPollerFaultBody(idx, body)       // faults_ontap_perf.go

@@ -57,6 +57,7 @@ func inventorySamples(inv *Inventory, dc, instance, prefer string, at time.Time)
 		}
 		e.add("node_labels", 1, "node", n.Name, "version", n.Version.Full, "model", n.Model, "serial", n.SerialNumber, "state", n.State, "ha_partner", partner)
 	}
+	raidStatus := aggrRAIDStatus(inv.Disks)
 	for _, a := range inv.Aggrs {
 		node := cmpOr(a.HomeNode.Name, a.Node.Name)
 		if v, ok := f64(a.Space.BlockStorage.Used); ok {
@@ -68,8 +69,10 @@ func inventorySamples(inv *Inventory, dc, instance, prefer string, at time.Time)
 		if v, ok := f64(a.Space.BlockStorage.Available); ok {
 			e.add("aggr_space_available", v, "node", node, "aggr", a.Name)
 		}
-		e.add("aggr_labels", 1, "node", node, "aggr", a.Name)
+		e.add("aggr_labels", 1, "node", node, "aggr", a.Name, "state", a.State, "type", a.BlockStorage.Primary.DiskType,
+			"raid_type", a.BlockStorage.Primary.RaidType, "raid_status", raidStatus[a.Name])
 	}
+	diskLabelSamples(e, inv.Disks)
 	for _, v := range inv.Volumes {
 		if v.Style == "flexgroup_constituent" {
 			continue
@@ -88,6 +91,7 @@ func inventorySamples(inv *Inventory, dc, instance, prefer string, at time.Time)
 		}
 		num("volume_size", v.Space.Size)
 		num("volume_size_used", v.Space.Used)
+		num("volume_size_total", v.Space.AfsTotal)
 		num("volume_size_available", v.Space.Available)
 		num("volume_snapshot_reserve_percent", v.Space.Snapshot.ReservePercent)
 		num("volume_snapshots_size_used", v.Space.Snapshot.Used)
@@ -99,7 +103,7 @@ func inventorySamples(inv *Inventory, dc, instance, prefer string, at time.Time)
 			autodel = strconv.FormatBool(*v.Space.Snapshot.AutodeleteOn)
 		}
 		ll := append(append([]string{}, vl...), "type", v.Type, "autosize_mode", v.Autosize.Mode, "snapshot_policy", v.SnapshotPolicy.Name,
-			"snapshot_autodelete", autodel, "antiRansomwareState", v.AntiRansomware.State, "state", v.State)
+			"snapshot_autodelete", autodel, "antiRansomwareState", v.AntiRansomware.State, "state", v.State, "space_guarantee", v.Guarantee.Type)
 		e.add("volume_labels", 1, ll...)
 	}
 	for _, l := range inv.LUNs {
@@ -115,7 +119,11 @@ func inventorySamples(inv *Inventory, dc, instance, prefer string, at time.Time)
 		if x, ok := f64(l.Space.Used); ok {
 			e.add("lun_size_used", x, lb...)
 		}
-		e.add("lun_labels", 1, append(lb, "serial_hex", serialHex(l.Serial), "state", l.Status.State)...)
+		reserve := ""
+		if l.Space.Guarantee.Requested != nil {
+			reserve = strconv.FormatBool(*l.Space.Guarantee.Requested)
+		}
+		e.add("lun_labels", 1, append(lb, "serial_hex", serialHex(l.Serial), "state", l.Status.State, "space_reserve", reserve)...)
 	}
 	for _, m := range inv.LunMaps {
 		nodes := make([]string, 0, len(m.ReportingNodes))
@@ -528,4 +536,42 @@ func headroomPut(e *emitter, pre string, v map[string]float64, lb []string) {
 	put(e, pre+"optimal_point_confidence_factor", v, "optimal_point.confidence_factor", lb)
 	arrayPut(e, pre+"ewma_hourly", v, "ewma.hourly", lb)
 	arrayPut(e, pre+"ewma_daily", v, "ewma.daily", lb)
+}
+
+// aggrRAIDStatus is each aggregate's RAID state from its disks: "reconstructing"
+// when one of its disks is, else "normal". Nil disks (not read): none, so
+// aggr_labels carries no raid_status and the page says "not read".
+func aggrRAIDStatus(disks []diskRec) map[string]string {
+	if disks == nil {
+		return nil
+	}
+	out := map[string]string{}
+	for _, d := range disks {
+		for _, a := range d.Aggregates {
+			if strings.EqualFold(d.State, "reconstructing") {
+				out[a.Name] = "reconstructing"
+			} else if out[a.Name] == "" {
+				out[a.Name] = "normal"
+			}
+		}
+	}
+	return out
+}
+
+// diskLabelSamples are Harvest's disk_labels (Rest Disk template) plus the
+// disk's state and first aggregate, which stock Harvest does not export.
+func diskLabelSamples(e *emitter, disks []diskRec) {
+	for _, d := range disks {
+		aggr := ""
+		if len(d.Aggregates) > 0 {
+			aggr = d.Aggregates[0].Name
+		}
+		bay := ""
+		if d.Bay != nil {
+			bay = strconv.Itoa(*d.Bay)
+		}
+		node := cmpOr(d.Node.Name, d.HomeNode.Name)
+		e.add("disk_labels", 1, "disk", d.Name, "node", node, "owner_node", cmpOr(d.HomeNode.Name, node), "container_type", d.ContainerType,
+			"type", strings.ToUpper(d.Type), "state", d.State, "aggr", aggr, "shelf", d.Shelf.UID, "shelf_bay", bay)
+	}
 }

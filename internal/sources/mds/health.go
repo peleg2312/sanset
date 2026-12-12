@@ -45,6 +45,8 @@ type Health struct {
 	Details map[string]string   // check -> one line: core files, lock holders, versions, reset reason
 	Keys    map[string][]string // command -> NX-OS keys it read (probe)
 	Refused map[string]string   // command -> the switch's error
+	// SmartZoning: VSAN -> smart zoning on, from "show zone status" (nil: not read).
+	SmartZoning map[int]bool
 }
 
 // Check is one judged health check.
@@ -449,6 +451,15 @@ func parseZoneStatus(body any, h *Health, k *keySet) {
 			return
 		}
 		for key, v := range o {
+			if strings.Contains(squash(key), "smartzon") {
+				if on, ok := smartOn(str(v)); ok {
+					if h.SmartZoning == nil {
+						h.SmartZoning = map[int]bool{}
+					}
+					n, _ := strconv.Atoi(vs)
+					h.SmartZoning[n] = on
+				}
+			}
 			if !zoneSessionKey(key) {
 				continue
 			}
@@ -1000,10 +1011,20 @@ var (
 // (or "session: cli [admin]" while a zone change is open).
 func parseZoneStatusText(text string, h *Health, k *keySet) {
 	var locked []string
-	vs := ""
+	vs, smartVS := "", "" // smartVS: the VSAN block a smart-zoning line belongs to
+
 	for _, ln := range textLines(text) {
 		if m := zsVSANLine.FindStringSubmatch(ln); m != nil {
-			vs = m[1]
+			vs, smartVS = m[1], m[1]
+		}
+		if m := zsSmartLine.FindStringSubmatch(ln); m != nil && smartVS != "" {
+			if on, ok := smartOn(m[1]); ok {
+				if h.SmartZoning == nil {
+					h.SmartZoning = map[int]bool{}
+				}
+				n, _ := strconv.Atoi(smartVS)
+				h.SmartZoning[n] = on
+			}
 		}
 		m := zsSessionLine.FindStringSubmatch(ln)
 		if m == nil || vs == "" {

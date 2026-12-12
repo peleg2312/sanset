@@ -165,6 +165,25 @@ the MDS and smart zoning. The demo follows it as far as is safe:
   sum over the members that are up times 32G (`pcMembersOf`, `TestPCSumOfMembers`); a downed FI uplink drops
   the MDS channel's speed (6 × 32G = 192G). A busy case's members (port-channel2, the ISL case) all hold its
   mark, so the sum stays over it at any hour.
+- Slow drainer behind an FI (`npv.go`, `NPVCase`, 2026-12-12): on top of the NPV logins above. Picked last,
+  after every case, the permanent faults and the slow HBA: the first maof UCS domain with FI-A on a SAN Analytics
+  switch, no case or slow VM, no fault on its FIs or port-channels (`caseDoms`), not the fault host's or the
+  slow-HBA host's and not a game-day home (`gameHomeDoms`), with at least 3 hosts' flows on FI-A's port-channel
+  (`e.npvDom`). Every member of that port-channel waits on credits (TxWait 14 %) at its normal load (slow drain,
+  not a full link), and SAN Analytics shows the lightest host's vHBA there with ECT +38 ms, 24 I/Os open and
+  aborts while it moves little data; the heaviest host on the same link keeps a normal ECT. The port-channel
+  fault puts the domain's VMs in `Unfit` like any FI fault, so no game runs there. Congestion, Congestion >
+  Protection, the port's "Who drives the load" and the FI page name that host ("likely slow drainer: ...").
+  `TestDemoFIDrainAndSmartZones` (internal/api).
+- maof has no ISLs now, as at Gilad's site: the busy-ISL pair is fn's fabric B (`mds-b-04`/`mds-b-05`) whenever
+  the estate has fn hosts (the full demo); a small test estate without fn hosts keeps it on `mds-b-01`/`02`.
+- Smart zoning and fcalias (`smartzones.go`): every switch reports smart zoning on per VSAN, every zone member
+  carries its role (host HBAs init, array ports target) and an fcalias (`fca_<host>_hbaN`,
+  `fca_<array>_<port>`), and each fabric's fcalias database comes with the zones. The NPV domain has a
+  multi-host cluster zone (`zc_<domain>_cluster_a`), legal under smart zoning. Planted mistakes (`SmartCase`):
+  on `mds-a-02` one zone with an array port without a role and one with a host HBA tagged target; dr fabric A
+  with smart zoning off while its zones give roles (full demo); in maof fabric A's fcalias database an fcalias no
+  zone uses whose pWWN logs in nowhere, and an empty one.
 
 ## A vCenter read directly, next to Aria
 
@@ -174,3 +193,18 @@ Aria no longer reports vcsa-prod-03 (Sources: Aria covers 13 vCenters, vCenter 1
 the vcenter source as `instance`, they keep coming when Aria goes down, and the VM page's chart draws the last hour at 20 s
 for its VMs only. Try `app-host-cpu` (the CPU ready case): CPU view of the chart,
 "Worst 5 min" line, the last hour at 20 s.
+
+## Dell gaps (2026-12-12)
+
+Planted by internal/demo/dellgaps.go (sansim: internal/sim/dellgaps.go answers the same calls):
+
+- Alerts: the first PowerMax array has a critical alert "Director FA-2D offline" (array page, Home
+  problems, Events, health *components*); the second a fatal failed drive; the third warnings.
+- The first PowerMax array has a port group `PG_BACKUP_<dir>` with both ports on one director, an
+  initiator group and masking view for it, and a storage group with SRDF groups in Synchronous and
+  Asynchronous mode (Health checks: `pmax_pg_one_director`, `pmax_sg_mixed_srdf`).
+- A Diamond storage group over its line: array page, Storage groups tab, "Service levels now"; 30-day
+  compliance under 95%, also in the monthly report.
+- DRR, effective used and snapshot space per SRP (Capacity tab, Capacity page).
+- PowerFlex: the first system has `sds-03` in maintenance and a disk with `MediumError`; every fourth
+  system's MDM cluster is `ClusteredDegraded` (Storage servers tab, health, impact).

@@ -87,6 +87,13 @@ type Inventory struct {
 	// with the zones, only on switches with IVR enabled; kept when a read
 	// fails). Each member carries its own VSAN.
 	IVRZones []IVRZone `json:"ivr_zones,omitempty"`
+	// SmartZoning: VSAN -> smart zoning on, from "show zone status" in the
+	// health read (nil: not read yet; the running-config copy stands in).
+	SmartZoning map[int]bool `json:"smart_zoning,omitempty"`
+	// FCAliasDB: the fcalias database ("vsan/name" -> pWWNs) when "show
+	// fcalias" was read for unexpanded zone members; nil otherwise (the
+	// running-config copy stands in).
+	FCAliasDB map[string][]string `json:"fcalias_db,omitempty"`
 }
 
 // Hash is stable for the same content (Collected excluded), so an unchanged
@@ -730,6 +737,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 					txt, _ := t[0].Body.(string)
 					pw, al := ParseFCAliases(txt)
 					ResolveFCAliases(inv.Zones, pw, al)
+					inv.FCAliasDB = pw
 				} else {
 					sources.Problem(config.TypeMDS, src.Name, "fcalias_unread",
 						fmt.Sprintf("zones hold fcalias members, but %s could not be read: their HBAs may show as in no zone (%v)", cmdFCAlias, err))
@@ -828,6 +836,11 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 		inv.MgmtIP = col.c.Host()
 		inv.Hardware = col.hw
+		if col.health != nil && col.health.SmartZoning != nil {
+			inv.SmartZoning = col.health.SmartZoning
+		} else if col.inv != nil {
+			inv.SmartZoning = col.inv.SmartZoning
+		}
 		// The site runs NX-OS 8.4 to 9.4; the Sources page shows each switch's release.
 		if v := byCmd[cmdVersion]; v.Err == nil {
 			if ver := nxosVersion(v.Body); ver != "" {

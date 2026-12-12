@@ -416,6 +416,8 @@ type Inputs struct {
 	// MinQueueDepth is the device queue depth floor for the mp_queue_depth
 	// check (collector.min_queue_depth; 0 = DefaultMinQueueDepth).
 	MinQueueDepth int
+	// VSphere: thresholds of the datastore and ESXi config-max checks (config vsphere.*, vsphere.go).
+	VSphere VSphereLimits
 	// Configs are the kept daily running-config copies of the switches.
 	Configs []*mds.ConfigHistory
 	// PortMonitor: reference overrides for the port-monitor audit
@@ -549,6 +551,9 @@ func (in Inputs) Key() string {
 		k += "ontap:" + in.ONTAP.Hash() + ";"
 	}
 	k += mds.ConfigsKey(in.Configs)
+	if in.VSphere != (VSphereLimits{}) { // a changed threshold changes the checks: rebuild
+		k += fmt.Sprintf("vsphere:%v;", in.VSphere)
+	}
 	if in.Sites != nil {
 		k += "sites:" + in.Sites.Key() + ">" + in.VCSource + ";"
 	}
@@ -930,8 +935,12 @@ WHERE wwpn NOT IN (SELECT wwpn FROM pmax_ports UNION SELECT wwpn FROM ontap_lifs
 	nvmeSearch(w)
 	w.minQD = in.MinQueueDepth
 	buildVersions(w, exports, in)
+	buildVSphere(w, exports, in.VSphere)
 	buildPortMonitor(w, in.Configs, in.Fabric, in.PortMonitor) // after addSites: twins within a site
+	buildZoneSmart(w, in.Fabric, in.Configs)                   // smart zoning per VSAN, fcalias database and their checks (zones_smart.go)
 	zoneMask(w)                                                // zoned vs masked per host, array and fabric (zonemask.go), read by its checks
+	// SRDF modes, MDM, SDS and disk states for the Dell checks (dell_extras.go).
+	buildDellExtras(w, in)
 	runChecks(w, at.UTC().Format(time.RFC3339))
 
 	st.Issues = w.issues
@@ -1425,6 +1434,7 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 			}
 		}
 	}
+	zsm := newZoneSmart() // smart-zoning roles and fcalias names per zone (zones_smart.go)
 	for _, inv := range zinv {
 		fd := dom(inv)
 		for _, z := range inv.Zones {
@@ -1506,6 +1516,7 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 					members = append(members, got...)
 					unresolved--
 				}
+				zsm.ref(id, r, got)
 				kind, given := refGiven(r)
 				if len(got) == 0 {
 					w.exec("INSERT INTO zone_refs(zone_id,kind,given,wwpn) VALUES(?,?,?,?)", id, kind, given, "")
@@ -1514,6 +1525,7 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 					w.exec("INSERT INTO zone_refs(zone_id,kind,given,wwpn) VALUES(?,?,?,?)", id, kind, given, x)
 				}
 			}
+			zsm.zone(id, z, members)
 			if n := addMembers(id, fd, members, func(string) int { return z.VSAN }); n > 0 {
 				w.issue("zone_vsan_mismatch", "", key, fmt.Sprintf("%d members logged in on another VSAN than the zone's VSAN %d: not zoned by it", n, z.VSAN))
 			}
@@ -1522,6 +1534,7 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 			}
 		}
 	}
+	zsm.write(w)
 	// IVR zones (docs/mds.md): members of several VSANs, each zoned in its
 	// own VSAN. Stored as zones with no VSAN and zoneset "IVR <name>"; the
 	// freshest switch's copy wins, as for the regular zoneset.

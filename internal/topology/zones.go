@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/peleg2312/sanset/internal/sources/mds"
 )
@@ -23,10 +24,14 @@ const (
 	ZoneMemberOffline  = "member_offline"  // a member logs in nowhere
 	ZoneMultiInitiator = "multi_initiator" // more than one initiator (not single-initiator)
 	ZoneUnresolved     = "unresolved"      // a member given by alias, fcid or interface that matches no login
+	ZoneNoRole         = "no_role"         // smart zoning on: a member has no role and acts as both
+	ZoneWrongRole      = "wrong_role"      // smart zoning: host HBA tagged target or array port tagged init
+	ZoneRolesIgnored   = "roles_ignored"   // roles given but smart zoning is off on the VSAN
 )
 
 // ZoneFlags lists every flag, in the order the UI shows them.
-var ZoneFlags = []string{ZoneMemberOffline, ZoneNoTarget, ZoneNoInitiator, ZoneSingleMember, ZoneMultiInitiator, ZoneUnresolved}
+var ZoneFlags = []string{ZoneMemberOffline, ZoneNoTarget, ZoneNoInitiator, ZoneSingleMember, ZoneMultiInitiator, ZoneUnresolved,
+	ZoneNoRole, ZoneWrongRole, ZoneRolesIgnored}
 
 // Device kinds of an end device or zone member.
 const (
@@ -66,6 +71,14 @@ type ZoneRow struct {
 	Zoneset, Name                                      string
 	Members, Initiators, Targets, LoggedIn, Unresolved int
 	Flags                                              []string
+	// Smart: smart zoning on the zone's VSAN, "on", "off" or "" (not read).
+	Smart string
+	// FCAliases: the fcalias names its members were given by.
+	FCAliases []string
+	// WithRole, NoRole, WrongRole: members with a smart-zoning role, with
+	// none (roles known), and with one that does not match the device.
+	WithRole, NoRole, WrongRole int
+	rolesRead, vsanRoles        bool
 }
 
 // Dom is the zone's fabric as "site/A" (or "A" without sites).
@@ -75,6 +88,8 @@ func (z ZoneRow) Dom() string { return fabricDom(z.Site, z.Fabric) }
 type EndDevice struct {
 	WWPN  string
 	Alias string
+	// FCAlias: the fcalias names holding this WWPN on its fabric (comma separated).
+	FCAlias string
 	DevLogin
 	Who
 	Zones int
@@ -103,7 +118,14 @@ type ZoneIndex struct {
 	aliases   map[string]string // dom/wwpn -> alias
 	byKey     map[string]int    // dom/vsan/name -> index in Zones
 	members   map[int64][]string
+	roles     map[int64]map[string]string // zone -> wwpn -> role ("" none)
+	fcaOf     map[string][]string         // dom/wwpn -> fcalias names
+	zoneFCA   map[int64]map[string]string // zone -> wwpn -> fcalias
+	zoneNames map[int64][]string          // zone -> fcalias names (resolved or not)
 }
+
+// FCAliasOf is the fcalias names holding a WWPN on a fabric ("site/A" or "A").
+func (x *ZoneIndex) FCAliasOf(dom, w string) []string { return x.fcaOf[dom+"/"+w] }
 
 // MembersOf lists the WWPNs of a zone (by its ZoneRow).
 func (x *ZoneIndex) MembersOf(z ZoneRow) []string { return x.members[z.ID] }
@@ -124,7 +146,8 @@ func (x *ZoneIndex) LoginsOf(w string) []DevLogin { return x.logins[w] }
 
 // ZoneIndex reads zones, logins, aliases and what each WWPN is.
 func (s *Snapshot) ZoneIndex(ctx context.Context) (*ZoneIndex, error) {
-	x := &ZoneIndex{who: map[string]Who{}, logins: map[string][]DevLogin{}, zonesOf: map[string]int{}, aliases: map[string]string{}, byKey: map[string]int{}, members: map[int64][]string{}}
+	x := &ZoneIndex{who: map[string]Who{}, logins: map[string][]DevLogin{}, zonesOf: map[string]int{}, aliases: map[string]string{}, byKey: map[string]int{}, members: map[int64][]string{},
+		roles: map[int64]map[string]string{}, fcaOf: map[string][]string{}, zoneFCA: map[int64]map[string]string{}, zoneNames: map[int64][]string{}}
 	x.RefsKnown = s.hasTable(ctx, "zone_refs") && s.hasTable(ctx, "device_aliases")
 	set := func(w string, f func(*Who)) {
 		v := x.who[w]
@@ -235,6 +258,11 @@ FROM hbas b JOIN hosts h ON h.id = b.host_id JOIN vcenters c ON c.id = h.vc_id O
 		return nil, err
 	}
 
+	smart := map[string]string{} // dom/vsan -> on | off
+	if err := x.readSmart(ctx, s, smart); err != nil {
+		return nil, err
+	}
+
 	// Logins, with the switch port's speed.
 	if err := s.each(ctx, `SELECT l.wwpn, l.switch, l.fabric, w.site, l.port, COALESCE(l.vsan,0), COALESCE(l.fcid,''), COALESCE(p.speed,'')
 FROM fabric_logins l JOIN switches w ON w.name = l.switch
@@ -246,7 +274,8 @@ ORDER BY w.fabric, l.switch, l.port, l.wwpn`, func(r *sql.Rows) error {
 			return err
 		}
 		x.logins[w] = append(x.logins[w], l)
-		x.Devices = append(x.Devices, EndDevice{WWPN: w, Alias: x.aliases[fabricDom(l.Site, l.Fabric)+"/"+w], DevLogin: l, Who: x.WhoIs(w), Zones: x.zonesOf[w]})
+		x.Devices = append(x.Devices, EndDevice{WWPN: w, Alias: x.aliases[fabricDom(l.Site, l.Fabric)+"/"+w], FCAlias: strings.Join(x.fcaOf[fabricDom(l.Site, l.Fabric)+"/"+w], ", "),
+			DevLogin: l, Who: x.WhoIs(w), Zones: x.zonesOf[w]})
 		return nil
 	}); err != nil {
 		return nil, err
@@ -301,13 +330,41 @@ FROM zones z LEFT JOIN zone_members m ON m.zone_id = z.id ORDER BY z.id`, func(r
 		if len(x.logins[w.String]) > 0 {
 			cur.LoggedIn++
 		}
+		if rs, ok := x.roles[z.ID]; ok {
+			cur.rolesRead = true
+			switch r, who := rs[w.String], x.WhoIs(w.String); {
+			case r == "":
+				cur.NoRole++
+			case r == mds.RoleTarget && who.Initiator && who.Kind != DevStorage, r == mds.RoleInit && who.Kind == DevStorage:
+				cur.WithRole++
+				cur.WrongRole++
+			default:
+				cur.WithRole++
+			}
+		}
 		return nil
 	}); err != nil {
 		return nil, err
 	}
 	sets := map[string]*Zoneset{}
+	vsanRoles := map[string]bool{}
 	for i := range x.Zones {
 		z := &x.Zones[i]
+		k := z.Dom() + "/" + strconv.Itoa(z.VSAN)
+		z.Smart = smart[k]
+		vsanRoles[k] = vsanRoles[k] || z.WithRole > 0
+		seen := map[string]bool{}
+		for _, a := range x.zoneNames[z.ID] {
+			if !seen[a] {
+				seen[a] = true
+				z.FCAliases = append(z.FCAliases, a)
+			}
+		}
+		sort.Strings(z.FCAliases)
+	}
+	for i := range x.Zones {
+		z := &x.Zones[i]
+		z.vsanRoles = vsanRoles[z.Dom()+"/"+strconv.Itoa(z.VSAN)]
 		z.Flags = zoneFlags(*z)
 		x.byKey[zoneKey(z.Dom(), z.VSAN, z.Name)] = i
 		k := zoneKey(z.Dom(), z.VSAN, z.Zoneset)
@@ -360,11 +417,20 @@ func zoneFlags(z ZoneRow) []string {
 	if z.Members+z.Unresolved == 1 {
 		f = append(f, ZoneSingleMember)
 	}
-	if z.Initiators > 1 {
+	if z.Initiators > 1 && z.Smart != "on" { // smart zoning keeps hosts apart: not a problem
 		f = append(f, ZoneMultiInitiator)
 	}
 	if z.Unresolved > 0 {
 		f = append(f, ZoneUnresolved)
+	}
+	if z.Smart == "on" && z.rolesRead && z.vsanRoles && z.NoRole > 0 {
+		f = append(f, ZoneNoRole)
+	}
+	if z.WrongRole > 0 {
+		f = append(f, ZoneWrongRole)
+	}
+	if z.Smart == "off" && z.WithRole > 0 {
+		f = append(f, ZoneRolesIgnored)
 	}
 	return f
 }
@@ -397,6 +463,10 @@ func (x *ZoneIndex) FindZone(fabric string, vsan int, name string) (ZoneRow, boo
 
 // ZoneMember is one member of a zone: how it was given and what it is.
 type ZoneMember struct {
+	// Role: the smart-zoning role (init, target, both); "" none given or not known.
+	Role string
+	// FCAlias: the fcalias this member was given by.
+	FCAlias string
 	Given   string // pwwn | fwwn | fcid | interface | device-alias
 	GivenAs string // the value as zoned (the WWPN, alias, FCID or "fc1/5 swwn ...")
 	Alias   string // the WWPN's device-alias on the zone's fabric
@@ -455,6 +525,8 @@ func (s *Snapshot) ZoneDetail(ctx context.Context, x *ZoneIndex, z ZoneRow) (*Zo
 			m = ZoneMember{Given: "pwwn", GivenAs: w, WWPN: w}
 		}
 		m.Alias = x.AliasOf(dom, w)
+		m.Role = x.roles[z.ID][w]
+		m.FCAlias = x.zoneFCA[z.ID][w]
 		m.Who = x.WhoIs(w)
 		m.Logins = x.LoginsOf(w)
 		m.Zones = x.zonesOf[w]

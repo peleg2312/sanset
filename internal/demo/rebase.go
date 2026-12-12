@@ -13,6 +13,7 @@ import (
 var rebaseCols = []struct{ Table, Col string }{
 	{"switches", "collected"},
 	{"pflex_pools", "read_at"},
+	{"pflex_mdm", "read_at"}, // MDM cluster state (topology/dell_extras.go)
 	{"ocp_clusters", "collected"},
 	{"changes", "at"},
 	{"changes", "since"},

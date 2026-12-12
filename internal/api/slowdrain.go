@@ -78,6 +78,9 @@ type SlowDrainOffender struct {
 	Coverage                   string // protected | portguard | unprotected | unknown
 	How                        string
 	Shared                     bool `json:",omitempty"` // several hosts share the port: DIRL and portguard hit them all
+	// Drainer: behind a UCS FI uplink, the vHBA SAN Analytics points at
+	// ("likely slow drainer: ...", or why it is not known; fidrain.go).
+	Drainer string `json:",omitempty"`
 }
 
 // SlowDrainRule is a row of the version table, shown on the page.
@@ -278,6 +281,10 @@ func (s *Server) loadSlowDrain(ctx context.Context, t *topology.Snapshot) (*slow
 	in := slowDrainInput{switches: switches, ports: ports, logins: logins, hosts: ihosts, configs: cfgs, versions: versions,
 		hist: hist, cfg: sdCfg()}
 	out.switches, out.offenders = buildSlowDrain(in)
+	s.fiDrainers(ctx, t, len(out.offenders), func(i int) (string, string, bool) {
+		o := out.offenders[i]
+		return o.Switch, o.Port, o.Kind == "fi"
+	}, func(i int, d *FIDrain) { out.offenders[i].Drainer = d.Text })
 	return out, nil
 }
 

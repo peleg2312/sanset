@@ -91,6 +91,9 @@ func (m *Metrics) pathSeries(name string) []gen {
 					arr, fabric := m.flowLatency(f, t)
 					ios := m.flowIOPS(f, t) * share
 					ect := arr + fabric
+					if f.Drain { // the slow drainer behind the FI uplink (npv.go)
+						ect += 38
+					}
 					switch metric {
 					case "ios_total":
 						return ios
@@ -113,8 +116,14 @@ func (m *Metrics) pathSeries(name string) []gen {
 						if f.PathMs > 0 {
 							return 0.05
 						}
+						if f.Drain {
+							return 0.04
+						}
 						return 0
 					case "active_ios":
+						if f.Drain {
+							return 24 // I/Os held open, far more than its rate needs
+						}
 						return ios * ect / 1000 // Little's law: rate x time in flight
 					case "write_seqs_total":
 						return ios * 0.4

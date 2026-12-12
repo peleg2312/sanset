@@ -18,6 +18,9 @@ type SRPCapacity struct {
 	SRP                          string
 	Total, Used, Subscribed      float64
 	HaveTotal, HaveUsed, HaveSub bool
+	// Eff: the Dell efficiency and snapshot numbers of the same answer
+	// (srp_efficiency and the snapshot keys of srp_capacity; srpeff.go).
+	Eff SRPEfficiency
 }
 
 // SRPs reads every SRP's capacity on one array (hourly, 1 + #SRP calls).
@@ -117,6 +120,7 @@ func parseSRP(id string, obj map[string]json.RawMessage) SRPCapacity {
 	pick(&s.Total, &s.HaveTotal, key{"usable_total_tb", tb}, key{"total_usable_cap_gb", gb})
 	pick(&s.Used, &s.HaveUsed, key{"usable_used_tb", tb}, key{"total_allocated_cap_gb", gb})
 	pick(&s.Subscribed, &s.HaveSub, key{"subscribed_total_tb", tb}, key{"total_subscribed_cap_gb", gb})
+	s.Eff = parseSRPEfficiency(obj, capm)
 	return s
 }
 
@@ -133,6 +137,7 @@ func srpSamples(instance, array string, srps []SRPCapacity, now time.Time) []met
 		if s.HaveSub {
 			out = append(out, metrics.NewSample("sanset_powermax_srp_subscribed_bytes", s.Subscribed, now, l...))
 		}
+		out = append(out, srpEffSamples(s.Eff, now, l)...)
 	}
 	return out
 }

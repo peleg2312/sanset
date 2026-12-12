@@ -17,6 +17,7 @@ import { SortTh, sortRows } from "../components/SortTh";
 import { matchText } from "../components/listFilter";
 import { Purpose } from "../components/Purpose";
 import { Crumbs } from "../components/Crumbs";
+import { FIDrainLine } from "../components/FIDrainLine";
 import { FILoadSection } from "../components/FILoad";
 import { FabricTotals } from "../components/FabricTotals";
 import { ApiError } from "../errors";
@@ -208,6 +209,7 @@ export function FIPage() {
               </tbody>
             </table>
           </div>
+          {pcs.filter((p) => p.Switch && p.SwitchPort).map((p) => <FIDrainLine key={`d${p.ID}`} sw={p.Switch} port={p.SwitchPort} />)}
         </section>
       )}
 

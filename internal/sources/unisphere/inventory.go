@@ -57,6 +57,33 @@ type ArrayInventory struct {
 	// /sloprovisioning/symmetrix/{id}, e.g. 10.1.0.2), for the version
 	// history and the Rollouts page. Empty when unread.
 	Ucode string `json:"ucode,omitempty"`
+	// RDF: the SRDF mode of each storage group and RDF group, from the hourly
+	// replication read (no call of its own), for the "mixed SRDF modes" check.
+	RDF []SGRDFMode `json:"rdf,omitempty"`
+}
+
+// SGRDFMode is one storage group's SRDF mode on one RDF group.
+type SGRDFMode struct {
+	SG    string `json:"sg"`
+	Group int    `json:"rdf_group"`
+	Mode  string `json:"mode"`
+}
+
+// rdfModes lists the SRDF modes of a replication read, sorted.
+func rdfModes(r Replication) []SGRDFMode {
+	var out []SGRDFMode
+	for _, s := range r.SRDF {
+		if s.SG != "" && s.Mode != "" {
+			out = append(out, SGRDFMode{SG: s.SG, Group: s.Group, Mode: s.Mode})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].SG != out[j].SG {
+			return out[i].SG < out[j].SG
+		}
+		return out[i].Group < out[j].Group
+	})
+	return out
 }
 
 // Port is one front-end port: its id as the FEPort performance category

@@ -74,6 +74,9 @@ type VM struct {
 	Datastores []string `json:"-"`
 	// DSForms are the datastore key forms this record used (DSForm*).
 	DSForms []string `json:"-"`
+	// VDisks: each virtual disk with its RVTools-style facts (vsphere.go);
+	// nil when the export has none (a direct vCenter source writes them).
+	VDisks []VDisk `json:"-"`
 }
 
 // Datastore is one datastore. Its naa may be one device, a list (a VMFS
@@ -99,6 +102,9 @@ type Datastore struct {
 	// BadDevice is what the export gave as the device when it is neither a
 	// device id nor an NFS, vSAN or vVol id: the device is unknown.
 	BadDevice string `json:"-"`
+	// Space and VMFS facts as vSphere sees them (vsphere.go); nil / "" when
+	// the export has none.
+	DSFacts
 }
 
 // Export is one vCenter's snapshot.

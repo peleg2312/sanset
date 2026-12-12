@@ -427,6 +427,7 @@ func (col *Collector) readExtras(ctx context.Context, apiVersion, a string) erro
 		if ucode != "" {
 			ai.Ucode = ucode
 		}
+		ai.RDF = rdfModes(col.rep[a])
 		col.good[a] = ai
 	}
 	return errors.Join(errs...)
