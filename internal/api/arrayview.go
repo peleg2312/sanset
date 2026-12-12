@@ -29,14 +29,16 @@ var vmPeakSeries = []string{"sanset_vm_read_latency_peak_ms", "sanset_vm_latency
 	"sanset_vm_read_iops_peak", "sanset_vm_write_iops_peak", "sanset_vm_read_kbps", "sanset_vm_write_kbps",
 	"sanset_vm_read_kbps_peak", "sanset_vm_write_kbps_peak"}
 
-// vmMax5Suffix names the fallback max series of an IOPS or throughput
+// vmMax5Suffix names the fallback max series of an IOPS, throughput or CPU
 // average: the highest 5-minute average in each step, asked only when the
 // step is longer than 5 minutes (at 5 minutes it is the average itself).
 // Never called a peak: the UI says "highest 5-min average".
 const vmMax5Suffix = "_max5"
 
-// vmMax5Series are the averages that get one.
-var vmMax5Series = []string{"sanset_vm_read_iops", "sanset_vm_write_iops", "sanset_vm_read_kbps", "sanset_vm_write_kbps"}
+// vmMax5Series are the averages that get one. CPU used and ready too: the
+// chart's "worst 5 min" (the CPU view has no peak series, from either source).
+var vmMax5Series = []string{"sanset_vm_read_iops", "sanset_vm_write_iops", "sanset_vm_read_kbps", "sanset_vm_write_kbps",
+	"sanset_vm_cpu_usage_pct", "sanset_vm_cpu_ready_pct"}
 
 // vmSeriesQuery is the VM chart's query of metric m: the value at each
 // step, except that a peak, or a _max5 fallback, is the highest in the step
