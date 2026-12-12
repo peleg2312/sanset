@@ -337,7 +337,7 @@ var catalogue = []Scenario{
 		Story: "\"For about an hour backups on {{vm}} crawl, and other VMs on {{host}} and its neighbours complain while they run.\"",
 		Cause: "fi-pc-imbalance", AcceptFull: []string{"fab-overload", "fi-uplink-busy"}, Accept: []string{"fab-slow-drain-host"}, Where: "fi", AcceptWhere: []string{"switch"},
 		Root:    &Root{Kind: "pc-member", Ask: "Which link between the fabric interconnect and the switch runs full?"},
-		Fix:     "Bring that link of the FI's SAN port-channel back to the speed of the others (speed setting, optic), check the channel's load balancing spreads exchanges, and give the job a quieter window.",
+		Fix:     "Even out that member of the FI's SAN port-channel: check it runs at the others' speed and that the channel's load balancing spreads exchanges (src-dst-ox-id), and give the backup a quieter window or cap it.",
 		Explain: "The FI's vHBAs reach the switch over one SAN port-channel (NPV). One of its member links runs near line rate and waits for credits (TxWait) while the other members are under a third busy: it carries more than its share (it came up at a lower speed, or the balancing pins the big reader's exchanges to it). The backup on {{vm}} reads in big blocks; every vHBA whose frames land on that member waits behind it, on this blade and the ones next to it. The port-channel as a whole looks fine, and the array answers fast.",
 		Hints: []string{
 			"The array answers in about a millisecond. The time is lost before it.",
@@ -583,6 +583,9 @@ var catalogue = []Scenario{
 			"Look at the VM and host step, beyond latency.",
 			"Is the host short of CPU, or only this VM?",
 		},
+		// vCenter's own event (a vcenter source reads VmReconfiguredEvent): who set the limit, and when.
+		Changes: []ChangeRow{{At: 0, Kind: "vcevent", Action: "reconfigured", Object: "{{vm}}", Detail: "Reconfigure VM by CORP\\app-admin: CPU limit unlimited → 600 MHz",
+			Refs: []string{"vm:{{vc}}/{{vm}}", "host:{{vc}}/{{host}}"}}},
 		Sim: append(vmSlow(7, 6),
 			Rule{Metric: "sanset_vm_cpu_ready_pct", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 17},
 			Rule{Metric: "sanset_vm_cpu_limit_mhz", Labels: map[string]string{"vc": "{{vc}}", "vm": "{{vm}}"}, Value: 600, Add: true},

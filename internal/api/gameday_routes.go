@@ -938,6 +938,7 @@ func blinded(d *Diagnosis) *Diagnosis {
 		v.State = "nodata" // the page then says SANset has not tied it to one cause (no team, no culprit)
 	}
 	c.Verdict = v
+	c.Layers = blindLayers(c.Layers) // the measured split, without the verdict's place
 	c.Contention = nil
 	// The steps keep every number, but not which one SANset blames: a step
 	// it calls the cause reads as one to check, and its own summary goes.

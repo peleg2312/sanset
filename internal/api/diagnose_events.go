@@ -68,6 +68,7 @@ func (s *Server) logHop(d *topology.VMDetail, now time.Time) (DiagHop, bool) {
 		qfH, qfD, deadH, deadD, lost, senseH, senseD float64
 		code                                         string
 		x                                            esxLogAcc
+		first                                        map[string]time.Time // per check: the oldest line of the last 24 hours
 	}
 	idx := map[string]*acc{}
 	var order []*acc
@@ -89,6 +90,12 @@ func (s *Server) logHop(d *topology.VMDetail, now time.Time) (DiagHop, bool) {
 			a.paths = append(a.paths, e.Path)
 		}
 		recent := e.Time.After(hour)
+		if a.first == nil {
+			a.first = map[string]time.Time{}
+		}
+		if k := firstKey(e.Kind); k != "" && (a.first[k].IsZero() || e.Time.Before(a.first[k])) {
+			a.first[k] = e.Time
+		}
 		switch e.Kind {
 		case events.KQueueFull:
 			a.qfD++
@@ -141,6 +148,12 @@ func (s *Server) logHop(d *topology.VMDetail, now time.Time) (DiagHop, bool) {
 			shared = s.rdmShared(d, a.naa)
 		}
 		it.Checks = append(it.Checks, a.x.checks(hx.abortWhere(), shared)...)
+		for i := range it.Checks { // when it began: "first at 19:05" (the verdict says it)
+			c := &it.Checks[i]
+			if t := a.first[firstLabel(c.Label)]; !t.IsZero() && (c.State == "bad" || c.State == "warn") {
+				c.Note = strings.TrimPrefix(c.Note+"; first at "+t.Local().Format("15:04"), "; ")
+			}
+		}
 		it.Status = worst(it.Checks)
 		items = append(items, it)
 		if len(items) == 8 {
@@ -170,16 +183,16 @@ func logVerdict(find func(k, label string, states ...string) (*DiagItem, *Check)
 			"Check every switch port on the host's paths (Fabric page) and the host's HBA link state.")
 	}
 	if it, c := find("log", "Paths dead", "bad"); it != nil {
-		set("log", "path-dead-events", fmt.Sprintf("Paths are dying under this VM: %s in the last hour", num(c.Now)),
+		set("log", "path-dead-events", fmt.Sprintf("Paths are dying under this VM: %s in the last hour%s", num(c.Now), firstAt(c)),
 			fmt.Sprintf("The host logged paths to %s going dead (%s). Each time, I/O waits for the timeout and fails over; the remaining paths carry all the load.", it.Name, it.Sub),
 			"Open the host page: which HBA and which switch port the dead path uses.",
 			"Check that port for link failures, CRC errors and a port-monitor trip (Events page, Fabric page).")
 	}
 	if it, c := find("log", "QUEUE FULL", "bad"); it != nil {
-		set("log", "host-queue-full", fmt.Sprintf("The array answers QUEUE FULL for %s: %s in the last hour", it.Name, num(c.Now)),
+		set("log", "host-queue-full", fmt.Sprintf("The array answers QUEUE FULL for %s: %s in the last hour%s", it.Name, num(c.Now), firstAt(c)),
 			fmt.Sprintf("The host logged %s TASK SET FULL or BUSY answers (D:0x28, D:0x8) %s, %s in 24 hours. The array port's queue is full, so ESXi throttles the device's queue and I/O waits in the host, while the array's own response time looks normal.", num(c.Now), it.Sub, num(c.Peak)),
-			"Check how many hosts and LUNs share that array front-end port, and the port's queue limit.",
-			"Check the device queue depth (DQLEN) on the hosts sharing the port: too deep fills the array's queue.")
+			"Find who bursts on that array port: Hosts and VMs list, filter on the host, sort by IOPS max (the worst 20 s); limit or move that VM.",
+			"If several hosts share the port, have them back off together: adaptive queue depth (Disk.QFullSampleSize, Disk.QFullThreshold) in vCenter host advanced settings, as the array vendor advises.")
 	}
 	esxLogVerdict(find, slow, set) // aborts, thin pool, VMFS heartbeat, reservations (diagnose_esxlog.go)
 }
@@ -189,4 +202,47 @@ func plural2(n int, one, many string) string {
 		return one
 	}
 	return many
+}
+
+// firstKey groups log kinds by the check they count in, for "first at".
+func firstKey(k string) string {
+	switch k {
+	case events.KQueueFull:
+		return "qf"
+	case events.KPathDead, events.KRedundancy:
+		return "dead"
+	case events.KAPD, events.KPDL, events.KLostAccess:
+		return "lost"
+	case events.KAbort:
+		return "abort"
+	case events.KThinProv:
+		return "thin"
+	case events.KVMFSHB:
+		return "hb"
+	case events.KResvConflict:
+		return "resv"
+	}
+	return ""
+}
+
+// firstLabel: the firstKey of a log check's label.
+func firstLabel(l string) string {
+	for _, x := range [][2]string{{"QUEUE FULL", "qf"}, {"Paths dead", "dead"}, {"All paths down", "lost"}, {"Commands aborted", "abort"},
+		{"Array thin pool", "thin"}, {"VMFS heartbeat", "hb"}, {"Reservation conflicts", "resv"}} {
+		if strings.HasPrefix(l, x[0]) {
+			return x[1]
+		}
+	}
+	return ""
+}
+
+// firstAt: " (since 19:05)" from a log check's note, "" without one.
+func firstAt(c *Check) string {
+	if c == nil {
+		return ""
+	}
+	if _, t, ok := strings.Cut(c.Note, "first at "); ok && len(t) >= 5 {
+		return " since " + t[:5]
+	}
+	return ""
 }
