@@ -23,11 +23,11 @@ func TestExportNVMe(t *testing.T) {
 		LUNs: []LUN{{Key: "k1", Canonical: nsNA}, {Key: "k2", Canonical: nsPM}},
 		MP: []MPLun{
 			{LUNKey: "k1", Paths: []Path{
-				{State: "active", Adapter: "key-vim.host.FibreChannelHba-vmhba66", TargetWWPN: "20:50:d0:39:ea:26:3f:93"},
-				{State: "standby", Adapter: "key-vim.host.FibreChannelHba-vmhba66", TargetWWPN: "20:51:d0:39:ea:26:3f:93"}}},
+				{PathEnds: &PathEnds{State: "active", Adapter: "key-vim.host.FibreChannelHba-vmhba66", TargetWWPN: "20:50:d0:39:ea:26:3f:93"}},
+				{PathEnds: &PathEnds{State: "standby", Adapter: "key-vim.host.FibreChannelHba-vmhba66", TargetWWPN: "20:51:d0:39:ea:26:3f:93"}}}},
 			{LUNKey: "k2", Paths: []Path{
-				{State: "active", Adapter: "key-vim.host.TcpHba-vmhba65", Name: "tcp.vmnic2:00-tcp.10.10.5.21:4420-" + nsPM},
-				{State: "dead", Adapter: "key-vim.host.TcpHba-vmhba65", Name: "tcp.vmnic2:00-tcp.10.10.5.22:4420-" + nsPM}}}},
+				{PathEnds: &PathEnds{State: "active", Adapter: "key-vim.host.TcpHba-vmhba65"}, Name: "tcp.vmnic2:00-tcp.10.10.5.21:4420-" + nsPM},
+				{PathEnds: &PathEnds{State: "dead", Adapter: "key-vim.host.TcpHba-vmhba65"}, Name: "tcp.vmnic2:00-tcp.10.10.5.22:4420-" + nsPM}}}},
 		NVMe: []NVMeCtrl{
 			{Adapter: "key-vim.host.FibreChannelHba-vmhba66", Transport: "fibreChannel", SubNQN: nqnNA, Number: 260,
 				Name: nqnNA + "#vmhba66#nn-0x2040d039ea263f93:pn-0x2051d039ea263f93", NS: []NVMeNS{{Name: nsNA, ID: 1}}},

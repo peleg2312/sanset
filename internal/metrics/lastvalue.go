@@ -116,12 +116,27 @@ func (lv *LastValues) observe(samples []Sample, state bool, ttl uint32) {
 // Reemit returns what to resend at now, and forgets series older than maxAge.
 // The samples carry their series text, not their Labels.
 func (lv *LastValues) Reemit(now time.Time, interval time.Duration) []Sample {
+	var out []Sample
+	lv.ReemitEach(now, interval, 0, func(s []Sample) error {
+		out = append(out, s...)
+		return nil
+	})
+	return out
+}
+
+// ReemitEach is Reemit in batches of at most batch samples (0: all at once),
+// each handed to send before the next is made: at full scale (~1M series) the
+// whole re-emit as one slice was ~100-175 MB of heap at the 5-minute mark,
+// when every source's cycle peaks too. The lock is not held while send runs.
+// A series dropped (DropInstance) between two batches may move to a place
+// already sent and miss this one re-emit; nothing is sent twice in a way that
+// matters (the same value and time). It returns the number of samples made.
+func (lv *LastValues) ReemitEach(now time.Time, interval time.Duration, batch int, send func([]Sample) error) (int, error) {
 	boundary := now.Truncate(interval)
 	oldest := now.Add(-lv.maxAge).UnixMilli()
-	lv.mu.Lock()
-	defer lv.mu.Unlock()
 	nowMs := now.UnixMilli()
 	defTTL := lv.StateTTL.Milliseconds()
+	lv.mu.Lock()
 	// Drop stale series first: performance past maxAge, state past its TTL.
 	lv.dropLocked(func(e *entry) bool {
 		if e.ms < oldest {
@@ -136,20 +151,39 @@ func (lv *LastValues) Reemit(now time.Time, interval time.Duration) []Sample {
 		}
 		return ttl > 0 && nowMs-e.ms > ttl
 	})
-	out := make([]Sample, len(lv.entries))
-	for i := range lv.entries {
-		e := &lv.entries[i]
-		t := time.UnixMilli(e.ms)
-		if e.state {
-			t = boundary
-		}
-		name := e.text
-		if j := strings.IndexByte(name, '{'); j >= 0 {
-			name = name[:j]
-		}
-		out[i] = Sample{Name: name, Value: e.value, Time: t, series: e.text}
+	total := len(lv.entries) // series observed after this point wait for the next re-emit
+	lv.mu.Unlock()
+	if batch <= 0 {
+		batch = max(total, 1)
 	}
-	return out
+	done := 0
+	for done < total {
+		lv.mu.Lock()
+		end := min(done+batch, total, len(lv.entries))
+		if end <= done {
+			lv.mu.Unlock()
+			break
+		}
+		buf := make([]Sample, 0, end-done) // fresh: a sink may keep the slice
+		for i := done; i < end; i++ {
+			e := &lv.entries[i]
+			t := time.UnixMilli(e.ms)
+			if e.state {
+				t = boundary
+			}
+			name := e.text
+			if j := strings.IndexByte(name, '{'); j >= 0 {
+				name = name[:j]
+			}
+			buf = append(buf, Sample{Name: name, Value: e.value, Time: t, series: e.text})
+		}
+		lv.mu.Unlock()
+		done = end
+		if err := send(buf); err != nil {
+			return done, err
+		}
+	}
+	return done, nil
 }
 
 // dropLocked removes the entries drop matches: swap the last entry into the hole.

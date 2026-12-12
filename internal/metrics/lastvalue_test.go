@@ -126,3 +126,37 @@ func TestDropInstanceAndReset(t *testing.T) {
 		t.Fatal("reset kept series")
 	}
 }
+
+// TestReemitEachBatches: the re-emit in batches sends every series once,
+// in batches no larger than asked, the same as Reemit.
+func TestReemitEachBatches(t *testing.T) {
+	t0 := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
+	lv := NewLastValues(time.Hour)
+	lv.Observe(lvSamples(1003, t0), false)
+	seen := map[string]bool{}
+	calls := 0
+	n, err := lv.ReemitEach(t0.Add(time.Minute), 5*time.Minute, 100, func(s []Sample) error {
+		calls++
+		if len(s) > 100 {
+			t.Fatalf("batch of %d", len(s))
+		}
+		for _, x := range s {
+			if seen[x.Key()] {
+				t.Fatalf("%s twice", x.Key())
+			}
+			seen[x.Key()] = true
+		}
+		return nil
+	})
+	if err != nil || n != 1003 || len(seen) != 1003 || calls != 11 {
+		t.Fatalf("n=%d seen=%d calls=%d err=%v", n, len(seen), calls, err)
+	}
+	if got := len(lv.Reemit(t0.Add(time.Minute), 5*time.Minute)); got != 1003 {
+		t.Fatalf("Reemit %d", got)
+	}
+	stop := fmt.Errorf("stop")
+	n, err = lv.ReemitEach(t0.Add(time.Minute), 5*time.Minute, 100, func([]Sample) error { return stop })
+	if err != stop || n != 100 {
+		t.Fatalf("on error: n=%d err=%v", n, err)
+	}
+}

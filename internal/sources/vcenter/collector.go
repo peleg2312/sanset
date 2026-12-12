@@ -3,6 +3,7 @@ package vcenter
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -57,6 +58,8 @@ type Collector struct {
 	lastEnd time.Time
 	refill  atomic.Pointer[time.Time]
 
+	// exportSum: SHA-256 of the last export written (not the export
+	// itself: 14 vCenters' exports held ~200 MB of heap for a comparison).
 	exportSum []byte
 	exportAt  time.Time
 	exportVC  string
@@ -537,7 +540,9 @@ func (col *Collector) writeExport(inv *Inventory, vc string, now time.Time) (boo
 		return false, err
 	}
 	col.exportAt, col.exportVC = now, vc
-	if bytes.Equal(b, col.exportSum) {
+	h := sha256.Sum256(b)
+	sum := h[:]
+	if bytes.Equal(sum, col.exportSum) {
 		return false, nil
 	}
 	f := ExportFile(col.Dir, col.c.src.Name)
@@ -545,13 +550,13 @@ func (col *Collector) writeExport(inv *Inventory, vc string, now time.Time) (boo
 		return false, err
 	}
 	if old, err := os.ReadFile(f); err == nil && bytes.Equal(old, b) {
-		col.exportSum = b
+		col.exportSum = sum
 		return false, nil
 	}
 	if err := atomicfile.WriteFile(f, b, 0o644); err != nil {
 		return false, err
 	}
-	col.exportSum = b
+	col.exportSum = sum
 	slog.Info("vcenter: inventory written", "instance", col.c.src.Name, "vc", vc, "vms", len(inv.VMs), "hosts", len(inv.Hosts), "bytes", len(b))
 	return true, nil
 }
