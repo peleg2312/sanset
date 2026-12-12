@@ -907,3 +907,23 @@ func TestClientIP(t *testing.T) {
 		t.Error("per-address limit not applied")
 	}
 }
+
+// Three accounts with one UPN: AD stops the membership search at the size
+// limit with an error. That is "ambiguous, not allowed", not a directory failure.
+type dupUPNDC struct{ fakeDC }
+
+func (f *dupUPNDC) Search(r *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	if strings.Contains(r.Filter, "objectClass=user") && strings.Contains(r.Filter, "memberOf") {
+		return &ldap.SearchResult{}, ldap.NewError(ldap.LDAPResultSizeLimitExceeded, errors.New("size limit exceeded"))
+	}
+	return f.fakeDC.Search(r)
+}
+
+func TestDuplicateUPNIsNotADirectoryError(t *testing.T) {
+	l := checker(nil, "SANset Users")
+	l.dial = func(context.Context, string) (conn, error) { return &dupUPNDC{fakeDC{groups: 1}}, nil }
+	_, err := l.Check(context.Background(), "alice@other.com", "pw")
+	if !errors.Is(err, ErrNotInGroup) {
+		t.Errorf("err = %v, want ErrNotInGroup", err)
+	}
+}
