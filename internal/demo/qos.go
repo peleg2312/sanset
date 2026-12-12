@@ -77,8 +77,16 @@ func orName(a, b string) string {
 type qosDay struct{ held, max, at, p95, lat, latUsual float64 }
 
 func (m *Metrics) qosDay(v VMInfo, t, now float64) qosDay {
+	return m.qosDayH(v, fnvStr(fnvOff, v.Name), t, now)
+}
+
+// qosDayH is qosDay with the VM's name hashed already (nh = fnvStr(fnvOff,
+// v.Name)): the planner's reads ask it for every VM and day, so each series
+// hashes the name once instead of ~10 times per point (same numbers).
+func (m *Metrics) qosDayH(v VMInfo, nh uint32, t, now float64) qosDay {
 	day := int((now - t + 3600) / 86400) // 0 = the last day
-	ds := strconv.Itoa(day)
+	ds := dayStr(day)
+	frac3 := func(_, b, c string) float64 { return fracN(nh, b, c) }
 	base := v.IOPS * (1.6 + 0.7*frac3(v.Name, "dh", ds))
 	d := qosDay{held: base, latUsual: 1 + 3*frac3(v.Name, "lat", "")}
 	d.max = base * (1.05 + 0.25*frac3(v.Name, "mx", ds))
@@ -87,7 +95,7 @@ func (m *Metrics) qosDay(v VMInfo, t, now float64) qosDay {
 	d.lat = d.latUsual * (1.2 + 0.4*frac3(v.Name, "lt", ds))
 	shift := 1.0
 	if v.Hot == 0 && v.IOPSx == 0 {
-		h := fnvStr(fnvStr(fnvOff, v.Name), "plan") // h32(v.Name+"plan") without the string
+		h := fnvStr(nh, "plan") // h32(v.Name+"plan") without the string
 		switch {
 		case h%25 == 3 && day == int(h/25%26)+1:
 			d.held *= 4
@@ -126,6 +134,26 @@ func frac3(a, b, c string) float64 {
 	return float64(fnvStr(fnvStr(fnvStr(fnvOff, a), b), c)%10000) / 10000
 }
 
+// fracN is frac3 with a hashed already: fnvStr(fnvOff, a).
+func fracN(ha uint32, b, c string) float64 {
+	return float64(fnvStr(fnvStr(ha, b), c)%10000) / 10000
+}
+
+// dayStrs are strconv.Itoa(0..63), so qosDay builds no string per point.
+var dayStrs = func() (out [64]string) {
+	for i := range out {
+		out[i] = strconv.Itoa(i)
+	}
+	return
+}()
+
+func dayStr(d int) string {
+	if d >= 0 && d < len(dayStrs) {
+		return dayStrs[d]
+	}
+	return strconv.Itoa(d)
+}
+
 const fnvOff uint32 = 2166136261
 
 // fnvStr continues an FNV-1a hash (h32) over s.
@@ -162,8 +190,8 @@ func (m *Metrics) qosSeries(name, q string) ([]gen, bool) {
 			pick = func(d qosDay) float64 { return share * kb * d.max }
 		}
 		for _, v := range m.E.VMs {
-			v := v
-			out = append(out, gen{labels: map[string]string{"vm": v.Name, "vc": v.VC, "instance": m.sourceOf(v.VC)}, f: func(t float64) float64 { return pick(m.qosDay(v, t, now)) }})
+			v, nh := v, fnvStr(fnvOff, v.Name)
+			out = append(out, gen{labels: map[string]string{"vm": v.Name, "vc": v.VC, "instance": m.sourceOf(v.VC)}, f: func(t float64) float64 { return pick(m.qosDayH(v, nh, t, now)) }})
 		}
 	case "sanset_vm_read_iops", "sanset_vm_write_iops", "sanset_vm_read_latency_ms", "sanset_vm_write_latency_ms":
 		lat := strings.Contains(name, "latency")
@@ -179,12 +207,12 @@ func (m *Metrics) qosSeries(name, q string) ([]gen, bool) {
 			share = 0.4
 		}
 		for _, v := range m.E.VMs {
-			v := v
-			f := func(t float64) float64 { return share * m.qosDay(v, t, now).p95 }
+			v, nh := v, fnvStr(fnvOff, v.Name)
+			f := func(t float64) float64 { return share * m.qosDayH(v, nh, t, now).p95 }
 			if lat {
 				usual := strings.Contains(q, "[720h]")
 				f = func(t float64) float64 {
-					d := m.qosDay(v, t, now)
+					d := m.qosDayH(v, nh, t, now)
 					if usual {
 						return d.latUsual
 					}

@@ -293,6 +293,9 @@ func (s *Server) warmIndexes(ctx context.Context) {
 	if _, err := s.elemIndex(ref.Snap); err != nil {
 		slog.Debug("warm: element index", "err", err)
 	}
+	if err := ref.Snap.WarmImpact(ctx); err != nil { // the impact page's maps (topology/impact.go)
+		slog.Debug("warm: impact maps", "err", err)
+	}
 	if s.Metrics == nil {
 		return
 	}
