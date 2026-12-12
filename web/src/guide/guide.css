@@ -77,3 +77,5 @@
   .gx-main { max-width: none; padding: 0; }
   .gx-card { break-inside: avoid; }
 }
+.gd-diagram { display: block; width: 100%; height: auto; margin: 10px 0 6px; background: var(--gx-sand); border: 1px solid var(--gx-line); border-radius: 12px; padding: 10px; box-sizing: border-box; }
+.gx-text table th { font-weight: 600; color: var(--gx-ink); background: var(--gx-sand2); }
