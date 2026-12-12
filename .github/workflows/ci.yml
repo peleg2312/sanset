@@ -109,7 +109,8 @@ jobs:
           grep -q 'vmauth_url: https://vm01.corp.local:8428$' /tmp/external.yaml
           grep -q 'password_file: /etc/sanset/secrets/vm-password' /tmp/external.yaml
           ! helm template t deploy/helm/sanset --set victoriametrics.external.enabled=true --set victoriametrics.external.readURL=http://x 2>/dev/null
-          test "$(EXTERNAL='harvest victoriametrics' deploy/bundle/images.sh | wc -l)" -eq 1
+          # vmagent stays (writes to the site VM); VictoriaLogs (syslog events, optional) is not replaced by an external VM
+          test "$(EXTERNAL='harvest victoriametrics' deploy/bundle/images.sh | cut -d' ' -f1 | cut -d: -f1 | paste -sd' ')" = 'victoriametrics/vmagent victoriametrics/victoria-logs'
       - name: external VictoriaMetrics with a bearer token
         run: |
           helm template t deploy/helm/sanset -n sanset -f deploy/helm/ci/external-values.yaml --set victoriametrics.external.passwordKey= --set victoriametrics.external.bearerTokenKey=vm-token > /tmp/bearer.yaml
@@ -149,7 +150,7 @@ jobs:
       - name: bundle image list matches the chart
         run: |
           deploy/bundle/images.sh | tee /tmp/images.txt
-          test "$(wc -l < /tmp/images.txt)" -eq 4
+          test "$(wc -l < /tmp/images.txt)" -eq 5  # victoria-metrics, vmagent, vmauth, harvest, victoria-logs
           for img in $(cut -d' ' -f1 /tmp/images.txt); do grep -q "image: registry.local:5000/$img" /tmp/full.yaml || { echo "missing $img"; exit 1; }; done
       - name: every upstream image tag exists (the bundle build pulls them)
         run: |
