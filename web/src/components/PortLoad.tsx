@@ -18,7 +18,29 @@ export type PortLoadResp = {
   Notes?: string[];
   Changes?: { What: string; Kind: string; VC?: string; VM?: string; Host?: string; Now: number; Normal: number; Since: number; Usual?: number; IsUsual?: boolean }[];
   Timeline?: Timeline;
+  /** Behind a UCS FI (NPV): the vHBA SAN Analytics points at as the slow drainer (docs/congestion.md). */
+  Drain?: FIDrain;
 };
+
+export type DrainRank = { VC: string; Host: string; WWPN: string; HBA: string; FCID: string; MBps?: number; ECTMs?: number; Outstanding?: number; AbortsPerMin?: number; Score: number; Why?: string };
+export type FIDrain = { Read: boolean; Note?: string; Likely?: DrainRank; Ranked?: DrainRank[] | null; Text: string; Window: string };
+
+/** Which vHBA behind an FI uplink is the likely slow drainer, ranked by SAN Analytics (not by MB/s). */
+export function DrainBlock({ d }: { d: FIDrain }) {
+  const n = (v: number | undefined, unit = "") => (v == null ? "–" : `${v >= 100 ? Math.round(v) : v.toFixed(1)}${unit}`);
+  return (
+    <div className="pl-chg" aria-label="Likely slow drainer">
+      <small>Slow drainer behind this FI link (SAN Analytics, last {d.Window})</small>
+      <p className={d.Likely ? "pl-lead" : "note"}>{d.Likely ? <><b>{d.Likely.Host ? <Link to={`/hosts/${enc(d.Likely.VC)}/${enc(d.Likely.Host)}`}>{d.Likely.Host}</Link> : d.Likely.WWPN}</b> {d.Text.replace(/^likely slow drainer: \S+ /, "")}</> : d.Text}</p>
+      {d.Ranked && d.Ranked.length > 1 && (
+        <table className="pl-t"><thead><tr><th>Host</th><th>vHBA</th><th className="n" title="Exchange completion time: command to status, as the switch sees it">ECT ms</th><th className="n" title="I/Os in flight, average">Outstanding</th><th className="n">MB/s</th><th className="n">Aborts/min</th></tr></thead>
+          <tbody>{d.Ranked.map((r) => <tr key={r.WWPN} className={d.Likely?.WWPN === r.WWPN ? "hot" : undefined} title={r.Why}><td>{r.Host || "–"}</td><td className="mono muted" title={r.WWPN}>{r.HBA || r.WWPN}</td><td className="n">{n(r.ECTMs)}</td><td className="n">{n(r.Outstanding)}</td><td className="n">{n(r.MBps)}</td><td className="n">{n(r.AbortsPerMin)}</td></tr>)}</tbody>
+        </table>
+      )}
+      <span className="note">Ranked by how long each vHBA keeps I/Os open for the data it moves, not by who moves the most.</span>
+    </div>
+  );
+}
 
 /** One "What changed" line: "app-na-lun: 3,237 MB/s since 10:05, normal 24 MB/s (+3,213)". */
 function ChangeLine({ c }: { c: NonNullable<PortLoadResp["Changes"]>[number] }) {
@@ -113,6 +135,7 @@ export function PortLoad({ sw, port }: { sw: string; port: string }) {
     <div className="pl" aria-label="Who drives the load">
       <h3>Who drives the load</h3>
       {d.FI && <p className="note">Behind UCS fabric interconnect <Link to={fiLink(dom, side)}>{dom} FI-{side}</Link>{d.PortChannel ? <> over {d.PortChannel}</> : null}: {num(d.HostsTotal)} ESXi host{d.HostsTotal === 1 ? " uses" : "s share"} this link, so each host's own HBA numbers show who uses it.</p>}
+      {d.Drain && <DrainBlock d={d.Drain} />}
       {stands && <p className="pl-lead"><b>{top.VM}</b> on {top.Host} moves {mb(top.MBps)} MB/s, more than twice any other VM here.</p>}
       {(d.Changes?.length || d.Timeline) ? (
         <div className="pl-chg" aria-label="What changed">

@@ -114,6 +114,7 @@ WHERE NOT EXISTS (SELECT 1 FROM seen s WHERE s.host_id = z.host_id AND s.array =
 		Fix:   "Split it into one zone per host HBA, or turn it into a peer zone.",
 		sql: `SELECT CASE z.site WHEN '' THEN '' ELSE z.site || '/' END || z.fabric || '/' || z.name, count(*) || ' host HBAs in one zone (VSAN ' || COALESCE(z.vsan, 0) || ')', 'fabric:' || CASE z.site WHEN '' THEN '' ELSE z.site || '/' END || z.fabric
 FROM zones z JOIN zone_members m ON m.zone_id = z.id JOIN hbas b ON b.wwpn = m.wwpn
+WHERE NOT EXISTS (SELECT 1 FROM zone_smart s WHERE s.site = z.site AND s.fabric = z.fabric AND s.vsan = z.vsan AND s.enabled = 1)
 GROUP BY z.id HAVING count(DISTINCT m.wwpn) > 1`},
 	{ID: "zone_no_target", Area: "zoning", Severity: "warn", needs: "zones",
 		Title: "Zone with no array port",
@@ -266,6 +267,9 @@ func runChecks(w *writer, at string) {
 	mp := w.mpNeeds()
 	var nPmon int
 	q("SELECT count(*) FROM pmon_switches", &nPmon)
+	var nSmart, nFCA int
+	q("SELECT count(*) FROM zone_smart", &nSmart)
+	q("SELECT count(*) FROM fcalias_db_read", &nFCA)
 	var nMask int
 	q("SELECT (SELECT count(*) FROM pmax_masking_read) + (SELECT count(*) FROM (SELECT 1 FROM ontap_lun_maps LIMIT 1))", &nMask)
 	for _, c := range Checks {
@@ -287,6 +291,10 @@ func runChecks(w *writer, at string) {
 			ran, note = nPF > 0, "needs a PowerFlex system"
 		case "mask":
 			ran, note = nMask > 0 && nZones > 0, "needs zones and the masking (Unisphere masking views, or NetApp igroups and LUN maps)"
+		case "smart":
+			ran, note = nSmart > 0 && nZones > 0, "needs smart zoning per VSAN (show zone status, or the running-config copy) and zones"
+		case "fcalias":
+			ran, note = nFCA > 0, "needs the fcalias database (show fcalias, or the running-config copy)"
 		case "pmon":
 			ran, note = nPmon > 0, "needs a running-config backup of an MDS switch"
 		default:

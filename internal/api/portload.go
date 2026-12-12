@@ -38,6 +38,9 @@ type PortLoad struct {
 	// busiest VMs' MB/s, each with when it rose and its normal before.
 	Changes  []LoadChange  `json:",omitempty"`
 	Timeline *LoadTimeline `json:",omitempty"`
+	// Drain: behind a UCS FI (NPV), which vHBA is the likely slow drainer,
+	// from SAN Analytics per initiator (fidrain.go). Nil: not an FI port.
+	Drain *FIDrain `json:",omitempty"`
 }
 
 // LoadChange is one number that rose: Now against Normal (the median
@@ -108,9 +111,19 @@ type errBadArg string
 func (e errBadArg) Error() string { return "give " + string(e) }
 
 func (s *Server) loadPortLoad(ctx context.Context, t *topology.Snapshot, sw, port string) (*PortLoad, error) {
+	out, ports, err := portHostsOf(ctx, t, sw, port)
+	if err != nil {
+		return nil, err
+	}
+	return s.portLoadNumbers(ctx, t, out, sw, port, ports)
+}
+
+// portHostsOf is the port's port-channel and the hosts logged in through it
+// (and, behind a UCS FI, the vHBAs pinned to it): no metrics read.
+func portHostsOf(ctx context.Context, t *topology.Snapshot, sw, port string) (*PortLoad, []string, error) {
 	d, err := t.SwitchPage(ctx, sw)
 	if err != nil {
-		return nil, httpErr{http.StatusNotFound, errBadArg("a switch SANset knows")}
+		return nil, nil, httpErr{http.StatusNotFound, errBadArg("a switch SANset knows")}
 	}
 	out := &PortLoad{Switch: sw, Port: port, Hosts: []LoadHost{}, VMs: []LoadVM{}}
 	ports := []string{port}
@@ -186,13 +199,22 @@ func (s *Server) loadPortLoad(ctx context.Context, t *topology.Snapshot, sw, por
 			}
 		}
 	}
+	out.HostsTotal = len(out.Hosts)
+	return out, ports, nil
+}
+
+// portLoadNumbers adds the members' load, each host's MB/s, the busiest VMs,
+// what changed and, behind a UCS FI, the likely slow drainer (fidrain.go).
+func (s *Server) portLoadNumbers(ctx context.Context, t *topology.Snapshot, out *PortLoad, sw, port string, ports []string) (*PortLoad, error) {
 	byWWPN := map[string]*LoadHost{}
 	for i := range out.Hosts {
 		byWWPN[strings.ToLower(out.Hosts[i].WWPN)] = &out.Hosts[i]
 	}
-	out.HostsTotal = len(out.Hosts)
 	if s.Metrics == nil {
 		return out, nil
+	}
+	if out.FI != "" {
+		out.Drain = s.fiDrain(ctx, t, sw, out.Hosts)
 	}
 	// Members side by side: busy and TxWait now.
 	if len(out.Members) > 0 {

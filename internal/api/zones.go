@@ -41,10 +41,13 @@ func (s *Server) zoneIndex(t *topology.Snapshot) (*zoneIdx, error) {
 				who := x.WhoIs(w)
 				b.WriteString("\n" + w + "\n" + x.AliasOf(z.Dom(), w) + "\n" + who.Text)
 			}
+			for _, a := range z.FCAliases { // fcalias names (smart zoning sites zone by fcalias, not device-alias)
+				b.WriteString("\n" + a)
+			}
 			out.zoneText[i] = strings.ToLower(b.String())
 		}
 		for i, d := range x.Devices {
-			out.devText[i] = strings.ToLower(strings.Join([]string{d.WWPN, d.Alias, d.Text, d.Switch, d.Port, d.FCID}, "\n"))
+			out.devText[i] = strings.ToLower(strings.Join([]string{d.WWPN, d.Alias, d.Text, d.Switch, d.Port, d.FCID, d.FCAlias}, "\n"))
 		}
 		return out, nil
 	})
@@ -348,7 +351,7 @@ func sortDevices(rows []topology.EndDevice, by string) {
 	case "wwpn":
 		key = func(d topology.EndDevice) string { return d.WWPN }
 	case "alias":
-		key = func(d topology.EndDevice) string { return strings.ToLower(d.Alias) }
+		key = func(d topology.EndDevice) string { return strings.ToLower(d.Alias + d.FCAlias) }
 	case "what":
 		key = func(d topology.EndDevice) string { return strings.ToLower(d.Kind + "\x00" + d.Text) }
 	case "vsan":

@@ -130,6 +130,23 @@ the MDS and smart zoning. The demo follows it as far as is safe:
   (shared by every host of the FI) and rewording their verdicts. The API already reads an F port-channel with
   many logins as an FI (`attached`: "UCS FI uplink (N logins)"; docs/ucs.md lanes), so the change is in the
   demo and its cases.
+- NPV, done for one domain (`npv.go`, 2026-12-12): maof's third UCS domain (`e.npvDom`, `ucs-dc3` in the full demo)
+  is NPV-correct: its vHBAs log in (FDISC) on the FI's F port-channel (`port-channel1NN`) next to the FI's own
+  uplink logins, with no MDS port of their own; analytics is on that port-channel. The other domains keep a
+  host port each (the cases above). Planted there: a slow drainer behind FI-A's port-channel (`NPVCase`): the
+  port-channel waits on credits at 28 % busy (slow drain), and SAN Analytics shows one vHBA with ECT +38 ms,
+  24 I/Os open and 2.4 aborts/min at about 60 IOPS, while another host on the same link is the heaviest talker
+  at normal ECT. Congestion, Congestion > Protection, the port's "Who drives the load" and the FI page name
+  that host ("likely slow drainer: ..."). `TestDemoFIDrainAndSmartZones` (internal/api).
+- maof has no ISLs now, as at Gilad's site: the busy-ISL pair is fn's fabric B (`mds-b-04`/`mds-b-05`) whenever
+  the estate has fn hosts (the full demo); a small test estate without fn hosts keeps it on `mds-b-01`/`02`.
+- Smart zoning and fcalias (`smartzones.go`): every switch reports smart zoning on per VSAN, every zone member
+  carries its role (host HBAs init, array ports target) and an fcalias (`fca_<host>_hbaN`,
+  `fca_<array>_<port>`), and each fabric's fcalias database comes with the zones. The NPV domain has a
+  multi-host cluster zone (`zc_<domain>_cluster_a`), legal under smart zoning. Planted mistakes (`SmartCase`):
+  on `mds-a-02` one zone with an array port without a role and one with a host HBA tagged target; dr fabric A
+  with smart zoning off while its zones give roles (full demo); in maof fabric A's fcalias database an fcalias no
+  zone uses whose pWWN logs in nowhere, and an empty one.
 
 ## A vCenter read directly, next to Aria
 

@@ -33,7 +33,7 @@ function what(d: EndDevice) {
 
 const col = createColumnHelper<EndDevice>();
 const columns = [
-  col.accessor("WWPN", { id: "wwpn", header: "WWPN", size: 210, meta: { title: "The SAN address of this HBA or array port. Below it, the friendly name (device-alias) if the SAN team set one" }, cell: (c) => <><span className="mono">{c.getValue()}</span><span className="sub">{c.row.original.Alias ? <>alias <span className="mono">{c.row.original.Alias}</span></> : "no device-alias"}</span></> }),
+  col.accessor("WWPN", { id: "wwpn", header: "WWPN", size: 210, meta: { title: "The SAN address of this HBA or array port. Below it, the friendly name (device-alias) if the SAN team set one" }, cell: (c) => <><span className="mono">{c.getValue()}</span><span className="sub">{c.row.original.Alias ? <>alias <span className="mono">{c.row.original.Alias}</span></> : c.row.original.FCAlias ? <>fcalias <span className="mono">{c.row.original.FCAlias}</span></> : "no device-alias or fcalias"}</span></> }),
   col.accessor("Text", { id: "what", header: "What it is", size: 250, cell: (c) => what(c.row.original) }),
   col.accessor("Port", {
     id: "port", header: "Switch port", size: 170, cell: (c) => {

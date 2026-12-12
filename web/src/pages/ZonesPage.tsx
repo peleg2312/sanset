@@ -28,6 +28,9 @@ export const zoneFlags: [string, string, string, "crit" | "warn" | "info"][] = [
   ["single_member", "One member", "A zone with one member does nothing", "warn"],
   ["multi_initiator", "Several hosts", "More than one initiator: Cisco advises one initiator per zone, or smart zoning", "info"],
   ["unresolved", "Not resolved", "A member given by device-alias, FCID or interface that matches no login and no alias", "warn"],
+  ["no_role", "Member with no role", "Smart zoning is on: a member given no role (init or target) acts as both, so the hosts in the zone are zoned to each other", "warn"],
+  ["wrong_role", "Wrong role", "Smart zoning: a host HBA tagged target, or an array port tagged init", "warn"],
+  ["roles_ignored", "Roles ignored", "Roles are given, but smart zoning is off on the VSAN: every member is zoned to every other", "warn"],
 ];
 const flagInfo = Object.fromEntries(zoneFlags.map(([k, l, t, s]) => [k, { l, t, s }]));
 
@@ -44,7 +47,7 @@ function columns(keep: string) {
     col.accessor("Name", {
       id: "name", header: "Zone", size: 280, cell: (c) => {
         const z = c.row.original;
-        return <><a className="mono zn-name" href={href(zoneLink(z, keep))} title={`Open ${z.Name}`}><b>{z.Name}</b></a><span className="sub">{z.Zoneset || "no zoneset name"}</span></>;
+        return <><a className="mono zn-name" href={href(zoneLink(z, keep))} title={`Open ${z.Name}`}><b>{z.Name}</b></a><span className="sub">{z.Zoneset || "no zoneset name"}{z.Smart === "on" ? " · smart zoning" : ""}{z.FCAliases?.length ? ` · fcalias ${z.FCAliases.slice(0, 2).join(", ")}${z.FCAliases.length > 2 ? ` +${z.FCAliases.length - 2}` : ""}` : ""}</span></>;
       },
     }),
     col.accessor("Fabric", { id: "fabric", header: "Fabric", size: 90, cell: (c) => <>{fabTag(c.row.original.Fabric, c.row.original.Site)}<span className="sub">VSAN {c.row.original.VSAN}</span></> }),
@@ -198,6 +201,7 @@ function ZonePanel({ fabric, vsan, zone, onClose, keep }: { fabric: string; vsan
               <div><small>Hosts</small><b>{num(d.Initiators)}</b></div>
               <div title="Array ports and other members that are not host HBAs"><small>Targets</small><b>{num(d.Targets)}</b></div>
               <div><small>Logged in</small><b className={d.LoggedIn < d.Members ? "warn" : undefined}>{num(d.LoggedIn)} of {num(d.Members)}</b></div>
+              <div title="Smart zoning on this VSAN (show zone status, or the switch's running-config copy)"><small>Smart zoning</small><b>{d.Smart === "on" ? "on" : d.Smart === "off" ? "off" : "not read"}</b></div>
             </div>
             {d.Flags.length > 0 ? (
               <ul className="zn-why">{d.Flags.map((k) => <li key={k}><span className={`tag ${flagInfo[k]?.s ?? "info"}`}>{flagInfo[k]?.l ?? k}</span> {flagInfo[k]?.t}</li>)}</ul>
@@ -211,9 +215,9 @@ function ZonePanel({ fabric, vsan, zone, onClose, keep }: { fabric: string; vsan
                     <tr key={`${m.WWPN}|${m.GivenAs}|${i}`}>
                       <td>
                         {m.WWPN ? <span className="mono">{m.WWPN}</span> : <span className="warn">not resolved</span>}
-                        <span className="sub">{m.Given === "pwwn" ? (m.Alias ? <>alias <span className="mono">{m.Alias}</span></> : "by pWWN") : <>by {givenText[m.Given] ?? m.Given} <span className="mono">{m.Given === "device-alias" ? m.GivenAs : m.GivenAs.replace(/ swwn .*/, "")}</span>{m.Given !== "device-alias" && m.Alias ? <>, alias <span className="mono">{m.Alias}</span></> : null}</>}</span>
+                        <span className="sub">{m.FCAlias ? <>fcalias <span className="mono">{m.FCAlias}</span></> : m.Given === "pwwn" ? (m.Alias ? <>alias <span className="mono">{m.Alias}</span></> : "by pWWN") : <>by {givenText[m.Given] ?? m.Given} <span className="mono">{m.Given === "device-alias" ? m.GivenAs : m.GivenAs.replace(/ swwn .*/, "")}</span>{m.Given !== "device-alias" && m.Alias ? <>, alias <span className="mono">{m.Alias}</span></> : null}</>}</span>
                       </td>
-                      <td><WhatCell m={m} />{m.WWPN && m.Zones > 1 && <span className="sub">in {num(m.Zones)} zones</span>}</td>
+                      <td><WhatCell m={m} />{m.Role ? <span className={`sub${(m.Role === "target" && m.Initiator && m.Kind !== "storage") || (m.Role === "init" && m.Kind === "storage") ? " warn" : ""}`}>role {m.Role}</span> : d.Smart === "on" && m.WWPN ? <span className="sub warn">no role: acts as both</span> : null}{m.WWPN && m.Zones > 1 && <span className="sub">in {num(m.Zones)} zones</span>}</td>
                       <td>{m.WWPN ? where(m.Logins) : <span className="muted">–</span>}</td>
                     </tr>
                   ))}

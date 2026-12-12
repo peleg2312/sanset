@@ -36,6 +36,19 @@ Array ports are PowerMax front-end ports (from Unisphere, or the EMC OUI) and Ne
 port with several logins is a UCS fabric interconnect uplink. Each row also shows the worst 15 minutes of
 TxWait in the last 24 hours.
 
+## Behind an FI (NPV): the likely slow drainer
+
+With the FIs in NPV mode every server vHBA logs in on the FI's F port-channel, so slow drain there names
+no host. For a slow-drain culprit that is an FI uplink, the Congestion page, Congestion > Protection, the
+port's "Who drives the load" panel and the FI page rank the vHBAs behind it (logins on the port-channel,
+plus vHBAs UCS pins to it) by the SAN Analytics numbers already stored per path (`sanset_mds_path_*`, last
+30 minutes, summed per initiator FCID on that switch): exchange completion time against the median of the
+vHBAs behind the port, outstanding I/Os for the MB/s moved, and aborts/failures. The likely slow drainer is
+the one well above the others (ECT at least 2x the median and 2 ms more, or 3x the outstanding I/Os per MB/s,
+or an abort a minute) and clearly ahead of the next; the heaviest talker with normal ECT is not it. Without
+analytics on the switch: "SAN Analytics not enabled on this switch"; analytics on but no rows for those
+vHBAs: "analytics not enabled on this port?". No new call to any switch (`internal/api/fidrain.go`).
+
 ## Not covered yet (needs `sanset probe` on site first)
 
 - OBFL history (`show logging onboard txwait`): congestion before SANset started polling.

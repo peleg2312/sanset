@@ -17,6 +17,7 @@ import { SortTh, sortRows } from "../components/SortTh";
 import { matchText } from "../components/listFilter";
 import { Purpose } from "../components/Purpose";
 import { Crumbs } from "../components/Crumbs";
+import { FIDrainLine } from "../components/FIDrainLine";
 
 // One UCS fabric interconnect (docs/ucs.md): its FC uplinks to the MDS, its SAN
 // port-channels, open faults and the server vHBAs it carries. UCS gives states,
@@ -154,6 +155,7 @@ export function FIPage() {
               </tbody>
             </table>
           </div>
+          {pcs.filter((p) => p.Switch && p.SwitchPort).map((p) => <FIDrainLine key={`d${p.ID}`} sw={p.Switch} port={p.SwitchPort} />)}
         </section>
       )}
 

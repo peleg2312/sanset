@@ -26,6 +26,12 @@ Page: **Health checks** (`/checks`). API: `GET /api/checks?area=`,
 | masked_one_fabric | warning | masked devices zoned on one fabric only: the other fabric's HBA is masked but has no zone to their ports |
 | zoned_not_masked | note | host HBAs on a fabric zoned to an array whose masking holds none of them: leftover zone, or HBA missing from the initiator group |
 | zone_multi_initiator | note | zone with more than one host HBA (not single-initiator) |
+| zone_smart_no_role | warning | smart zoning on for the VSAN, roles used in it, but a member of the zone has no role: it acts as both (hosts zoned to each other). Not run until smart zoning per VSAN is read (show zone status or the running-config copy). zone_multi_initiator skips VSANs with smart zoning on |
+| zone_smart_role_wrong | warning | smart-zoning role does not match the device: a host HBA tagged target, or an array port tagged init |
+| zone_smart_off | warning | smart zoning off on a VSAN whose zones give roles (ignored) or hold several host HBAs |
+| fcalias_unused | note | fcalias in the fcalias database that no active zone uses (only on fabrics whose zoneset names its fcalias members) |
+| fcalias_dead_member | warning | fcalias pWWN with no FLOGI/FDISC on any polled switch (not run while a configured switch is unread) |
+| fcalias_empty | note | fcalias with no member |
 | zone_no_target | warning | zone with one member, or only initiators (ESXi HBAs, UCS vHBAs, PowerMax initiator group members) |
 | zone_member_offline | warning | zone member logged in nowhere |
 | array_port_fan_in | note | array port zoned with more than 64 host HBAs |

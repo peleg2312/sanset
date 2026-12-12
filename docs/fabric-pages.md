@@ -172,6 +172,20 @@ switch command.
   `fabric` is the letter or `site/letter`; `site=` scopes as everywhere. Each
   answer has a `Summary` (counts per flag or kind and fabric, zonesets and when
   they were read); `limit=0` returns only that.
+- Smart zoning and fcalias (2026-12-12): each zone row says "smart zoning" when it is on for its VSAN and the
+  fcalias names its members were given by; the zone panel and the zone page (`/o/mds-zone`) show smart zoning
+  on/off/not read, each member's role (init, target, both; "no role: acts as both" in a smart VSAN, "wrong for
+  this device" for a host HBA tagged target or an array port tagged init) and its fcalias. New flags: **Member
+  with no role**, **Wrong role**, **Roles ignored** (roles given, smart zoning off). **Several hosts** is not
+  flagged in a VSAN with smart zoning on. End devices show the fcalias when there is no device-alias; search
+  finds zones and devices by fcalias name. Sources, no new call: roles from the active zoneset (text: the
+  word after the member, `init|initiator|target|both`; an fcalias line's role is its members'; JSON: a
+  `dev_type`/`devtype`/`role` key on the member or its fcalias row, **check on site**); smart zoning per VSAN
+  from `show zone status` in the health read (`smart-zoning: enabled`, JSON key containing `smart_zoning`,
+  **check on site**), else the newest running-config copy (`zone smart-zoning enable vsan N`); the fcalias
+  database from `show fcalias` (read only when the zoneset leaves an fcalias unexpanded), else the running-config
+  copy. Tables `zone_smart`, `zone_roles`, `zone_fcalias`, `fcaliases`, `fcalias_db_read`, `zonesmart_rows`
+  (no schema bump). Checks: docs/checks.md (`zone_smart_*`, `fcalias_*`).
 - Data: the topology build now also keeps the device-alias database
   (`device_aliases`) and how each member not given by pWWN was given
   (`zone_refs`, with `''` for unresolved), without a schema bump; an older

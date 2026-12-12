@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -61,12 +62,32 @@ func objZone(ctx context.Context, s *Server, t *topology.Snapshot, q url.Values,
 	p.Up = []ObjLink{{Kind: "Fabric", Name: fl, Href: "/zones?fabric=" + url.QueryEscape(z.Fabric)}}
 	p.Facts = []ObjFact{{Label: "Fabric", Value: z.Fabric}, {Label: "VSAN", Value: strconv.Itoa(z.VSAN)}, {Label: "Zoneset", Value: z.Zoneset},
 		{Label: "Initiators", Value: strconv.Itoa(z.Initiators)}, {Label: "Targets", Value: strconv.Itoa(z.Targets)}}
+	switch z.Smart {
+	case "on":
+		p.Facts = append(p.Facts, ObjFact{Label: "Smart zoning", Value: fmt.Sprintf("on for VSAN %d (%d members with a role, %d without)", z.VSAN, z.WithRole, z.NoRole)})
+	case "off":
+		p.Facts = append(p.Facts, ObjFact{Label: "Smart zoning", Value: fmt.Sprintf("off for VSAN %d", z.VSAN)})
+	default:
+		p.Facts = append(p.Facts, ObjFact{Label: "Smart zoning", Value: "not read"})
+	}
+	if len(z.FCAliases) > 0 {
+		p.Facts = append(p.Facts, ObjFact{Label: "fcaliases", Value: strings.Join(z.FCAliases, ", ")})
+	}
 	if len(z.Flags) > 0 {
 		p.Facts = append(p.Facts, ObjFact{Label: "Flags", Value: strings.Join(z.Flags, ", "), Tone: "warn"})
 	}
+	if slices.Contains(z.Flags, topology.ZoneNoRole) {
+		p.Problems = append(p.Problems, ObjLine{Tone: "warn", Text: fmt.Sprintf("%d members have no smart-zoning role: they act as both, so the hosts in this zone are zoned to each other.", z.NoRole)})
+	}
+	if slices.Contains(z.Flags, topology.ZoneWrongRole) {
+		p.Problems = append(p.Problems, ObjLine{Tone: "warn", Text: fmt.Sprintf("%d members carry a role that does not match the device (host HBA tagged target, or array port tagged init).", z.WrongRole)})
+	}
+	if slices.Contains(z.Flags, topology.ZoneRolesIgnored) {
+		p.Problems = append(p.Problems, ObjLine{Tone: "warn", Text: fmt.Sprintf("Roles are given, but smart zoning is off on VSAN %d: the switch ignores them.", z.VSAN)})
+	}
 	p.Actions = []ObjLink{{Name: "On the Zones page", Href: zl}}
 	tb := ObjTable{Key: "members", Title: "Members", Total: len(d.List), Open: true,
-		Cols: []ObjCol{{Key: "who", Label: "What it is"}, {Key: "alias", Label: "Alias"}, {Key: "given", Label: "Zoned as"}, {Key: "wwpn", Label: "pWWN"}, {Key: "at", Label: "Logged in at"}, {Key: "zones", Label: "Zones it is in", Unit: "count"}}}
+		Cols: []ObjCol{{Key: "who", Label: "What it is"}, {Key: "alias", Label: "Alias"}, {Key: "role", Label: "Role"}, {Key: "given", Label: "Zoned as"}, {Key: "wwpn", Label: "pWWN"}, {Key: "at", Label: "Logged in at"}, {Key: "zones", Label: "Zones it is in", Unit: "count"}}}
 	switches := map[string]bool{}
 	for _, m := range d.List {
 		who := cText(m.Text)
@@ -94,7 +115,21 @@ func objZone(ctx context.Context, s *Server, t *topology.Snapshot, q url.Values,
 		} else if m.WWPN != "" {
 			p.Problems = append(p.Problems, ObjLine{Tone: "warn", Text: fmt.Sprintf("Member %s (%s) is not logged in to any polled switch.", orBlank(m.Alias, m.WWPN), m.Text)})
 		}
-		row := ObjRow{Cells: []ObjCell{who, cText(m.Alias), cText(m.Given + " " + m.GivenAs), cText(m.WWPN), at, cNum(float64(m.Zones))}}
+		alias, given := m.Alias, m.Given+" "+m.GivenAs
+		if m.FCAlias != "" {
+			given = "fcalias " + m.FCAlias
+			if alias == "" {
+				alias = m.FCAlias
+			}
+		}
+		role := cText(m.Role)
+		switch {
+		case m.Role == "" && z.Smart == "on" && m.WWPN != "":
+			role = ObjCell{Text: "none (acts as both)", Tone: "warn"}
+		case m.Role == "target" && m.Initiator && m.Kind != topology.DevStorage, m.Role == "init" && m.Kind == topology.DevStorage:
+			role = ObjCell{Text: m.Role + " (wrong for this device)", Tone: "warn"}
+		}
+		row := ObjRow{Cells: []ObjCell{who, cText(alias), role, cText(given), cText(m.WWPN), at, cNum(float64(m.Zones))}}
 		if at.Tone == "warn" {
 			row.Tone = "warn"
 		}

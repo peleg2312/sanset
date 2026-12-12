@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -70,6 +71,9 @@ type Estate struct {
 	NAVols     []NAVol                        // every ONTAP volume Harvest reports (sizes for right-sizing)
 	ISLCase    [3]string                      // the busy ISL's switch, its greedy host and a slowed host (noisy neighbours)
 	islPair    [2]string                      // the demo's only ISL: between these two fabric B switches (neighbours.go)
+	npvDom     string                         // the UCS domain whose vHBAs log in NPV-correct, on the FI's F port-channel (npv.go)
+	NPVCase    NPVCase                        // its slow-drain vHBA behind the FI uplink (npv.go)
+	SmartCase  SmartCase                      // smart zoning and fcalias planted mistakes (smartzones.go)
 	PortNorm   PortNorm                       // ports planted off their hour-of-week normal (portnorms.go)
 	PCUneven   [3]string                      // the uneven port-channel: switch, port-channel, the member carrying the load (portchannel.go)
 	FIs        []FIInfo                       // UCS fabric interconnects: uplink loads, errors, faults (fi.go)
@@ -114,6 +118,7 @@ type FlowInfo struct {
 	Hot                  float64 // extra ms now, from the storage group
 	FabricMs             float64 // extra ms lost in the fabric (0 = none)
 	PathMs               float64 // extra ms on this path only, steady (the degraded path, pathlatency.go)
+	Drain                bool    // the slow-drain vHBA behind an FI uplink: slow ECT, I/Os held open (npv.go)
 	IOPS                 float64
 }
 
@@ -291,9 +296,19 @@ func Build(sc Scale) *Estate {
 	}
 	loginN := map[string]int{}
 	portOf := map[string]int{} // wwpn -> index in e.Ports
+	npvPC := ""                // set: the vHBA FDISCs on this F port-channel (NPV, npv.go), no port of its own
 	login := func(sw, wwpn string, vsan int) string {
 		var p string
 		target := strings.HasPrefix(wwpn, "50:") || strings.Contains(wwpn, ":00:a0:98:")
+		if npvPC != "" && !target {
+			loginN[sw]++
+			fcids[wwpn] = fmt.Sprintf("0x%02x%04x", swDomain[sw], loginN[sw])
+			fab[sw].Logins = append(fab[sw].Logins, mds.Login{Port: npvPC, VSAN: vsan, FCID: fcids[wwpn], WWPN: wwpn})
+			if analyticsSwitch(sw) && !slices.Contains(fab[sw].AnalyticsPorts, npvPC) {
+				fab[sw].AnalyticsPorts = append(fab[sw].AnalyticsPorts, npvPC)
+			}
+			return npvPC
+		}
 		if target { // array ports sit on the last module
 			arrayPortN[sw]++
 			p = fmt.Sprintf("fc9/%d", arrayPortN[sw])
@@ -512,6 +527,10 @@ func Build(sc Scale) *Estate {
 			ucsDom[dom] = &ucs.Inventory{Domain: dom, Source: "ucs-central", Version: "2.0(1q)", Collected: time.Now()}
 			e.fiSite[dom] = vcSite(vc)
 			e.fiSw[dom] = siteDoms[domSite] // the site's domains take its switches in turn
+			// maof's third domain: NPV-correct logins (npv.go).
+			if e.npvDom == "" && domSite == 0 && siteDoms[domSite] == 2 {
+				e.npvDom = dom
+			}
 			siteDoms[domSite]++
 			for _, side := range []string{"A", "B"} {
 				for p := 1; p <= 8; p++ {
@@ -538,7 +557,9 @@ func Build(sc Scale) *Estate {
 				// The vHBA logs in on the switch its FI's port-channel lands on
 				// (NPV): every zone keeps initiator and target on one switch.
 				sw := e.fiSwitch(swNames[f], dom)
+				npvPC = e.npvPortChannel(dom)
 				hp := login(sw, wwpn, 10+10*f)
+				npvPC = ""
 				e.swOf[wwpn] = sw
 				// Fault: one HBA logged in but zoned nowhere.
 				if name == unzonedHost && f == 0 {
@@ -712,6 +733,11 @@ func Build(sc Scale) *Estate {
 	// (neighbours.go, docs/demo.md): mds-b-01 and mds-b-02, joined by
 	// port-channel1 and port-channel2, "show topology" read on every switch.
 	e.islPair = [2]string{swNames[1][0], swNames[1][1]}
+	// maof has no ISLs, as at Gilad's site: with fn's hosts in the estate the
+	// pair is fn's fabric B switches (small test estates have no fn hosts).
+	if fnHosts := slices.Contains(slices.Collect(maps.Values(e.fiSite)), 1); fnHosts && len(swNames[1]) >= 5 {
+		e.islPair = [2]string{swNames[1][3], swNames[1][4]}
+	}
 	for j, n := range e.islPair {
 		peer := e.islPair[1-j]
 		for i := 1; i <= 2; i++ {
@@ -747,6 +773,7 @@ func Build(sc Scale) *Estate {
 	}
 	e.hotspots(portOf)
 	e.fiCases(portOf)
+	e.npvDrainCase() // the slow drainer behind an NPV FI uplink (npv.go)
 	e.pcMemberLoad()
 	e.versions(portOf)
 	e.netappVolumes()
@@ -757,6 +784,7 @@ func Build(sc Scale) *Estate {
 	e.ontapInventory()
 	e.pmaxMasking()   // masking views, port and initiator groups (pmax_masking.go)
 	e.zoneMaskCases() // zoned vs masked health check cases (zonemask.go)
+	e.smartZones()    // smart zoning roles, fcalias names and their planted mistakes (smartzones.go)
 	e.emsCases()
 	e.fillMultipath()
 	e.Inputs.EMS = e.EMSEvents(time.Now())
