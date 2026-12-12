@@ -116,8 +116,8 @@ func equalFoldVC(a, b string) bool {
 	return strings.EqualFold(a, b) || strings.EqualFold(sa, sb)
 }
 
-// vcenterVM answers GET /ondemand/vcenter/vm?vc=&vm=: one VM's last 5
-// minutes of 20-second samples, through the per-source live-read queue
+// vcenterVM answers GET /ondemand/vcenter/vm?vc=&vm=[&window=1h]: one VM's
+// last 5 minutes (or hour) of 20-second samples, through the per-source live-read queue
 // (coalesced, cached 30 s, at most 30 reads a minute per vCenter).
 // ?check=1 only says whether a vcenter source covers the VM (no call).
 func (c *Collector) vcenterVM(w http.ResponseWriter, r *http.Request) {
@@ -137,11 +137,17 @@ func (c *Collector) vcenterVM(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := col.FindVM(vm)
-	key := "vcvm|" + name + "|" + v.MOID
+	// window=1h: the VM chart's 1 h view at 20 s (vcenter.LiveHour); else
+	// the live panel's last 5 minutes.
+	window := vcenter.LiveWindow
+	if q.Get("window") == "1h" {
+		window = vcenter.LiveHour
+	}
+	key := "vcvm|" + name + "|" + v.MOID + "|" + window.String()
 	val, err := c.od.get(key, c.od.guard(name, func() (any, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), ondemandTimeout)
 		defer cancel()
-		return col.Live(ctx, v.MOID, time.Now())
+		return col.LiveFor(ctx, v.MOID, time.Now(), window)
 	}))
 	odAnswer(w, val, err)
 }

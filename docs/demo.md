@@ -136,6 +136,6 @@ the MDS and smart zoning. The demo follows it as far as is safe:
 The demo configures one `vcenter` source, `vcsa-prod-03` (internal/demo/vcdirect.go), for the vCenter of the same
 name; the other 13 vCenters stay on Aria. That is how a site that combines both looks. While it is configured,
 Aria no longer reports vcsa-prod-03 (Sources: Aria covers 13 vCenters, vCenter 1), its VM and host series carry
-the vcenter source as `instance`, they keep coming when Aria goes down, and the VM page shows "Live, 20 s"
-(last 5 minutes from vCenter) for its VMs only. Try `app-host-cpu` (the CPU ready case): CPU view of the chart,
-"Worst 5 min" line, and the live panel.
+the vcenter source as `instance`, they keep coming when Aria goes down, and the VM page's chart draws the last hour at 20 s
+for its VMs only. Try `app-host-cpu` (the CPU ready case): CPU view of the chart,
+"Worst 5 min" line, the last hour at 20 s.

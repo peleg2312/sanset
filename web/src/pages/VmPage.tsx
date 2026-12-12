@@ -13,7 +13,6 @@ import { PathObjects, SanPath, devName, diskHealth, disksOf, pathProblems, type 
 import { VmDiskChart } from "../components/VmDiskChart";
 import { LatencyBudget } from "../components/LatencyBudget";
 import { VmLoadFor } from "../components/VmLoad";
-import { VmLive } from "../components/VmLive";
 import { Diagnosis, causeLabel, useDiagnosis, type PathRisk } from "../components/Diagnosis";
 import { hopsQ, vmQ } from "../queries";
 import "./vm.css";
@@ -181,8 +180,6 @@ function VmPageNow() {
 
       {/* Load: IOPS, MB/s and latency now, read and write. */}
       <VmLoadFor vc={vc} name={name} hops={hops} />
-      {/* Live, 20 s: only where a vcenter source has this VM. */}
-      <VmLive vc={vc} name={name} />
       {/* What changed: when it began and what rose with it. */}
       <VmRises vc={vc} name={name} range={range} />
 

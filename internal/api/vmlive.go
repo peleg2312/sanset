@@ -22,6 +22,9 @@ type VMLive struct {
 
 func (s *Server) vmLive(w http.ResponseWriter, r *http.Request) {
 	q := url.Values{"vc": {r.PathValue("vc")}, "vm": {r.PathValue("name")}}
+	if r.URL.Query().Get("window") == "1h" { // the VM chart's 1 h view at 20 s
+		q.Set("window", "1h")
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	// Covered first (no call to vCenter): a VM no vcenter source has is a

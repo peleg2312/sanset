@@ -134,9 +134,12 @@ about 325,000 more series (a third of the 1M budget) and about 80 more `QueryPer
 vCenters (4,000 ids a call; about 6 more per vCenter). That is why it is off by default and the live read is the
 normal way.
 
-Live read (VM page, "Live, 20 s"): one `QueryPerf` for one VM, through the collector's live-read queue (coalesced,
-cached 30 s, at most 30 a minute per vCenter, `GET /api/vms/{vc}/{name}/live`). The panel shows only when a vcenter
-source has the VM (`?check=1`, no call to vCenter).
+Live read (the VM page's chart): one `QueryPerf` for one VM, through the collector's live-read queue (coalesced,
+cached 30 s, at most 30 a minute per vCenter, `GET /api/vms/{vc}/{name}/live?window=1h`). For a VM a vcenter source
+has (`?check=1`, no call to vCenter) and a range of 24 h or less, the chart's last hour is vCenter's 20 s samples
+(about 180, real time kept on the hosts for an hour) in place of the 5-minute line, never both; older parts of the
+range are the stored 5-minute averages and worst 20 s. No separate panel (Gilad 2026-12-12: fewer sections). VM
+latency there is weighted by each disk's IOPS; IOPS and throughput are the disks' sum.
 
 ## Aria and vCenter together
 
