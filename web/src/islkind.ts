@@ -38,7 +38,6 @@ export function portKind(p: Port, memberModes: string[] = []): PortKind {
   if (!up && !ls.length) return "unused";
   if (m === "E" || m === "TE") return up ? "isl" : "unused";
   if (m === "NP" || m === "TNP") return "core";
-  if (!m && pc && !ls.length) return "isl";
   if (ls.some((l) => l?.Array || arrayWWPN(l?.WWPN))) return "array";
   if (ls.length > 1 || ls.some((l) => l?.FI)) return "fi";
   if (ls.some((l) => l?.Host)) return "host";
