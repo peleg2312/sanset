@@ -68,7 +68,7 @@ export function QosPage() {
   const { site } = useSite();
   const [u, setU] = useUrlState({
     vc: "", cluster: "", sys: "", sec: "",
-    tiers: 4, headroom: 1.5, days: 30, io: "", limits: "",
+    tiers: 4, headroom: 1.5, days: 30, io: "", limits: "", fill: 0.8,
     look: "", tier: "", q: "", sort: "-look", off: 0, nmin: 0, nmax: 0,
     state: "", pl: "", lq: "",
   });
@@ -82,6 +82,7 @@ export function QosPage() {
   pq.set("tiers", String(u.tiers));
   pq.set("headroom", String(u.headroom));
   pq.set("days", String(u.days));
+  if (u.fill !== 0.8) pq.set("fill", String(u.fill));
   if (u.io) pq.set("io", u.io);
   if (u.limits) pq.set("limits", u.limits);
   pq.set("tzo", String(new Date().getTimezoneOffset())); // routine job times in local time
@@ -138,7 +139,7 @@ export function QosPage() {
           <summary>How this works</summary>
           <ul className="fz-expl">
             <li><b>Tier plan</b>, the same method as the team's vm_io_analyze.py: each VM's <b>day high</b> is the level it held that day (Aria's 20-second peaks, read + write; a lone spike under a minute does not set it). Its <b>need</b> is its highest normal day of the last {u.days} days + {Math.round((u.headroom - 1) * 100)}%. A day far above its usual range is left out; after a lasting change of load (×1.8 on working days, 2+ days) only the days since then count.</li>
-            <li>The active VMs' needs fall into {u.tiers} natural groups on a log scale. Each tier's limit is its busiest need ÷ 0.8, rounded up, so no VM uses more than 80% of its limit. Tier 1 is at least 1,000 IOPS. Almost idle VMs (under 50 IOPS and 1 MB/s) go to tier 1.</li>
+            <li>The active VMs' needs fall into {u.tiers} natural groups on a log scale. Each tier's limit is its busiest need ÷ {u.fill}, rounded up, so no VM uses more than {Math.round(u.fill * 100)}% of its limit (the dashed line; change it with Full at). Tier 1 is at least 1,000 IOPS. Almost idle VMs (under 50 IOPS and 1 MB/s) go to tier 1.</li>
             <li><b>Exceptions</b>: unusual peaks (over 2× the usual day high and 500+ IOPS or 50+ MB/s), a <b>routine job</b> (same time on most days, like a backup) that goes over the limit (talk to the owner), <b>check the tier</b> when it goes over on 30% of days or more, and high latency (20+ ms and 3× its usual). Each comes with the three CSVs of the script.</li>
             <li>SANset keeps daily numbers, not every 20-second sample: a routine job that runs for more than a few minutes counts in the need, and exceptions are per day.</li>
             <li><b>Limits in place</b>: vCenter disk IOPS limits (direct vCenter source), NetApp QoS policy groups (Harvest), PowerMax host I/O limits (Unisphere), PowerFlex per-host volume limits and VAST view QoS. SANset only reads them; set them in vCenter or on the array.</li>
@@ -175,7 +176,7 @@ function uniq(a: string[]): string[] {
   return [...new Set(a)].sort();
 }
 
-type U = { vc: string; cluster: string; sys: string; sec: string; tiers: number; headroom: number; days: number; io: string; limits: string; look: string; tier: string; q: string; sort: string; off: number; nmin: number; nmax: number; state: string; pl: string; lq: string };
+type U = { vc: string; cluster: string; sys: string; sec: string; tiers: number; headroom: number; days: number; fill: number; io: string; limits: string; look: string; tier: string; q: string; sort: string; off: number; nmin: number; nmax: number; state: string; pl: string; lq: string };
 type SetU = (kv: Partial<U>) => void;
 
 // ---- Tier plan ----
@@ -190,6 +191,7 @@ function PlanTab({ p, pts, u, set, csv, busy }: { p: Plan; pts?: Points; u: U; s
       <div className="qs-set" role="group" aria-label="Plan settings">
         <label>Tiers <span className="seg sm">{[2, 3, 4, 5, 6].map((n) => <button key={n} type="button" aria-pressed={!u.limits && u.tiers === n} onClick={() => set({ tiers: n, limits: "" })}>{n}</button>)}</span></label>
         <label title="The margin on top of what a VM really used: its need = its busiest normal day x this. At +50%, a VM whose normal busiest day was 2,000 IOPS needs 3,000.">Headroom <span className="seg sm">{[1.25, 1.5, 2].map((h) => <button key={h} type="button" aria-pressed={u.headroom === h} onClick={() => set({ headroom: h })}>+{Math.round((h - 1) * 100)}%</button>)}</span></label>
+        <label title="A tier is full when its VMs' needs reach this share of the limit: the dashed line on the chart. Lower leaves more spare room, higher packs VMs into lower tiers. You can also drag a dashed line.">Full at <span className="seg sm">{[0.7, 0.75, 0.8, 0.85, 0.9, 1].map((f) => <button key={f} type="button" aria-pressed={Math.abs(u.fill - f) < 0.001} onClick={() => set({ fill: f })}>{Math.round(f * 100)}%</button>)}</span></label>
         <label>Days <span className="seg sm">{[7, 14, 30].map((d) => <button key={d} type="button" aria-pressed={u.days === d} onClick={() => set({ days: d })}>{d}</button>)}</span></label>
         <label title="ESXi 8.0 U3+ (mClock) and vSAN count an I/O over 32 KB as several">Count <span className="seg sm">
           <button type="button" aria-pressed={u.io !== "32k"} onClick={() => set({ io: "" })}>IOPS</button>
@@ -215,11 +217,11 @@ function PlanTab({ p, pts, u, set, csv, busy }: { p: Plan; pts?: Points; u: U; s
             {(t.JobsOver ?? 0) > 0 && <span className="note">{num(t.JobsOver ?? 0)} with a routine job over it</span>}
           </button>
         ))}
-        {p.Manual && lc.notier ? <button type="button" className={`qs-tier${u.look === "notier" ? " on" : ""}`} onClick={() => set({ look: u.look === "notier" ? "" : "notier" })}><span className="qs-tn">Too big for the top tier</span><b>{num(lc.notier)}<small> VMs</small></b><span className="note">need more than your top limit allows at 80%</span></button> : null}
+        {p.Manual && lc.notier ? <button type="button" className={`qs-tier${u.look === "notier" ? " on" : ""}`} onClick={() => set({ look: u.look === "notier" ? "" : "notier" })}><span className="qs-tn">Too big for the top tier</span><b>{num(lc.notier)}<small> VMs</small></b><span className="note">need more than your top limit allows at {Math.round(u.fill * 100)}%</span></button> : null}
       </div>
-      <p className="note qs-hr">Need = each VM's busiest normal day + {Math.round((u.headroom - 1) * 100)}% headroom (a VM at 2,000 IOPS on its busiest normal day needs {num(Math.round(2000 * u.headroom))}). Tier limits leave 20% more on top.</p>
-      {pts ? <TierEditor pts={pts} fill={p.Settings.fill ?? 0.8}
-        onCommit={(l) => set({ limits: l.join(","), tier: "" })} onReset={() => set({ limits: "" })}
+      <p className="note qs-hr">Need = each VM's busiest normal day + {Math.round((u.headroom - 1) * 100)}% headroom (a VM at 2,000 IOPS on its busiest normal day needs {num(Math.round(2000 * u.headroom))}). Tier limits leave {Math.round((1 - u.fill) * 100)}% more on top (Full at {Math.round(u.fill * 100)}%).</p>
+      {pts ? <TierEditor pts={pts} fill={p.Settings.fill ?? u.fill}
+        onCommit={(l) => set({ limits: l.join(","), tier: "" })} onFill={(f) => set({ fill: f, tier: "" })} onReset={() => set({ limits: "" })}
         range={u.nmax > 0 ? [u.nmin, u.nmax] : null} onRange={(r) => set(r ? { nmin: r[0], nmax: r[1] } : { nmin: 0, nmax: 0 })} /> : <Dist p={p} />}
       <div className="qs-looks" role="group" aria-label="Which VMs">
         <span className="seg sm">

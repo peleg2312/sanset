@@ -34,6 +34,11 @@ const niceStep = (v: number, dir: number) => {
   const i = all.findIndex((x) => x >= v - 1e-9);
   return Math.round(all[Math.max(0, Math.min(all.length - 1, (all[i] === v ? i : dir > 0 ? i - 1 : i) + dir))]);
 };
+// niceUp: the smallest round number (NICE x 10^k) at or above v.
+const niceUp = (v: number) => {
+  for (let e = 0; e <= 8; e++) for (const m of NICE) if (m * 10 ** e >= v - 1e-9) return Math.round(m * 10 ** e);
+  return Math.round(v);
+};
 const hash = (s: string) => {
   let h = 2166136261;
   for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
@@ -49,9 +54,9 @@ function tierOf(need: number, idle: boolean, lim: number[], fill: number, manual
   return manual ? 0 : lim.length;
 }
 
-export function TierEditor({ pts, fill, onCommit, onReset, range, onRange }: {
+export function TierEditor({ pts, fill: fillIn, onCommit, onFill, onReset, range, onRange }: {
   pts: Points; fill: number;
-  onCommit: (limits: number[]) => void; onReset: () => void;
+  onCommit: (limits: number[]) => void; onFill: (fill: number) => void; onReset: () => void;
   range: [number, number] | null; onRange: (r: [number, number] | null) => void;
 }) {
   const nav = useNavigate();
@@ -65,6 +70,10 @@ export function TierEditor({ pts, fill, onCommit, onReset, range, onRange }: {
   const [brush, setBrush] = useState<[number, number] | null>(null);
   const [tip, setTip] = useState<{ x: number; y: number; i: number } | null>(null);
   const [round, setRound] = useState(true);
+  // fill: where a tier is full (the dashed lines), dragged here, sent on release.
+  const [fill, setFill] = useState(fillIn);
+  const [fdrag, setFdrag] = useState<number | null>(null);
+  useEffect(() => { setFill(fillIn); }, [fillIn]);
   const moved = useRef(false); // a drag just ended: its click opens nothing
   useEffect(() => { setLim(pts.Limits); }, [pts]);
   useEffect(() => {
@@ -111,12 +120,19 @@ export function TierEditor({ pts, fill, onCommit, onReset, range, onRange }: {
     return { xs, y };
   }, [pts, n, W, lo, hi]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const manual = pts.Manual || lim.length !== pts.Limits.length || lim.some((l, i) => l !== pts.Limits[i]);
   const tiers = useMemo(() => {
     const t = new Int8Array(n);
-    const manual = pts.Manual || lim.length !== pts.Limits.length || lim.some((l, i) => l !== pts.Limits[i]);
     for (let i = 0; i < n; i++) t[i] = tierOf(pts.Need[i], (pts.Flags[i] & 1) === 1, lim, fill, manual);
     return t;
-  }, [pts, n, lim, fill]);
+  }, [pts, n, lim, fill, manual]);
+  // VMs too big for the top tier (only with limits set by hand) and how to fit them.
+  const big = useMemo(() => {
+    let k = 0, mx = 0;
+    for (let i = 0; i < n; i++) if (tiers[i] === 0) { k++; mx = Math.max(mx, pts.Need[i]); }
+    const top = lim.length ? lim[lim.length - 1] : 0;
+    return { n: k, max: mx, from: top * fill, top, fit: niceUp(mx / fill) };
+  }, [tiers, n, lim, fill, pts]);
   const counts = useMemo(() => {
     const c = new Array(lim.length + 1).fill(0), over = new Array(lim.length + 1).fill(0);
     let idle = 0;
@@ -150,6 +166,18 @@ export function TierEditor({ pts, fill, onCommit, onReset, range, onRange }: {
       g.fillRect(X(edges[i]), PT, Math.max(0, X(edges[i + 1]) - X(edges[i])), H - PT - PB);
     }
     g.globalAlpha = 1;
+    // Too big for the top tier: a hatched zone right of its dashed line.
+    if (manual && lim.length) {
+      const x0 = X(lim[lim.length - 1] * fill), x1 = W - PR;
+      if (x1 > x0) {
+        g.save();
+        g.beginPath(); g.rect(x0, PT, x1 - x0, H - PT - PB); g.clip();
+        g.globalAlpha = 0.06; g.fillStyle = CRIT; g.fillRect(x0, PT, x1 - x0, H - PT - PB);
+        g.globalAlpha = 0.22; g.strokeStyle = CRIT; g.lineWidth = 1;
+        for (let x = x0 - (H - PT - PB); x < x1; x += 9) { g.beginPath(); g.moveTo(x, H - PB); g.lineTo(x + (H - PT - PB), PT); g.stroke(); }
+        g.restore();
+      }
+    }
     g.strokeStyle = line; g.fillStyle = muted; g.font = "11px Inter, system-ui, sans-serif"; g.textAlign = "center";
     for (let e = Math.ceil(lo); e <= hi; e++) {
       const x = X(10 ** e);
@@ -169,7 +197,7 @@ export function TierEditor({ pts, fill, onCommit, onReset, range, onRange }: {
       g.globalAlpha = inR ? 0.85 : 0.15;
       g.fillStyle = idle ? IDLE : t ? TCOL[Math.min(t - 1, 5)] : BIG;
       g.beginPath(); g.arc(ys.xs[i], ys.y[i], r, 0, 6.2832); g.fill();
-      if (inR && t > 0 && ov[i] > lim[t - 1]) {
+      if (inR && (t > 0 ? ov[i] > lim[t - 1] : !idle)) {
         g.globalAlpha = 0.55; g.strokeStyle = CRIT; g.lineWidth = 0.8;
         g.beginPath(); g.arc(ys.xs[i], ys.y[i], r + 1.4, 0, 6.2832); g.stroke();
       }
@@ -180,7 +208,7 @@ export function TierEditor({ pts, fill, onCommit, onReset, range, onRange }: {
       g.strokeStyle = css.getPropertyValue("--ink").trim() || "#1e1b2e"; g.lineWidth = 2;
       g.beginPath(); g.arc(ys.xs[i], ys.y[i], 6, 0, 6.2832); g.stroke();
     }
-  }, [W, ys, tiers, lim, fill, range, tip, lo, hi, n, pts]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [W, ys, tiers, lim, fill, range, tip, lo, hi, n, pts, manual]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Nearest dot: a grid of 8 px cells.
   const grid = useMemo(() => {
@@ -212,8 +240,11 @@ export function TierEditor({ pts, fill, onCommit, onReset, range, onRange }: {
   const commit = (l: number[]) => { setUndo((u) => [...u.slice(-20), lim]); setLim(l); onCommit(l); };
   const down = (e: React.PointerEvent) => {
     const h = (e.target as Element).closest("[data-h]");
+    const fh = (e.target as Element).closest("[data-f]");
     const { x, y } = pos(e);
-    if (h) {
+    if (fh && !h) {
+      setFdrag(Number(fh.getAttribute("data-f")));
+    } else if (h) {
       const i = Number(h.getAttribute("data-h"));
       setUndo((u) => [...u.slice(-20), lim]);
       setDrag(i); setAct(i);
@@ -225,6 +256,11 @@ export function TierEditor({ pts, fill, onCommit, onReset, range, onRange }: {
   };
   const move = (e: React.PointerEvent) => {
     const { x, y } = pos(e);
+    if (fdrag !== null) {
+      const f = Math.min(1, Math.max(0.5, Math.round((20 * Xinv(x)) / lim[fdrag]) / 20));
+      if (f !== fill) setFill(f);
+      return;
+    }
     if (drag !== null) {
       let v = Xinv(x);
       v = round ? niceNear(v) : Math.round(v);
@@ -238,7 +274,8 @@ export function TierEditor({ pts, fill, onCommit, onReset, range, onRange }: {
     setTip(i >= 0 ? { x, y, i } : null);
   };
   const up = () => {
-    if (drag !== null || brush) moved.current = true;
+    if (drag !== null || brush || fdrag !== null) moved.current = true;
+    if (fdrag !== null) { setFdrag(null); if (fill !== fillIn) onFill(fill); }
     if (drag !== null) { setDrag(null); onCommit(lim); }
     if (brush) {
       const a = Math.min(...brush), b = Math.max(...brush);
@@ -267,7 +304,7 @@ export function TierEditor({ pts, fill, onCommit, onReset, range, onRange }: {
   return (
     <div className="qs-ed">
       <div className="qs-ed-bar">
-        <span className="note">Each dot is a VM, placed by its need (log scale). <b>Solid line</b>: a tier's IOPS limit. <b>Dashed line</b>: {Math.round(fill * 100)}% of it, where the tier is full: a VM goes in the lowest tier whose dashed line is to its right, so it never uses more than {Math.round(fill * 100)}% of its limit. Drag a solid line (its dashed line moves with it); drag across empty space to pick a range; click a dot to open the VM.</span>
+        <span className="note">Each dot is a VM, placed by its need (log scale). <b>Solid line</b>: a tier's IOPS limit. <b>Dashed line</b>: {Math.round(fill * 100)}% of it, where the tier is full: a VM goes in the lowest tier whose dashed line is to its right. Drag a solid line to move a limit, drag a dashed line (its % tag) to change where tiers are full, drag across empty space to pick a range, click a dot to open the VM.</span>
         <span className="qs-ed-act">
           <span className="seg sm" role="group" aria-label="Tiers">
             <button type="button" disabled={lim.length <= 1} onClick={() => commit(lim.slice(0, -1))} aria-label="Remove the top tier">−</button>
@@ -279,11 +316,34 @@ export function TierEditor({ pts, fill, onCommit, onReset, range, onRange }: {
           {pts.Manual && <button type="button" className="btn xs" onClick={() => { setUndo((u) => [...u, lim]); onReset(); }}>Proposed tiers</button>}
         </span>
       </div>
+      {big.n > 0 && (
+        <div className="qs-big" role="status">
+          <span><b>{num(big.n)} VMs are too big for tier {lim.length}</b>: they need more than {num(Math.round(big.from))} IOPS ({Math.round(fill * 100)}% of its {num(big.top)} limit), up to {num(Math.round(big.max))}. Marked with a red ring in the hatched zone.</span>
+          <span className="qs-big-act">
+            <button type="button" className="btn xs" onClick={() => commit(lim.map((l, i) => (i === lim.length - 1 ? Math.max(l, big.fit) : l)))}>Raise tier {lim.length} to {num(big.fit)}</button>
+            {lim.length < 6 && <button type="button" className="btn xs" onClick={() => commit([...lim, big.fit])}>Add tier {lim.length + 1} at {num(big.fit)}</button>}
+            <button type="button" className="more" onClick={() => onRange([Math.ceil(big.from), Math.ceil(big.max)])}>List them</button>
+          </span>
+        </div>
+      )}
       <div ref={wrap} className="qs-plot" tabIndex={0} onKeyDown={key} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
         onPointerLeave={() => setTip(null)} onClick={click} role="img" aria-label={`${num(n)} VMs by need, with ${lim.length} tier limits`}>
         <canvas ref={cv} style={{ width: W, height: H }} />
         <svg width={W} height={H} className="qs-ov">
-          {fill < 1 && lim.map((l, i) => <line key={`f${i}`} x1={X(l * fill)} x2={X(l * fill)} y1={PT} y2={H - PB} stroke={TCOL[Math.min(i, 5)]} strokeDasharray="2 3" />)}
+          {big.n > 0 && (X(big.from) < W - 170
+            ? <text x={X(big.from) + 8} y={PT + 14} className="qs-big-lab">Too big for tier {lim.length} →</text>
+            : <text x={W - PR - 6} y={PT + 14} textAnchor="end" className="qs-big-lab">Too big for tier {lim.length}</text>)}
+          {lim.map((l, i) => {
+            const x = X(l * fill), c = TCOL[Math.min(i, 5)];
+            return (
+              <g key={`f${i}`} data-f={i} className={`qs-f${fdrag === i ? " on" : ""}`}>
+                <rect x={x - 6} y={PT} width={12} height={H - PB - PT} fill="transparent" />
+                <line x1={x} x2={x} y1={PT} y2={H - PB} stroke={c} strokeWidth={fdrag === i ? 2 : 1.2} strokeDasharray="3 3" />
+                <rect x={x - 17} y={H - PB - 18} width={34} height={16} rx={8} fill="#fff" stroke={c} />
+                <text x={x} y={H - PB - 6.5} textAnchor="middle" fill={c}>{Math.round(fill * 100)}%</text>
+              </g>
+            );
+          })}
           {lim.map((l, i) => {
             const x = X(l), c = TCOL[Math.min(i, 5)], top = 2;
             return (
@@ -309,10 +369,10 @@ export function TierEditor({ pts, fill, onCommit, onReset, range, onRange }: {
         {lim.map((_l, i) => (
           <span key={i}><i style={{ background: TCOL[Math.min(i, 5)] }} />Tier {i + 1}: {num(counts.c[i + 1])} VMs{counts.over[i + 1] ? `, ${num(counts.over[i + 1])} went over` : ""}</span>
         ))}
-        {counts.c[0] > 0 && <span><i style={{ background: BIG }} />Need more than the top tier allows (right of its dashed line): {num(counts.c[0])}. Move the top line right or add a tier</span>}
+        {counts.c[0] > 0 && <span><i className="big" />Too big for tier {lim.length}: {num(counts.c[0])}</span>}
         {counts.idle > 0 && <span><i style={{ background: IDLE }} />Almost idle: {num(counts.idle)}</span>}
         <span><i className="ring" />Went over its limit on some day (routine jobs aside)</span>
-        {fill < 1 && <span>Dashed line: {Math.round(fill * 100)}% of the limit (where a tier is full)</span>}
+        <span>Dashed line: {Math.round(fill * 100)}% of the limit, where a tier is full (drag it, or Full at above)</span>
         {range && <button type="button" className="more" onClick={() => onRange(null)}>Clear the range {num(range[0])}–{num(range[1])}</button>}
       </div>
     </div>
