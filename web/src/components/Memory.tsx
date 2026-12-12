@@ -2,7 +2,7 @@ import "../pages/incidents.css";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, ApiError, fmtDateTime, postJSON, qs } from "../api";
+import { api, ApiError, fmtDateTime, num, postJSON, qs } from "../api";
 
 // Incident memory (internal/api/memory.go, docs/memory.md): "Seen before" by
 // structure, the Close out form, engineers' notes on objects, runbook drafts.
@@ -213,7 +213,7 @@ export function RunbookDrafts() {
       <div className="ph">
         <h2>Runbook drafts{d.Runbooks.length ? <span className="count">{d.Runbooks.length}</span> : null}</h2>
         {d.Runbooks.length === 0 && <span className="note">none yet: one appears when two closed-out incidents share a cause and a fix</span>}
-        <span className="note" title={`Kept in ${d.Where}`}>{d.Closed} of {d.Records} past incidents closed out</span>
+        <span className="note" title={`Kept in ${d.Where}`}>{d.Records ? `${num(d.Closed)} of ${num(d.Records)} past incidents closed out` : "no past incidents yet"}</span>
       </div>
       {d.Runbooks.length === 0 ? null : (
         <ul className="mem-list">
