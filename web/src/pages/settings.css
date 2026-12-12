@@ -5,7 +5,7 @@
 .set-mode { font-size: 12.5px; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: #eef6ef; color: var(--ok); border: 1px solid #cfe3d2; }
 .set-mode.ro { background: #f3ebe2; color: var(--ink-2); border-color: var(--line); }
 .set-why { margin: 0; font-size: 13.5px; color: var(--ink-2); padding: 8px 12px; border-left: 3px solid var(--warning); background: #fdf6e8; border-radius: 0 6px 6px 0; }
-.set-mode.soon { background: #fdf6e8; color: var(--warning); border-color: #ecd9b0; }
+.set-mode.soon { background: #fdf6e8; color: var(--ink); border-color: #ecd9b0; }
 .set-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--fabric-b); margin-left: 6px; }
 .set-body { display: flex; flex-direction: column; gap: 14px; }
 .set .pn { position: relative; }
@@ -119,8 +119,8 @@
 .mdb-res li:last-child { border-bottom: 0; }
 .mdb-res li.note { display: block; }
 .mdb-res li.ok .mdb-mk { color: var(--ok); }
-.mdb-res li.bad .mdb-mk, .mdb-res li.bad > span:last-child { color: var(--critical); }
-.mdb-res li.warn { grid-template-columns: 18px 1fr; color: var(--warning); }
+.mdb-res li.bad .mdb-mk, .mdb-res li.bad > span:last-child { color: var(--ink); }
+.mdb-res li.warn { grid-template-columns: 18px 1fr; color: var(--ink); }
 .mdb-res li.warn label { display: flex; gap: 8px; align-items: center; grid-column: 2; }
 .mdb-u { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mdb-w { font-weight: 600; }
@@ -203,7 +203,7 @@
 .br-row .inp { flex: 0 1 260px; }
 .br-ask .set-sw[aria-checked="true"] { background: var(--ink); border-color: var(--ink); }
 .br-res li { grid-template-columns: 18px minmax(0, 160px) 1fr; }
-.br-warn { color: var(--warning); font-size: 13.5px; }
+.br-warn { color: var(--ink); font-size: 13.5px; }
 .br-facts { display: flex; flex-wrap: wrap; gap: 6px 36px; margin: 0; padding: 10px 16px 4px; }
 .br-facts div { display: flex; flex-direction: column; gap: 2px; }
 .br-facts dt { font-size: 12px; color: var(--muted); }
@@ -239,7 +239,7 @@
 .br-fold { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; margin: 0; padding: 10px 16px 14px; font-size: 13.5px; }
 
 /* ux-sweep r3-security */
-.set-f .inp.bad ~ small { color: var(--critical); }
+.set-f .inp.bad ~ small { color: var(--ink); }
 /* Settings > NetApp (SettingsNetApp.tsx) */
 .set-na tr.sub td:nth-child(2) { padding-left: 34px; }
 .set-na tr.off td { color: var(--muted); }
@@ -300,7 +300,7 @@
 .set-src tr:hover .set-stat, .set-stat:focus-visible { color: var(--ink); text-decoration-color: currentColor; }
 /* The edit row's one cell is also the last cell: its form reads left to right. */
 .set-src tr.set-edit > td { text-align: left; }
-.set-src .set-stat.bad, .set-src tr:hover .set-stat.bad { color: var(--critical); font-weight: 600; }
+.set-src .set-stat.bad, .set-src tr:hover .set-stat.bad { color: var(--ink); font-weight: 600; }
 
 /* No sidebar (up to 1100 px): the URL shows in the edit form; the brain's tables scroll inside their box. */
 @media (max-width: 1100px) {

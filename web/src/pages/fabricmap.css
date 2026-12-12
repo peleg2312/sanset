@@ -35,13 +35,13 @@
 .fm-card .fm-acts { padding: 0 16px 12px; font-size: 13px; }
 .fm-tbl td { vertical-align: top; }
 .fm-tbl tr.sel td { background: var(--sand-2); }
-.fm-tbl td.warn, .fm-tbl td.warn > :not(.note) { color: var(--warning); }
-.fm-tbl td.crit { color: var(--critical-ink); }
+.fm-tbl td.warn, .fm-tbl td.warn > :not(.note) { color: var(--ink); }
+.fm-tbl td.crit { color: var(--ink); }
 .fm-faults { margin: 8px 0 0; }
 .linkbtn { background: none; border: 0; padding: 0; font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; color: var(--ink); text-align: left; }
 .linkbtn.muted { color: var(--muted); text-decoration: none; }
-.linkbtn.warn { color: var(--warning); }
-.linkbtn.crit { color: var(--critical-ink); }
+.linkbtn.warn { color: var(--ink); }
+.linkbtn.crit { color: var(--ink); }
 /* Hardware tab and inventory */
 .hw-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 0 24px; }
 .hw-grid > div { padding: 0 0 12px; }
@@ -49,8 +49,8 @@
 .hw-tbl th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--line-2); }
 .hw-tbl td { padding: 6px 8px; border-bottom: 1px solid var(--line-2); }
 .hw-tbl td.r, .hw-tbl th.r { text-align: right; font-variant-numeric: tabular-nums; }
-.hw-tbl td.crit { color: var(--critical-ink); font-weight: 600; }
-.hw-tbl td.warn { color: var(--warning); font-weight: 600; }
+.hw-tbl td.crit { color: var(--ink); font-weight: 600; }
+.hw-tbl td.warn { color: var(--ink); font-weight: 600; }
 .hw-bar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: var(--line-2); margin: 6px 0 4px; }
 .hw-bar i { display: block; height: 100%; }
 .hw-bar i.up { background: var(--ink-2); }
@@ -60,8 +60,8 @@
 .inv-kpis > div { background: #fff; border: 1px solid var(--line-2); border-radius: 12px; padding: 10px 14px; min-width: 120px; }
 .inv-kpis small { display: block; color: var(--muted); font-size: 12px; }
 .inv-kpis b { font: 600 20px Sora, Inter, sans-serif; font-variant-numeric: tabular-nums; }
-.inv-kpis b.crit { color: var(--critical-ink); }
-.inv-kpis b.warn { color: var(--warning); }
+.inv-kpis b.crit { color: var(--ink); }
+.inv-kpis b.warn { color: var(--ink); }
 .fm-tbl { width: 100%; }
 .fm-tbl td.mono { white-space: nowrap; }
 .hw-grid h3 { margin: 4px 0 6px; font-size: 14.5px; }

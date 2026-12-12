@@ -186,6 +186,7 @@ export function FabricList() {
     return { optics: n(oq.data?.Ports.filter((p) => p.State !== "ok")), cong: n(cq.data?.Ports), health: new Map((sq.data?.Switches ?? []).map((x) => [x.Switch, x])) };
   }, [oq.data, cq.data, sq.data]);
   const [open, setOpen] = useState("");
+  const [headAll, setHeadAll] = useState(false);
   const nav = useNavigate();
   const pr = usePresent();
   if (q.isPending || hq.isPending) return <Loading what="the fabric" />;
@@ -260,6 +261,8 @@ export function FabricList() {
     ].filter((x) => x.n > 0);
   };
   const allParts = mds ? fabParts("") : [];
+  // Calm header (Dec 12): the three biggest problems, the rest one click away. The cards below say the same per fabric.
+  const headParts = headAll ? allParts : allParts.slice(0, 3);
   // Fabric setup findings: the same count and link as the Fabric menu badge (counts.go fabric_setup).
   const setup = counts.data?.Counts?.fabric_setup;
   const hbaOff = setup?.Known ? setup.N : 0;
@@ -270,7 +273,7 @@ export function FabricList() {
   return (
     <div className="fz">
       <div className="fz-head">
-        <div><h1>Fabrics and zones<small title={parts.length ? `ports: ${parts.join(" · ")}` : "CRC and TxWait over the last hour, load over the last 15 minutes"}>{!mds ? mdsNote.slice(0, -1).replace(/^No/, "no") : allParts.length || hbaOff ? <>{partLinks(allParts)}{setup?.Known && setup.N > 0 && <>{allParts.length > 0 && " · "}<Link className="crit" to={setup.Link ?? "/checks"} title={[setup.What, ...(setup.Parts ?? []).map((x) => x.Label)].join("\n")}>{setup.Label}</Link></>}</> : "switches, ISLs, ports and optics all normal"}</small></h1><Purpose /></div>
+        <div><h1>Fabrics and zones<small title={parts.length ? `ports: ${parts.join(" · ")}` : "CRC and TxWait over the last hour, load over the last 15 minutes"}>{!mds ? mdsNote.slice(0, -1).replace(/^No/, "no") : allParts.length || hbaOff ? <>{partLinks(headParts)}{allParts.length > headParts.length && <> · <button type="button" className="linkish" onClick={() => setHeadAll(true)}>{allParts.length - headParts.length + (setup?.Known && setup.N > 0 ? 1 : 0)} more</button></>}{setup?.Known && setup.N > 0 && (headAll || allParts.length <= 3) && <>{allParts.length > 0 && " · "}<Link className="crit" to={setup.Link ?? "/checks"} title={[setup.What, ...(setup.Parts ?? []).map((x) => x.Label)].join("\n")}>{setup.Label}</Link></>}</> : "switches, ISLs, ports and optics all normal"}</small></h1><Purpose /></div>
         {count("drain") + count("busy") > 0 && <div className="fz-acts"><Link className="btn sm" to="/congestion">See congestion</Link></div>}
       </div>
       <StaleNote types={["mds"]} />

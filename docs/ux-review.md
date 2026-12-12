@@ -105,3 +105,16 @@ accessibility, speed feel. Fixed:
 - Daily report: "Open problems" wording matches the header; singular counts.
 - Capacity forecast fills its panel; Settings intervals read "5 min", "1 h".
 - About 60 lines of CSS nothing used any more removed.
+
+## Calm pass (2026-12-12)
+
+Gilad: someone new to SANset must not be hit by a wall of red and yellow words. Rules (keep them):
+- Words stay ink. Severity is a marker: a 6 px red dot before a critical value (`td.crit`, `b.crit`), a left
+  edge, a shape icon (Sev triangle/diamond, Answer marks), or a pill outline. A warning value is just bolder.
+- No `color: var(--warning)` / `var(--critical)` on text in page CSS. Markers (icons, dots, badges, health pills,
+  fabric B colour) keep their colour. The NOC wall (wall.css) keeps coloured words: it is read from across a room.
+- Warning and critical boxes (`.callout.warn/.crit`, `.verdict.warn`, `.stale-note`) are white with a coloured edge, not tinted fills.
+- Problem lists in a page header show the top 3 and "N more" (Fabric). Long pages show one screen first and
+  "Show N more" (Path latency 50 rows, Noisy neighbours 3 detail cards, Interop 20 hosts per page).
+Measured on the full-scale demo (66 pages, 1440x900): red or amber text 1,969 before, 156 after (43 pages with none); what
+is left is health-score pills, Answer marks and fabric B labels. Path latency 16,028 px tall before, 2,136 after; Noisy neighbours 4,910 to 1,956; Interop 7,666 to 4,906.

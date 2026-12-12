@@ -132,15 +132,15 @@ td.n, th.n { text-align: right; white-space: nowrap; font-variant-numeric: tabul
 .scroll { overflow: auto; }
 
 .tag { display: inline-block; font-size: 12px; font-weight: 600; border-radius: 999px; padding: 1px 8px; border: 1px solid currentColor; white-space: nowrap; }
-.tag.crit { color: var(--critical-ink); }
-.tag.warn { color: var(--warning); }
+.tag.crit { color: var(--ink); border-color: var(--critical); }
+.tag.warn { color: var(--ink); border-color: #d9a441; }
 .tag.ok { color: var(--ok); }
 .tag.info { color: var(--ink-2); }
 .verdict { border-radius: 12px; padding: 18px 20px; border: 2px solid; display: flex; flex-direction: column; gap: 6px; }
 /* Red is a signal, not a fill: a red edge and red words on white. */
 .verdict.crit { border-color: var(--line); border-left: 5px solid var(--critical); background: #fff; }
-.verdict.crit > b { color: var(--critical-ink); }
-.verdict.warn { border-color: #c98a1a; background: #fdf6e8; }
+.verdict.crit > b { color: var(--ink); }
+.verdict.warn { border-color: var(--line); border-left: 5px solid #c98a1a; background: #fff; }
 .verdict.ok { border-color: var(--ok); background: #eef6ef; }
 .verdict b { font: 700 20px Sora, sans-serif; }
 
@@ -212,7 +212,7 @@ button.tile[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0
 .pagehead { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-end; justify-content: space-between; }
 .pagehead > div:first-child { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .status { font-size: 13px; font-weight: 600; color: #9a2c10; background: #fbe6de; border: 1px solid #f2c9bb; border-radius: 999px; padding: 3px 11px; white-space: nowrap; }
-.status.warn { color: var(--warning); background: #fbf1dc; border-color: #eed9ad; }
+.status.warn { color: var(--ink); background: #fbf1dc; border-color: #eed9ad; }
 .status.ok { color: var(--ok); background: #eef6ef; border-color: #cfe3d2; }
 .ents { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 14px; color: var(--ink-2); }
 .ent { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 6px 0 12px; border: 1px solid #e3d8ca; border-radius: 999px; background: #fff; color: var(--ink); text-decoration: none; font-size: 13.5px; transition: border-color .18s, box-shadow .18s; }
@@ -228,7 +228,7 @@ button.tile[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0
 .callout h2 { margin: 0 0 6px; }
 .callout p { margin: 0; font-size: 14px; color: #cfc8dc; line-height: 1.5; }
 .callout .btn { background: #fff; }
-.callout.crit { background: #fdf1ed; color: var(--ink); border: 1px solid #f2d3c8; box-shadow: inset 3px 0 0 var(--critical); }
+.callout.crit { background: #fff; color: var(--ink); border: 1px solid var(--line); box-shadow: inset 3px 0 0 var(--critical); }
 .callout.crit p, .callout.crit.slim p { color: var(--ink-2); }
 .callout.crit .btn, .callout.crit.slim .btn { border-color: #c9bcae; }
 .callout.ok { background: #eef6ef; color: var(--ink); border: 1px solid #cfe3d2; }
@@ -244,8 +244,8 @@ button.tile[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0
 a.kpi:hover { border-color: var(--ink); color: var(--ink); }
 .kpi b { display: block; font: 700 26px/1.15 Sora, sans-serif; }
 .kpi span { display: block; font-size: 13px; color: var(--ink-2); margin-top: 4px; }
-.kpi.crit b { color: var(--critical); }
-.kpi.warn b { color: var(--warning); }
+.kpi.crit b { color: var(--ink); }
+.kpi.warn b { color: var(--ink); }
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .tabs a, .tabs button { all: unset; cursor: pointer; padding: 8px 14px; font-weight: 600; font-size: 14px; color: var(--ink-2); border-bottom: 3px solid transparent; margin-bottom: -1px; transition: color .15s, border-color .2s; }
 .tabs a:hover, .tabs button:hover { color: var(--ink); border-bottom-color: #e3d8ca; }
@@ -255,8 +255,11 @@ a.kpi:hover { border-color: var(--ink); color: var(--ink); }
 .chip { display: inline-block; font-size: 12.5px; padding: 1px 8px; border-radius: 999px; background: #f3ebe2; color: var(--ink); text-decoration: none; margin: 2px 4px 2px 0; }
 a.chip:hover { background: #f6dcb4; color: var(--ink); }
 .sv { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; white-space: nowrap; }
-.sv.crit { color: var(--critical-ink); }
-.sv.warn { color: var(--warning); }
+.sv.crit { color: var(--ink); }
+.sv.warn { color: var(--ink); }
+/* The shape carries the colour; the word stays ink. */
+.sv.crit svg { color: var(--critical); }
+.sv.warn svg { color: #b07a12; }
 .sv.ok { color: var(--ink-2); }
 .probs { list-style: none; margin: 0; padding: 4px 20px 14px; display: flex; flex-direction: column; }
 .probs li { display: grid; grid-template-columns: 28px 96px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid #f3ebe2; font-size: 14px; }
@@ -267,8 +270,11 @@ a.chip:hover { background: #f6dcb4; color: var(--ink); }
 .spark { display: block; }
 td .sub { display: block; font-size: 12px; color: var(--muted); }
 /* Text-level signal colour. Filled marks (numbered dots, badges, pills, severity marks) set their own colours and are left out. */
-td.crit, b.crit, span.crit:not(.pnum, .bdg, .dot, .tag, .sv, .count, .status) { color: var(--critical-ink); font-weight: 700; }
-td.warn, b.warn, span.warn:not(.pnum, .bdg, .dot, .tag, .sv, .count, .status, .dfill) { color: var(--warning); font-weight: 700; }
+/* Calm severity (docs/ux-review.md, Dec 12): words stay ink. A small red dot marks a critical value; a warning is just
+   a little bolder. Colour lives in markers (dots, left edges, icons, pill outlines), never in whole words. */
+td.crit, b.crit, span.crit:not(.pnum, .bdg, .dot, .tag, .sv, .count, .status, .amk) { color: var(--ink); font-weight: 700; }
+td.crit::before, b.crit:not(.pnum, .bdg, [class*="dot"])::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--critical); margin-right: 5px; vertical-align: 2px; }
+td.warn, b.warn, span.warn:not(.pnum, .bdg, .dot, .tag, .sv, .count, .status, .dfill, .amk) { color: var(--ink); font-weight: 600; }
 /* A row with a problem: a red left edge, white row (red is a signal, not a fill); its red words carry the rest. */
 tr.hot td:first-child { box-shadow: inset 3px 0 0 var(--critical); }
 tbody tr { transition: background-color .18s; }
@@ -354,7 +360,7 @@ a.tm.crit:hover { box-shadow: inset 3px 0 0 var(--critical), inset 0 0 0 2px var
 .diag .verdict h3 { display: block; }
 .diag .verdict b { font: inherit; font-weight: 700; }
 .diag .verdict p { margin: 0; color: var(--ink-2); max-width: 90ch; font-size: 14px; }
-.diag .verdict .pd { margin-top: 6px; color: var(--warning); font-weight: 600; }
+.diag .verdict .pd { margin-top: 6px; color: var(--ink); font-weight: 600; }
 .diag .next { margin-top: 6px; font-size: 14px; }
 .diag .next summary, .diag .nc summary { cursor: pointer; color: var(--ink-2); font-weight: 600; width: fit-content; }
 .diag .next ol { margin: 4px 0 0; padding-left: 20px; color: var(--ink-2); }
@@ -378,9 +384,9 @@ a.tm.crit:hover { box-shadow: inset 3px 0 0 var(--critical), inset 0 0 0 2px var
 .diag .ev tbody th { text-align: left; white-space: nowrap; font-weight: 400; color: var(--ink); position: static; background: transparent; }
 .diag .ck { white-space: nowrap; }
 .diag .ck.bad { background: #fbe6df; }
-.diag .ck.bad b { color: var(--critical); }
+.diag .ck.bad b { color: var(--ink); }
 .diag .ck.warn { background: #fbf1dc; }
-.diag .ck.warn b { color: var(--warning); }
+.diag .ck.warn b { color: var(--ink); }
 .diag .ck.nodata b { color: var(--muted); font-weight: 400; }
 .diag .ck .cn { white-space: normal; max-width: 26ch; color: var(--ink-2); }
 .diag .nc { margin-top: 10px; font-size: 13px; color: var(--muted); }
@@ -424,8 +430,8 @@ a.vstat:hover { border-color: var(--ink); color: var(--ink); }
 .vstat b { font: 700 21px/1.25 Sora, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vstat span { font-size: 13px; color: var(--ink-2); }
 .vstat.crit { border-color: #ecb7a6; background: #fdf6f3; }
-.vstat.crit b { color: var(--critical); }
-.vstat.warn b { color: var(--warning); }
+.vstat.crit b { color: var(--ink); }
+.vstat.warn b { color: var(--ink); }
 .callout.slim { padding: 10px 14px; gap: 10px 16px; }
 .callout.slim p { flex: 1 1 360px; margin: 0; color: #fff; font-size: 14px; }
 .callout.ok.slim p, .callout.warn.slim p { color: var(--ink-2); }
@@ -571,8 +577,8 @@ tr.plan-stop { background: #fdf5f2; }
 .ck-title { flex: 1; font-weight: 500; }
 .ck-meta { display: flex; gap: 12px; align-items: baseline; font-variant-numeric: tabular-nums; }
 .ck-meta b { min-width: 34px; text-align: right; }
-.ck-meta b.crit { color: var(--critical); }
-.ck-meta b.warn { color: var(--warning); }
+.ck-meta b.crit { color: var(--ink); }
+.ck-meta b.warn { color: var(--ink); }
 .ck-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--ok); }
 .ck-dot.crit { background: var(--critical); }
 .ck-dot.warn { background: #c98a1a; }
@@ -628,7 +634,7 @@ main > * { animation: page-in 150ms var(--ease) backwards; }
 .drop .drop-none a { display: inline; padding: 0; border: 0; font-weight: 600; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; background: none; }
 /* Stale-data marker (components/Stale.tsx, docs/freshness.md) */
 /* One quiet line per stale source, sized to its text; the object list sits in the tooltip. */
-.stale-note { align-self: flex-start; width: fit-content; max-width: 100%; display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 5px 11px; border-radius: 8px; background: #fbf3e2; border: 1px solid #ead7ae; color: var(--warning); font-size: 13px; }
+.stale-note { align-self: flex-start; width: fit-content; max-width: 100%; display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 5px 11px; border-radius: 8px; background: #fff; border: 1px solid var(--line); box-shadow: inset 3px 0 0 #d9a441; color: var(--ink-2); font-size: 13px; }
 .stale-note > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stale-note b { font-weight: 600; }
 .stale-note a { color: inherit; text-underline-offset: 3px; }
@@ -653,7 +659,7 @@ main > * { animation: page-in 150ms var(--ease) backwards; }
 .hs-pill.fair { color: var(--warning); background: #8a5a000d; }
 .hs-pill.good { color: var(--ok); }
 .hs-pill.unc { box-shadow: none; border: 1px dashed currentColor; }
-a.crit { color: var(--critical-ink); font-weight: 600; }
+a.crit { color: var(--ink); font-weight: 600; }
 
 /* ---- Sunset theme (top bar + roomier menu). Kept as one block at the end so it reads as one change. ---- */
 :root { --sun-1: #f5a524; --sun-2: #e4572e; --sun-3: #9c2f6b; --sun-4: #5b3f9c; --muted: #5f566b; }
@@ -820,7 +826,7 @@ button.chip { border: 0; cursor: pointer; font-family: inherit; }
 
 /* AI guard: a value in a model's text that the data it got does not hold (internal/aiguard) */
 mark.guard-miss { background: #fbf1dc; color: inherit; border-bottom: 1px dashed var(--warning); padding: 0 1px; cursor: help; }
-.guard-note { color: var(--warning); font-size: 12px; margin: 4px 0 6px; }
+.guard-note { color: var(--ink); font-size: 12px; margin: 4px 0 6px; }
 
 /* Controls: one look for selects, inputs, chips, buttons and the dropdown popup (components/Select, Chips,
    ListFilters). Sizes stay: .btn 34 / .sm 32 / .xs 28, .inp and .sel 36 (.sm 34), so no layout moves. */
@@ -972,19 +978,19 @@ main h1, main h2, main h3, main small, main p, main .note, main .empty { overflo
 .tp-table { border-collapse: collapse; font-size: 12.5px; margin-top: 4px; }
 .tp-table th, .tp-table td { padding: 2px 10px 2px 0; text-align: left; white-space: nowrap; }
 .tp-table th { color: var(--muted); font-weight: 600; }
-.tp-table tr.warn td { color: var(--warning); }
-.tp-table tr.crit td { color: var(--critical-ink); }
+.tp-table tr.warn td { color: var(--ink); }
+.tp-table tr.crit td { color: var(--ink); }
 .tp-row { display: grid; grid-template-columns: 9rem 11rem 5rem 6rem 6rem 1fr; gap: 8px; align-items: baseline; padding: 2px 8px; border-left: 3px solid transparent; }
 .tp-row .tp-sub { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tp-row.warn { border-left-color: #c98a1a; color: var(--warning); }
-.tp-row.crit { border-left-color: var(--critical); color: var(--critical-ink); }
+.tp-row.warn { border-left-color: #c98a1a; color: var(--ink); }
+.tp-row.crit { border-left-color: var(--critical); color: var(--ink); }
 .tp-mds { color: inherit; text-decoration: underline dotted; }
 .stat-max { display: block; font-size: 11px; line-height: 1.2; white-space: nowrap; } /* the max under a list cell's average (Stats.tsx) */
 
 /* Game days banner (components/GameBanner.tsx) */
 .gd-bar { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 14px; margin-bottom: 10px; border-radius: 8px; background: var(--critical); color: #fff; font-size: 14px; }
 .gd-bar .btn { color: var(--ink); }
-.gd-labnote { margin: 0 0 10px; padding: 6px 10px; border-radius: 8px; background: #fbf0dc; color: var(--warning); font-size: 13px; }
+.gd-labnote { margin: 0 0 10px; padding: 6px 10px; border-radius: 8px; background: #fbf0dc; color: var(--ink); font-size: 13px; }
 
 /* Why is it slow: where the time goes (diagnose_where.go). The part the verdict names is red, the rest muted by place. */
 .diag .verdict .where b, .diag .verdict .tbud b, .diag .verdict .evid summary { font: 600 14px Inter, system-ui, sans-serif; }
@@ -1000,7 +1006,7 @@ main h1, main h2, main h3, main small, main p, main .note, main .empty { overflo
 .tseg.cause, .tleg.cause .tdot { background: var(--critical); }
 .tbud figcaption { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: 13px; color: var(--ink-2); }
 .tleg { display: inline-flex; align-items: center; gap: 5px; }
-.tleg.cause { color: var(--critical-ink); }
+.tleg.cause { color: var(--ink); }
 .tleg .pct { color: var(--muted); }
 .tdot { display: inline-block; width: 9px; height: 9px; border-radius: 2px; background: #cfc6d9; }
 .diag .verdict .evid { font-size: 13.5px; }
@@ -1010,7 +1016,7 @@ main h1, main h2, main h3, main small, main p, main .note, main .empty { overflo
 .rigor { margin: 6px 0 0; font-size: 13.5px; }
 .rigor .rg-sure { margin: 0 0 4px; color: var(--ink-2); }
 .rigor .rg-sure b { font: 600 14px Inter, system-ui, sans-serif; color: var(--ink); }
-.rigor .rg-sure.low b { color: var(--warning); }
+.rigor .rg-sure.low b { color: var(--ink); }
 .rigor .rg-list { margin: 4px 0; }
 .rigor .rg-list b { font: 600 14px Inter, system-ui, sans-serif; }
 .rigor .rg-list ul { margin: 2px 0 0; padding-left: 18px; }
