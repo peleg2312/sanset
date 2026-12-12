@@ -111,7 +111,11 @@ export const lunColumns = [
 // Under 1440 px wide the Read and Last 24 h columns are left out, so the table needs no sideways scroll and
 // the storage group name is not cut (the full set needs ~1,045 px; at 1280, Windows 150%, the table has ~935).
 export const LUN_WIDE_PX = 1480;
-export const lunNarrow = lunColumns.filter((c: { id?: string }) => c.id !== "rlat" && c.id !== "spark");
+// The narrow set gives Size and IOPS' spare room to Write, so "19.5 ms ×4.6" is not cut at 1180 px.
+const narrowSize: Record<string, number> = { naa: 214, kind: 174, group: 148, size: 78, lat: 128, iops: 96 };
+export const lunNarrow = lunColumns
+  .filter((c: { id?: string }) => c.id !== "rlat" && c.id !== "spark")
+  .map((c: { id?: string; size?: number }) => (c.id && narrowSize[c.id] ? { ...c, size: narrowSize[c.id] } : c)) as never[];
 
 // Default sort: slowest LUN (or its storage group) first, so the first screen shows the latency that matters.
 const DEF_SORT = "-lat";
@@ -226,7 +230,7 @@ export function LunList() {
       <StaleNote types={["unisphere", "powerflex"]} arrays={array || groupArray ? [array || groupArray] : undefined} />
 
       <section className={`pn st-bar st-lunbar lul-bar${group || pfvolume || mingb ? "" : " one-row"}`} aria-label="Filters">
-        <FilterInput className="inp search mono st-q" aria-label="NAA, LUN, group, array or volume" value={q} placeholder="NAA, LUN, group or volume" onCommit={(v) => set("q", v)} />
+        <FilterInput className="inp search mono st-q" aria-label="NAA, LUN, group, array or volume" value={q} placeholder={barWide ? "NAA, LUN, group or volume" : "NAA, LUN or group"} title="NAA, LUN number, storage group or volume" onCommit={(v) => set("q", v)} />
         {barWide && usedBy}
         {arraySel}
         {barWide && vcSel}
@@ -236,10 +240,10 @@ export function LunList() {
             In a slow group<small>{est.data ? num(slowDevices) : ""}</small>
           </button>
         </div>
-        {group && <button type="button" className="tog st-x" aria-pressed onClick={() => set("group", "")} title="Remove this filter" aria-label={`Remove filter: ${groupName}${groupArray ? ` on ${arrayLabel(groupArray)}` : ""}`}>{groupName}{groupArray ? <> on {arrayLabel(groupArray)}</> : null}<span aria-hidden="true">×</span></button>}
-        {pfvolume && <button type="button" className="tog" aria-pressed onClick={() => set("pfvolume", "")} title="Remove this filter">{pfvolume.slice(pfvolume.indexOf("/") + 1)} on PowerFlex {pfvolume.slice(0, pfvolume.indexOf("/"))}</button>}
-        {mingb && <button type="button" className="tog st-x" aria-pressed onClick={() => set("mingb", "")} title="Remove this filter" aria-label={`Remove filter: at least ${bytes(Number(mingb) * 2 ** 30)}`}>At least {bytes(Number(mingb) * 2 ** 30)}<span aria-hidden="true">×</span></button>}
-        {active && <button type="button" className="linkish" onClick={() => clear()}>Clear</button>}
+        {group && <button type="button" className="tog st-x lul-pill" aria-pressed onClick={() => set("group", "")} title="Remove this filter" aria-label={`Remove filter: ${groupName}${groupArray ? ` on ${arrayLabel(groupArray)}` : ""}`}>{groupName}{groupArray ? <> on {arrayLabel(groupArray)}</> : null}<span aria-hidden="true">×</span></button>}
+        {pfvolume && <button type="button" className="tog lul-pill" aria-pressed onClick={() => set("pfvolume", "")} title="Remove this filter">{pfvolume.slice(pfvolume.indexOf("/") + 1)} on PowerFlex {pfvolume.slice(0, pfvolume.indexOf("/"))}</button>}
+        {mingb && <button type="button" className="tog st-x lul-pill" aria-pressed onClick={() => set("mingb", "")} title="Remove this filter" aria-label={`Remove filter: at least ${bytes(Number(mingb) * 2 ** 30)}`}>At least {bytes(Number(mingb) * 2 ** 30)}<span aria-hidden="true">×</span></button>}
+        {active && <button type="button" className="linkish lul-pill" onClick={() => clear()}>Clear</button>}
         {barWide ? sortSel : (
           <MoreFilters className="st-push" on={(kind ? 1 : 0) + (vc ? 1 : 0) + (sort !== def ? 1 : 0)}>
             {usedBy}
@@ -287,7 +291,7 @@ export function LunList() {
           onSort={setSort}
           sortable={{ naa: "naa", lat: "-lat", iops: "-iops", mbps: "-mbps", kind: "kind", group: "group", size: "-size" }}
           label="LUNs"
-          note="Latency, IOPS and MB/s: per LUN; PowerMax devices without their own numbers show their storage group's"
+          note="Numbers per LUN; a PowerMax device with none of its own shows its storage group's"
           onClear={active ? () => clear() : undefined}
           empty={empty}
           rowHeight={46}

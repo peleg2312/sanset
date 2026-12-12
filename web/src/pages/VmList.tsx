@@ -62,16 +62,20 @@ export const vmColumns = [
 // The full set needs ~1,110 px of table: a 1440 px screen (VM_WIDE_PX). Narrower: no Read latency or
 // vCenter column; the vCenter goes under the VM name instead (names repeat across vCenters).
 export const VM_WIDE_PX = 1440;
+const colKey = (c: { id?: string; accessorKey?: string }) => c.id ?? c.accessorKey ?? "";
+const vmNarrowSize: Record<string, number> = { lat: 142, spark: 86, iops: 72, mbps: 70, datastore: 140, RDMs: 56, Fabrics: 88 };
 export const vmNarrow = [
-  vmCol.accessor("Name", { id: "name", header: "VM", size: 150, cell: (c) => (
+  vmCol.accessor("Name", { id: "name", header: "VM", size: 172, cell: (c) => (
     <span><a href={href(`/vms/${enc(c.row.original.VC)}/${enc(c.getValue())}`)}><b>{c.getValue()}</b></a><span className="sub">{c.row.original.VC}{c.row.original.Site ? ` · site ${c.row.original.Site}` : ""}</span></span>
   ) }),
-  ...vmColumns.filter((c: { id?: string }) => c.id !== "name" && c.id !== "rlat" && c.id !== "vc"),
+  ...vmColumns
+    .filter((c: { id?: string }) => c.id !== "name" && c.id !== "rlat" && c.id !== "vc")
+    // At 1180 px: Fabrics and RDMs give room to the VM name and Write ("12.8 ms ×7.6" was cut).
+    .map((c: { id?: string; accessorKey?: string }) => { const w = vmNarrowSize[colKey(c)]; return w ? { ...c, size: w } : c; }),
 ] as never[];
 // No Aria: no latency or IOPS columns (they would all read "not known").
 // No switch or UCS: no Fabrics column (every row would read "not known").
 const ariaCols = ["lat", "rlat", "spark", "iops", "mbps"];
-const colKey = (c: { id?: string; accessorKey?: string }) => c.id ?? c.accessorKey ?? "";
 const colSets = new Map<string, typeof vmColumns>();
 const vmCols = (wide: boolean, aria: boolean, fabric: boolean) => {
   const k = `${wide}${aria}${fabric}`;
