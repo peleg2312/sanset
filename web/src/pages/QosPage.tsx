@@ -55,7 +55,7 @@ const plWord: Record<string, string> = { ontap: "NetApp", powermax: "PowerMax", 
 const stTag: Record<string, string> = { held: "crit", near: "warn", room: "ok", idle: "info", unread: "info" };
 const stWord: Record<string, string> = { held: "holding back", near: "near the limit", room: "room", idle: "no I/O", unread: "value not read" };
 const dlTitle: Record<string, string> = { tiers: "One row per tier: limit, VMs, needs", vms: "One row per VM: tier, need, peaks, routine jobs, check, level change (the script's columns, then SANset's)", exceptions: "One row per exception day: unusual peaks, routine runs over the limit, high latency" };
-const lookWord: Record<string, string> = { over: "Check the tier", routine: "Routine job over the limit", shift: "Load changed", peak: "Unusual peaks", latency: "High latency", tight: "vCenter limit too low", notier: "Above every tier", thin: "Few days of data" };
+const lookWord: Record<string, string> = { over: "Check the tier", routine: "Routine job over the limit", shift: "Load changed", peak: "Unusual peaks", latency: "High latency", tight: "vCenter limit too low", notier: "Too big for the top tier", thin: "Few days of data" };
 const sysLabel = (key: string) => {
   const [p, n] = key.split("|");
   return `${plWord[p] ?? p} ${p === "powermax" ? n : n}`;
@@ -214,7 +214,7 @@ function PlanTab({ p, pts, u, set, csv, busy }: { p: Plan; pts?: Points; u: U; s
             {(t.JobsOver ?? 0) > 0 && <span className="note">{num(t.JobsOver ?? 0)} with a routine job over it</span>}
           </button>
         ))}
-        {p.Manual && lc.notier ? <button type="button" className={`qs-tier${u.look === "notier" ? " on" : ""}`} onClick={() => set({ look: u.look === "notier" ? "" : "notier" })}><span className="qs-tn">Above every tier</span><b>{num(lc.notier)}<small> VMs</small></b><span className="note">need more than your top limit allows at 80%</span></button> : null}
+        {p.Manual && lc.notier ? <button type="button" className={`qs-tier${u.look === "notier" ? " on" : ""}`} onClick={() => set({ look: u.look === "notier" ? "" : "notier" })}><span className="qs-tn">Too big for the top tier</span><b>{num(lc.notier)}<small> VMs</small></b><span className="note">need more than your top limit allows at 80%</span></button> : null}
       </div>
       <p className="note qs-hr">Need = each VM's busiest normal day + {Math.round((u.headroom - 1) * 100)}% headroom (a VM at 2,000 IOPS on its busiest normal day needs {num(Math.round(2000 * u.headroom))}). Tier limits leave 20% more on top.</p>
       {pts ? <TierEditor pts={pts} fill={p.Settings.fill ?? 0.8}
