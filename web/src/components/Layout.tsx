@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useState, useSyncExternalStore } from "react";
+import { Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { onlineManager } from "@tanstack/react-query";
 import { ApiError, fmtDateTime, fmtTime, num, srcName } from "../api";
@@ -19,14 +19,16 @@ import { setProblemDot } from "../favicon";
 
 export function Logo() {
   return (
-    <svg width="34" height="28" viewBox="0 0 34 28" aria-hidden="true">
+    <svg className="logo" width="34" height="28" viewBox="0 0 34 28" aria-hidden="true">
       <defs>
         <linearGradient id="ss-sun" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0" stopColor="#f5a524" />
           <stop offset="1" stopColor="#e4572e" />
         </linearGradient>
+        {/* The sun rises once from behind the horizon on first load (polish/shell.css .logo-sun). */}
+        <clipPath id="ss-sky"><rect x="0" y="0" width="34" height="19" /></clipPath>
       </defs>
-      <path d="M6 18a11 11 0 0 1 22 0z" fill="url(#ss-sun)" />
+      <g clipPath="url(#ss-sky)"><path className="logo-sun" d="M6 18a11 11 0 0 1 22 0z" fill="url(#ss-sun)" /></g>
       <rect x="1" y="19.5" width="32" height="2" rx="1" fill="#e4572e" />
       <rect x="5" y="23" width="24" height="2" rx="1" fill="#9c2f6b" />
       <rect x="10" y="26" width="14" height="2" rx="1" fill="#5b3f9c" />
@@ -81,6 +83,33 @@ export function Icon({ name }: { name: string }) {
   );
 }
 
+// A sliding marker under the current link of a menu or tab bar: placed with transform only, so moving it costs
+// no layout. It sits in the container's own coordinates (the container is its offsetParent), so it scrolls with it.
+// "bar": a thin line under the link, sized with scaleX; "pill": a block behind the link, sized directly.
+function useSlider(box: RefObject<HTMLElement | null>, ind: RefObject<HTMLElement | null>, kind: "bar" | "pill", deps: unknown[]) {
+  useLayoutEffect(() => {
+    const el = box.current, mk = ind.current;
+    if (!el || !mk) return;
+    const place = () => {
+      const a = el.querySelector<HTMLElement>("a.active");
+      if (!a || a.offsetParent !== el) { mk.style.opacity = "0"; el.classList.remove("ind-on"); return; }
+      const x = a.offsetLeft, y = a.offsetTop, w = a.offsetWidth, h = a.offsetHeight;
+      if (kind === "bar") mk.style.transform = `translate(${x}px, ${y + h - 3}px) scaleX(${w / 100})`;
+      else { mk.style.width = `${w}px`; mk.style.height = `${h}px`; mk.style.transform = `translate(${x}px, ${y}px)`; }
+      mk.style.opacity = "1";
+      el.classList.add("ind-on");
+    };
+    place();
+    // First placement is instant; later ones glide (the class turns the transition on after the first frame).
+    const raf = requestAnimationFrame(() => mk.classList.add("glide"));
+    const ro = new ResizeObserver(place);
+    ro.observe(el);
+    for (const c of Array.from(el.children)) ro.observe(c);
+    return () => { cancelAnimationFrame(raf); ro.disconnect(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+}
+
 // A hub's pages share one menu entry: the first page of each hub in a section stands for it.
 function menuItems(pages: PageInfo[]): PageInfo[] {
   const seen = new Set<string>();
@@ -90,6 +119,8 @@ function menuItems(pages: PageInfo[]): PageInfo[] {
 // The tabs above a hub's pages (Fabric: Fabrics and zones, Congestion, Optics...). Only on the list pages
 // themselves: an object page under them (/fabric/<switch>) has its own tabs.
 function HubTabs({ hub, pages, pathname, search }: { hub: string; pages: PageInfo[]; pathname: string; search: string }) {
+  const box = useRef<HTMLElement>(null), ind = useRef<HTMLSpanElement>(null);
+  useSlider(box, ind, "bar", [pathname]);
   if (pages.length < 2 || (pathname.split("/").filter(Boolean).length > 1 && !isPagePath(pathname))) return null;
   const keep = hubKeep(search);
   // end: /fabric is not also "active" on /fabric/fi (its own tab).
@@ -98,7 +129,8 @@ function HubTabs({ hub, pages, pathname, search }: { hub: string; pages: PageInf
   const named = hubs[hub]?.groups ?? [];
   const groups = named.length ? [...named, ...(pages.some((p) => !named.includes(p.tab ?? "")) ? [""] : [])] : [];
   return (
-    <nav className={`hubtabs${groups.length ? " grouped" : ""}`} aria-label={hubs[hub]?.label ?? hub}>
+    <nav ref={box} className={`hubtabs${groups.length ? " grouped" : ""}`} aria-label={hubs[hub]?.label ?? hub}>
+      <span ref={ind} className="tab-ind" aria-hidden="true" />
       {!groups.length && <span className="hubtabs-t">{hubs[hub]?.label}</span>}
       {groups.length ? groups.map((g) => (
         <div key={g} className="hubtabs-g" role="group" aria-label={g}>
@@ -185,6 +217,8 @@ export function Layout() {
   const absent = cur && !has(present, cur.needs) ? cur : undefined;
   const here = sections.find((sec) => sec.pages.some((p) => p === pageFor(pathname)))?.title;
   const [folded, setFolded] = useState<Set<string>>(() => new Set());
+  const navBox = useRef<HTMLElement>(null), navInd = useRef<HTMLSpanElement>(null);
+  useSlider(navBox, navInd, "pill", [pathname, folded, short, sections.length]);
   const toggle = (t: string) => setFolded((o) => { const n = new Set(o); if (n.has(t)) n.delete(t); else n.add(t); return n; });
   // One count of open problems, the same as Home's verdict and "Needs you now" (components/openProblems.ts).
   const { sum, parts, counts } = useOpenProblems(present);
@@ -224,8 +258,8 @@ export function Layout() {
         <SearchBox />
         <SitePicker />
         <div className="meta">
-          <span className={`asof${ageH > 2 ? " old" : ""}`} title={built ? `Read-only. Topology built ${fmtDateTime(built)}` : "Read-only"}>
-            {built && ageH > 2 ? `Data ${Math.floor(ageH)} h old` : <><span className="ro">Read-only{built ? " · " : ""}</span>{built ? `inventory ${fmtTime(built)}` : ""}</>}
+          <span className={`asof${ageH > 2 ? " old" : ""}`} title={`Read-only${built ? `. Topology built ${fmtDateTime(built)}` : ""}${updated > 0 ? `. Pages updated ${fmtTime(updated)}` : ""}`}>
+            {built && ageH > 2 ? `Data ${Math.floor(ageH)} h old` : <span className="asof-t"><span className="ro">Read-only{built ? " · " : ""}</span>{built ? `inventory ${fmtTime(built)}` : ""}</span>}
             {updated > 0 && <span className="upd" title="Pages update on their own about once a minute while open, and when you come back to the tab"> · updated {fmtTime(updated)}</span>}
             {built && ageH > 2 && <span className="sr-only"> (built {fmtDateTime(built)})</span>}
             {!online ? <span className="down" role="status" title="This computer has no network. Pages update when it is back.">Offline</span>
@@ -243,7 +277,8 @@ export function Layout() {
       </header>
       <div className="hz" aria-hidden="true" />
       <div className="shell">
-        <nav className={`nav${short ? " folds" : ""}`} aria-label="Main">
+        <nav ref={navBox} className={`nav${short ? " folds" : ""}`} aria-label="Main">
+          <span ref={navInd} className="nav-ind" aria-hidden="true" />
           {sections.map((sec) => {
             const isOpen = !short || sec.title === sections[0].title || sec.title === here || !folded.has(sec.title);
             const count = sec.pages.reduce((n, p) => n + (badges[p.path]?.[1] ? badges[p.path]?.[0] ?? 0 : 0), 0);
@@ -271,8 +306,10 @@ export function Layout() {
         <main id="main" tabIndex={-1}>
           <GameBanner />
           <SiteEmptyNote />
+          {/* Outside the per-page boundary, keyed on the hub: moving between a hub's pages keeps the bar, so its
+              marker glides to the new tab and the bar does not fade in again with the page. */}
+          {!absent && cur?.hub && <HubTabs key={cur.hub} hub={cur.hub} pages={sections.flatMap((sec) => sec.pages).filter((p) => p.hub === cur.hub)} pathname={pathname} search={search} />}
           <PageBoundary key={pathname}>
-            {!absent && cur?.hub && <HubTabs hub={cur.hub} pages={sections.flatMap((sec) => sec.pages).filter((p) => p.hub === cur.hub)} pathname={pathname} search={search} />}
             {absent ? <NotConfigured title={absent.label} needs={absent.needs ?? []} /> : <Suspense fallback={<Loading what="page" />}><Outlet /></Suspense>}
           </PageBoundary>
         </main>

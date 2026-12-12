@@ -16,3 +16,12 @@
 .ss-stagger > *:nth-child(4) { animation-delay: 105ms; }
 .ss-stagger > *:nth-child(5) { animation-delay: 140ms; }
 .ss-stagger > *:nth-child(n+6) { animation-delay: 175ms; }
+/* Added by the shell team: the page entrance, menus/drop-downs, a live dot, the skeleton sweep. */
+@keyframes ss-live { 0%, 100% { opacity: 1; transform: none; } 50% { opacity: .45; transform: scale(.7); } }
+@keyframes ss-drop { from { opacity: 0; transform: translateY(-4px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes ss-page-in { from { opacity: .25; transform: translateY(5px); } }
+@keyframes ss-shimmer { to { transform: translateX(100%); } }
+/* .ss-live on a small dot: slow breathing (3.2 s) for something live. Never on rows or big areas. */
+.ss-live { animation: ss-live 3.2s ease-in-out infinite; }
+/* .ss-pop-in on a drop-down or popover: scale/fade in from its top edge. */
+.ss-pop-in { animation: ss-drop var(--dur-1) var(--ease-out) both; transform-origin: 50% 0; }
