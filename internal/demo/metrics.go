@@ -297,6 +297,10 @@ func (m *Metrics) queryRaw(q string, start, end float64, step time.Duration) []m
 	// at the step's end.
 	cpuMax := !peak && !normal && !burst && !winMax && strings.Contains(q, "max_over_time(") && win > 300 && win < 86400 &&
 		strings.HasPrefix(name, "sanset_vm_cpu_") && vmNames(q) != nil
+	nPts := 1
+	if step > 0 {
+		nPts = int((end-start)/step.Seconds()) + 1
+	}
 	for n, g := range m.series(name, q) {
 		if n%256 == 255 {
 			jsyield.Maybe() // the browser demo's one thread
@@ -305,7 +309,7 @@ func (m *Metrics) queryRaw(q string, start, end float64, step time.Duration) []m
 			continue
 		}
 		cut, gone := m.downAt(name, g.labels)
-		res := metrics.Series{Labels: g.labels}
+		res := metrics.Series{Labels: g.labels, Points: make([][2]float64, 0, min(nPts, 4096))}
 		val := func(t float64) float64 {
 			v := g.f(t)
 			v *= m.decayFactor(name, g.labels, t)     // slow decay: the past was better (decay.go)
