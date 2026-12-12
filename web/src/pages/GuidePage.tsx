@@ -1,110 +1,114 @@
-import { useEffect, useMemo, useRef, type MouseEvent } from "react";
+import { Fragment, useEffect, useMemo, type MouseEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { FilterInput } from "../components/FilterInput";
-import { Purpose } from "../components/Purpose";
 import { useUrlState } from "../components/urlState";
-import { GUIDE, GUIDE_INTRO, guideFor, type GuideSection } from "../guide/content";
-import "./guide.css";
+import { GUIDE, GUIDE_INTRO, GUIDE_PATH, guideFor, type GuideSection } from "../guide/content";
+import { forceTheme } from "../theme";
+import "../guide/guide.css";
 
-// The SANset guide inside the app (/guide). Text lives in guide/content.ts, which also builds the offline
-// guide (docs/guide/index.html). ?for=<app path> opens the section that explains that page (the header's ?
-// button); #<id> opens one section; ?q= filters sections by words.
+// The SANset guide (/guide): its own page and look, outside the app's menu and top bar (Gilad 2026-12-12: he
+// liked the first guide's colours and a separate page). Text in guide/content.ts, shared with the offline guide.
+// ?for=<app path> opens the job for that page (the ? button in the top bar); #<id> opens one section; ?q= searches.
 
-const plain = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&[a-z]+;/g, " ").replace(/\s+/g, " ").toLowerCase();
-const index = GUIDE.flatMap((g) => g.sections.map((s) => ({ g: g.title, s, text: `${s.title} ${plain(s.body)}`.toLowerCase() })));
+const plain = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&[a-z]+;/g, " ").replace(/\s+/g, " ");
+const index = GUIDE.flatMap((g) => g.sections.map((s) => ({ s, text: `${s.title} ${s.when ?? ""} ${plain(s.body)}`.toLowerCase() })));
+const matches = (text: string, q: string) => q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => text.includes(w));
 
-function matches(text: string, q: string) {
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  return words.every((w) => text.includes(w));
-}
+const Logo = () => (
+  <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><path d="M4 20a12 12 0 0 1 24 0z" fill="#e8902a" /><rect x="2" y="22" width="28" height="3" rx="1.5" fill="#1e1b2e" /></svg>
+);
 
 export function GuidePage() {
   const [{ q, for: from }, set] = useUrlState({ q: "", for: "" });
-  const { hash } = useLocation();
+  const { hash, search } = useLocation();
   const nav = useNavigate();
-  const body = useRef<HTMLDivElement>(null);
   const shown = useMemo(() => new Set(index.filter((x) => !q || matches(x.text, q)).map((x) => x.s.id)), [q]);
   const target = hash ? decodeURIComponent(hash.slice(1)) : from ? guideFor(from) : undefined;
 
+  // The guide keeps its own light look, whatever theme the app uses.
+  useEffect(() => {
+    forceTheme("light");
+    const t = document.title;
+    document.title = "Guide · SANset";
+    return () => { forceTheme(null); document.title = t; };
+  }, []);
+
   useEffect(() => {
     if (!target) return;
-    const el = document.getElementById(`gd-${target}`);
+    const el = document.getElementById(target);
     if (!el) return;
     el.scrollIntoView({ block: "start" });
-    el.classList.add("gd-hit");
-    const t = setTimeout(() => el.classList.remove("gd-hit"), 1600);
+    el.classList.add("hit");
+    const t = setTimeout(() => el.classList.remove("hit"), 1600);
     return () => clearTimeout(t);
-  }, [target]);
+  }, [target, q]);
 
-  // Links inside the guide text are plain <a href="/path">: open app pages without reloading.
-  const onClick = (e: MouseEvent<HTMLDivElement>) => {
+  // Links in the text are plain <a href="/path">: open app pages without reloading.
+  const onClick = (e: MouseEvent<HTMLElement>) => {
     const a = (e.target as HTMLElement).closest("a");
     const href = a?.getAttribute("href");
     if (!a || !href || e.metaKey || e.ctrlKey || e.shiftKey || a.target) return;
-    if (href.startsWith("#")) {
-      e.preventDefault();
-      nav({ search: "", hash: href }, { replace: false });
-    } else if (href.startsWith("/") && !href.startsWith("/api/")) {
+    if (href.startsWith("/") && !href.startsWith("/api/")) {
       e.preventDefault();
       nav(href);
     }
   };
 
-  const fromLabel = from && target ? index.find((x) => x.s.id === target)?.s.title : undefined;
+  const back = from && from !== "/guide" ? from : "/";
   return (
-    <>
-      <div className="st-head">
-        <div><h1>Guide</h1><Purpose /></div>
-        <button type="button" className="btn xs" onClick={() => window.print()}>Print</button>
-      </div>
-      <div className="ss-bar solo" role="search">
-        <FilterInput className="inp search sm" value={q} placeholder="Search the guide" aria-label="Search the guide" onCommit={(v) => set({ q: v })} />
-        {q && <button type="button" className="linkish ss-clear" onClick={() => set({ q: "" })}>Clear</button>}
-        {q && <span className="note ss-count">{shown.size} of {index.length} sections</span>}
-        {fromLabel && !q && <span className="note ss-count">About the page you came from: <b>{fromLabel}</b></span>}
-      </div>
-      <div className="gd-wrap">
-        <nav className="gd-toc pn" aria-label="Guide contents">
+    <div className="gx">
+      <nav className="gx-toc" aria-label="Guide contents">
+        <Link className="gx-brand" to="/guide"><Logo />SANset guide</Link>
+        <Link className="gx-back" to={back}>← Back to SANset</Link>
+        <FilterInput className="gx-search" value={q} placeholder="Search the guide" aria-label="Search the guide" onCommit={(v) => set({ q: v })} />
+        {q && <p className="gx-count">{shown.size} of {index.length} found</p>}
+        <ol>
           {GUIDE.map((g) => {
             const secs = g.sections.filter((s) => shown.has(s.id));
             if (!secs.length) return null;
             return (
-              <div key={g.title}>
-                <h4>{g.title}</h4>
-                <ul>
-                  {secs.map((s) => (
-                    <li key={s.id}><Link to={{ search: q ? `?q=${encodeURIComponent(q)}` : "", hash: s.id }} className={s.id === target ? "on" : undefined}>{s.title}</Link></li>
-                  ))}
-                </ul>
-              </div>
+              <Fragment key={g.id}>
+                <li className="grp">{g.title}</li>
+                {secs.map((s) => <li key={s.id}><Link to={{ search, hash: s.id }} className={s.id === target ? "on" : undefined}>{s.title}</Link></li>)}
+              </Fragment>
             );
           })}
-        </nav>
-        <div className="gd-body" ref={body} onClick={onClick}>
-          {!q && <p className="gd-intro">{GUIDE_INTRO}</p>}
-          {GUIDE.map((g) => {
-            const secs = g.sections.filter((s) => shown.has(s.id));
-            if (!secs.length) return null;
-            return (
-              <section key={g.title} className="gd-group">
-                <h2>{g.title}</h2>
-                {secs.map((s) => <Section key={s.id} s={s} />)}
-              </section>
-            );
-          })}
-          {!shown.size && <p className="note">Nothing in the guide matches. <button type="button" className="linkish" onClick={() => set({ q: "" })}>Clear the search</button></p>}
-        </div>
-      </div>
-    </>
+        </ol>
+      </nav>
+      <main className="gx-main" onClick={onClick}>
+        {!q && (
+          <section className="gx-hero">
+            <h1>SANset guide</h1>
+            <p>{GUIDE_INTRO}</p>
+            <div className="gx-path" aria-label="The path SANset maps">
+              {GUIDE_PATH.map((p, i) => <Fragment key={p}>{i > 0 && <i>→</i>}<span>{p}</span></Fragment>)}
+            </div>
+          </section>
+        )}
+        {GUIDE.map((g) => {
+          const secs = g.sections.filter((s) => shown.has(s.id));
+          if (!secs.length) return null;
+          return (
+            <section key={g.id}>
+              <h2>{g.title}</h2>
+              {g.lead && !q && <p className="gx-lead">{g.lead}</p>}
+              {secs.map((s) => <Card key={s.id} s={s} />)}
+            </section>
+          );
+        })}
+        {!shown.size && <p className="gx-none">Nothing in the guide matches. <button type="button" className="linkish" onClick={() => set({ q: "" })}>Clear the search</button></p>}
+      </main>
+    </div>
   );
 }
 
-function Section({ s }: { s: GuideSection }) {
+function Card({ s }: { s: GuideSection }) {
   return (
-    <article id={`gd-${s.id}`} className="gd-sec pn">
-      <h3>{s.title}{s.pages?.length ? <span className="gd-pages">{s.pages.slice(0, 4).map((p) => <Link key={p} to={p}>{p}</Link>)}</span> : null}</h3>
+    <article id={s.id} className="gx-card">
+      <h3>{s.title}</h3>
+      {s.when && <p className="gx-when"><b>Use it when</b> {s.when}</p>}
       {/* Trusted text from guide/content.ts, never API data. */}
-      <div className="gd-text" dangerouslySetInnerHTML={{ __html: s.body }} />
+      <div className="gx-text" dangerouslySetInnerHTML={{ __html: s.body }} />
     </article>
   );
 }

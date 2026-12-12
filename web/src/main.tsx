@@ -131,6 +131,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
         <BrowserRouter basename={basename}>
           <Routes>
             <Route path="wall" element={<WallPage />} />
+            <Route path="guide" element={<GuidePage />} />
             <Route element={<Layout />}>
               <Route index element={<Home />} />
               <Route path="ask" element={<AskPage />} />
@@ -196,7 +197,6 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="report" element={<ReportPage />} />
               <Route path="sources" element={<SourcesPage />} />
               <Route path="api-docs" element={<ApiDocsPage />} />
-              <Route path="guide" element={<GuidePage />} />
               <Route path="reclaim" element={<ReclaimPage />} />
               <Route path="alerts" element={<AlertsPage />} />
               <Route path="tuner" element={<TunerPage />} />
