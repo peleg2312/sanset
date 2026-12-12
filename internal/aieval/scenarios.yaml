@@ -35,12 +35,12 @@ scenarios:
   - id: why-exch-mbx247
     question: Why is exch-mbx247 slow?
     expect: {vm: exch-mbx247, cause: pf-rebuild, tools: [diagnose_vm], max_tools: 6}
-  - id: investigate-exch-mbx282
-    question: Investigate exch-mbx282, users say it is slow
-    expect: {vm: exch-mbx282, cause: na-throttle, tools: [diagnose_vm], max_tools: 8}
-  - id: why-exch-mbx374
-    question: Why is exch-mbx374 slow?
-    expect: {vm: exch-mbx374, cause: na-indirect, tools: [diagnose_vm], max_tools: 6}
+  - id: investigate-exch-mbx285
+    question: Investigate exch-mbx285, users say it is slow
+    expect: {vm: exch-mbx285, cause: na-throttle, tools: [diagnose_vm], max_tools: 8}
+  - id: why-app-0453
+    question: Why is app-0453 slow?
+    expect: {vm: app-0453, cause: na-indirect, tools: [diagnose_vm], max_tools: 6}
   - id: why-sap-prd-242
     question: Why are writes slow on sap-prd-242?
     expect: {vm: sap-prd-242, cause: pmax-write-pending, tools: [diagnose_vm], max_tools: 6}
