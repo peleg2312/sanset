@@ -102,7 +102,7 @@ var vmConfGames = []Scenario{
 			"How full is it?",
 		},
 		Herrings: []string{herringCRC},
-		Sim: append(vmSlow(10, 8), vmConfRead(), queued(14),
+		Sim: append(vmSlow(10, 8), vmConfRead(), queued(22),
 			Rule{Metric: "sanset_datastore_capacity_bytes", Labels: map[string]string{"vc": "{{vc}}", "datastore": "{{datastore}}"}, Value: 4 << 40, Add: true},
 			Rule{Metric: "sanset_datastore_free_bytes", Labels: map[string]string{"vc": "{{vc}}", "datastore": "{{datastore}}"}, Value: 80 << 30, Add: true},
 			port("sanset_mds_port_crc_errors_total", "{{other_switch}}", "{{other_port}}", 3)),

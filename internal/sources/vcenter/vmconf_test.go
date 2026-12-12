@@ -77,10 +77,17 @@ func TestVMConfAgainstFake(t *testing.T) {
 	if len(lims) == 0 {
 		t.Error("no IOPS limit series")
 	}
+	capped := 0 // the sim caps some other VMs' disks too (main's limits)
 	for _, s := range lims {
-		if label(s, "vm") != planted[sim.VMConfIOPSLimit] || s.Value != sim.VMConfIOPSCap || label(s, "disk") == "" {
-			t.Errorf("limit %+v", s)
+		if label(s, "vm") == planted[sim.VMConfIOPSLimit] {
+			if s.Value != sim.VMConfIOPSCap || label(s, "disk") == "" {
+				t.Errorf("limit %+v", s)
+			}
+			capped++
 		}
+	}
+	if capped == 0 {
+		t.Errorf("no IOPS limit on the planted VM %s", planted[sim.VMConfIOPSLimit])
 	}
 	full := 0
 	for _, s := range byName(r.State, "sanset_datastore_free_bytes") {
