@@ -130,14 +130,17 @@ the MDS and smart zoning. The demo follows it as far as is safe:
   (shared by every host of the FI) and rewording their verdicts. The API already reads an F port-channel with
   many logins as an FI (`attached`: "UCS FI uplink (N logins)"; docs/ucs.md lanes), so the change is in the
   demo and its cases.
-- NPV, done for one domain (`npv.go`, 2026-12-12): maof's third UCS domain (`e.npvDom`, `ucs-dc3` in the full demo)
-  is NPV-correct: its vHBAs log in (FDISC) on the FI's F port-channel (`port-channel1NN`) next to the FI's own
-  uplink logins, with no MDS port of their own; analytics is on that port-channel. The other domains keep a
-  host port each (the cases above). Planted there: a slow drainer behind FI-A's port-channel (`NPVCase`): the
-  port-channel waits on credits at 28 % busy (slow drain), and SAN Analytics shows one vHBA with ECT +38 ms,
-  24 I/Os open and 2.4 aborts/min at about 60 IOPS, while another host on the same link is the heaviest talker
-  at normal ECT. Congestion, Congestion > Protection, the port's "Who drives the load" and the FI page name
-  that host ("likely slow drainer: ..."). `TestDemoFIDrainAndSmartZones` (internal/api).
+- NPV, done for one domain (`npv.go`, 2026-12-12): after every other case is planted, the maof UCS domain on
+  SAN Analytics switches with the most quiet hosts and no case on its FIs (`e.npvDom`) is made NPV-correct: the
+  vHBAs of its quiet hosts (no case VM, no slow VM, a clean host port and clean flows) log in (FDISC) on the FI's
+  F port-channel (`port-channel1NN`) next to the FI's own uplink logins; their own MDS ports go away, their
+  flows follow, analytics is on the port-channel. A host of that domain that a case or a slow group uses keeps
+  its own port (demo shortcut, so no other case moves). Chosen after the cases, so every other case stays as it
+  was. Planted there: a slow drainer behind FI-A's port-channel (`NPVCase`): the port-channel waits on credits at
+  28 % busy (slow drain), and SAN Analytics shows one vHBA with ECT +38 ms, 24 I/Os open and 2.4 aborts/min at
+  about 60 IOPS, while another host on the same link is the heaviest talker at normal ECT. Congestion,
+  Congestion > Protection, the port's "Who drives the load" and the FI page name that host ("likely slow
+  drainer: ..."). `TestDemoFIDrainAndSmartZones` (internal/api).
 - maof has no ISLs now, as at Gilad's site: the busy-ISL pair is fn's fabric B (`mds-b-04`/`mds-b-05`) whenever
   the estate has fn hosts (the full demo); a small test estate without fn hosts keeps it on `mds-b-01`/`02`.
 - Smart zoning and fcalias (`smartzones.go`): every switch reports smart zoning on per VSAN, every zone member

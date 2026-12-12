@@ -296,19 +296,9 @@ func Build(sc Scale) *Estate {
 	}
 	loginN := map[string]int{}
 	portOf := map[string]int{} // wwpn -> index in e.Ports
-	npvPC := ""                // set: the vHBA FDISCs on this F port-channel (NPV, npv.go), no port of its own
 	login := func(sw, wwpn string, vsan int) string {
 		var p string
 		target := strings.HasPrefix(wwpn, "50:") || strings.Contains(wwpn, ":00:a0:98:")
-		if npvPC != "" && !target {
-			loginN[sw]++
-			fcids[wwpn] = fmt.Sprintf("0x%02x%04x", swDomain[sw], loginN[sw])
-			fab[sw].Logins = append(fab[sw].Logins, mds.Login{Port: npvPC, VSAN: vsan, FCID: fcids[wwpn], WWPN: wwpn})
-			if analyticsSwitch(sw) && !slices.Contains(fab[sw].AnalyticsPorts, npvPC) {
-				fab[sw].AnalyticsPorts = append(fab[sw].AnalyticsPorts, npvPC)
-			}
-			return npvPC
-		}
 		if target { // array ports sit on the last module
 			arrayPortN[sw]++
 			p = fmt.Sprintf("fc9/%d", arrayPortN[sw])
@@ -527,10 +517,6 @@ func Build(sc Scale) *Estate {
 			ucsDom[dom] = &ucs.Inventory{Domain: dom, Source: "ucs-central", Version: "2.0(1q)", Collected: time.Now()}
 			e.fiSite[dom] = vcSite(vc)
 			e.fiSw[dom] = siteDoms[domSite] // the site's domains take its switches in turn
-			// maof's third domain: NPV-correct logins (npv.go).
-			if e.npvDom == "" && domSite == 0 && siteDoms[domSite] == 2 {
-				e.npvDom = dom
-			}
 			siteDoms[domSite]++
 			for _, side := range []string{"A", "B"} {
 				for p := 1; p <= 8; p++ {
@@ -557,9 +543,7 @@ func Build(sc Scale) *Estate {
 				// The vHBA logs in on the switch its FI's port-channel lands on
 				// (NPV): every zone keeps initiator and target on one switch.
 				sw := e.fiSwitch(swNames[f], dom)
-				npvPC = e.npvPortChannel(dom)
 				hp := login(sw, wwpn, 10+10*f)
-				npvPC = ""
 				e.swOf[wwpn] = sw
 				// Fault: one HBA logged in but zoned nowhere.
 				if name == unzonedHost && f == 0 {
@@ -773,7 +757,7 @@ func Build(sc Scale) *Estate {
 	}
 	e.hotspots(portOf)
 	e.fiCases(portOf)
-	e.npvDrainCase() // the slow drainer behind an NPV FI uplink (npv.go)
+	e.npvDrainCase(portOf) // one domain NPV-correct, with a slow drainer behind its FI uplink (npv.go)
 	e.pcMemberLoad()
 	e.versions(portOf)
 	e.netappVolumes()
