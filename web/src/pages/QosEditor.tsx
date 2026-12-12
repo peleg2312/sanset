@@ -18,6 +18,7 @@ export type Points = {
 const TCOL = ["#4b3a9c", "#2f7f8f", "#c47a1c", "#6b8e23", "#a8507a", "#3b6fb6"];
 const IDLE = "#b9b1a6";
 const CRIT = "#cf3f1c";
+const BIG = "#1e1b2e"; // too big for the top tier: ink, not red (calm rule: red marks, never fills)
 const NICE = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 7.5, 8, 10];
 const H = 300, PT = 34, PB = 26, PL = 10, PR = 10;
 
@@ -166,9 +167,9 @@ export function TierEditor({ pts, fill, onCommit, onReset, range, onRange }: {
       const t = tiers[i], idle = (pts.Flags[i] & 1) === 1;
       const inR = !range || (pts.Need[i] >= range[0] && pts.Need[i] <= range[1]);
       g.globalAlpha = inR ? 0.85 : 0.15;
-      g.fillStyle = idle ? IDLE : t ? TCOL[Math.min(t - 1, 5)] : CRIT;
+      g.fillStyle = idle ? IDLE : t ? TCOL[Math.min(t - 1, 5)] : BIG;
       g.beginPath(); g.arc(ys.xs[i], ys.y[i], r, 0, 6.2832); g.fill();
-      if (inR && (t === 0 ? !idle : ov[i] > lim[t - 1])) {
+      if (inR && t > 0 && ov[i] > lim[t - 1]) {
         g.globalAlpha = 0.55; g.strokeStyle = CRIT; g.lineWidth = 0.8;
         g.beginPath(); g.arc(ys.xs[i], ys.y[i], r + 1.4, 0, 6.2832); g.stroke();
       }
@@ -266,7 +267,7 @@ export function TierEditor({ pts, fill, onCommit, onReset, range, onRange }: {
   return (
     <div className="qs-ed">
       <div className="qs-ed-bar">
-        <span className="note">Each dot is a VM, placed by its need (log scale). Drag a limit line to try other tiers; drag across empty space to pick a range; click a dot to open the VM.</span>
+        <span className="note">Each dot is a VM, placed by its need (log scale). <b>Solid line</b>: a tier's IOPS limit. <b>Dashed line</b>: {Math.round(fill * 100)}% of it, where the tier is full: a VM goes in the lowest tier whose dashed line is to its right, so it never uses more than {Math.round(fill * 100)}% of its limit. Drag a solid line (its dashed line moves with it); drag across empty space to pick a range; click a dot to open the VM.</span>
         <span className="qs-ed-act">
           <span className="seg sm" role="group" aria-label="Tiers">
             <button type="button" disabled={lim.length <= 1} onClick={() => commit(lim.slice(0, -1))} aria-label="Remove the top tier">−</button>
@@ -299,7 +300,7 @@ export function TierEditor({ pts, fill, onCommit, onReset, range, onRange }: {
         {t >= 0 && tip && (
           <div className="qs-tip" style={{ left: Math.min(tip.x + 14, W - 250), top: Math.max(4, tip.y - 70) }}>
             <b>{pts.Name[t]}</b> <span className="note">{pts.VCs[pts.VC[t]]}{pts.Cluster[t] >= 0 ? ` · ${pts.Clusters[pts.Cluster[t]].split("/").slice(1).join("/")}` : ""}</span><br />
-            Needs {num(pts.Need[t])} IOPS · {tt ? `tier ${tt} (${num(tl)})` : "above every tier"}<br />
+            Needs {num(pts.Need[t])} IOPS · {tt ? `tier ${tt} (${num(tl)})` : `more than the top tier allows (${num(lim[lim.length - 1] * fill)}, ${Math.round(fill * 100)}% of ${num(lim[lim.length - 1])})`}<br />
             Usual day high {num(pts.Typical[t])} · busiest {num(pts.Max[t])}{tl ? ` · ${Math.round((100 * pts.Need[t]) / tl)}% of the limit` : ""}
           </div>
         )}
@@ -308,10 +309,10 @@ export function TierEditor({ pts, fill, onCommit, onReset, range, onRange }: {
         {lim.map((_l, i) => (
           <span key={i}><i style={{ background: TCOL[Math.min(i, 5)] }} />Tier {i + 1}: {num(counts.c[i + 1])} VMs{counts.over[i + 1] ? `, ${num(counts.over[i + 1])} went over` : ""}</span>
         ))}
-        {counts.c[0] > 0 && <span><i style={{ background: CRIT }} />Above every tier: {num(counts.c[0])}</span>}
+        {counts.c[0] > 0 && <span><i style={{ background: BIG }} />Need more than the top tier allows (right of its dashed line): {num(counts.c[0])}. Move the top line right or add a tier</span>}
         {counts.idle > 0 && <span><i style={{ background: IDLE }} />Almost idle: {num(counts.idle)}</span>}
         <span><i className="ring" />Went over its limit on some day (routine jobs aside)</span>
-        {fill < 1 && <span>Dashed: {Math.round(fill * 100)}% of the limit</span>}
+        {fill < 1 && <span>Dashed line: {Math.round(fill * 100)}% of the limit (where a tier is full)</span>}
         {range && <button type="button" className="more" onClick={() => onRange(null)}>Clear the range {num(range[0])}–{num(range[1])}</button>}
       </div>
     </div>
