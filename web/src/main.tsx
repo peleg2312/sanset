@@ -74,6 +74,7 @@ const DefChangesPage = page(pages.DefChangesPage, "DefChangesPage");
 const ChecksPage = page(pages.ChecksPage, "ChecksPage");
 const GamedayPage = page(pages.GamedayPage, "GamedayPage");
 const NeighboursPage = page(pages.NeighboursPage, "NeighboursPage");
+const QosPage = page(pages.QosPage, "QosPage");
 const CongestionPage = page(pages.CongestionPage, "CongestionPage");
 const OpticsPage = page(pages.OpticsPage, "OpticsPage");
 const ZonesPage = page(pages.ZonesPage, "ZonesPage");
@@ -187,6 +188,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="health" element={<HealthPage />} />
               <Route path="heatmap" element={<HeatmapPage />} />
               <Route path="neighbours" element={<NeighboursPage />} />
+              <Route path="qos" element={<QosPage />} />
               <Route path="capacity" element={<CapacityPage />} />
               <Route path="report" element={<ReportPage />} />
               <Route path="sources" element={<SourcesPage />} />
