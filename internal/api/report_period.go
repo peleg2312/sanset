@@ -1086,7 +1086,7 @@ func (r *PeriodReport) CSV() string {
 	for _, s := range r.Sections {
 		for _, c := range s.Counts {
 			cur, prev := num(c.N), ""
-			if c.Text == "unknown" {
+			if c.Text == "unknown" || c.Text == "–" {
 				cur = ""
 			}
 			if c.Prev != nil {

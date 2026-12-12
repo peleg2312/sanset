@@ -1393,6 +1393,13 @@ func reclaimSection(in *reportIn) ReportSection {
 		{Label: fmt.Sprintf("Idle %d days", idleDays), N: gb, Unit: "GB", Level: "info", head: true},
 		{Label: "Idle objects", N: float64(count), Level: "info"},
 	}
+	// Nothing could be judged yet (a fresh install: every object has under idleDays of numbers): the headline says
+	// with "–" (not "0.0 GB idle 30 days", which reads as a measured nothing); the summary says why.
+	if count == 0 && len(in.idle.Rows) == 0 && len(idleCaveats(in.idle.Young, in.idle.NoData)) > 0 {
+		for i := range sec.Counts {
+			sec.Counts[i].Text, sec.Counts[i].Level = "–", "unknown"
+		}
+	}
 	rows := slices.Clone(in.idle.Rows)
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].SizeBytes > rows[j].SizeBytes })
 	if len(rows) > 0 {

@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { onlineManager } from "@tanstack/react-query";
 import { ApiError, fmtDateTime, fmtTime, num, srcName } from "../api";
@@ -202,6 +202,13 @@ function useActiveInView(pathname: string, items: number) {
   }, [pathname, items]);
 }
 
+// The menu fits the window with no inner scroll on short laptop screens (760-1000 px tall): rows share the height
+// left after the headings (polish/shell.css uses --nav-rows and --nav-grps), between 22 and 30 px each.
+function navFit(sections: { title: string; pages: PageInfo[] }[], short: boolean, here: string | undefined, folded: Set<string>): CSSProperties {
+  const rows = sections.reduce((n, sec, i) => n + (!short || i === 0 || sec.title === here || !folded.has(sec.title) ? menuItems(sec.pages).length : 0), 0);
+  return { "--nav-rows": Math.max(rows, 1), "--nav-grps": sections.length } as CSSProperties;
+}
+
 // The browser has no network: queries wait (they do not fail), so the page would show skeletons with no reason.
 const useOnline = () => useSyncExternalStore(onlineManager.subscribe.bind(onlineManager), () => onlineManager.isOnline());
 
@@ -279,7 +286,7 @@ export function Layout() {
       </header>
       <div className="hz" aria-hidden="true" />
       <div className="shell">
-        <nav ref={navBox} className={`nav${short ? " folds" : ""}`} aria-label="Main">
+        <nav ref={navBox} className={`nav${short ? " folds" : ""}`} aria-label="Main" style={navFit(sections, short, here, folded)}>
           <span ref={navInd} className="nav-ind" aria-hidden="true" />
           {sections.map((sec) => {
             const isOpen = !short || sec.title === sections[0].title || sec.title === here || !folded.has(sec.title);

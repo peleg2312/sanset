@@ -75,7 +75,7 @@ function Drift({ all, show }: { all: SourceStatus[]; show: (x: SourceStatus) => 
   const rows = full ? items : items.slice(0, FOLD);
   return (
     <section className="pn" aria-labelledby="h-drift">
-      <div className="ph"><h2 id="h-drift">Answer changes<small>{items.length}</small></h2><span className="note">Fields SANset reads that are gone or changed type are critical; new fields are notes. <Link to="/checks?open=source_field_drift">Acknowledge in Setup checks</Link></span></div>
+      <div className="ph"><h2 id="h-drift">Answer changes<span className="count">{items.length}</span></h2><span className="note">Fields SANset reads that are gone or changed type are critical; new fields are notes. <Link to="/checks?open=source_field_drift">Acknowledge in Setup checks</Link></span></div>
       <table className="st-tbl">
         <thead><tr><th>Seen</th><th>Change</th><th>Source</th></tr></thead>
         <tbody>{rows.map((d, i) => (
@@ -121,7 +121,7 @@ function Assumptions({ sets, show, all }: { sets: SourceFields[]; show: (x: Sour
   const fields = checked.reduce((n, f) => n + f.Found + f.Missing + f.Empty, 0);
   return (
     <section className="pn" aria-labelledby="h-fields">
-      <div className="ph"><h2 id="h-fields">Site assumptions<small>{off.length}</small></h2>
+      <div className="ph"><h2 id="h-fields">Site assumptions<span className="count">{num(off.length)}</span></h2>
         <span className="note">{num(fields)} expected fields on {num(checked.length)} sources, checked about hourly on the answers SANset reads anyway.</span></div>
       {off.length === 0 ? <div className="empty">Every expected field was found.</div> : (
         <table className="st-tbl">

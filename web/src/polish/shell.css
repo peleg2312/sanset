@@ -107,6 +107,17 @@ button.grp .chev { transition: transform var(--dur-1) var(--ease-out); }
   .nav .grp, .nav .sec .grp, .nav .sec:first-child .grp { padding: 5px 12px 1px; font-size: 10.5px; }
   .nav .sec + .sec { margin-top: 2px; }
 }
+/* uxr-shell: the menu grew to 23 entries and scrolled inside itself on 760-1000 px tall windows (1366 x 768, 1440 x 900).
+   Rows now share the height left after the header (59 px), the nav padding and the section headings (26 px each):
+   --nav-rows and --nav-grps come from Layout.tsx (navFit). Rows stay between 22 and 30 px. */
+@media (min-width: 1101px) and (max-height: 1000px) {
+  .nav { padding-top: 4px; padding-bottom: 6px; }
+  .nav .sec { gap: 0; }
+  .nav a { --nav-row: clamp(22px, calc((100vh - 59px - 12px - var(--nav-grps, 5) * 26px) / var(--nav-rows, 23)), 30px);
+    min-height: var(--nav-row); padding-top: 0; padding-bottom: 0; line-height: 19px; }
+  .nav .grp, .nav .sec .grp, .nav .sec:first-child .grp { padding: 5px 12px 2px; font-size: 10.5px; line-height: 14px; }
+  .nav .sec + .sec { margin-top: 3px; padding-top: 1px; }
+}
 
 /* ---- Hub tabs: a sunset underline that glides to the picked tab (Layout.tsx useSlider, transform only). ---- */
 .hubtabs { position: relative; }

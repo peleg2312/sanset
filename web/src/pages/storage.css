@@ -604,3 +604,10 @@ td.rc-step { white-space: normal; }
 .rp-srdf td:nth-child(2), .rp-srdf td:nth-child(4) { white-space: normal; }
 .rp-srdf th:first-child { width: auto; }
 .rp-snapshots td:nth-child(2) { white-space: normal; }
+/* uxr-shell: Migrations' purpose line sat beside the New migration button (flex-basis 100% is capped by the purpose's
+   72ch max-width, so it fit on the title's line). Full width, text still 72ch. */
+.mg .ar-head > .purpose { max-width: none; box-sizing: border-box; padding-right: max(0px, calc(100% - 72ch)); }
+/* uxr-shell: NetApp headroom table (Health scores, array pages): the Problem text broke into five lines of one word. */
+th.nap-prob { min-width: 240px; }
+/* uxr-shell: Migrations list at 1180-1365 px: name, old and new arrays wrap so Slower and Started stay in view. */
+@media (max-width: 1365px) { .mg .st-1l td:nth-child(-n+3) { white-space: normal; overflow-wrap: anywhere; } }
