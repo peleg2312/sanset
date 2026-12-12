@@ -62,6 +62,12 @@ func (s *Server) aiOn(feature string) bool {
 	if c := s.aiConf; c != nil && (c.Off || slices.Contains(c.DisabledFeatures, feature)) {
 		return false
 	}
+	if c := s.aiConf; c != nil && c.TokensPerDay > 0 {
+		fg, bg := aiLedger.today()
+		if fg+bg >= int64(c.TokensPerDay) {
+			return false // today's tokens are spent: SANset's own answers until tomorrow
+		}
+	}
 	return true
 }
 
@@ -89,6 +95,7 @@ func WithUsage(ctx context.Context) (context.Context, *Usage) {
 // AddUsage records one model call's tokens (internal/ai calls it after
 // every Messages answer). Without WithUsage it does nothing.
 func AddUsage(ctx context.Context, in, out int64) {
+	aiLedger.add(isBackground(ctx), in+out)
 	if u, ok := ctx.Value(usageKey{}).(*Usage); ok {
 		u.in.Add(in)
 		u.out.Add(out)
@@ -382,6 +389,6 @@ func (s *Server) aiActivity(w http.ResponseWriter, r *http.Request) {
 
 // sameGateway: a and b reach the same model the same way (the switches aside).
 func sameGateway(a, b config.AI) bool {
-	return a.BaseURL == b.BaseURL && a.KeyFile == b.KeyFile && a.KeyHeader == b.KeyHeader && a.Model == b.Model &&
+	return a.BaseURL == b.BaseURL && a.KeyFile == b.KeyFile && a.KeyHeader == b.KeyHeader && a.Model == b.Model && a.Background.Model == b.Background.Model &&
 		a.CAFile == b.CAFile && a.InsecureSkipVerify == b.InsecureSkipVerify
 }

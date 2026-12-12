@@ -315,7 +315,65 @@ func (m *maskData) portsOf(array string, sgs []string, hba string) portSet {
 	return ps
 }
 
+// loadImpactBase is the snapshot's impact maps, read once per snapshot (they
+// took ~140 ms of every first impact answer at full scale). Each caller gets
+// its own copy of the masking memo, the one part an answer writes to.
 func (s *Snapshot) loadImpactBase(ctx context.Context) (*impactBase, error) {
+	s.impMu.Lock()
+	defer s.impMu.Unlock()
+	if s.impBase == nil {
+		b, err := s.readImpactBase(ctx)
+		if err != nil {
+			return nil, err
+		}
+		s.impBase = b
+	}
+	c := *s.impBase
+	if c.mask != nil {
+		m := *c.mask
+		m.memo = map[string]portSet{}
+		c.mask = &m
+	}
+	return &c, nil
+}
+
+// WarmImpact reads the impact maps and the "not judged" lane count a switch
+// or port window asks, so the first "what breaks" after a topology swap
+// does not wait on them (the api's warm pass calls it).
+func (s *Snapshot) WarmImpact(ctx context.Context) error {
+	b, err := s.loadImpactBase(ctx)
+	if err != nil {
+		return err
+	}
+	var im Impact
+	return s.impactUnknown(ctx, &im, map[string]bool{"switch": true}, b.fabrics, &down{})
+}
+
+// impCount is a count(*) query's answer, kept per snapshot (impactUnknown's
+// counts scan the paths table: ~0.2 s each at full scale).
+func (s *Snapshot) impCount(ctx context.Context, into *int, q string, args ...any) error {
+	key := fmt.Sprint(q, args)
+	s.impMu.Lock()
+	n, ok := s.impUnk[key]
+	s.impMu.Unlock()
+	if ok {
+		*into = n
+		return nil
+	}
+	if err := s.db.QueryRowContext(ctx, q, args...).Scan(&n); err != nil {
+		return err
+	}
+	s.impMu.Lock()
+	if s.impUnk == nil {
+		s.impUnk = map[string]int{}
+	}
+	s.impUnk[key] = n
+	s.impMu.Unlock()
+	*into = n
+	return nil
+}
+
+func (s *Snapshot) readImpactBase(ctx context.Context) (*impactBase, error) {
 	b := &impactBase{hop: map[string][3]string{}, hbaHost: map[string]int64{}, zoned: map[string][]Target{},
 		zonesRead: map[string]bool{}, listedArrays: map[string]bool{}, listedClusters: map[string]bool{}}
 	for q, into := range map[string]map[string]bool{"SELECT name FROM switches WHERE zones_read = 1": b.zonesRead,
@@ -696,7 +754,7 @@ func (s *Snapshot) impactFC(ctx context.Context, d *down, kinds map[string]bool,
 		// switch is unread: they are left out below (no hop), but they may
 		// well be live lanes on that switch: not judged, and said so.
 		var n int
-		if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM vm_paths p WHERE p.wwpn IN (SELECT wwpn FROM hba_login_unknown)`).Scan(&n); err != nil {
+		if err := s.impCount(ctx, &n, `SELECT count(*) FROM vm_paths p WHERE p.wwpn IN (SELECT wwpn FROM hba_login_unknown)`); err != nil {
 			return nil, err
 		}
 		if n > 0 && im.Unknown == 0 {
@@ -1177,22 +1235,22 @@ func (s *Snapshot) impactUnknown(ctx context.Context, im *Impact, kinds map[stri
 	switch {
 	case kinds["fi"]:
 		im.UnknownWhy = "ucs"
-		return s.db.QueryRowContext(ctx, `SELECT count(*) FROM vm_paths p WHERE p.wwpn != '' AND NOT EXISTS (SELECT 1 FROM ucs_vhbas u WHERE u.wwpn = p.wwpn)`).Scan(&im.Unknown)
+		return s.impCount(ctx, &im.Unknown, `SELECT count(*) FROM vm_paths p WHERE p.wwpn != '' AND NOT EXISTS (SELECT 1 FROM ucs_vhbas u WHERE u.wwpn = p.wwpn)`)
 	case (kinds["switch"] || kinds["port"] || kinds["fabric"]) && fabrics < 2:
 		im.UnknownWhy = "hba"
-		return s.db.QueryRowContext(ctx, `SELECT count(*) FROM vm_paths p WHERE p.wwpn != '' AND NOT EXISTS (SELECT 1 FROM wwpn_hop h WHERE h.wwpn = p.wwpn)`).Scan(&im.Unknown)
+		return s.impCount(ctx, &im.Unknown, `SELECT count(*) FROM vm_paths p WHERE p.wwpn != '' AND NOT EXISTS (SELECT 1 FROM wwpn_hop h WHERE h.wwpn = p.wwpn)`)
 	case kinds["array"] || kinds["arrayport"] || kinds["director"] || kinds["node"] || kinds["switch"] || kinds["port"]:
 		// Lanes on a fabric whose zoneset no switch reported: which array ports
 		// they use is not known, so a switch or port that only the array side
 		// of such a lane logs in to would look safe.
 		im.UnknownWhy = "zoning"
 		if !kinds["array"] && !kinds["arrayport"] && !kinds["director"] && !kinds["node"] {
-			return s.db.QueryRowContext(ctx, `SELECT count(*) FROM vm_paths p JOIN wwpn_hop h ON h.wwpn = p.wwpn
+			return s.impCount(ctx, &im.Unknown, `SELECT count(*) FROM vm_paths p JOIN wwpn_hop h ON h.wwpn = p.wwpn
 WHERE h.switch IN (`+unreadZoneSwitches+`)
-  AND h.fabric NOT IN (SELECT value FROM json_each(?))`, fabricsDown).Scan(&im.Unknown)
+  AND h.fabric NOT IN (SELECT value FROM json_each(?))`, fabricsDown)
 		}
-		return s.db.QueryRowContext(ctx, `SELECT count(*) FROM vm_paths p JOIN wwpn_hop h ON h.wwpn = p.wwpn
-WHERE h.switch IN (`+unreadZoneSwitches+`)`).Scan(&im.Unknown)
+		return s.impCount(ctx, &im.Unknown, `SELECT count(*) FROM vm_paths p JOIN wwpn_hop h ON h.wwpn = p.wwpn
+WHERE h.switch IN (`+unreadZoneSwitches+`)`)
 	}
 	return nil
 }

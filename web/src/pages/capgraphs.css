@@ -20,3 +20,5 @@
 @media (forced-colors: active) {
   .cg-legend button[aria-pressed="true"], .cg-tbl tr[aria-selected="true"] td:first-child { outline: 2px solid CanvasText; }
 }
+.cg-none { display: flex; flex-direction: column; justify-content: center; gap: 4px; min-height: 160px; padding: 0 4px; border: 1px dashed var(--line); border-radius: 10px; padding: 0 18px; }
+.cg-none b { font: 600 14.5px Sora, sans-serif; color: var(--ink); }

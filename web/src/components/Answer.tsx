@@ -63,6 +63,9 @@ export type Stop = { key: string; title: string; term?: string; name: string; su
  * The storage path as a few plain stops (VM, host, SAN network, array, storage), each with a status mark.
  * The full path, with every HBA, port and LUN, stays in the expert view.
  */
+/** A long name ("SG_SHARED_APP and 2 more") may break after "_" or "-", not mid-word ("SG_SHARED_AP" / "P"). */
+const breakable = (n: ReactNode) => typeof n !== "string" ? n : n.split(/(?<=[_-])/).flatMap((p, i) => (i ? [<wbr key={i} />, p] : [p]));
+
 export function PathStrip({ stops, label = "The path to its storage, simply" }: { stops: Stop[]; label?: string }) {
   return (
     <ol ref={pauseOffscreen} className="pstrip" aria-label={label}>
@@ -70,7 +73,7 @@ export function PathStrip({ stops, label = "The path to its storage, simply" }: 
         const body = (
           <>
             <span className="ps-t">{s.term ? <Term k={s.term}>{s.title}</Term> : s.title}<span className={`amk ${s.tone}`} aria-label={toneWord[s.tone]}>{mark[s.tone]}</span></span>
-            <span className="ps-n" title={s.name}>{s.name}</span>
+            <span className="ps-n" title={s.name}>{breakable(s.name)}</span>
             {s.lanes ? (
               <span className="ps-lanes">
                 {s.lanes.map((l) => <span key={l.label} className={`ps-lane ${l.tone} ${l.label === "B" ? "lane-b" : "lane-a"}`} title={l.text}>{l.label}<i>{l.text}</i></span>)}

@@ -164,6 +164,9 @@ func (s *Server) pvWhy(w http.ResponseWriter, r *http.Request, t *topology.Snaps
 	}
 	out := &PVDiagnosis{PV: *pv}
 	v := pv.VAST
+	if (v == nil || v.Source == "") && s.pvWhyNodes(r.Context(), t, *pv, out) { // SAN PVs: the node step (diagnose_ocp.go)
+		return out, nil
+	}
 	if v == nil || v.Source == "" {
 		out.Verdict = Verdict{State: "nodata", Title: "SANset reads no numbers for this volume here", Detail: cmpOr(pv.Why, "Open its LUN page for the storage behind it.")}
 		return out, nil

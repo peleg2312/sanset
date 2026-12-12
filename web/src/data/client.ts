@@ -10,8 +10,16 @@ import { practiceAnswer, practiceHeaders } from "../practice";
 export type Page<T> = { Rows: T[]; Total: number; Note?: string };
 export { ApiError, apiDown, errorText, notReached } from "../errors";
 
+// The header, menu badges and banners ask these on every page. Off Home they
+// go after the page's own answers: over plain HTTP the browser opens 6
+// connections per server, and a cold page load asks 20+ at once.
+const background = /^\/api\/(summary|sources|estate|expiries|problems|freshness|counts|sites|gameday\/notes|insights|rollouts)(\?|$)|^\/api\/incidents\?since=/;
+
 export async function api<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const r = await fetchWithin(fetch, withSite(path), () => new ApiError(504, "HTTP 504"), { signal, headers: { Accept: "application/json", ...practiceHeaders(path) } });
+  const low = location.pathname !== "/" && background.test(path);
+  const r = await fetchWithin(fetch, withSite(path), () => new ApiError(504, "HTTP 504"), {
+    signal, headers: { Accept: "application/json", ...practiceHeaders(path) }, ...(low ? { priority: "low" as RequestPriority } : {}),
+  });
   practiceAnswer(r);
   if (r.status === 401) window.dispatchEvent(new Event("sanset:signed-out"));
   if (!r.ok) {

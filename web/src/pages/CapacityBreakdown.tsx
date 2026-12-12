@@ -112,7 +112,7 @@ function OffByOwner() {
               return (
                 <tr key={r.Owner}>
                   <td>{r.By === "svm" ? r.Owner : <Link to={`/capacity${qs({ view: "groups", owner: r.Owner })}`}>{r.Owner}</Link>}</td>
-                  <td className="n" title={kinds}>{num(r.Off)}{r.Seasonal < r.Off && <span className="note" title="Not enough history for an hour-of-week normal: judged by the 4-week median"> {num(r.Off - r.Seasonal)} learning</span>}</td>
+                  <td className="n" title={kinds}>{num(r.Off)}{r.Seasonal < r.Off && <span className="note" title="Not enough history for an hour-of-week normal: judged by the 4-week median">{r.Seasonal === 0 ? ", all learning" : `, ${num(r.Off - r.Seasonal)} learning`}</span>}</td>
                   <td><Link to={offLink(w)}>{w.ID}</Link> <span className="note"><ArrayLink name={w.System} /></span></td>
                   <td className="n">{ms(w.NowMs)}{w.NoNormal ? <span className="note">, normal not known</span> : <>, <b>{ratio(w.Ratio)}</b></>}</td>
                 </tr>

@@ -49,7 +49,7 @@ func busyTone(v, warn, bad float64) string {
 
 func objArrayLoad(ctx context.Context, s *Server, t *topology.Snapshot, q url.Values, rng time.Duration) (*ObjPage, error) {
 	array, platform := q.Get("array"), q.Get("platform")
-	p := &ObjPage{Kind: "array-load", KindLabel: "Array ports", Name: "Front-end ports of every array",
+	p := &ObjPage{Kind: "array-load", KindLabel: "Array ports", Name: "Array ports", // the title is the menu label
 		Sub: "Every NetApp FC port and LIF and every PowerMax front-end port and director, busiest first"}
 	if array != "" {
 		p.KindLabel, p.Name, p.Sub = "Array load", array, "How busy its pools and front-end ports are"
@@ -321,7 +321,7 @@ func objArrayLoad(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 	for _, lp := range heat {
 		name := lp.name
 		if array == "" {
-			name = lp.array + " " + lp.name
+			name = arrayName(lp.array) + " " + lp.name
 		}
 		l := memberLine(name, lp.hours, 1)
 		l.Href = lp.href
@@ -394,7 +394,7 @@ func onArray(page, array string) string {
 	if page != "" {
 		return ""
 	}
-	return " on " + array
+	return " on " + arrayName(array) // full label: "on PowerMax 000197900412", not a bare serial
 }
 
 // loadPools is a row per pool of one array with its load, worst first.

@@ -1,6 +1,10 @@
 package demo
 
-import "strings"
+import (
+	"math"
+	"strconv"
+	"strings"
+)
 
 // A PowerMax device carries the I/O of the VMs on it (docs/demo.md): a VM's
 // IOPS split evenly over its disks (its datastore and its RDMs) land on
@@ -10,13 +14,27 @@ import "strings"
 
 // vmShare is one VM's part of a device's I/O.
 type vmShare struct {
-	v VMInfo
-	w float64 // the share of the VM's IOPS on this device (1 / its disks)
+	v      VMInfo
+	w      float64 // the share of the VM's IOPS on this device (1 / its disks)
+	hw, hi uint32  // the hashes of the VM's wobble keys (vmHashes)
+}
+
+// vmHashes are the hashes of a VM's two wobble keys, name+"w" and name+"i".
+func vmHashes(name string) (hw, hi uint32) {
+	h := fnvAdd(fnvOffset32, name)
+	return fnvAdd(h, "w"), fnvAdd(h, "i")
 }
 
 // vmIOPS is a VM's read plus write IOPS at t, as its Aria series give them.
 func (m *Metrics) vmIOPS(v VMInfo, t float64) float64 {
-	return v.IOPS * (0.6*wobble(v.Name+"w", t) + 0.4*wobble(v.Name+"i", t)) * m.vmRise(v, t)
+	hw, hi := vmHashes(v.Name)
+	return m.vmIOPSH(v, hw, hi, t)
+}
+
+// vmIOPSH is vmIOPS with the wobble keys hashed already: a group's sum asks
+// it for every VM at every point (most of the browser demo's Home time).
+func (m *Metrics) vmIOPSH(v VMInfo, hw, hi uint32, t float64) float64 {
+	return v.IOPS * (0.6*wobbleH(hw, t) + 0.4*wobbleH(hi, t)) * m.vmRise(v, t)
 }
 
 func (m *Metrics) vmLoad() {
@@ -55,6 +73,7 @@ func (m *Metrics) vmLoad() {
 						continue
 					}
 					s := vmShare{v: v, w: 1 / float64(len(disks))}
+					s.hw, s.hi = vmHashes(v.Name)
 					m.devVMs[d[0]] = append(m.devVMs[d[0]], s)
 					m.groupVMs[d[1]] = append(m.groupVMs[d[1]], s)
 				}
@@ -75,11 +94,30 @@ func vmIndexOf(e *Estate, vc string) []int {
 }
 
 func sumShares(m *Metrics, ss []vmShare, t float64) float64 {
+	// wobbleH for every VM at one t: the step's digits and t/5400 once,
+	// not per VM (same numbers, TestSumSharesSame).
+	ts := st(t)
+	var buf [24]byte
+	dig := strconv.AppendInt(buf[:0], int64(ts/300), 10)
+	a := ts / 5400
 	sum := 0.0
 	for _, s := range ss {
-		sum += s.w * m.vmIOPS(s.v, t)
+		w := 0.6*wobbleD(s.hw, a, dig) + 0.4*wobbleD(s.hi, a, dig)
+		sum += s.w * (s.v.IOPS * w * m.vmRise(s.v, t))
 	}
 	return sum
+}
+
+// wobbleD is wobbleH(h, t) with a = st(t)/5400 and dig = the digits of
+// int64(st(t)/300) worked out by the caller.
+func wobbleD(h uint32, a float64, dig []byte) float64 {
+	ph := float64(h%10000) / 10000 * 6.28
+	n := h
+	for _, c := range dig {
+		n ^= uint32(c)
+		n *= fnvPrime32
+	}
+	return 1 + 0.12*math.Sin(a+ph) + 0.1*(float64(n%10000)/10000-0.5)
 }
 
 // devVMIOPS is the VMs' I/O on one device at t, risen with its group.
@@ -91,7 +129,47 @@ func (m *Metrics) devVMIOPS(array, id string, g GroupInfo, t float64) float64 {
 // groupVMIOPS is the VMs' I/O on a group's devices at t.
 func (m *Metrics) groupVMIOPS(g GroupInfo, t float64) float64 {
 	m.vmLoad()
-	return sumShares(m, m.groupVMs[g.Array+"/"+g.Name], t) * groupRise(m, g, t)
+	k := g.Array + "/" + g.Name
+	return m.groupSum(k, m.groupVMs[k], t) * groupRise(m, g, t)
+}
+
+type sumKey struct {
+	group string
+	t     float64
+}
+
+// sumMemoMax bounds the memo (~50 bytes an entry): past it, it starts over.
+const sumMemoMax = 400_000
+
+// groupSum is sumShares for a group, kept per group and time when none of its
+// VMs rises (their numbers then hang on t alone): Home's answers (brief,
+// problems, incidents) each sum every group's VMs over the same hours, most
+// of the browser demo's time. Not kept under a pinned test clock, where the
+// curves read times relative to the wall clock.
+func (m *Metrics) groupSum(key string, ss []vmShare, t float64) float64 {
+	if clockRef != 0 || len(ss) < 4 {
+		return sumShares(m, ss, t)
+	}
+	for _, s := range ss {
+		if s.v.IOPSx > 0 {
+			return sumShares(m, ss, t)
+		}
+	}
+	k := sumKey{key, t}
+	m.sumMu.Lock()
+	v, ok := m.sumMemo[k]
+	m.sumMu.Unlock()
+	if ok {
+		return v
+	}
+	v = sumShares(m, ss, t)
+	m.sumMu.Lock()
+	if m.sumMemo == nil || len(m.sumMemo) >= sumMemoMax {
+		m.sumMemo = map[sumKey]float64{}
+	}
+	m.sumMemo[k] = v
+	m.sumMu.Unlock()
+	return v
 }
 
 // groupUsualIOPS is a group's usual IOPS, its own and its VMs' (no wobble,

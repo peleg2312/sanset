@@ -76,12 +76,15 @@ function columns(keep: string) {
 function ZonesAnswer({ s, filtered, pick }: { s: ZonesSummary; filtered: boolean; pick: (flag: string) => void }) {
   const fl = s.Flags ?? {};
   const bad = ["member_offline", "no_target", "single_member", "unresolved"].filter((k) => (fl[k] ?? 0) > 0);
-  const tone: Tone = s.Zones === 0 ? "none" : bad.length ? "warn" : "ok";
+  const tone: Tone = s.Zones === 0 ? "none" : bad.length || (fl.no_role ?? 0) + (fl.wrong_role ?? 0) + (fl.roles_ignored ?? 0) > 0 ? "warn" : "ok";
   const n = bad.reduce((a, k) => a + (fl[k] ?? 0), 0);
-  const words: Record<string, string> = { member_offline: "with a member offline", no_target: "with no array port", single_member: "with one member", unresolved: "with a member not found" };
+  // Role findings are warnings too: "every zone follows best practice" above 172 "Roles ignored" read wrong.
+  const roles = ["no_role", "wrong_role", "roles_ignored"].filter((k) => (fl[k] ?? 0) > 0);
+  const words: Record<string, string> = { member_offline: "with a member offline", no_target: "with no array port", single_member: "with one member", unresolved: "with a member not found", no_role: "with a member given no role", wrong_role: "with a wrong role", roles_ignored: "with roles ignored (smart zoning off)" };
   const label = (k: string) => words[k] ?? zoneFlags.find((z) => z[0] === k)?.[1].toLowerCase() ?? k;
   const headline = s.Zones === 0 ? "No active zones read."
     : bad.length ? <>{filtered ? "In this filter, " : ""}{num(n)} zone{n === 1 ? "" : "s"} to clean up: {bad.map((k, i) => <span key={k}>{i ? ", " : ""}<button type="button" className="linkish" onClick={() => pick(k)}>{num(fl[k])} {label(k)}</button></span>)}.</>
+    : roles.length ? <>{filtered ? "In this filter, no" : "No"} zone to clean up, but smart zoning roles need a look: {roles.map((k, i) => <span key={k}>{i ? ", " : ""}<button type="button" className="linkish" onClick={() => pick(k)}>{num(fl[k])} {label(k)}</button></span>)}.</>
     : <>{filtered ? "In this filter, every" : "Every"} zone follows best practice.</>;
   return (
     <Answer tone={tone} headline={headline} lines={[

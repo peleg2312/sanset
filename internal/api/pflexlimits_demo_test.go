@@ -12,8 +12,8 @@ import (
 	"net/http/httptest"
 )
 
-// The demo shows the PowerFlex limits: the pf-volume case's host near its
-// limit, the pf-disk case's with room.
+// The demo shows the PowerFlex limits: the pf-volume-limit case's host near
+// its limit, the pf-disk case's with room.
 func TestDemoPflexLimits(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds a demo estate")
@@ -32,7 +32,7 @@ func TestDemoPflexLimits(t *testing.T) {
 	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
 	want := map[string]bool{} // VM name -> near limit
 	for _, cv := range e.PFCaseVols {
-		if n, ok := map[string]bool{"pf-volume": true, "pf-disk": false}[cv.Case]; ok {
+		if n, ok := map[string]bool{"pf-volume-limit": true, "pf-disk": false}[cv.Case]; ok {
 			want[strings.TrimPrefix(cv.Name, "vol_")] = n
 		}
 	}

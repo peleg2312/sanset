@@ -18,9 +18,11 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"sync"
 	"time"
 
@@ -87,8 +89,14 @@ var warmPhases = [][]string{
 		"/api/checks",
 		"/api/changes?since=7d&offset=0&limit=50",
 		// Measured by the speed check over every route (speed_test.go): first answers of 1-4 s at full scale.
-		"/api/rollouts",     // every page's rollout banner (RolloutAlert): versions, changes and fault events
-		"/api/fingerprints", // Workload changes: the collector's report (one fetch serves every filter and page)
+		"/api/rollouts",        // every page's rollout banner (RolloutAlert): versions, changes and fault events
+		"/api/fingerprints",    // Workload changes: the collector's report (one fetch serves every filter and page)
+		"/api/nvme/subsystems", // NVMe: ~200 ms each at full scale, one per snapshot
+		"/api/nvme/hosts?limit=50",
+		"/api/powermax/slo/compliance?days=30",                 // Arrays: service level compliance, 1.2 s first answer, hourly
+		"/api/facets?vc=&array=&cluster=",                      // VM and LUN lists: filter options, ~0.9 s first answer per snapshot
+		"/api/fabric/map",                                      // Fabric: the map, ~0.5-1 s first answer
+		"/api/fabric/top?by=load&kind=all&window=24h&limit=50", // Top ports: ~0.5 s first answer
 		// QoS: the limits in place, and the tier plan (30 days of daily numbers for
 		// every VM, ~10 s first load, kept until the next day). The settings people
 		// used lately (their time zone, their tiers) are warmed after the phases.
@@ -245,6 +253,7 @@ func (s *Server) warmOnce(ctx context.Context) {
 		s.warmPath(ctx, h, p)
 	}
 	s.warmIndexes(ctx)
+	s.warmTopVMs(ctx, h)
 	s.warmed.Store(true)
 	slog.Info("warm pass", "paths", len(warmPaths), "parallel", n, "took", time.Since(t0).Round(time.Millisecond).String(),
 		"slowest", slowest, "slowest_took", slowDur.Round(time.Millisecond).String())
@@ -284,6 +293,9 @@ func (s *Server) warmIndexes(ctx context.Context) {
 	if _, err := s.elemIndex(ref.Snap); err != nil {
 		slog.Debug("warm: element index", "err", err)
 	}
+	if err := ref.Snap.WarmImpact(ctx); err != nil { // the impact page's maps (topology/impact.go)
+		slog.Debug("warm: impact maps", "err", err)
+	}
 	if s.Metrics == nil {
 		return
 	}
@@ -292,4 +304,53 @@ func (s *Server) warmIndexes(ctx context.Context) {
 			s.peerGroupsFor(ref.Snap, ix, lat)
 		}
 	}
+}
+
+// warmTopVMs is how many of the slowest VMs get their VM page answers
+// warmed: on a bad day people open the top of the slow list first, and a VM
+// page's diagnosis takes 0.1-0.8 s to build (more while the page's other
+// calls run beside it).
+const warmTopVMs = 20
+
+// warmTopVMs warms the diagnosis and "what changed" of the slowest VMs (the
+// first rows of the VM list as Home and the VM list sort it).
+func (s *Server) warmTopVMs(ctx context.Context, h http.Handler) {
+	if ctx.Err() != nil || s.Metrics == nil {
+		return
+	}
+	r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/vms?sort=-lat&offset=0&limit=100", nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	var list struct{ Rows []struct{ VC, Name string } }
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &list) != nil {
+		return
+	}
+	var paths []string
+	for _, v := range list.Rows[:min(len(list.Rows), warmTopVMs)] {
+		if v.VC == "" || v.Name == "" {
+			continue
+		}
+		base := "/api/vms/" + url.PathEscape(v.VC) + "/" + url.PathEscape(v.Name)
+		paths = append(paths, base+"/diagnosis", base+"/rises")
+	}
+	work := make(chan string)
+	var wg sync.WaitGroup
+	for range 2 { // gently: these come after the pass and beside people's requests
+		wg.Add(1)
+		go func() {
+			defer logx.Recover("warm:topvms")
+			defer wg.Done()
+			for p := range work {
+				s.warmPath(ctx, h, p)
+			}
+		}()
+	}
+	for _, p := range paths {
+		if ctx.Err() != nil {
+			break
+		}
+		work <- p
+	}
+	close(work)
+	wg.Wait()
 }

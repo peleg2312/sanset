@@ -3,6 +3,7 @@ import { ErrText } from "../components/ErrText";
 import "uplot/dist/uPlot.min.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import uPlot from "uplot";
+import { UPlot24 } from "../uplot24";
 import { hoverTip } from "../components/hoverTip";
 import { DefMarkNote, defMarkPlugin } from "../components/DefMarks";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
@@ -74,7 +75,7 @@ function PoolChart({ p }: { p: Pool }) {
     const proj = all.map((t) => (t < last ? null : (p.Used + p.GrowthPerDay * ((t - last) / day)) / 2 ** 40));
     const usedAll = all.map((_, i) => (i < used.length ? used[i] : null));
     const total = all.map(() => p.Total / 2 ** 40);
-    const plot = new uPlot(
+    const plot = new UPlot24(
       {
         width: el.current.clientWidth,
         height: Math.max(220, el.current.clientHeight),

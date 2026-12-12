@@ -368,14 +368,14 @@ function useObjVerdict(to?: string): ObjVerdict | undefined {
   return v && v.Tone !== "ok" && v.Tone !== "unknown" ? v : undefined;
 }
 
-/** The storage stop's line: "1 of its 29 devices" when the group's size is known (a PowerMax storage group),
+/** The storage stop's line: "1 of its 29 LUNs" when the group's size is known (a PowerMax storage group),
  *  so one VM disk is not read as the group's only device; else the VM's disk count. */
 export function groupSub<D extends { platform: string; array: string }>(disks: D[], first: D | undefined, gName: string, groupOf: (x: D) => string,
   groupSize?: (array: string, group: string) => number | undefined): string {
   const n = first && gName && first.platform === "powermax" ? groupSize?.(first.array, gName) : undefined;
   if (n && n > 0) {
     const mine = disks.filter((x) => groupOf(x) === gName).length;
-    return `${mine} of its ${n} device${n > 1 ? "s" : ""}`;
+    return `${mine} of its ${n} LUN${n > 1 ? "s" : ""}`;
   }
   return `${disks.length} disk${disks.length > 1 ? "s" : ""}`;
 }

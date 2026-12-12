@@ -87,7 +87,9 @@ export function IdleStorage() {
       ) : q.isError ? (
         <ErrLine onRetry={() => void q.refetch()}>No I/O numbers: {(q.error as Error).message}</ErrLine>
       ) : !d || d.Rows.length === 0 ? (
-        <div className="empty">{idp || idq ? "Nothing idle matches." : "Nothing held space with no I/O for the whole month."}</div>
+        <div className="empty">{idp || idq ? "Nothing idle matches." : young > 0 && all.n === 0
+          ? `Not enough history yet: an object counts here after ${d?.Days ?? 30} days of I/O numbers. ${num(young)} are quiet so far.`
+          : `Nothing held space with no I/O for the whole ${d?.Days ?? 30} days.`}</div>
       ) : (
         <div className="scroll">
           <table className="st-tbl fixed st-1l" style={{ opacity: q.isPlaceholderData ? 0.5 : 1, transition: "opacity .18s" }}>

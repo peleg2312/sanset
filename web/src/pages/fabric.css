@@ -631,12 +631,12 @@ details.imp-caveat p { margin: 4px 0 0; }
 .pl-t tr.me td { background: #f3effa; }
 .pl-t tr.pl-tot td { font-weight: 600; border-top: 1px solid var(--ink-3, #b9aea0); border-bottom: 0; }
 .pl-t tr.pl-tot.muted td { font-weight: 400; color: #6a6175; }
-.pl-t .crit { color: var(--crit, #cf3f1c); font-weight: 600; }
+.pl-t .crit { color: var(--ink); font-weight: 600; }
 @media (max-width: 800px) { .pl-help { grid-template-columns: 1fr; } }
 .pl-chg { margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--line, #eee4d6); border-radius: 8px; }
 .pl-chg small { display: block; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; margin-bottom: 4px; }
 .pl-chg ul { margin: 0 0 6px; padding-left: 18px; font-size: 13px; line-height: 1.5; }
-.pl-chg .crit { color: var(--crit, #cf3f1c); font-weight: 600; }
+.pl-chg .crit { color: var(--ink); font-weight: 600; }
 /* Two failures: single points one per line (FailurePairsPage). */
 .fp-singles { list-style: none; margin: 0; padding: 0; }
 .fp-singles > li { padding: 1px 0; }
@@ -666,3 +666,32 @@ details.imp-caveat p { margin: 4px 0 0; }
 .hx-foot-n { color: var(--ink); white-space: nowrap; }
 .hx-foot-hint { color: var(--muted); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hx-foot .btn { flex: none; }
+/* Switch page at 1180: eight tiles in one row cut "ports to loo…"; let the label take two lines instead. */
+@media (max-width: 1400px) {
+  .sw-kpis .kpi span { white-space: normal; line-height: 1.25; display: block; }
+}
+/* "FA-1D:5" never breaks at its hyphen (array port names in fabric tables at 1180). */
+a.cg-fe, span.cg-fe { white-space: nowrap; }
+/* Congestion at 1180: "port-channel140" and "PowerMax 000197900449" broke mid-name or were cut; break between words only. */
+.cg-tbl td.cg-port span { white-space: nowrap; }
+.cg-tbl td.cg-to a:not(.cg-fe) { white-space: normal; }
+.cg-tbl .sub .fz-sdot { display: inline-block; margin-right: 5px; vertical-align: 1px; }
+/* Optics at 1180: "stead/y" and "−1.4/dB" broke inside the number columns; give each a fixed share and keep numbers on one line. */
+.op-tbl th:nth-child(3), .op-tbl th:nth-child(4), .op-tbl th:nth-child(5) { width: 10%; }
+.op-tbl th:nth-child(6) { width: 9%; }
+.op-tbl th:nth-child(7) { width: 8%; }
+.op-tbl th:nth-child(8) { width: 10%; }
+.op-tbl td.r, .op-tbl th { white-space: nowrap; }
+.tp-tbl td.r .note { white-space: nowrap; } /* "peak 1.2 GB/s" on one line at 1180 */
+.tp-tbl td.r { white-space: nowrap; } /* "17.0 %" broke after the number at 1180 */
+/* Optics forecasts at 1180: the Trend column fell off the card and "−9.3 dBm" broke; fixed shares, numbers on one line. */
+.op-fc td.r, .op-fc th { white-space: nowrap; }
+.op-fc-t th:nth-child(1), .op-fc-e th:nth-child(1) { width: 19%; }
+.op-fc-t th:nth-child(2), .op-fc-e th:nth-child(2) { width: 18%; }
+.op-fc-t th:nth-child(3) { width: 7%; }
+.op-fc-t th:nth-child(4), .op-fc-t th:nth-child(5) { width: 10%; }
+.op-fc-t th:nth-child(6) { width: 10%; }
+.op-fc-t th:nth-child(7) { width: 9%; }
+.op-fc-t th:nth-child(8), .op-fc-e th:nth-child(7) { width: 104px; }
+.op-fc-e th:nth-child(3) { width: 15%; }
+.op-fc-e th:nth-child(4), .op-fc-e th:nth-child(5), .op-fc-e th:nth-child(6) { width: 10%; }

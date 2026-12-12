@@ -119,7 +119,7 @@ export function NetAppPressure({ cluster, node, aggr }: { cluster?: string; node
             <th title="Consistency points (CPs) per minute and their kinds">Consistency points</th>
             <th className="n" title="Share of time the node is writing a CP to disk">In a CP</th>
             <th className="n" title="VMs with a LUN on this node">VMs</th>
-            <th>Problem</th>
+            <th className="nap-prob">Problem</th>
           </tr></thead>
           <tbody>
             {nodes.map((n) => (
@@ -143,7 +143,7 @@ export function NetAppPressure({ cluster, node, aggr }: { cluster?: string; node
             <th title="Latency now / at the optimal point">Latency</th>
             <th title="Daily moving average: a spike or all day">Daily</th>
             <th className="n" title="VMs with a LUN on a volume of this aggregate">VMs</th>
-            <th>Problem</th>
+            <th className="nap-prob">Problem</th>
           </tr></thead>
           <tbody>
             {aggrs.map((a) => (

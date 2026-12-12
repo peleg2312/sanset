@@ -30,6 +30,9 @@ var routeDocList = []routeDoc{
 	{Pat: "DELETE /api/advisories/pack", Sum: "Remove the uploaded advisory pack (admin)."},
 	{Pat: "POST /api/advisories/pack", Sum: "Upload a signed advisory pack (admin).", Query: "older"},
 	{Pat: "GET /api/ai", Sum: "Whether the assistant is set up, and what it can do."},
+	{Pat: "GET /api/ai/duty", Sum: "AI on duty: today's tokens and caps, the background model, what the AI may look at, auto investigations and watched lists.", Resp: (*AIDuty)(nil)},
+	{Pat: "POST /api/ai/watches/check", Sum: "Count every watched list now (no model, no source call).", Resp: (*map[string]int)(nil)},
+	{Pat: "POST /api/views/{id}/watch", Sum: "Watch a team view {Watch: true|false}: SANset counts it every 15 minutes and keeps what joined or left (owner or admin).", Body: (*struct{ Watch bool })(nil), Resp: (*map[string]bool)(nil)},
 	{Pat: "GET /api/ai/activity", Sum: "Recent assistant calls: who asked, which feature, how long.", Query: "feature limit", Resp: (*aiActivityResp)(nil)},
 	{Pat: "POST /api/ai/ask", Sum: "Ask SANset a question; the answer comes with the tables it used.", Query: "site", Body: (*askReq)(nil), Resp: (*askResp)(nil)},
 	{Pat: "GET /api/alerts", Sum: "Grafana alerts received, grouped with SANset's view of each."},
@@ -263,6 +266,7 @@ var routeDocList = []routeDoc{
 		Name  string
 		Path  string
 		Query string
+		Watch bool
 	})(nil)},
 	{Pat: "DELETE /api/views/{id}", Sum: "Delete a team view (its owner or an admin).", Resp: (*map[string]bool)(nil)},
 	{Pat: "GET /api/vms", Sum: "VMs with their latency and path state, paged.", Query: "array cluster director group host limit minlat offset problems q rdm site sort vc"},

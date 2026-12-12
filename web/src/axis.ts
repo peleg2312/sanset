@@ -56,3 +56,17 @@ export function axisMBs(v: number): string {
 function trim(v: number): string {
   return Math.abs(v) >= 100 ? `${Math.round(v)}` : v.toFixed(1).replace(/\.0$/, "");
 }
+
+/** A uPlot time axis in 24 h ("15:00"), a day ("12 Dec") at midnight when the splits span over two days.
+ * uPlot's own default reads "3pm" with a "12/12/26" date under it (UX rule: 24 h times). */
+export const xAxis24 = {
+  values: (_u: unknown, splits: number[]) => {
+    const multiDay = splits.length > 1 && splits[splits.length - 1] - splits[0] > 2 * 86400;
+    const p = (n: number) => String(n).padStart(2, "0");
+    return splits.map((t) => {
+      const d = new Date(t * 1000);
+      if (multiDay && d.getHours() === 0 && d.getMinutes() === 0) return d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+      return `${p(d.getHours())}:${p(d.getMinutes())}`;
+    }).map((l, i, a) => (i > 0 && l === a[i - 1] ? "" : l));
+  },
+};

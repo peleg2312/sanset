@@ -10,8 +10,10 @@ All timings are estimates for this estate; replace them with `sanset probe` resu
 | ONTAP via Harvest (18 clusters) | RestPerf, objects trimmed to what SANset shows (volume, lun, namespace, node, aggr, fcp, lif) | Rest collector (adds SnapMirror for the replication page; Aggregate for capacity). SANset reads the LUN, volume and FC LIF labels from VictoriaMetrics hourly for the topology, never ONTAP itself | 1 poller per cluster group, jitter | 10–40 s per cluster |
 | PowerFlex (20 systems) | One bulk statistics call per system (verify `querySelectedStatistics` on the gateway version) | Inventory via the delta mechanism | 5 at a time | 10–20 s total |
 | MDS (12 switches) | One NX-API call per switch with the smallest command set that returns CRC, credit loss, TxWait, utilisation | Zones, FLOGI, FCNS | 1 per switch, spread 25 s apart | 3–10 s each |
+| MDS DIRL (round 2) | `show fpm ingress-rate-limit status`, joined into the same 5-min call, only on switches at 8.5(1)+ with DIRL in the port-monitor config | — | 0 extra (1 on a switch read command by command) | < 1 s |
 | kuparashit (14 vCenters) | — | Diff of each new snapshot only | 1 | 10–30 s per change |
 | OpenShift (4 clusters) | — | Paged LIST (limit 500) of PVs, PVCs, pods and storage classes, hourly (docs/source-load.md) | 1 | a few seconds |
+| OpenShift Thanos (with `thanos_url`) | — | Instant queries: PVC fullness every 15 min (2), node paths hourly (1), node-side await and IOPS of the PVs' multipath devices every 5 min (1) (docs/openshift.md) | 1 | under a second each |
 | UCS Central | — | Daily, plus on demand for one host | 1 | — |
 | vCenter direct, optional (`type: vcenter`, 14 vCenters, docs/vcenter.md) | `PerformanceManager.QueryPerf`, real-time (20 s) counters only, from the last complete 5-min bucket, CSV, gzip, VMs and hosts together in batches of 250 entities (real-time queries are not cut at `vpxd.stats.maxQueryMetrics`; it is the fallback if vCenter refuses a batch): VM disk latency/IOPS/KBps/OIO per virtual disk, CPU ready and usage, memory; host HBA, per-LUN DAVG/KAVG/QAVG (top 8 LUNs), CPU and memory. 11–12 calls per vCenter | `WaitForUpdatesEx` on a container view (only the properties SANset uses): changes only, 2 calls per cycle; full paged read once a day on the same collectors; writes a kuparashit-format file (`<kuparashit dir>/vcenter/direct-<source>.json`) with HBA WWNs and per-path state | 1 session per vCenter, 2 calls at once, 5 calls/s; the 14 start 5 s apart | ~8 s steady, ~60–80 s first read |
 | VAST VMS | `monitors/ad_hoc_query` for the cluster, CNodes, views and the mapped block volumes (ids in batches of 200), else `monitors/topn`, else the cluster object's own numbers (docs/vendor/vast.md) | clusters, cnodes, dnodes, tenants, vippools, views, quotas, volumes, blockhosts, block mappings with `fields=` and paging | 1 | a few seconds |
@@ -168,6 +170,20 @@ Read-only, inside calls SANset already makes; no new call. Each is a field a gam
 | vCenter direct | each virtual disk's `storageIOAllocation.limit` | `config.hardware.device`, already in the VM property list | `sanset_vm_disk_iops_limit{vc,vm,disk="scsi0:1"}`, only where a limit is set |
 | vCenter direct | `config.cpuAllocation` (limit, reservation) | one property more on the same `WaitForUpdatesEx` filter (changes only) | `sanset_vm_cpu_limit_mhz`, `sanset_vm_cpu_reservation_mhz`, `sanset_vm_vcpus`, only for VMs with a limit or reservation |
 | PowerFlex | Device `rebalanceReadBwc`, `rebalanceWriteBwc` | the per-disk `querySelectedStatistics` (Device) already asked for disk latency | `sanset_powerflex_sds_rebalance_bytes_per_second{system,pool,sds}` (summed per SDS and pool, only where it moves data) |
+
+## Dell risk fields (2026-12-12, Dell round 2)
+
+Read-only, inside calls SANset already makes; no new call (internal/sources/powerflex/risk.go,
+internal/sources/unisphere/metro.go). They feed `pf-rebuild-unthrottled`, `pf-sds-maintenance` (docs/diagnosis.md)
+and the risk checks `pflex_rebuild_*`, `pflex_pool_*`, `pflex_sds_*`, `pmax_metro_*` (docs/checks.md). Kept in the
+topology (`pflex_pool_more`, `pflex_sds_mtype`, `pmax_metro`), no series.
+
+| Source | Field | Where it rides |
+|---|---|---|
+| PowerFlex | StoragePool `rebuildEnabled`, `rebalanceEnabled`, `rebuildIoPriorityPolicy`, `rebalanceIoPriorityPolicy`, `capacityAlertHighThreshold`, `capacityAlertCriticalThreshold`, `capacityUsageState` | the hourly pool list (`GET /api/types/StoragePool/instances`); 5.x may leave them out (not known, no finding) |
+| PowerFlex | StoragePool `netCapacityInUseInKb`, `netUnusedCapacityInKb` | two properties more in the hourly pool health `querySelectedStatistics` |
+| PowerFlex | Sds `maintenanceType` | the hourly Sds list, next to `maintenanceState` |
+| Unisphere | rdf_group `witness`, `witnessConfigured`, `witnessEffective`, `biasEffective`, `witnessProtectedPhysical`, `witnessProtectedVirtual`, `witnessDegraded` (names assumed; probe field check) | the hourly `GET .../replication/symmetrix/{id}/rdf_group/{n}` detail |
 | PowerFlex | SDS `sdsState`, `mdmConnectionState` | the SDS list of the inventory | `sanset_powerflex_sds_state{system,sds,state}` = 1, sent every cycle (no-gap rule 1) |
 | Harvest | `fc_lif_labels{state}` | Harvest's own poll (SANset's fc_lif template) | read live by the LIF, node and SVM pages and the diagnosis' target-port step |
 | Harvest | per-disk `disk_busy`, `disk_user_read_latency`, `disk_user_write_latency` | Harvest's Disk template; the stock template has `export_data: false` (only the aggregate's Aggregator and Max numbers are exported). The aggregate page shows the per-disk table when the series exist and says so when not | no SANset call |

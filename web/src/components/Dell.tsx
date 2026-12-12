@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { bytes, fmtDateTime, num } from "../format";
 import { enc } from "../data/client";
+import { arrayLabel } from "../data/perf";
 import { dellCapQ, pflexStateQ, pmaxAlertsQ, sloComplianceQ, sloQ, type DellPool, type PmaxAlertsResp, type SLORow } from "../data/dell";
 import { SortTh } from "./SortTh";
 import { Chips } from "./Chips";
@@ -38,8 +39,8 @@ export function PmaxAlertTable({ r, title = "Alerts from Unisphere", showArray }
               {r.Items.map((a) => (
                 <tr key={`${a.Instance}/${a.ID}`} title={`Alert ${a.ID} · ${a.Type || "type not sent"} · ${a.State || ""}`}>
                   <td className={lvlClass(a.Level)}>{a.Severity || "–"}</td>
-                  {showArray && <td><Link to={`/arrays/${enc(a.Array)}`}>{a.Array}</Link></td>}
-                  <td className="mono">{a.Object || "–"}{a.ObjectType && <span className="sub">{a.ObjectType}</span>}</td>
+                  {showArray && <td><Link to={`/arrays/${enc(a.Array)}`}>{arrayLabel(a.Array)}</Link></td>}
+                  <td className={a.Object ? "mono" : undefined}>{a.Object ? <>{a.Object}{a.ObjectType && <span className="sub">{a.ObjectType}</span>}</> : a.ObjectType ? <span className="sub">{a.ObjectType === "Array" ? "the array" : a.ObjectType}</span> : "–"}</td>
                   <td>{a.Text}</td>
                   <td>{a.Created ? fmtDateTime(a.Created) : "–"}</td>
                 </tr>
@@ -96,7 +97,7 @@ export function DellCapacity({ array }: { array?: string }) {
           <thead><tr><th>{array ? (pf ? "Pool" : "SRP") : "Array or system"}</th><th className="r">Usable</th><th className="r">Used</th><th className="r">Allocated</th><th className="r">Subscribed</th>
             <th className="r" title="Subscribed as a share of usable">Overcommit</th><th className="r">DRR</th><th className="r" title="Effective used capacity, as Unisphere reports it">Effective used</th><th className="r">Snapshots</th></tr></thead>
           <tbody>
-            {rows.map((p) => capRow(p, array ? p.Pool : p.Array, p.Platform === "powerflex"))}
+            {rows.map((p) => capRow(p, array ? p.Pool : p.Platform === "powerflex" ? `PowerFlex ${p.Array}` : arrayLabel(p.Array), p.Platform === "powerflex"))}
             {array && q.data.Totals.filter((t) => t.Array === array && q.data.Pools.length > 1).map((t) => capRow(t, "Whole array", t.Platform === "powerflex"))}
           </tbody>
         </table>

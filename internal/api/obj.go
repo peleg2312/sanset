@@ -48,6 +48,7 @@ type ObjLine struct {
 type ObjVerdict struct {
 	Tone  string // ok, warn, crit, unknown
 	Title string
+	Case  string    `json:",omitempty"` // a diagnosis cause code, when the page names one (OpenShift PV: diagnose_ocp.go)
 	Lines []ObjLine `json:",omitempty"`
 }
 

@@ -1,7 +1,7 @@
 // Capacity graphs: pools added up per point, systems from pools, change per day (data/caphist.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { changes, entities, sumSeries, type CapHist } from "../src/data/caphist.ts";
+import { changes, enoughHistory, entities, histSpan, sumSeries, type CapHist } from "../src/data/caphist.ts";
 
 test("sumSeries fills gaps, skips absent measures, weights reduction by used", () => {
   const s = sumSeries([
@@ -41,4 +41,15 @@ test("changes per day and per hour", () => {
   assert.equal(w[0][0], mon + 7 * 86400);
   assert.equal(w[0][1], 7);
   assert.equal(new Date(w[1][0] * 1000).getUTCDay(), 1);
+});
+
+test("histSpan and enoughHistory: a fresh install has no growth to tell", () => {
+  const t = [0, 3600, 7200, 10800];
+  assert.equal(histSpan(t, [null, null, null, 5]), 0);
+  assert.equal(histSpan(t, [null, 4, null, 5]), 7200);
+  assert.equal(histSpan(t, undefined), 0);
+  assert.equal(enoughHistory(7200, 30 * 86400), false); // 2 h of a 30-day range
+  assert.equal(enoughHistory(86400, 30 * 86400), true);
+  assert.equal(enoughHistory(12 * 3600, 86400), true); // half of a 1-day range
+  assert.equal(enoughHistory(0, 86400), false);
 });

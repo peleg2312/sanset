@@ -57,8 +57,10 @@ main .ps-link { position: absolute; left: 1px; top: calc(50% - 14px); width: 32p
 main .ps-link path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
 main .ps-link .ln { stroke: #c9bba9; stroke-width: 2; animation: ps-draw var(--dur-3) var(--ease-out) both; }
 main .ps-link .hd { stroke: #c9bba9; stroke-width: 2; animation: ss-fade-in var(--dur-2) var(--ease-out) 200ms both; }
-/* Healthy link: a faint, slow run of dots over the line (data flowing). Paused off screen. */
-main .ps-link .fl { stroke: var(--ink-2); stroke-opacity: .45; stroke-width: 2; stroke-dasharray: .1 5.9; animation: ps-flow 2.4s linear 400ms infinite; }
+/* Healthy link: a faint, slow run of dots over the line (data flowing), twice on arrival, then still.
+   Paused off screen. Never infinite: an SVG stroke animation is not composited (style, layout and
+   paint every frame: ~30% of a slow PC's main thread on an idle VM page, measured). */
+main .ps-link .fl { stroke: var(--ink-2); stroke-opacity: .45; stroke-width: 2; stroke-dasharray: .1 5.9; animation: ps-flow 2.4s linear 400ms 2; }
 main .pstrip.off .ps-link .fl { animation-play-state: paused; }
 /* Fabric lanes beside the SAN network stop, in the fabric colours; a lane that is down is grey, dashed, with a marker. */
 main .ps-link.lanes .lane.a .ln { stroke: var(--fabric-a); stroke-opacity: .7; stroke-width: 1.75; }

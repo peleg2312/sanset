@@ -9,6 +9,9 @@ import "slices"
 // (na-takeover and pf-sdc-disconnected have no game: a node's HA state and
 // an SDC's MDM state are labels and topology rows, which a game's numbers
 // cannot set.)
+// (pf-volume-limit, pf-rebuild-unthrottled and pf-sds-maintenance have none
+// either: a mapping's limit, a pool's I/O priority policy and an SDS's
+// maintenance mode are topology rows too.)
 
 func init() {
 	catalogue = append(catalogue, stateGames...)

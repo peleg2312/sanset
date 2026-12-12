@@ -299,7 +299,10 @@ func (s *Server) settingsView(r *http.Request, base *config.Config, ov *config.O
 	out.GoldenDef = mds.DefaultGoldenRules
 	out.Thresholds = eff.API.Thresholds
 	out.AI = config.AIOverlay{BaseURL: raw.API.AI.BaseURL, Model: raw.API.AI.Model, KeyHeader: raw.API.AI.KeyHeader, Insecure: raw.API.AI.InsecureSkipVerify,
-		Off: raw.API.AI.Off, Disabled: append([]string{}, raw.API.AI.DisabledFeatures...)}
+		Off: raw.API.AI.Off, Disabled: append([]string{}, raw.API.AI.DisabledFeatures...),
+		TokensPerDay: raw.API.AI.TokensPerDay, DeniedTools: append([]string{}, raw.API.AI.DeniedTools...)}
+	bg := raw.API.AI.Background
+	out.AI.Background = &bg
 	out.AIKey = raw.API.AI.KeyFile != ""
 	out.Brain = raw.Brain
 	out.Brain.Ref = firstNonEmpty(out.Brain.Ref, "main")
@@ -686,10 +689,14 @@ func setSection(ov *config.Overlay, section string, v json.RawMessage, reset boo
 		}
 		slices.Sort(dis)
 		in.Disabled = dis
+		if err := checkAIDuty(&in); err != nil {
+			return "", err
+		}
 		cur := before.API.AI
 		curDis := slices.Sorted(slices.Values(cur.DisabledFeatures))
 		if in.BaseURL == cur.BaseURL && in.Model == cur.Model && in.KeyHeader == cur.KeyHeader && in.Insecure == cur.InsecureSkipVerify &&
-			in.Off == cur.Off && slices.Equal(in.Disabled, curDis) {
+			in.Off == cur.Off && slices.Equal(in.Disabled, curDis) && in.TokensPerDay == cur.TokensPerDay &&
+			slices.Equal(in.DeniedTools, slices.Sorted(slices.Values(cur.DeniedTools))) && (in.Background == nil || *in.Background == cur.Background) {
 			return "", nil
 		}
 		ov.AI = &in

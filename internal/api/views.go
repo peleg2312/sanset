@@ -32,6 +32,10 @@ type SavedView struct {
 	Query string // its URL query without "?", "sort=-lat&vc=vc01"
 	By    string
 	Saved time.Time
+	// Watch: SANset counts the list every 15 minutes and keeps what joined
+	// or left (docs/ai-duty.md); Seen is the last count.
+	Watch bool       `json:",omitempty"`
+	Seen  *WatchSeen `json:",omitempty"`
 }
 
 // ViewBook keeps team views in one JSON document shared by every api replica.
@@ -142,12 +146,13 @@ func viewInput(name, path, query string) (SavedView, error) {
 // viewUser is who saves or deletes a view, and whether they may delete
 // anyone's view (admins, and everyone in the demo or without sign-in).
 func (s *Server) viewUser(r *http.Request) (user string, admin, signedIn bool) {
-	if s.Auth != nil {
+	if s.Auth != nil && s.Auth.On() {
 		if ses, ok := s.Auth.Session(r); ok {
 			return ses.User, ses.Admin || (s.Settings != nil && s.Settings.Demo), true
 		}
 		return "", false, false
 	}
+	// Sign-in is always wired but may be off: then everyone saves, as the comment above says.
 	return s.requestUser(r), true, true
 }
 
@@ -192,7 +197,10 @@ func (s *Server) viewRoutes(mux *http.ServeMux) {
 			writeErr(w, http.StatusUnauthorized, errors.New("sign in to save a team view"))
 			return
 		}
-		var in struct{ Name, Path, Query string }
+		var in struct {
+			Name, Path, Query string
+			Watch             bool
+		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&in); err != nil {
 			writeErr(w, http.StatusBadRequest, errors.New("send {Name, Path, Query}"))
 			return
@@ -201,6 +209,13 @@ func (s *Server) viewRoutes(mux *http.ServeMux) {
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err)
 			return
+		}
+		if in.Watch {
+			if _, _, ok := watchAPI(v); !ok {
+				writeErr(w, http.StatusBadRequest, errWatchable)
+				return
+			}
+			v.Watch = true
 		}
 		v.ID, v.By, v.Saved = newPlanID(), user, time.Now().UTC()
 		// The same name on the same page by the same person replaces it.

@@ -45,6 +45,10 @@ type Snapshot struct {
 	searchIdx  []searchRow // cached: every name in the search index (searchindex.go)
 	searchWarm atomic.Bool // the index is being built in the background (Open): searches don't wait for it
 	lunIdx     []lunIdxRow // cached: the LUN list's sort and filter keys (lunindex.go)
+
+	impMu   sync.Mutex
+	impBase *impactBase    // cached: impact's HBA, zoning and masking maps (impact.go); callers get a copy
+	impUnk  map[string]int // cached: impact's "not judged" lane counts per query (impactUnknown)
 }
 
 // Open opens a snapshot read-only and checks its schema version.

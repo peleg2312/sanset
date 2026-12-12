@@ -2,6 +2,7 @@ import { RangePicker, rangeWords, useChartRange } from "../components/RangePicke
 import "uplot/dist/uPlot.min.css";
 import { useEffect, useRef, type ReactNode } from "react";
 import uPlot from "uplot";
+import { UPlot24 } from "../uplot24";
 import { hoverTip } from "./hoverTip";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -27,7 +28,7 @@ function LoadChart({ d, lines, fmt, label }: { d: LunLoad; lines: Line[]; fmt: (
     const x = [...new Set(pts.flatMap((p) => p.map(([t]) => t)))].sort((a, b) => a - b);
     const ys = pts.map((p) => { const m = new Map(p); return x.map((t) => m.get(t) ?? null); });
     const multiDay = x.length > 1 && x[x.length - 1] - x[0] > 2 * 86400;
-    const plot = new uPlot({
+    const plot = new UPlot24({
       width: el.current.clientWidth, height: HEIGHT, legend: { show: false }, cursor: { points: { size: 6 } },
       plugins: [hoverTip({ fmt: (v) => fmt(v), skip: () => false })],
       scales: { y: { range: (_u, _min, max) => [0, Math.max(max, 1) * 1.1] } },

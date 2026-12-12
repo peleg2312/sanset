@@ -127,45 +127,14 @@ func (s *Server) netappFound(w http.ResponseWriter, r *http.Request) {
 	if s.Metrics == nil {
 		out.Error = "No metrics database is set, so SANset cannot read Harvest."
 	} else {
-		ctx, cancel := context.WithTimeout(metrics.WithAllNetApp(r.Context()), 30*time.Second)
-		defer cancel()
-		now := time.Now()
-		// The three reads go at once (one page: under 300 ms at full scale).
-		var vols, luns, all []metrics.Series
-		var verr, lerr, aerr error
-		parallel(
-			func() { vols, verr = s.Metrics.QueryRange(ctx, naFoundVols, now, now, time.Minute) },
-			func() { luns, lerr = s.Metrics.QueryRange(ctx, naFoundLUNs, now, now, time.Minute) },
-			func() { all, aerr = s.Metrics.QueryRange(ctx, naFoundAny, now, now, time.Minute) },
-		)
-		err := verr
-		if err == nil {
-			err = lerr
-		}
-		if err != nil {
-			out.Error = "Could not read Harvest: " + err.Error()
-		}
-		// The rest of what names a cluster or SVM: any Harvest object, and
-		// the topology (clusters Harvest stopped reporting, kept up to 7 days).
-		var known []metrics.Series
-		if aerr == nil {
-			known = zeroed(all)
-		}
-		// Clusters a NetApp source leaves out (excluded: not polled) still show.
-		out.Addresses = s.netappAddresses(ctx, now)
-		for _, a := range out.Addresses {
-			for _, c := range a.Clusters {
-				known = append(known, metrics.Series{Labels: map[string]string{"cluster": c.Cluster}, Points: [][2]float64{{0, 0}}})
-			}
-		}
-		if t, terr := s.snapsGet(); terr == nil && t != nil {
-			if pairs, perr := t.ONTAPClusterSVMs(r.Context()); perr == nil {
-				for _, p := range pairs {
-					known = append(known, metrics.Series{Labels: map[string]string{"cluster": p[0], "svm": p[1]}, Points: [][2]float64{{0, 0}}})
-				}
-			}
-		}
-		out.Clusters = netappTree(append(vols, known...), luns, ex)
+		// The reads take 0.3-0.7 s at full scale; the tree (with the exclude
+		// list, which a save changes) is built per request from a copy kept 1 minute.
+		f, _ := naFoundCache.getTTL(fmt.Sprintf("%p", s), time.Minute, func() (*naFound, error) {
+			return s.loadNAFound(context.WithoutCancel(r.Context())), nil
+		})
+		out.Error, out.Addresses = f.err, f.addrs
+		vols, luns, known := f.vols, f.luns, f.known
+		out.Clusters = netappTree(slices.Concat(vols, known), luns, ex)
 	}
 	if out.Error == "" && len(out.Clusters) == 0 {
 		out.Error = "No NetApp source (Harvest, a cluster, Unified Manager or Console) reports volumes in the last 6 hours."
@@ -373,4 +342,61 @@ func (s *Server) snapsGet() (*topology.Snapshot, error) {
 		return nil, errors.New("no topology")
 	}
 	return s.Snaps.Get()
+}
+
+// naFound is what the NetApp settings tab reads from Harvest and the topology.
+type naFound struct {
+	vols, luns, known []metrics.Series
+	addrs             []NetAppAddress
+	err               string
+}
+
+var naFoundCache = func() *cache[*naFound] {
+	c := &cache[*naFound]{}
+	c.setMax(4)
+	return c
+}()
+
+func (s *Server) loadNAFound(parent context.Context) *naFound {
+	f := &naFound{}
+	ctx, cancel := context.WithTimeout(metrics.WithAllNetApp(parent), 30*time.Second)
+	defer cancel()
+	now := time.Now()
+	// The three reads go at once (one page: under 300 ms at full scale).
+	var vols, luns, all []metrics.Series
+	var verr, lerr, aerr error
+	parallel(
+		func() { vols, verr = s.Metrics.QueryRange(ctx, naFoundVols, now, now, time.Minute) },
+		func() { luns, lerr = s.Metrics.QueryRange(ctx, naFoundLUNs, now, now, time.Minute) },
+		func() { all, aerr = s.Metrics.QueryRange(ctx, naFoundAny, now, now, time.Minute) },
+	)
+	err := verr
+	if err == nil {
+		err = lerr
+	}
+	if err != nil {
+		f.err = "Could not read Harvest: " + err.Error()
+	}
+	// The rest of what names a cluster or SVM: any Harvest object, and
+	// the topology (clusters Harvest stopped reporting, kept up to 7 days).
+	var known []metrics.Series
+	if aerr == nil {
+		known = zeroed(all)
+	}
+	// Clusters a NetApp source leaves out (excluded: not polled) still show.
+	f.addrs = s.netappAddresses(ctx, now)
+	for _, a := range f.addrs {
+		for _, c := range a.Clusters {
+			known = append(known, metrics.Series{Labels: map[string]string{"cluster": c.Cluster}, Points: [][2]float64{{0, 0}}})
+		}
+	}
+	if t, terr := s.snapsGet(); terr == nil && t != nil {
+		if pairs, perr := t.ONTAPClusterSVMs(ctx); perr == nil {
+			for _, p := range pairs {
+				known = append(known, metrics.Series{Labels: map[string]string{"cluster": p[0], "svm": p[1]}, Points: [][2]float64{{0, 0}}})
+			}
+		}
+	}
+	f.vols, f.luns, f.known = vols, luns, known
+	return f
 }

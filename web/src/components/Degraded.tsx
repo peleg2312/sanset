@@ -7,6 +7,13 @@ import { degradedTargets, onePathLUNs, onePathText } from "../degraded";
  * an HBA down), with links to where the down HBAs are. On the VM page it names the VM's host and adds its
  * LUNs left on one path. Nothing when all is well or not known (api topology/degraded.go).
  */
+// "Already degraded: Already on one fabric" said it twice: the label keeps "Already", the line drops it.
+const line = (l: string, afterHost: boolean) => {
+  if (!l.startsWith("Already ")) return afterHost ? `: ${l}` : l;
+  const t = l.slice("Already ".length);
+  return afterHost ? ` ${t}` : t.charAt(0).toUpperCase() + t.slice(1);
+};
+
 export function DegradedNote({ d, host, counts }: { d?: HostDegraded | null; host?: { vc: string; name: string }; counts?: PathCount[] | null }) {
   const one = onePathText(onePathLUNs(counts).map(shortNAA));
   if (!d && !one) return null;
@@ -16,8 +23,8 @@ export function DegradedNote({ d, host, counts }: { d?: HostDegraded | null; hos
       {d && (
         <span title={d.Line}>
           <b>Already degraded:</b>{" "}
-          {host && <>host <Link to={`/hosts/${enc(host.vc)}/${enc(host.name)}`}>{host.name}</Link>: </>}
-          {d.Line}
+          {host && <>host <Link to={`/hosts/${enc(host.vc)}/${enc(host.name)}`}>{host.name}</Link></>}
+          {line(d.Line, !!host)}
           {targets.map((t) => <span key={t.label}> <Link to={"sw" in t ? portLink(t.sw, t.port) : fiLink(t.domain, t.side)}>{t.label}</Link></span>)}
         </span>
       )}

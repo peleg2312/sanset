@@ -255,3 +255,10 @@
 .vmkv dd .vmkv-x { color: var(--muted); font-weight: 400; font-size: 12.5px; }
 .vmmeta .vm-twins dd { color: var(--ink); }
 .vmmeta.vmkv dd .vmkv-x { color: var(--muted); font-weight: 400; font-size: 12.5px; }
+/* uxr objects: at 1180 px the disk name kept wrapping ("LUN" over "0010D") and the table scrolled sideways. */
+.disklist td:first-child { min-width: 150px; }
+.disklist td:first-child > a { white-space: nowrap; }
+.vmp .dfoot { max-width: none; }
+.disklist td .sub .mono, .disklist td:nth-child(2) .sub { white-space: nowrap; }
+.disklist .dl-load .sub { white-space: nowrap; }
+.disklist.vdl td:nth-child(3), .disklist.vdl td:nth-child(6) { white-space: nowrap; }

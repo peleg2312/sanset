@@ -210,6 +210,28 @@ type AI struct {
 	// DisabledFeatures turns single features off: ask, ask_tables,
 	// change_plan, alert_drafts, incident_titles (docs/ai-guardrails.md).
 	DisabledFeatures []string `yaml:"disabled_features"`
+	// TokensPerDay caps the model tokens (in + out) each API pod spends in a
+	// site day, every feature together; 0 = no cap (docs/ai-duty.md).
+	TokensPerDay int `yaml:"tokens_per_day"`
+	// DeniedTools are the tools the model may not call, by name or group
+	// (configs, brain, live, metrics, people): what the AI may look at.
+	DeniedTools []string `yaml:"denied_tools"`
+	// Background is the AI that works with nobody asking (docs/ai-duty.md).
+	Background AIBackground `yaml:"background"`
+}
+
+// AIBackground is AI on duty: what the model does in the background.
+type AIBackground struct {
+	Off   bool   `yaml:"off" json:"off"`     // no background model calls at all
+	Model string `yaml:"model" json:"model"` // e.g. a cheaper model; "" = api.ai.model
+	// TokensPerDay: background tokens in a site day (default 400000; -1 = no cap).
+	TokensPerDay int `yaml:"tokens_per_day" json:"tokens_per_day"`
+	// Investigate: new incidents at this severity or worse get an
+	// investigation within minutes: crit (default), warn, or off.
+	Investigate string `yaml:"investigate" json:"investigate"`
+	PerHour     int    `yaml:"per_hour" json:"per_hour"` // auto investigations an hour (default 3)
+	// Hours "07:00-19:00" (site time): background calls only then; "" = always.
+	Hours string `yaml:"hours" json:"hours"`
 }
 
 // OwnerRule turns a name into an owner, e.g. match '^SG_([A-Z0-9]+)_' owner '$1'.

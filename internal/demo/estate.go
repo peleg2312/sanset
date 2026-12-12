@@ -7,10 +7,10 @@ package demo
 import (
 	"encoding/json"
 	"fmt"
-	"hash/fnv"
 	"maps"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -126,6 +126,10 @@ type Estate struct {
 	hostBad map[string]float64
 	// slowHBA: the host whose vmhba3 is slow (vc/host, esxhosts.go SlowHBAHost).
 	slowHBA string
+	// PVScenarios names one OpenShift PV per PV cause (cases_ocp.go).
+	PVScenarios []PVScenario
+	// ocpNodeLats: node-side await of the PVs' devices (cases_ocp.go).
+	ocpNodeLats []ocpNodeLat
 }
 
 // FlowInfo is one initiator-to-target flow seen by SAN Analytics.
@@ -233,6 +237,9 @@ type PortInfo struct {
 	Surge                       float64 // traffic multiplier during the incident (0 = 1; portnorms.go)
 	Daily                       bool    // a daily backup around this time of day (portnorms.go)
 	Discards                    float64 // timeout discards per hour now (cases_hostfab.go)
+	// Link causes (cases_linkfab.go): resets an hour, FEC blocks corrected an
+	// hour now and usually, uncorrected an hour, DIRL rate % (0: not limited).
+	LinkResets, FECRate, FECNorm, FECBad, DIRL float64
 }
 
 // SRPInfo is one PowerMax pool for the capacity page.
@@ -279,10 +286,37 @@ var workloads = []workload{
 // volumes over IP by the ESXi SDC.
 var platformOf = map[string]string{"NA-SQL": "netapp", "PF-APP": "powerflex"}
 
-func h32(s string) uint32 {
-	f := fnv.New32a()
-	f.Write([]byte(s))
-	return f.Sum32()
+func h32(s string) uint32 { return fnvAdd(fnvOffset32, s) }
+
+// FNV-1a (32-bit) by hand, the same numbers as hash/fnv's New32a without its
+// two allocations per call: the fake metrics hash millions of keys per answer
+// (wobble), which was most of the browser demo's time on Home and QoS.
+const (
+	fnvOffset32 = 2166136261
+	fnvPrime32  = 16777619
+)
+
+func fnvAdd(h uint32, s string) uint32 {
+	for i := 0; i < len(s); i++ {
+		h ^= uint32(s[i])
+		h *= fnvPrime32
+	}
+	return h
+}
+
+// fracH is frac(a + b + strconv.Itoa(n)) from the hash of a (fnvAdd(fnvOffset32, a)).
+func fracH(ha uint32, b string, n int) float64 {
+	return float64(fnvAddInt(fnvAdd(ha, b), int64(n))%10000) / 10000
+}
+
+// fnvAddInt is fnvAdd of strconv.FormatInt(n, 10).
+func fnvAddInt(h uint32, n int64) uint32 {
+	var b [24]byte
+	for _, c := range strconv.AppendInt(b[:0], n, 10) {
+		h ^= uint32(c)
+		h *= fnvPrime32
+	}
+	return h
 }
 
 // frac is a stable pseudo-random number in [0,1) for a key.
@@ -788,6 +822,7 @@ func Build(sc Scale) *Estate {
 	}
 	// OpenShift after every VMware device, so their NAAs stay the same.
 	e.openShift(sc, newDev, group)
+	e.ocpNodeCases() // node paths, multipath, attachments and the PV causes (cases_ocp.go)
 	for _, inv := range invs {
 		e.Inputs.PowerMax = append(e.Inputs.PowerMax, inv)
 	}
@@ -852,6 +887,7 @@ func Build(sc Scale) *Estate {
 	e.portNormCases() // ports off their hour-of-week normal (portnorms.go)
 	e.nvmeCases()     // NVMe/TCP to PowerMax and NVMe/FC to ONTAP (nvme.go)
 	e.dellGapCases()  // masking, SRDF modes, PowerFlex MDM/SDS/disk states (dellgaps.go)
+	e.pfRiskCases()   // PowerFlex pool settings, SDS maintenance type, SRDF/Metro witness (cases_pflex_risk.go)
 	e.vsphereFacts()
 	e.dupFLOGICase() // one vHBA WWPN on two domains' port-channels (pcdup.go)
 	for _, a := range e.Arrays {
