@@ -147,7 +147,7 @@ func TestQoSDemo(t *testing.T) {
 	if inTiers != pl.InScope || pl.InScope < 30000 {
 		t.Errorf("%d VMs in tiers, %d in scope", inTiers, pl.InScope)
 	}
-	for _, k := range []string{"shift", "peak"} {
+	for _, k := range []string{"shift", "peak", "over", "routine", "latency"} {
 		if pl.LookCount[k] == 0 {
 			t.Errorf("no VM with look %s: %v", k, pl.LookCount)
 		}

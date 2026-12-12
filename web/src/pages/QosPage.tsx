@@ -52,7 +52,8 @@ type Plan = {
 const plWord: Record<string, string> = { ontap: "NetApp", powermax: "PowerMax", powerflex: "PowerFlex", vast: "VAST", vmware: "vCenter" };
 const stTag: Record<string, string> = { held: "crit", near: "warn", room: "ok", idle: "info", unread: "info" };
 const stWord: Record<string, string> = { held: "holding back", near: "near the limit", room: "room", idle: "no I/O", unread: "value not read" };
-const lookWord: Record<string, string> = { over: "Over its tier often", shift: "Load changed", peak: "One-off peaks", tight: "vCenter limit too low", notier: "Above every tier", thin: "Few days of data" };
+const dlTitle: Record<string, string> = { tiers: "One row per tier: limit, VMs, needs", vms: "One row per VM: tier, need, peaks, routine jobs, check, level change (the script's columns, then SANset's)", exceptions: "One row per exception day: unusual peaks, routine runs over the limit, high latency" };
+const lookWord: Record<string, string> = { over: "Check the tier", routine: "Routine job over the limit", shift: "Load changed", peak: "Unusual peaks", latency: "High latency", tight: "vCenter limit too low", notier: "Above every tier", thin: "Few days of data" };
 const sysLabel = (key: string) => {
   const [p, n] = key.split("|");
   return `${plWord[p] ?? p} ${p === "powermax" ? n : n}`;
@@ -81,6 +82,7 @@ export function QosPage() {
   pq.set("days", String(u.days));
   if (u.io) pq.set("io", u.io);
   if (u.limits) pq.set("limits", u.limits);
+  pq.set("tzo", String(new Date().getTimezoneOffset())); // routine job times in local time
   const listQ = new URLSearchParams(pq);
   if (u.look) listQ.set("look", u.look);
   if (u.tier) listQ.set("tier", u.tier);
@@ -126,8 +128,10 @@ export function QosPage() {
         <details className="fz-how qs-how">
           <summary>How this works</summary>
           <ul className="fz-expl">
-            <li><b>Tier plan</b>: each VM's day high is its highest 20-second IOPS that day (Aria's peaks, read + write). Its <b>need</b> is its highest normal day of the last {u.days} days + {Math.round((u.headroom - 1) * 100)}%. A day far above its usual range is left out; after a lasting change of load (×1.8 for 2+ days) only the days since then count.</li>
+            <li><b>Tier plan</b>, the same method as the team's vm_io_analyze.py: each VM's <b>day high</b> is the level it held that day (Aria's 20-second peaks, read + write; a lone spike under a minute does not set it). Its <b>need</b> is its highest normal day of the last {u.days} days + {Math.round((u.headroom - 1) * 100)}%. A day far above its usual range is left out; after a lasting change of load (×1.8 on working days, 2+ days) only the days since then count.</li>
             <li>The active VMs' needs fall into {u.tiers} natural groups on a log scale. Each tier's limit is its busiest need ÷ 0.8, rounded up, so no VM uses more than 80% of its limit. Tier 1 is at least 1,000 IOPS. Almost idle VMs (under 50 IOPS and 1 MB/s) go to tier 1.</li>
+            <li><b>Exceptions</b>: unusual peaks (over 2× the usual day high and 500+ IOPS or 50+ MB/s), a <b>routine job</b> (same time on most days, like a backup) that goes over the limit (talk to the owner), <b>check the tier</b> when it goes over on 30% of days or more, and high latency (20+ ms and 3× its usual). Each comes with the three CSVs of the script.</li>
+            <li>SANset keeps daily numbers, not every 20-second sample: a routine job that runs for more than a few minutes counts in the need, and exceptions are per day.</li>
             <li><b>Limits in place</b>: vCenter disk IOPS limits (direct vCenter source), NetApp QoS policy groups (Harvest), PowerMax host I/O limits (Unisphere), PowerFlex per-host volume limits and VAST view QoS. SANset only reads them; set them in vCenter or on the array.</li>
           </ul>
         </details>
@@ -141,7 +145,7 @@ export function QosPage() {
       </div>
       <div className="st-kpis qs-kpis">
         <button type="button" className="kpi" onClick={() => set({ sec: "plan", look: "", tier: "" })}><b>{p ? num(p.InScope) : "–"}</b><div><span>VMs in the plan</span><small>{p ? `${num(p.Idle)} almost idle` : ""}</small></div></button>
-        <button type="button" className={`kpi${looks ? " warn" : ""}`} onClick={() => set({ sec: "plan", look: "any" })}><b>{num(looks)}</b><div><span>Need a look</span><small>over their tier, changed, peaks</small></div></button>
+        <button type="button" className={`kpi${looks ? " warn" : ""}`} onClick={() => set({ sec: "plan", look: "any" })}><b>{num(looks)}</b><div><span>Need a look</span><small>tier checks, routine jobs, peaks</small></div></button>
         <button type="button" className={`kpi${held ? " crit" : ""}`} onClick={() => set({ sec: "limits", state: "held" })}><b>{num(held)}</b><div><span>Limits holding back now</span><small>{l ? `${num(l.Counts.VMsHeld)} VMs wait on purpose` : ""}</small></div></button>
         <button type="button" className="kpi" onClick={() => set({ sec: "limits", state: "" })}><b>{l ? num(l.Counts.Limits) : "–"}</b><div><span>Limits in place</span><small>{l ? `${num(l.Counts.VMsBehind)} VMs behind one` : ""}</small></div></button>
         {l && l.Counts.Twice > 0 && <button type="button" className="kpi warn" onClick={() => set({ sec: "limits", state: "twice" })}><b>{num(l.Counts.Twice)}</b><div><span>VMs limited twice</span><small>in vCenter and on the array</small></div></button>}
@@ -168,7 +172,7 @@ type SetU = (kv: Partial<U>) => void;
 
 function PlanTab({ p, u, set, csv, busy }: { p: Plan; u: U; set: SetU; csv: string; busy: boolean }) {
   const [mine, setMine] = useState(u.limits);
-  const [dl, setDl] = useState(false);
+  const [dl, setDl] = useState("");
   const lc = p.LookCount;
   const maxTier = Math.max(1, ...p.Tiers.map((t) => t.VMs));
   return (
@@ -207,18 +211,22 @@ function PlanTab({ p, u, set, csv, busy }: { p: Plan; u: U; set: SetU; csv: stri
         <span className="seg sm">
           <button type="button" aria-pressed={!u.look} onClick={() => set({ look: "" })}>All <small>{num(p.InScope)}</small></button>
           <button type="button" aria-pressed={u.look === "any"} onClick={() => set({ look: "any" })}>Need a look <small>{num(lc.any ?? 0)}</small></button>
-          {(["over", "shift", "peak", "tight", "thin"] as const).filter((k) => lc[k]).map((k) => (
+          {(["over", "routine", "shift", "peak", "latency", "tight", "thin"] as const).filter((k) => lc[k]).map((k) => (
             <button key={k} type="button" aria-pressed={u.look === k} onClick={() => set({ look: k })}>{lookWord[k]} <small>{num(lc[k])}</small></button>
           ))}
         </span>
         <input className="inp sm qs-q" type="search" placeholder="Find a VM" value={u.q} onChange={(e) => set({ q: e.target.value })} aria-label="Find a VM" />
-        <button type="button" className="more" disabled={dl} onClick={async () => {
-          setDl(true);
-          try {
-            const r = await fetch(withSite(csv));
-            if (r.ok) download(csvName("sanset-qos-tiers"), "\uFEFF" + (await r.text()).replace(/^\uFEFF/, ""));
-          } finally { setDl(false); }
-        }}>{dl ? "Preparing…" : "Download CSV"}</button>
+        <span className="qs-dl">Download
+          {(["tiers", "vms", "exceptions"] as const).map((f) => (
+            <button key={f} type="button" className="more" disabled={!!dl} title={dlTitle[f]} onClick={async () => {
+              setDl(f);
+              try {
+                const r = await fetch(withSite(`${csv}&file=${f}`));
+                if (r.ok) download(csvName(`sanset-qos_${f}`), "\uFEFF" + (await r.text()).replace(/^\uFEFF/, ""));
+              } finally { setDl(""); }
+            }}>{dl === f ? "Preparing…" : `${f}.csv`}</button>
+          ))}
+        </span>
       </div>
       <VMTable p={p} u={u} set={set} busy={busy} />
     </div>
@@ -293,7 +301,7 @@ function VMTable({ p, u, set, busy }: { p: Plan; u: U; set: SetU; busy: boolean 
               <td className="r">{v.Tier ? <>T{v.Tier}<small className="qs-sub">{num(v.Limit)}</small></> : <span className="tag warn">none</span>}</td>
               <td className={`r${v.Looks.includes("over") ? " warn" : ""}`}>{v.DaysOver ? num(v.DaysOver) : "–"}</td>
               <td className={`r${v.Looks.includes("tight") ? " crit" : ""}`}>{v.VCLimit ? <span title="vCenter disk limit">{num(v.VCLimit)}</span> : v.ArrayLimit ? <span title={v.ArrayLimitOn}>{num(v.ArrayLimit)}</span> : "–"}</td>
-              <td className="qs-why" title={v.Why}>{v.Looks.map((k) => <span key={k} className={`tag ${k === "tight" ? "crit" : k === "over" || k === "notier" ? "warn" : "info"}`}>{lookWord[k]}</span>)}<span className="note qs-1l">{v.Why}</span></td>
+              <td className="qs-why" title={v.Why}>{v.Looks.map((k) => <span key={k} className={`tag ${k === "tight" ? "crit" : k === "over" || k === "routine" || k === "notier" ? "warn" : "info"}`}>{lookWord[k]}</span>)}<span className="note qs-1l">{v.Why}</span></td>
             </tr>
           ))}</tbody>
         </table>
