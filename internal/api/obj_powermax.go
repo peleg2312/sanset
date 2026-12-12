@@ -406,7 +406,7 @@ func (s *Server) pmaxGroupsTable(ctx context.Context, t *topology.Snapshot, a st
 	ion := s.instantBy(ctx, "max by (id) (quantile_over_time(0.5, sanset_powermax_storage_group_host_ios"+asel+"[7d]))", "id")
 	wrt := s.instantBy(ctx, "max by (id) (avg_over_time(sanset_powermax_storage_group_write_response_time"+asel+"[15m]))", "id")
 	over := s.instantBy(ctx, "max by (id) (avg_over_time(sanset_powermax_storage_group_host_io_limit_percent_time_exceeded"+asel+"[15m]))", "id")
-	var wio, wion, wmb, wmbn map[string]float64 // writes and write MB/s against their normal (gd_pmax.go)
+	var wio, wion, wmb, wmbn, mbs, mbsn map[string]float64 // writes and write MB/s against their normal (gd_pmax.go)
 	parallel(
 		func() {
 			wio = s.instantBy(ctx, "max by (id) (avg_over_time(sanset_powermax_storage_group_host_writes"+asel+"[15m]))", "id")
@@ -420,7 +420,20 @@ func (s *Server) pmaxGroupsTable(ctx context.Context, t *topology.Snapshot, a st
 		func() {
 			wmbn = s.instantBy(ctx, "max by (id) (quantile_over_time(0.5, sanset_powermax_storage_group_mb_written"+asel+"[7d]))", "id")
 		},
+		func() {
+			mbs = s.instantBy(ctx, "max by (id) (avg_over_time(sanset_powermax_storage_group_host_mbs"+asel+"[15m]))", "id")
+		},
+		func() {
+			mbsn = s.instantBy(ctx, "max by (id) (quantile_over_time(0.5, sanset_powermax_storage_group_host_mbs"+asel+"[7d]))", "id")
+		},
 	)
+	// Unisphere releases that send no MBWritten: the group's MB/s times its share of writes (an estimate).
+	wmbEst := pmaxWriteMBEst(wmb, mbs, wio, io)
+	wmbnEst := pmaxWriteMBEst(wmbn, mbsn, wion, ion)
+	if len(wmbEst) > len(wmb) {
+		tb.Cols[objColIdx(tb.Cols, "wmb")].Title += "; where Unisphere sends no MBWritten, the group's MB/s times its share of writes (est.)"
+	}
+	wmb, wmbn = wmbEst, wmbnEst
 	th := lim()
 	seen := map[string]bool{}
 	add := func(sg string, n, size float64, alloc ObjCell, inv bool) {
@@ -672,6 +685,9 @@ func objPmaxDirector(ctx context.Context, s *Server, t *topology.Snapshot, q url
 		objWholeNotShare(&gt, "group totals over all their ports", "io")
 		gt.Note = "Groups masked through a port group that holds one of its ports. IOPS is each group's whole load over all its ports, not its share of this director."
 		pmaxDirShare(ctx, t, a, dir, &gt) // who fills this director: each group's IOPS spread over its ports (gd_pmax.go)
+		if v, ok := metricNow(p.Metrics, "t_ios"); ok {
+			dirShareCap(&gt, v) // never more than the director's own IOPS (gd_pmax.go)
+		}
 		p.Tables = append(p.Tables, gt)
 		if l, ok := s.servedLatLine(ctx, a, only, p.Metrics, "director"); ok {
 			p.Problems = append(p.Problems, l)
@@ -822,4 +838,24 @@ func srpReconcile(cp *Pool, tb ObjTable, nSRP int) (ObjFact, bool) {
 		f.Value += fmt.Sprintf(": %s apart. Likely %s.", ratioPct(math.Abs(d)), why)
 	}
 	return f, true
+}
+
+// pmaxWriteMBEst is each group's MB written a second: MBWritten where it is
+// sent, else MB/s times writes over IOPS. Pure, for tests.
+func pmaxWriteMBEst(wmb, mbs, w, io map[string]float64) map[string]float64 {
+	out := make(map[string]float64, len(mbs))
+	for k, v := range wmb {
+		out[k] = v
+	}
+	for k, m := range mbs {
+		if _, ok := out[k]; ok {
+			continue
+		}
+		if i := io[k]; i > 0 {
+			if x, ok := w[k]; ok {
+				out[k] = m * math.Min(1, x/i)
+			}
+		}
+	}
+	return out
 }

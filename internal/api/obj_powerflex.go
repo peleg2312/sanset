@@ -552,9 +552,24 @@ func objPflexSDS(ctx context.Context, s *Server, t *topology.Snapshot, q url.Val
  FROM pflex_sds x LEFT JOIN pflex_pds d ON d.source = x.source AND d.pd_id = x.pd_id WHERE x.system = ? AND x.name = ? LIMIT 1`, sys, name)
 	sel := "{system=" + promQ(sys) + ",sds=" + promQ(name) + "}"
 	p := &ObjPage{Kind: "pflex-sds", KindLabel: "PowerFlex storage server (SDS)", Name: name, Sub: "On PowerFlex " + sys}
+	rsel := sel // its rebalance traffic, read by pool (the collector labels it per pool)
+	if len(r) > 0 {
+		pn, _ := t.Rows(ctx, `SELECT p.name FROM pflex_sds_pools sp JOIN pflex_pools p ON p.source = sp.source AND p.pool_id = sp.pool_id WHERE sp.source = ? AND sp.sds_id = ?`,
+			rowStr(r[0], "source"), rowStr(r[0], "sds_id"))
+		var names []string
+		for _, x := range pn {
+			names = append(names, rowStr(x, "name"))
+		}
+		if len(names) > 0 {
+			rsel = "{system=" + promQ(sys) + ",pool=~" + metricRE(names) + ",sds=" + promQ(name) + "}"
+		}
+	}
 	p.Metrics = s.objMetrics(ctx, []metricSpec{
 		{Key: "w", Label: "Disk write latency (worst pool)", Unit: "ms", Group: "latency", Q: "max(sanset_powerflex_sds_disk_write_latency_ms" + sel + ")", Warn: 5, Bad: 20},
 		{Key: "r", Label: "Disk read latency (worst pool)", Unit: "ms", Group: "latency", Q: "max(sanset_powerflex_sds_disk_read_latency_ms" + sel + ")", Warn: 5, Bad: 20},
+		// Data moving to or from it (all its pools): a new or returning SDS takes most of a rebalance.
+		{Key: "reb", Label: "Rebalance traffic", Unit: "MB/s", Group: "mbps", Q: "sum(sanset_powerflex_sds_rebalance_bytes_per_second" + rsel + ")", Scale: 1.0 / (1 << 20),
+			Note: "data PowerFlex moves to or from this SDS to even out its pools"},
 	}, rng)
 	if len(r) == 0 && len(p.Metrics) == 0 {
 		return nil, errObjNotFound

@@ -83,6 +83,7 @@ type Diagnosis struct {
 	tsel          map[string]string // selectors for the timing range queries
 	ranked        []rankedCand      // the last ranking, for finishRigor
 	ipOnly        bool              // every disk goes over IP (PowerFlex SDC): no HBA, FI or SAN switch
+	dell          *dellDiag         // PowerMax and PowerFlex culprits: device, VM, writer, volume (diagnose_dell_culprit.go)
 
 	// naPorts: cluster/node/port -> queue full and link errors (diagnose_platforms.go), for the tport step.
 	naPorts map[string]naPortNums
@@ -1216,6 +1217,8 @@ func diagVerdict(d *Diagnosis) Verdict {
 	}
 	pmaxDeepAfter(d, &v) // the host I/O limit's delay, SRDF/A lag
 	explainVerdict(d, &v)
+	// The Dell culprit's evidence line, the SDS network's place (diagnose_dell_culprit.go).
+	dellAfterExplain(d, &v)
 	finishRigor(d, &v) // where each hypothesis sits, what was ruled out, what is missing
 	return v
 }
@@ -1319,6 +1322,9 @@ func hopWhy(h *DiagHop, lead *DiagItem) string {
 			}
 			if c.State == "bad" || c.State == "warn" {
 				text := it.Name + ": " + strings.TrimLeft(shortLabel(c.Label)+" "+valText(c.Now, c.Unit), " ")
+				if c.Unit == "text" && c.Now == nil && c.Note != "" { // a state: its value is the note ("Disconnected")
+					text = it.Name + ": " + shortLabel(c.Label) + " " + c.Note
+				}
 				if h.Key == "vm" {
 					text = shortLabel(c.Label) + " " + valText(c.Now, c.Unit)
 					if strings.HasPrefix(c.Label, "Other VMs") {
