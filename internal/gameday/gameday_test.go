@@ -13,7 +13,7 @@ import (
 
 // Vars SANset fills from its own reads (api/gameday.go gameVarLabels).
 var known = []string{"vm", "vc", "vc_host", "host", "cluster", "datastore", "naa", "na_cluster", "na_svm", "na_volume", "na_lun", "na_path", "na_node", "na_aggr",
-	"lif_owner_a", "lif_owner_b", "switch", "port", "vsan", "zone", "hba_wwpn", "target_wwpn", "array_switch", "array_port", "fabric", "fi", "pc_member", "pc_switch",
+	"lif_owner_a", "lif_owner_b", "switch", "port", "vsan", "zone", "hba_wwpn", "target_wwpn", "array_switch", "array_port", "fabric", "fi", "pc_member", "pc_switch", "pc_channel", "target_fe", "target_array",
 	"other_switch", "other_port", "pmax_array", "pmax_sg", "pf_system", "pf_pool", "pf_volume"}
 
 func TestCatalogue(t *testing.T) {
@@ -37,6 +37,11 @@ func TestCatalogue(t *testing.T) {
 		}
 		if !slices.ContainsFunc(Causes, func(c Choice) bool { return c.Value == s.Cause }) {
 			t.Errorf("%s: cause %s not in Causes", s.ID, s.Cause)
+		}
+		for _, c := range s.Accept { // a close answer the player can pick, in words
+			if i := slices.IndexFunc(Causes, func(x Choice) bool { return x.Value == c }); i < 0 || Causes[i].Label == "" || Causes[i].Label == c {
+				t.Errorf("%s: accepted cause %s not in Causes with a label", s.ID, c)
+			}
 		}
 		for _, c := range append([]string{s.Cause}, s.Accept...) {
 			if !strings.Contains(string(doc), "`"+c+"`") {

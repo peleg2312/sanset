@@ -64,7 +64,7 @@ func TestDemoOutliersShareContention(t *testing.T) {
 
 	// The uneven port-channel: its loaded member, on the ISL pair's port-channel1
 	// and so seen from both ends. The demo has another uneven channel on purpose
-	// (app-fi-pc-imbalance, an FI uplink), so at most three.
+	// (the fi-pc-imbalance case, an FI uplink), so at most three.
 	pcs, want := 0, false
 	for _, o := range out.Outliers {
 		if o.Kind != "pc-member" {

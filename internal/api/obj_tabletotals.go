@@ -274,7 +274,7 @@ func loadPortTotals(pt *ObjTable, ports []*loadPort) {
 	var keep []ObjRow
 	n := 0
 	for i, lp := range ports {
-		if lp.kind == "PowerMax FE port" || lp.kind == "NetApp FC LIF" {
+		if lp.kind == "PowerMax FE port" || lp.kind == "NetApp FC port" {
 			keep = append(keep, pt.Rows[i])
 			n++
 		}

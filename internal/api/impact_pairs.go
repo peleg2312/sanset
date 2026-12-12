@@ -116,6 +116,9 @@ func pairsPage(sw *topology.PairSweep, site string, kinds []string, noHBA bool, 
 			continue
 		}
 		at[k] = len(rows)
+		// Own copies of the sample lists: a merge appends to them, and p
+		// belongs to the cached sweep that other requests read at once.
+		p.SampleVMs, p.SampleHosts = slices.Clone(p.SampleVMs), slices.Clone(p.SampleHosts)
 		rows = append(rows, p)
 	}
 	topology.SortPairs(rows)

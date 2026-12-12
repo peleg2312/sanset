@@ -1,6 +1,7 @@
 package vcenter
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -34,7 +35,7 @@ func TestDiskIOAllocation(t *testing.T) {
 	}
 }
 
-func TestDiskLimitSamples(t *testing.T) {
+func TestVMLimitSamplesQoS(t *testing.T) {
 	now := time.Date(2026, 12, 10, 10, 5, 0, 0, time.UTC)
 	inv := newInventory()
 	inv.DS["datastore-1"] = &Datastore{MOID: "datastore-1", Name: "CL01-DS001"}
@@ -46,16 +47,18 @@ func TestDiskLimitSamples(t *testing.T) {
 	}}
 	inv.VMs["vm-2"] = &VM{MOID: "vm-2", Name: "tmpl", Template: true, Disks: []Disk{{Instance: "scsi0:0", IOPSLimit: 100}}}
 	got := map[string]float64{}
-	for _, s := range diskLimitSamples(inv, "vc01", "vc-a", now) {
-		got[s.Key()] = s.Value
+	for _, s := range vmLimitSamples(inv, "vc01", "vc-a", now) {
+		if strings.HasPrefix(s.Name, "sanset_vm_disk_iops_limit") {
+			got[s.Key()] = s.Value
+		}
 	}
 	want := map[string]float64{
-		metrics.NewSample("sanset_vm_disk_iops_limit", 0, now, metrics.L("vc", "vc01"), metrics.L("vm", "sql-01"), metrics.L("disk", "scsi0:1"),
-			metrics.L("datastore", "CL01-DS001"), metrics.L("naa", ""), metrics.L("moid", "vm-1"), metrics.L("instance", "vc-a")).Key(): 1000,
-		metrics.NewSample("sanset_vm_disk_iops_limit", 0, now, metrics.L("vc", "vc01"), metrics.L("vm", "sql-01"), metrics.L("disk", "scsi0:2"),
-			metrics.L("datastore", "CL01-DS001"), metrics.L("naa", "naa.600a"), metrics.L("moid", "vm-1"), metrics.L("instance", "vc-a")).Key(): 500,
-		metrics.NewSample("sanset_vm_disk_iops_limit", 0, now, metrics.L("vc", "vc01"), metrics.L("vm", "sql-01"), metrics.L("disk", "scsi0:3"),
-			metrics.L("datastore", ""), metrics.L("naa", ""), metrics.L("moid", "vm-1"), metrics.L("instance", "vc-a")).Key(): 5000,
+		metrics.NewSample("sanset_vm_disk_iops_limit", 0, now, metrics.L("vc", "vc01"), metrics.L("vm", "sql-01"), metrics.L("instance", "vc-a"), metrics.L("disk", "scsi0:1"),
+			metrics.L("datastore", "CL01-DS001"), metrics.L("naa", ""), metrics.L("moid", "vm-1")).Key(): 1000,
+		metrics.NewSample("sanset_vm_disk_iops_limit", 0, now, metrics.L("vc", "vc01"), metrics.L("vm", "sql-01"), metrics.L("instance", "vc-a"), metrics.L("disk", "scsi0:2"),
+			metrics.L("datastore", "CL01-DS001"), metrics.L("naa", "naa.600a"), metrics.L("moid", "vm-1")).Key(): 500,
+		metrics.NewSample("sanset_vm_disk_iops_limit", 0, now, metrics.L("vc", "vc01"), metrics.L("vm", "sql-01"), metrics.L("instance", "vc-a"), metrics.L("disk", "scsi0:3"),
+			metrics.L("datastore", ""), metrics.L("naa", ""), metrics.L("moid", "vm-1")).Key(): 5000,
 		metrics.NewSample("sanset_vm_disk_iops_limits", 0, now, metrics.L("vc", "vc01"), metrics.L("instance", "vc-a")).Key(): 3,
 	}
 	if len(got) != len(want) {
@@ -67,7 +70,7 @@ func TestDiskLimitSamples(t *testing.T) {
 		}
 	}
 	// No limits: the count is still sent, as 0.
-	ss := diskLimitSamples(newInventory(), "vc01", "vc-a", now)
+	ss := vmLimitSamples(newInventory(), "vc01", "vc-a", now)
 	if len(ss) != 1 || ss[0].Name != "sanset_vm_disk_iops_limits" || ss[0].Value != 0 {
 		t.Errorf("no limits: %v", ss)
 	}

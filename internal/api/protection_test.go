@@ -64,8 +64,9 @@ func TestClassifyProtection(t *testing.T) {
 		{"netapp svm1:trident_pvc_1", true, "ocp1 / web"},
 		{"netapp svm1:vol_dst", false, ""},
 		{"netapp svm1:svm1_root", false, ""},
-		{"openshift shop/data", true, "ocp1 / shop"},
-		{"openshift web/data", true, "ocp1 / web"},
+		// PVs on a group or volume with no copy are counted on that row, once (WP8 F118).
+		{"openshift shop/data", false, ""},
+		{"openshift web/data", false, ""},
 		{"openshift db/data", false, ""},
 	} {
 		it, ok := got[c.obj]
@@ -79,6 +80,15 @@ func TestClassifyProtection(t *testing.T) {
 	}
 	if g := got["powermax SG_ORA_TEST"]; g.Bytes != 100 || g.Devices != 2 {
 		t.Errorf("SG_ORA_TEST %+v", g)
+	}
+	if g, v := got["powermax SG_K8S"], got["netapp svm1:trident_pvc_1"]; g.PVs != 1 || g.Claims != "shop/data (ocp1)" || v.PVs != 1 || v.Claims != "web/data (ocp1)" {
+		t.Errorf("PVs on their rows: %+v %+v", g, v)
+	}
+	if c := out.Counts["openshift"]; c.Gaps != 2 || len(out.Items) != 4 {
+		t.Errorf("openshift %+v, %d rows (want 2 PVs on 4 rows)", c, len(out.Items))
+	}
+	if f := filterProtection(out, "openshift", "", "", "", topology.Page{Limit: 10}); f.Total != 2 {
+		t.Errorf("openshift filter: %d rows, want the 2 rows the PVs are on", f.Total)
 	}
 	if c := out.Counts["netapp"]; c.Checked != 5 || c.Gaps != 2 {
 		t.Errorf("netapp counts %+v", c)

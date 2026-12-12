@@ -21,18 +21,18 @@ type EMSEvent struct {
 func (e *Estate) emsCases() {
 	node := ""
 	for _, l := range e.NALuns {
-		if l.Volume == "vol_esx_ems_space" {
+		if l.Volume == e.naCaseVol["ems-space"] {
 			node = l.Node
 		}
 	}
 	if node != "" {
-		e.EMS = append(e.EMS, EMSEvent{Name: "wafl.vol.full", Severity: "alert", Node: node, Volume: "vol_esx_ems_space", Ago: 50 * time.Minute})
+		e.EMS = append(e.EMS, EMSEvent{Name: "wafl.vol.full", Severity: "alert", Node: node, Volume: e.naCaseVol["ems-space"], Ago: 50 * time.Minute})
 	}
 	e.EMS = append(e.EMS,
-		EMSEvent{Name: "LUN.offline", Severity: "error", Node: "ntap-01-04", Volume: "vol_aggr_web", LUN: "/vol/vol_aggr_web/aggr_web_01", Ago: 9 * time.Hour, Lasted: 4 * time.Minute},
-		EMSEvent{Name: "sms.status.out.of.sync", Severity: "notice", Node: "ntap-01-04", Volume: "vol_aggr_batch", Ago: 5 * time.Hour, Lasted: 40 * time.Minute},
+		EMSEvent{Name: "LUN.offline", Severity: "error", Node: "ntap-01-04", Volume: naAggrWebVol, LUN: "/vol/" + naAggrWebVol + "/cms_01_01", Ago: 9 * time.Hour, Lasted: 4 * time.Minute},
+		EMSEvent{Name: "sms.status.out.of.sync", Severity: "notice", Node: "ntap-01-04", Volume: naAggrNoisyVol, Ago: 5 * time.Hour, Lasted: 40 * time.Minute},
 		EMSEvent{Name: "fcp.link.down", Severity: "error", Node: "ntap-01-05", Port: "0e", Ago: 30 * time.Hour, Lasted: 12 * time.Minute},
-		EMSEvent{Name: "arw.volume.state", Severity: "notice", Node: "ntap-01-04", Volume: "vol_aggr_db", Ago: 3 * 24 * time.Hour},
+		EMSEvent{Name: "arw.volume.state", Severity: "notice", Node: "ntap-01-04", Volume: naAggrDBVol, Ago: 3 * 24 * time.Hour},
 	)
 }
 

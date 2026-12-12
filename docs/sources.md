@@ -7,7 +7,7 @@ All timings are estimates for this estate; replace them with `sanset probe` resu
 |---|---|---|---|---|
 | Aria / VCF Operations (2 instances, ~41k objects) | `POST /suite-api/api/resources/stats/query`, ~1,000 resource IDs per call, explicit statKeys (~8: disk latency avg + peak, IOPS, throughput), `metrics: true`, `begin` = last successful end minus one interval, or the newest sample of a vCenter published late (up to 30 min) | Resource ID list (with each VM's `VMEntityVCID`) and the vCenter adapter instances (`VCURL`, `VMEntityVCID`), one short list | 2 calls per Aria | 45–90 s |
 | Unisphere (5 servers, 24 arrays) | Enhanced API (10.1+): `GET /univmax/rest/v1/systems/{id}/performance-categories/{StorageGroup,FEPort,SRP,FEDirector}` with select/filter; read just after the 5-min interval closes | `GET /univmax/rest/v1/systems/{id}/volumes` and `/storage-groups` with select, paged; staggered across the hour; masking for impact: `/masking-views` (id, storage group, port group, host or host group), `/port-groups` (id, ports), `/hosts` (id, initiators), `/host-groups` (id, hosts), 4 calls per array per hour, best effort, last good kept; a Unisphere without these objects (404) falls back to classic `/sloprovisioning/symmetrix/{id}/maskingview`, `/portgroup/{id}`, `/host/{id}`, `/hostgroup/{id}` at most 400 calls per array per hour, details cached and the oldest refreshed first; SRDF groups, replicated storage groups and snapshot counts via the classic replication API (GETs, at most 200 SGs per array per hour, docs/replication.md); RDFA category every 5 min only on arrays with SRDF/A | 1 session per Unisphere (Dell limit: 5 clients, 50 GET/s) | 30–60 s |
-| ONTAP via Harvest (18 clusters) | RestPerf, objects trimmed to what SANset shows (volume, lun, node, aggr, fcp, lif) | Rest collector (adds SnapMirror for the replication page; Aggregate for capacity). SANset reads the LUN, volume and FC LIF labels from VictoriaMetrics hourly for the topology, never ONTAP itself | 1 poller per cluster group, jitter | 10–40 s per cluster |
+| ONTAP via Harvest (18 clusters) | RestPerf, objects trimmed to what SANset shows (volume, lun, namespace, node, aggr, fcp, lif) | Rest collector (adds SnapMirror for the replication page; Aggregate for capacity). SANset reads the LUN, volume and FC LIF labels from VictoriaMetrics hourly for the topology, never ONTAP itself | 1 poller per cluster group, jitter | 10–40 s per cluster |
 | PowerFlex (20 systems) | One bulk statistics call per system (verify `querySelectedStatistics` on the gateway version) | Inventory via the delta mechanism | 5 at a time | 10–20 s total |
 | MDS (12 switches) | One NX-API call per switch with the smallest command set that returns CRC, credit loss, TxWait, utilisation | Zones, FLOGI, FCNS | 1 per switch, spread 25 s apart | 3–10 s each |
 | kuparashit (14 vCenters) | — | Diff of each new snapshot only | 1 | 10–30 s per change |
@@ -128,7 +128,7 @@ VictoriaMetrics reads of series already stored, cached like the averages: no ext
 | hourly, with the VM list | `GET resources?resourceKind=HostSystem` (one page of 5,000) | host ids, names, VCID |
 | hourly | `GET resources/{id}/properties` and `/statkeys` of one host | the key spellings this Aria uses (like keyalias.go): `config\|storageDevice\|...` or `configuration\|storagedevice\|...`, any case |
 | hourly | `POST resources/properties/latest/query` (500 hosts per call, `instanced: true`); where it is missing (404/405/400) `GET resources/properties?resourceId=...` (50 per call, every property) | `...plugStoreTopology\|numberofPath`, `...multipathInfo\|numberofActivePath`, `...multipathInfo\|multipathPolicy`, `storageAdapter:<vmhba>\|port_WWN` |
-| every cycle | `POST resources/stats/query`, 100 hosts and at most 2,000 keys per call | `storageAdapter:<vmhba>\|totalRead/WriteLatency_average, numberRead/WriteAveraged_average, queueLatency_average, outstandingIOs_average`; `disk:<naa>\|device/kernel/queue/totalLatency_average` |
+| every cycle | `POST resources/stats/query`, 100 hosts and at most 2,000 keys per call | `storageAdapter:<vmhba>\|totalRead/WriteLatency_average, numberRead/WriteAveraged_average, queueLatency_average, outstandingIOs_average`; `disk:<naa>\|device/kernel/queue/totalLatency_average`; `cpu\|usage_average` (host CPU usage, `sanset_esx_cpu_usage_pct`: one key more per batch, game days 2026-12-11) |
 
 Host identity: the vCenter by VCID (as for VMs), the name exact (any case), else by its first DNS label when unique in
 that vCenter (FQDN vs short); with no vCenter, by name when only one vCenter has it. HBA WWNs are normalised
@@ -156,3 +156,46 @@ which Aria's default policy keeps off. The account needs read on HostSystem reso
 ## Progress
 Every job reports batches done/total, objects, bytes, calls, duration and lag (see metric names in CLAUDE.md).
 The Sources page shows live progress bars from these.
+
+## Game-day additions (2026-12-11, package D)
+
+Read-only, inside calls SANset already makes; no new call. Each is a field a game-day root question needs
+(docs/gamedays-review-2026-12-11.md, section 3).
+
+| Source | Field | Where it rides | Series |
+|---|---|---|---|
+| Aria | host `cpu\|usage_average` | the host stats query (`POST resources/stats/query`), one key more per 100-host batch | `sanset_esx_cpu_usage_pct{vc,host}` (host page: CPU against its 7-day median; "limit vs contention") |
+| vCenter direct | each virtual disk's `storageIOAllocation.limit` | `config.hardware.device`, already in the VM property list | `sanset_vm_disk_iops_limit{vc,vm,disk="scsi0:1"}`, only where a limit is set |
+| vCenter direct | `config.cpuAllocation` (limit, reservation) | one property more on the same `WaitForUpdatesEx` filter (changes only) | `sanset_vm_cpu_limit_mhz`, `sanset_vm_cpu_reservation_mhz`, `sanset_vm_vcpus`, only for VMs with a limit or reservation |
+| PowerFlex | Device `rebalanceReadBwc`, `rebalanceWriteBwc` | the per-disk `querySelectedStatistics` (Device) already asked for disk latency | `sanset_powerflex_sds_rebalance_bytes_per_second{system,pool,sds}` (summed per SDS and pool, only where it moves data) |
+| PowerFlex | SDS `sdsState`, `mdmConnectionState` | the SDS list of the inventory | `sanset_powerflex_sds_state{system,sds,state}` = 1, sent every cycle (no-gap rule 1) |
+| Harvest | `fc_lif_labels{state}` | Harvest's own poll (SANset's fc_lif template) | read live by the LIF, node and SVM pages and the diagnosis' target-port step |
+| Harvest | per-disk `disk_busy`, `disk_user_read_latency`, `disk_user_write_latency` | Harvest's Disk template; the stock template has `export_data: false` (only the aggregate's Aggregator and Max numbers are exported). The aggregate page shows the per-disk table when the series exist and says so when not | no SANset call |
+
+### Approved after review (2026-12-12)
+
+Two reads left for review above were approved and are in:
+
+| Source | What | Calls | Series |
+|---|---|---|---|
+| UCS (`ucs.server_ports`, default on; docs/ucs.md "Server ports, IOMs and VIC") | Hourly `etherSwitchIntFIo` (IOM fabric port to FI server port) and `etherServerIntFIo` (IOM host port to blade), plus `adaptorHostFcIf` on UCS Manager; every 5 min, only where the hourly read got counters, `etherErrStats`, `etherTxStats`, `adaptorVnicStats`, each `inFilter`-ed by dn to server ports, IOM ports and host-fc interfaces | UCS Manager +6 an hour and +3 per 5 min; UCS Central without statistics +7 an hour (`etherErrStats` asked at its 5 data managers once, the other two counter classes not at all) and +0 per 5 min; same session | `sanset_ucs_server_port_*`, `sanset_ucs_iom_port_*`, `sanset_ucs_vhba_*`, `sanset_ucs_server_stats_available` |
+| Harvest RestPerf Disk (chart `harvest.perfObjects.Disk: sanset_disk.yaml`, `harvest.diskPerDisk`, default on; docs/vendor/harvest.md) | Harvest's Disk template trimmed to `disk_busy_percent => busy`, `user_read_latency`, `user_write_latency` with labels disk, partition, node, raid_group (aggr, plex, raid split from it), `export_data: true`; Aggregator and Max kept (aggr_disk_busy, aggr_disk_max_busy); Disk plugin (shelves, fans, power) dropped | no call added: the same `disk:constituent` rows call per 5 min the stock template makes; the Disk plugin's hourly shelf calls are gone | `disk_busy`, `disk_user_read_latency`, `disk_user_write_latency` per disk partition (3 each) |
+
+UCS Central 2.0+ keeps no statistics: on Central the server ports and IOM host ports are read with their state only; the
+counters need a `mode: manager` source per UCS Manager domain (docs/ucs.md).
+
+Left for review (each needs a call SANset does not make today, or a schema change):
+
+- ~~**vCenter `VmReconfiguredEvent`**~~ approved and built (2026-12-12): one read-only `EventManager.QueryEvents` per
+  vCenter per cycle, filtered to `VmReconfiguredEvent`, `VmMigratedEvent`, `DrsVmMigratedEvent` and `VmRelocatedEvent`,
+  from the last successful end (minus 2 minutes, de-duplicated by event key) to now; a history collector pages a window
+  only when it holds 1,000 or more events. Change history kind `vcevent` ("Reconfigure VM by X: disk scsi0:1 IOPS limit
+  unlimited → 150", "vMotion by DRS: host a → b"). Per-vCenter flag `vcenter.events` (default on). docs/vcenter.md
+  "Events"; load in docs/source-load.md. The kuparashit export has no events.
+- ~~**ESXi path runtime name to target**~~ built (2026-12-12): the vCenter source reads T from each path's key
+  (`...MultipathInfo.Path-vmhba2:C0:T1:L5`) in the `multipathInfo` it already reads (no call, no property), writes it
+  on each `fc_paths` pair (`"target": 1`) and the topology keeps it in `esx_its.target`. The log step, the multipathing
+  step and the host's Path I/O table name the exact array port and zone. A kuparashit export with `fc_paths.target`
+  is read too. docs/vcenter.md "ESXi target number".
+- **PowerFlex SDS join time**: the REST API reports no join time; the "SDS added" row needs the topology change history to
+  diff the SDS list (`pflex_sds`) between builds (internal/topology/changes.go).

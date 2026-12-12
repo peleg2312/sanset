@@ -149,7 +149,7 @@ func liveFill(out *LiveVM, d entityData, ps *perfSetup, v *VM, inv *Inventory) {
 	scale := func(x, f float64) *float64 { return num(x * f) }
 	for _, t := range times {
 		out.Points = append(out.Points, LivePoint{T: t,
-			CPUReadyPct: scale(get(cCPUReady, "").at(t), 100/(20000*cpus)),
+			CPUReadyPct: num(get(cCPUReady, "").readyPct(t, cpus)),
 			CPUPct:      scale(get(cCPUUsage, "").at(t), 0.01),
 			MemActiveMB: scale(get(cMemActive, "").at(t), 1.0/1024),
 			MemConMB:    scale(get(cMemCons, "").at(t), 1.0/1024),

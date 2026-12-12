@@ -29,9 +29,14 @@ type ProtGap struct {
 	Bytes    int64
 	Devices  int    `json:",omitempty"` // PowerMax: devices in the group
 	Backing  string `json:",omitempty"` // OpenShift: what is behind the PV
-	Owner    string
-	OwnerBy  string
-	Why      string
+	// PVs: OpenShift PVs on this group or volume, counted with it, not as
+	// rows of their own (WP8 F118: a Trident PV and its ONTAP volume are one
+	// object). Claims names the first ones.
+	PVs     int    `json:",omitempty"`
+	Claims  string `json:",omitempty"`
+	Owner   string
+	OwnerBy string
+	Why     string
 }
 
 // ProtOwner sums one owner's gaps.
@@ -95,6 +100,7 @@ func classifyProtection(in *protIn) *protResp {
 	// in (child or parent) has SRDF or snapshots; a group is a gap when none
 	// of its devices is.
 	pmGap := map[string]bool{} // array/sg with no copy, for the PVs
+	gapAt := map[string]int{}  // "pm:array/sg" or "na:volume" -> index in out.Items
 	if in.pmRead {
 		type acc struct {
 			array, sg    string
@@ -143,6 +149,7 @@ func classifyProtection(in *protIn) *protResp {
 					a.bestO, a.bestB, top = o, a.by[o], n
 				}
 			}
+			gapAt["pm:"+k] = len(out.Items)
 			out.Items = append(out.Items, ProtGap{Platform: "powermax", System: a.array, Object: a.sg, Bytes: a.bytes, Devices: a.devs,
 				Owner: a.bestO, OwnerBy: a.bestB, Why: "no SRDF pair and no SnapVX snapshot"})
 		}
@@ -171,6 +178,7 @@ func classifyProtection(in *protIn) *protResp {
 			if polKnown {
 				why += ", snapshot policy none"
 			}
+			gapAt["na:"+v.Name] = len(out.Items)
 			out.Items = append(out.Items, ProtGap{Platform: "netapp", System: v.Cluster, Object: v.SVM + ":" + v.Name, Bytes: v.Bytes,
 				Owner: o, OwnerBy: by, Why: why})
 		}
@@ -180,6 +188,7 @@ func classifyProtection(in *protIn) *protResp {
 		for _, p := range in.pvs {
 			var backing string
 			known := false
+			at := -1
 			switch {
 			case p.Array != "" && in.pmRead && !in.pmUnread[p.Array]:
 				known = true
@@ -189,11 +198,17 @@ func classifyProtection(in *protIn) *protResp {
 				}
 				if gap {
 					backing = "PowerMax " + p.Array + " " + p.Groups[0]
+					if i, ok := gapAt["pm:"+p.Array+"/"+p.Groups[0]]; ok {
+						at = i
+					}
 				}
 			case p.ONTAPVolume != "" && in.naRead:
 				known = true
 				if naGap[p.ONTAPVolume] {
 					backing = "ONTAP volume " + p.ONTAPVolume
+					if i, ok := gapAt["na:"+p.ONTAPVolume]; ok {
+						at = i
+					}
 				}
 			}
 			if !known {
@@ -201,6 +216,19 @@ func classifyProtection(in *protIn) *protResp {
 			}
 			count("openshift", backing != "", p.Bytes)
 			if backing == "" {
+				continue
+			}
+			claim := cmp.Or(p.Claim, p.PV) + " (" + p.Cluster + ")"
+			if at >= 0 {
+				// Its group or volume is already a row: the PV is counted there, once.
+				it := &out.Items[at]
+				it.PVs++
+				switch {
+				case it.PVs == 1:
+					it.Claims = claim
+				case it.PVs <= 3:
+					it.Claims += ", " + claim
+				}
 				continue
 			}
 			h := topology.Holding{OCP: p.Cluster, Namespace: p.Namespace}
@@ -342,10 +370,12 @@ func filterProtection(all *protResp, platform, owner, system, text string, p top
 	out.Total = 0
 	out.At = time.Now().UTC()
 	for _, it := range all.Items {
-		if platform != "" && it.Platform != platform || owner != "" && it.Owner != owner || system != "" && it.System != system {
+		// "openshift": the rows OpenShift PVs are on (their group or volume holds them).
+		plat := platform != "" && it.Platform != platform && !(platform == "openshift" && it.PVs > 0)
+		if plat || owner != "" && it.Owner != owner || system != "" && it.System != system {
 			continue
 		}
-		if text != "" && !strings.Contains(strings.ToLower(it.System+" "+it.Object+" "+it.Owner+" "+it.Backing), text) {
+		if text != "" && !strings.Contains(strings.ToLower(it.System+" "+it.Object+" "+it.Owner+" "+it.Backing+" "+it.Claims), text) {
 			continue
 		}
 		if out.Total >= p.Offset && len(out.Items) < p.Limit {
@@ -381,10 +411,19 @@ func protSummary(p *protResp) string {
 		return ""
 	}
 	var parts []string
-	for _, k := range []string{"powermax", "netapp", "openshift"} {
+	for _, k := range []string{"powermax", "netapp"} {
 		if c, ok := p.Counts[k]; ok && c.Gaps > 0 {
-			parts = append(parts, fmt.Sprintf("%d %s", c.Gaps, map[string]string{"powermax": "PowerMax groups", "netapp": "ONTAP volumes", "openshift": "OpenShift PVs"}[k]))
+			parts = append(parts, fmt.Sprintf("%d %s", c.Gaps, map[string]string{"powermax": "PowerMax groups", "netapp": "ONTAP volumes"}[k]))
 		}
 	}
-	return strings.Join(parts, ", ")
+	// OpenShift PVs sit on those groups and volumes: said apart, not added.
+	out := strings.Join(parts, ", ")
+	if c, ok := p.Counts["openshift"]; ok && c.Gaps > 0 {
+		if out != "" {
+			out += fmt.Sprintf(" (%d OpenShift PVs on them)", c.Gaps)
+		} else {
+			out = fmt.Sprintf("%d OpenShift PVs", c.Gaps)
+		}
+	}
+	return out
 }

@@ -18,6 +18,8 @@ type Pt = { T: string; ReadMs: Num; WriteMs: Num; ReadIOPS: Num; WriteIOPS: Num 
 export type PathRow = {
   NAA: string; Name: string; HBA: string; HBAWWPN: string; Fabric: string; Switch: string; SwitchPort: string;
   TargetWWPN: string; Target: string; TargetHref: string; TSwitch: string; TSwitchPrt: string; Platform: string;
+  /** ESXi's target number of the array port on the HBA (the T of vmhba2:C0:T1:L5), when the vCenter source read it. */
+  T?: number; Zone?: string;
   State: string; ALUA: string; Working?: boolean; Policy: string;
   ReadIOPS: Num; WriteIOPS: Num; ReadMs: Num; WriteMs: Num; PeakMs: Num; Share: Num;
   Flag?: string; Tone?: string; Points?: Pt[] | null;
@@ -37,6 +39,8 @@ const lat = (p: PathRow) => {
   return r + w > 0 ? ((p.ReadMs ?? 0) * r + (p.WriteMs ?? 0) * w) / (r + w) : Math.max(p.ReadMs ?? 0, p.WriteMs ?? 0);
 };
 const latCls = (v: Num) => (v == null ? "n" : v >= 20 ? "n crit" : v >= 5 ? "n warn" : "n");
+/** " T1" after the HBA: with it, a log line's vmhbaN:C0:T1 names this exact array port. */
+const tNum = (p: PathRow) => (p.T != null ? ` T${p.T}` : "");
 const shortNAA = (n: string) => (n.length > 16 ? "…" + n.slice(-8) : n);
 const aluaText = (p: PathRow) =>
   p.ALUA === "optimized" ? "Optimized" : p.ALUA === "non-optimized" ? "Non-optimized" : p.ALUA === "active/active" ? "Active/active" : p.Working === false && p.State === "active" ? "Standby for I/O" : "–";
@@ -139,7 +143,7 @@ export function PathIOCard({ vc, host, naa, title }: { vc: string; host: string;
             <tbody>
               {sum.map((g) => (
                 <tr key={g.key} className={g.tone === "crit" ? "hot" : undefined}>
-                  <td className="mono" title={g.p.HBAWWPN}>{g.p.HBA || g.p.HBAWWPN}{g.p.Fabric && <span className={`tag ${g.p.Fabric === "B" ? "lane-b" : "lane-a"}`} style={{ marginLeft: 6 }}>{g.p.Fabric}</span>}</td>
+                  <td className="mono" title={g.p.HBAWWPN}>{g.p.HBA || g.p.HBAWWPN}{tNum(g.p)}{g.p.Fabric && <span className={`tag ${g.p.Fabric === "B" ? "lane-b" : "lane-a"}`} style={{ marginLeft: 6 }}>{g.p.Fabric}</span>}</td>
                   <td className="mono">{g.p.Switch && g.p.SwitchPort ? <Link to={portHref(g.p.Switch, g.p.SwitchPort)}>{g.p.Switch} {g.p.SwitchPort}</Link> : <span className="muted">?</span>}</td>
                   <td className="mono" title={g.p.TargetWWPN}>{g.p.TargetHref ? <Link to={g.p.TargetHref}>{g.p.Target}</Link> : g.p.Target || g.p.TargetWWPN}</td>
                   <td className="n">{g.devs}</td>
@@ -175,9 +179,9 @@ export function PathIOCard({ vc, host, naa, title }: { vc: string; host: string;
                 return (
                   <tr key={`${p.NAA}|${p.HBAWWPN}|${p.TargetWWPN}`} className={p.Tone === "crit" ? "hot" : undefined}>
                     {many && <td className="mono">{first ? <Link to={`/luns/${enc(p.NAA)}`} title={p.NAA}>{shortNAA(p.NAA)}</Link> : ""}</td>}
-                    <td className="mono" title={p.HBAWWPN}>{p.HBA || p.HBAWWPN}{p.Fabric && <span className={`tag ${p.Fabric === "B" ? "lane-b" : "lane-a"}`} style={{ marginLeft: 6 }}>{p.Fabric}</span>}</td>
+                    <td className="mono" title={p.HBAWWPN}>{p.HBA || p.HBAWWPN}{tNum(p)}{p.Fabric && <span className={`tag ${p.Fabric === "B" ? "lane-b" : "lane-a"}`} style={{ marginLeft: 6 }}>{p.Fabric}</span>}</td>
                     <td className="mono">{p.Switch && p.SwitchPort ? <Link to={portHref(p.Switch, p.SwitchPort)}>{p.Switch} {p.SwitchPort}</Link> : <span className="muted">?</span>}</td>
-                    <td className="mono" title={`${p.TargetWWPN}${p.TSwitch ? `, logs in on ${p.TSwitch} ${p.TSwitchPrt}` : ""}`}>{p.TargetHref ? <Link to={p.TargetHref}>{p.Target}</Link> : p.Target || p.TargetWWPN}</td>
+                    <td className="mono" title={`${p.TargetWWPN}${p.TSwitch ? `, logs in on ${p.TSwitch} ${p.TSwitchPrt}` : ""}${p.Zone ? `, zone ${p.Zone}` : ""}`}>{p.TargetHref ? <Link to={p.TargetHref}>{p.Target}</Link> : p.Target || p.TargetWWPN}</td>
                     <td className={p.State === "dead" || p.State === "off" ? "crit" : p.State === "standby" ? "warn" : undefined}>{p.State || <span className="muted">?</span>}{p.Working ? <span className="muted"> · I/O</span> : null}</td>
                     <td>{aluaText(p)}</td>
                     {hasNums && <>

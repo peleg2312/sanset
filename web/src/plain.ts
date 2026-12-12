@@ -48,6 +48,7 @@ const byCase: Record<string, PlainCause> = {
   "fi-uplink-down": { what: "Some of the server chassis' links to the SAN (UCS fabric interconnect uplinks) are down, and the rest are overloaded.", team: "san", todo: "Tell the SAN network and UCS teams: the down uplinks need their cable or optic (SFP) checked." },
   "fi-uplink-busy": { what: "The server chassis' links to the SAN (UCS fabric interconnect uplinks) are full.", team: "san", todo: "Tell the SAN network and UCS teams: spread the servers over more uplinks." },
   "fi-port-errors": { what: "A bad cable or optic between the server chassis and the SAN switch is corrupting data.", team: "san", todo: "Tell the SAN network and UCS teams: the uplink's cable or optic (SFP) needs replacing." },
+  "fi-server-link": { what: "The link between one server blade and its UCS fabric interconnect (the blade's adapter, the chassis I/O module or the cable to the interconnect) is losing data.", team: "san", todo: "Tell the UCS team: the blade's adapter (VIC), its I/O module port or the cable to the fabric interconnect named below needs checking." },
   "fi-fault": { what: "UCS reports a fault on a link between the server chassis and the SAN.", team: "san", todo: "Tell the SAN network and UCS teams the fault below." },
   "fab-credit-loss": { what: "A SAN switch port is losing its traffic credits: a network fault.", team: "san", todo: "Tell the SAN network team the switch port below." },
   "fab-overload": { what: "A SAN network link is full.", team: "san", todo: "Tell the SAN network team the switch port below." },
@@ -102,6 +103,6 @@ const shortBy: Record<string, string> = {
   "na-lun-load": "its load grew", "na-misaligned": "misaligned writes", "na-indirect": "wrong NetApp node", "fab-credit-loss": "SAN credit loss", "fab-overload": "full SAN link",
   "fab-slow-drain-host": "SAN slow drain", "fab-slow-drain-array": "SAN slow drain", "fab-crc": "bad cable or optic", "host-psp-not-rr": "one path only", "path-dead-events": "paths failing",
   "host-queue-full": "array busy (queue full)", "host-wide": "its ESXi host", "host-peer-outlier": "its ESXi host", "host-queue": "too much queued I/O", "host-cpu": "waits for CPU", "host-guest": "inside the VM or host", "host-over-group": "mostly the VM or host",
-  "fi-pc-imbalance": "uneven UCS uplinks", "fab-rxwait-host": "SAN congestion spreading", "fab-noisy-neighbour": "busy neighbour host", "host-hba-one": "one slow HBA", "host-lun-one": "one slow LUN", "host-lun-qdepth": "LUN queue too small",
+  "fi-pc-imbalance": "uneven UCS uplinks", "fab-rxwait-host": "SAN congestion spreading", "fab-noisy-neighbour": "busy neighbour host", "host-hba-one": "one slow HBA", "fi-server-link": "blade link errors", "host-lun-one": "one slow LUN", "host-lun-qdepth": "LUN queue too small",
 };
 export const shortCause = (code: string): string | undefined => shortBy[code];

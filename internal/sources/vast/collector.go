@@ -34,6 +34,9 @@ type Collector struct {
 	MaxRefill time.Duration
 	// Batch: most object ids per analytics call.
 	Batch int
+	// TopN: how many of the busiest objects monitors/topn is asked for on
+	// versions without the ad hoc query for a type (0: 100).
+	TopN int
 
 	// learned per object type, for an hour: props to ask, and whether the
 	// ad hoc query refuses the type (then monitors/topn is read).
@@ -183,10 +186,19 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		if typ != ObjCluster && len(ids) == 0 {
 			continue
 		}
-		expected += max(len(ids), 1)
 		s, seen, err := col.read(ctx, typ, ids, from, to, now, iv, labels[typ])
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s analytics: %w", typ, err))
+		}
+		// Expect only what this version can give: every object by the ad
+		// hoc query; on versions without it for this type (VAST 4.x views
+		// and volumes: top 100 from monitors/topn; cluster and CNodes: the
+		// cluster object's own numbers) the objects it answered. vast-02
+		// (4.x) read "late, 16%" every cycle for views it cannot be asked.
+		if h := col.How[typ]; h == "ad hoc" || h == "" {
+			expected += max(len(ids), 1)
+		} else {
+			expected += len(seen)
 		}
 		r.Samples = append(r.Samples, s...)
 		got += len(seen)
@@ -378,7 +390,11 @@ func (col *Collector) topn(ctx context.Context, typ string, iv time.Duration, no
 	if typ != ObjVolume && typ != ObjView {
 		return nil, nil, nil
 	}
-	pts, units, err := col.c.TopN(ctx, typ, 100)
+	n := col.TopN
+	if n <= 0 {
+		n = 100
+	}
+	pts, units, err := col.c.TopN(ctx, typ, n)
 	if err != nil {
 		col.How[typ] = "not on this version"
 		if missing(err) || refused(err) {
@@ -386,7 +402,7 @@ func (col *Collector) topn(ctx context.Context, typ string, iv time.Duration, no
 		}
 		return nil, nil, err
 	}
-	col.How[typ] = "top 100 (monitors/topn)"
+	col.How[typ] = fmt.Sprintf("top %d (monitors/topn)", n)
 	g := guessUnits(pts, units)
 	at := now.Truncate(iv)
 	for i := range pts {

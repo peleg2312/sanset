@@ -206,14 +206,25 @@ func survivorRows(gs []topology.SurvivorGroup, rxNow, txNow, up map[string]float
 		}
 		kr, okr := sum(keep, rxNow)
 		kt, okt := sum(keep, txNow)
-		lr, _ := sum(g.LostPorts, rxNow)
-		lt, _ := sum(g.LostPorts, txNow)
+		lr, lokr := sum(g.LostPorts, rxNow)
+		lt, lokt := sum(g.LostPorts, txNow)
+		lostHourly := false
+		for _, p := range g.LostPorts {
+			if len(rxH[pk(p)]) > 0 || len(txH[pk(p)]) > 0 {
+				lostHourly = true
+			}
+		}
+		lostKnown := lokr || lokt || lostHourly || len(g.LostPorts) == 0
 		if okr || okt {
 			capB := r.CapMBps * 1e6
 			r.NowPct = pct(math.Max(kr, kt) / capB * 100)
-			r.AfterPct = pct(math.Max(kr+lr, kt+lt) / capB * 100)
-			mv := math.Round(math.Max(lr, lt) / 1e6)
-			r.MovedMBps = &mv
+			// The moved load unknown (no figure stored for the ports that go
+			// down) is not zero: no "after" figure, so it cannot read as fits.
+			if lokr || lokt || len(g.LostPorts) == 0 {
+				r.AfterPct = pct(math.Max(kr+lr, kt+lt) / capB * 100)
+				mv := math.Round(math.Max(lr, lt) / 1e6)
+				r.MovedMBps = &mv
+			}
 		}
 		// The busiest hour of the window: survivor and moved load added hour by hour.
 		hours := map[float64][2]float64{}
@@ -250,6 +261,8 @@ func survivorRows(gs []topology.SurvivorGroup, rxNow, txNow, up map[string]float
 		switch {
 		case worst < 0:
 			r.State, r.Note = "nodata", "no load figures stored for these ports"
+		case !lostKnown && worst < bad:
+			r.State, r.Note = "nodata", "no load figure stored for the ports that go down: the moved load is not known"
 		case worst >= bad:
 			r.State = "bad"
 		case worst >= warn:

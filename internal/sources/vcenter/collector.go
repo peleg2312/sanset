@@ -3,6 +3,7 @@ package vcenter
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -42,6 +43,9 @@ type Collector struct {
 	iv inventory
 	// Dir is the kuparashit folder; the export goes to Dir/vcenter/.
 	Dir string
+	// EventsDir is the inventory folder the topology build reads; the
+	// events go to EventsDir/vcevents/ (events.go). "": Dir.
+	EventsDir string
 	// KupVCs returns kuparashit's own vCenters (not ones a vCenter source
 	// wrote) with their host names, to name this vCenter the way the
 	// topology already does. nil: the address's host name is the name.
@@ -53,10 +57,13 @@ type Collector struct {
 
 	mu      sync.Mutex
 	inv     *Inventory
+	invAt   time.Time // when inv was read (events: values older than an event are its old values)
 	vc      string
 	lastEnd time.Time
 	refill  atomic.Pointer[time.Time]
 
+	// exportSum: SHA-256 of the last export written (not the export
+	// itself: 14 vCenters' exports held ~200 MB of heap for a comparison).
 	exportSum []byte
 	exportAt  time.Time
 	exportVC  string
@@ -114,6 +121,8 @@ type Result struct {
 	Newest  time.Time
 	// ExportWritten: the inventory file changed (the topology rebuilds).
 	ExportWritten bool
+	// Events: new vCenter events saved this cycle (events.go).
+	Events int
 }
 
 func (col *Collector) opt() config.VCenterOptions { return col.c.src.VCenter }
@@ -184,6 +193,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		return r, err
 	}
 
+	col.mu.Lock()
+	prevInv, prevAt := col.inv, col.invAt // before this sync: the old values a reconfiguration replaced
+	col.mu.Unlock()
 	inv, changed, ierr := col.iv.Sync(ctx, now)
 	if inv == nil {
 		if ierr == nil {
@@ -197,6 +209,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	ps, serr := col.setup(ctx)
 	vc := col.resolveVC(inv)
 	col.mu.Lock()
+	if inv != prevInv || col.invAt.IsZero() {
+		col.invAt = now
+	}
 	col.inv, col.vc = inv, vc
 	col.mu.Unlock()
 	if changed || col.exportVC != vc || col.exportSum == nil {
@@ -207,6 +222,17 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		r.ExportWritten = written
 	}
 	r.State = append(r.State, col.stateSamples(inv, vc, now)...)
+	if col.eventsOn() {
+		n, readTo, eerr := col.readEvents(ctx, now, vc, prevInv, prevAt, inv)
+		r.Events = n
+		if eerr != nil {
+			warns = append(warns, "vCenter events not read ("+eerr.Error()+"); the next cycle asks again from the last end")
+		}
+		if !readTo.IsZero() {
+			r.State = append(r.State, metrics.NewSample("sanset_vcenter_events_lag_seconds", now.Sub(readTo).Seconds(), now,
+				metrics.L("source", config.TypeVCenter), metrics.L("instance", src.Name)))
+		}
+	}
 
 	if serr != nil {
 		return finish(fmt.Errorf("performance counters: %w", serr))
@@ -538,7 +564,9 @@ func (col *Collector) writeExport(inv *Inventory, vc string, now time.Time) (boo
 		return false, err
 	}
 	col.exportAt, col.exportVC = now, vc
-	if bytes.Equal(b, col.exportSum) {
+	h := sha256.Sum256(b)
+	sum := h[:]
+	if bytes.Equal(sum, col.exportSum) {
 		return false, nil
 	}
 	f := ExportFile(col.Dir, col.c.src.Name)
@@ -546,13 +574,13 @@ func (col *Collector) writeExport(inv *Inventory, vc string, now time.Time) (boo
 		return false, err
 	}
 	if old, err := os.ReadFile(f); err == nil && bytes.Equal(old, b) {
-		col.exportSum = b
+		col.exportSum = sum
 		return false, nil
 	}
 	if err := atomicfile.WriteFile(f, b, 0o644); err != nil {
 		return false, err
 	}
-	col.exportSum = b
+	col.exportSum = sum
 	slog.Info("vcenter: inventory written", "instance", col.c.src.Name, "vc", vc, "vms", len(inv.VMs), "hosts", len(inv.Hosts), "bytes", len(b))
 	return true, nil
 }
@@ -599,7 +627,7 @@ func (col *Collector) stateSamples(inv *Inventory, vc string, now time.Time) []m
 		metrics.NewSample("sanset_vcenter_datastores", float64(len(inv.DS)), now, il, vl),
 		metrics.NewSample("sanset_vcenter_inventory_age_seconds", now.Sub(inv.FullAt).Seconds(), now, il, vl),
 	}
-	out = append(out, diskLimitSamples(inv, vc, inst, now)...)
+	out = append(out, vmLimitSamples(inv, vc, inst, now)...)
 	for _, h := range inv.Hosts {
 		if !h.storageRead || h.Name == "" {
 			continue
@@ -651,33 +679,6 @@ func (col *Collector) stateSamples(inv *Inventory, vc string, now time.Time) []m
 		}
 	}
 	return out
-}
-
-// diskLimitSamples: the IOPS limit of each limited virtual disk
-// (StorageIOAllocation.Limit > 0) and the count per vCenter. The count is
-// sent even when 0, so "read, no limits" differs from "not read".
-func diskLimitSamples(inv *Inventory, vc, inst string, now time.Time) []metrics.Sample {
-	var out []metrics.Sample
-	n := 0
-	for _, v := range inv.VMs {
-		if v.Template || v.Name == "" {
-			continue
-		}
-		for _, d := range v.Disks {
-			if d.IOPSLimit <= 0 || d.Instance == "" {
-				continue
-			}
-			n++
-			ds := ""
-			if x := inv.DS[d.Datastore]; x != nil {
-				ds = x.Name
-			}
-			out = append(out, metrics.NewSample("sanset_vm_disk_iops_limit", float64(d.IOPSLimit), now,
-				metrics.L("vc", vc), metrics.L("vm", v.Name), metrics.L("disk", d.Instance), metrics.L("datastore", ds),
-				metrics.L("naa", d.RDM), metrics.L("moid", v.MOID), metrics.L("instance", inst)))
-		}
-	}
-	return append(out, metrics.NewSample("sanset_vm_disk_iops_limits", float64(n), now, metrics.L("vc", vc), metrics.L("instance", inst)))
 }
 
 // vmSamples turns one VM's 20-s samples into 5-minute averages and peaks.
@@ -775,7 +776,7 @@ func vmSamples(d entityData, ps *perfSetup, vm *VM, vc, inst string, start, end 
 			}
 		}
 		if v := get(cCPUReady, "").at(t); !math.IsNaN(v) {
-			add(b, key{"sanset_vm_cpu_ready_pct", ""}, v/(20000*cpus)*100, t)
+			add(b, key{"sanset_vm_cpu_ready_pct", ""}, get(cCPUReady, "").readyPct(t, cpus), t)
 		}
 		if v := get(cCPUUsage, "").at(t); !math.IsNaN(v) {
 			add(b, key{"sanset_vm_cpu_usage_pct", ""}, v/100, t)
@@ -908,5 +909,48 @@ func hostSamples(d entityData, ps *perfSetup, h *Host, vc, inst string, start, e
 			}
 		}
 	}
+	return out
+}
+
+// vmLimitSamples are the settings that cap a VM on purpose, only where set
+// (most VMs have none, so a few series): each virtual disk's IOPS limit
+// (sanset_vm_disk_iops_limit{disk="scsi0:1"}), the VM's CPU limit and
+// reservation in MHz and its vCPU count when it has either. Gauges from the
+// inventory, sent every cycle (no-gap rule 1).
+func vmLimitSamples(inv *Inventory, vc, inst string, now time.Time) []metrics.Sample {
+	var out []metrics.Sample
+	n := 0 // disks with a limit: sent even when 0, so the QoS page tells none from not read
+	for _, v := range inv.VMs {
+		if v.Template || v.Name == "" {
+			continue
+		}
+		l := []metrics.Label{metrics.L("vc", vc), metrics.L("vm", v.Name), metrics.L("instance", inst)}
+		for _, d := range v.Disks {
+			if d.IOPSLimit > 0 {
+				disk := d.Instance
+				if disk == "" {
+					disk = fmt.Sprint(d.Key)
+				}
+				n++
+				ds := ""
+				if x := inv.DS[d.Datastore]; x != nil {
+					ds = x.Name
+				}
+				// datastore, naa (RDM) and moid let the QoS page place the limit.
+				out = append(out, metrics.NewSample("sanset_vm_disk_iops_limit", float64(d.IOPSLimit), now, append(append([]metrics.Label{}, l...),
+					metrics.L("disk", disk), metrics.L("datastore", ds), metrics.L("naa", d.RDM), metrics.L("moid", v.MOID))...))
+			}
+		}
+		if v.CPULimitMHz > 0 || v.CPUReservMHz > 0 {
+			if v.CPULimitMHz > 0 {
+				out = append(out, metrics.NewSample("sanset_vm_cpu_limit_mhz", float64(v.CPULimitMHz), now, l...))
+			}
+			if v.CPUReservMHz > 0 {
+				out = append(out, metrics.NewSample("sanset_vm_cpu_reservation_mhz", float64(v.CPUReservMHz), now, l...))
+			}
+			out = append(out, metrics.NewSample("sanset_vm_vcpus", float64(v.NumCPU), now, l...))
+		}
+	}
+	out = append(out, metrics.NewSample("sanset_vm_disk_iops_limits", float64(n), now, metrics.L("vc", vc), metrics.L("instance", inst)))
 	return out
 }

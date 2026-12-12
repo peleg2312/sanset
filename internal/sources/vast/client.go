@@ -52,6 +52,9 @@ type Client struct {
 	// noFields: the server refused the fields= selection once (400): asked without it.
 	noFields bool
 	clock    func() time.Time
+	// lastFind is when a 404 last made the client look for the API root
+	// again (at most once an hour: a collection some version lacks also 404s).
+	lastFind time.Time
 }
 
 // New builds a client. transport is nil outside tests.
@@ -268,7 +271,25 @@ func (c *Client) get(ctx context.Context, path string, v any) error {
 			err = c.http.GetJSON(ctx, base+path, v)
 		}
 	}
+	var se *httpx.StatusError
+	if err != nil && errors.As(err, &se) && se.Code == http.StatusNotFound && c.mayFindAgain() {
+		// The VMS may have been upgraded or downgraded: its API root moved.
+		// Looked for again once an hour; the same root keeps the 404.
+		if c.discover(ctx) == nil && c.Base() != base {
+			err = c.http.GetJSON(ctx, c.Base()+path, v)
+		}
+	}
 	return err
+}
+
+func (c *Client) mayFindAgain() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if now := c.now(); c.lastFind.IsZero() || now.Sub(c.lastFind) >= time.Hour {
+		c.lastFind = now
+		return true
+	}
+	return false
 }
 
 // List reads every object of a collection, page by page. VMS answers either

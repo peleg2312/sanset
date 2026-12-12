@@ -86,11 +86,14 @@ type VMFilter struct {
 	Cluster  string
 	Host     string
 	HasRDM   bool
-	Problems bool       // a path whose host does not see the LUN, no host, or storage on one fabric only
-	Array    string     // a path reaches a LUN on this PowerMax array, NetApp cluster or PowerFlex system
-	Groups   []GroupKey // when not nil, a path reaches a LUN in one of these PowerMax storage groups
-	Names    []string   // when not nil, only VMs with these names
-	IDs      []int64    // when not nil, only VMs with these row ids (an app filter)
+	Problems bool // a path whose host does not see the LUN, no host, or storage on one fabric only
+	// Problem narrows Problems to one kind, as the VMs page tiles count them
+	// (WP8 F33): "fabric" (issue single_fabric) or "blind" (path_host_blind).
+	Problem string
+	Array   string     // a path reaches a LUN on this PowerMax array, NetApp cluster or PowerFlex system
+	Groups  []GroupKey // when not nil, a path reaches a LUN in one of these PowerMax storage groups
+	Names   []string   // when not nil, only VMs with these names
+	IDs     []int64    // when not nil, only VMs with these row ids (an app filter)
 }
 
 // vmWhere turns a filter into a WHERE clause over vms v / vcenters c.
@@ -126,6 +129,9 @@ func vmWhere(f VMFilter) (string, []any) {
 	}
 	if f.Problems {
 		where = append(where, "v.problem = 1") // no host, one fabric, or a path whose host does not see the LUN
+		if k := map[string]string{"fabric": "single_fabric", "blind": "path_host_blind"}[f.Problem]; k != "" {
+			where, args = append(where, "EXISTS (SELECT 1 FROM issues i WHERE i.kind = ? AND i.vc = c.name AND i.object = v.name)"), append(args, k)
+		}
 	}
 	if f.Names != nil {
 		if len(f.Names) == 0 {
@@ -225,7 +231,10 @@ func (s *Snapshot) ListVMs(ctx context.Context, f VMFilter, p Page) ([]VMRow, in
 	if err := s.db.QueryRowContext(ctx, "SELECT count(*) "+cfrom+w, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	ob := orderBy(p.Sort, vmOrder, "v.name")
+	// The same VM name lives in several vCenters: without the vCenter as the
+	// last key, rows that tie can swap between two pages (OFFSET paging) and the
+	// list shows one twice and misses the other. v.id (the rowid) ends it: a joined column such as c.name here would stop SQLite reading the name indexes in order (every matching VM sorted per page, 20x slower).
+	ob := orderBy(p.Sort, vmOrder, "v.name") + ", v.id"
 	q := `SELECT c.name, v.name, COALESCE(h.cluster,''), COALESCE(h.name,''), COALESCE(d.name,''), COALESCE(d.naa,''),
   v.rdm_count, v.path_count,
   (SELECT count(*) FROM vm_paths p WHERE p.vm_id = v.id AND p.host_sees_lun = 0), COALESCE(v.fabrics, 0), c.site ` +
@@ -475,7 +484,7 @@ func (s *Snapshot) ListHostsFilter(ctx context.Context, f HostFilter, p Page) ([
 	}
 	ob := orderBy(p.Sort, map[string]string{"name": "h.name", "cluster": "h.cluster, h.name", "vc": "c.name, h.name",
 		"fi": "4, h.name", "hbas": "5, h.name", "luns": "h.lun_count, h.name", "vms": "7, h.name", "site": "c.site, h.name",
-		"paths": pathRank + ", h.name"}, "h.name")
+		"paths": pathRank + ", h.name"}, "h.name") + ", h.id" // host names repeat across vCenters: a total order keeps pages apart (h.id is the rowid: the name indexes still stream the page)
 	rows, err := s.db.QueryContext(ctx, s.pathsCTE(ctx)+`SELECT c.name, h.name, COALESCE(h.cluster,''), COALESCE(h.fi,''),
   COALESCE(ps.n, 0), h.lun_count, (SELECT count(*) FROM vms v WHERE v.host_id = h.id), c.site,
   COALESCE(ps.st, 'unknown'), COALESCE(ps.li, 0), COALESCE(ps.up, 0),
@@ -544,6 +553,8 @@ type HBAHop struct {
 	WWPN, Fabric, Switch, Port string
 	Zones                      int
 	UCSDomain, FISide, Profile string
+	// Server: the UCS server of this vHBA ("chassis-1/blade-3"), "" when unknown.
+	Server string `json:",omitempty"`
 	// Model, Driver, Firmware: from the kuparashit esx export when it has them (hba_info), else "".
 	Model, Driver, Firmware string
 	// PortState, PortSpeed: the MDS port the HBA logs in on, as the switch
@@ -575,7 +586,7 @@ FROM hosts h JOIN vcenters c ON c.id = h.vc_id WHERE c.name = ? AND h.name = ?`,
 		lu = "COALESCE((SELECT why FROM hba_login_unknown lu WHERE lu.wwpn = b.wwpn), '')"
 	}
 	hr, err := s.db.QueryContext(ctx, strings.Replace(`SELECT b.wwpn, COALESCE(hop.fabric,''), COALESCE(hop.switch,''), COALESCE(hop.port,''),
-  COALESCE(u.domain,''), COALESCE(u.fi,''), COALESCE(u.profile,''), (SELECT count(DISTINCT z.fabric || '/' || COALESCE(z.vsan,0) || '/' || z.name) FROM zone_members zm JOIN zones z ON z.id = zm.zone_id WHERE zm.wwpn = b.wwpn),
+  COALESCE(u.domain,''), COALESCE(u.fi,''), COALESCE(u.profile,''), COALESCE(u.server,''), (SELECT count(DISTINCT z.fabric || '/' || COALESCE(z.vsan,0) || '/' || z.name) FROM zone_members zm JOIN zones z ON z.id = zm.zone_id WHERE zm.wwpn = b.wwpn),
   COALESCE(i.model,''), COALESCE(i.driver,''), COALESCE(i.firmware,''),
   COALESCE(sp.state,''), COALESCE(sp.speed,''),
   (SELECT count(*) FROM ucs_uplinks x WHERE x.domain = u.domain AND x.fi = u.fi),
@@ -590,11 +601,13 @@ WHERE b.host_id = ? ORDER BY b.wwpn`, "@LU@", lu, 1), id)
 	}
 	for hr.Next() {
 		var h HBAHop
-		if err := hr.Scan(&h.WWPN, &h.Fabric, &h.Switch, &h.Port, &h.UCSDomain, &h.FISide, &h.Profile, &h.Zones, &h.Model, &h.Driver, &h.Firmware,
+		var srv string
+		if err := hr.Scan(&h.WWPN, &h.Fabric, &h.Switch, &h.Port, &h.UCSDomain, &h.FISide, &h.Profile, &srv, &h.Zones, &h.Model, &h.Driver, &h.Firmware,
 			&h.PortState, &h.PortSpeed, &h.FIUplinks, &h.FIUplinksUp, &h.LoginUnknown); err != nil {
 			hr.Close()
 			return nil, err
 		}
+		h.Server = ucsServerKey(srv)
 		d.WWPNs, d.Fabric = append(d.WWPNs, h.WWPN), append(d.Fabric, h)
 	}
 	hr.Close()

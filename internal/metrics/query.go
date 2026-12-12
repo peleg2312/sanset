@@ -343,6 +343,15 @@ type Series struct {
 	Points [][2]float64
 }
 
+type noCacheKey struct{}
+
+// WithNoCache makes every query under ctx skip VictoriaMetrics' answer cache
+// (nocache=1), whichever client or route answers it: a chart asks again
+// this way when its cached answer came back short.
+func WithNoCache(ctx context.Context) context.Context {
+	return context.WithValue(ctx, noCacheKey{}, true)
+}
+
 // DefaultQueryTimeout bounds a query whose context has no deadline.
 const DefaultQueryTimeout = 30 * time.Second
 
@@ -352,6 +361,14 @@ const DefaultQueryTimeout = 30 * time.Second
 // timeout parameter, set to what is left of ctx's deadline, so the server
 // stops work whose answer nobody would read.
 func (c *VMClient) QueryRange(ctx context.Context, q string, start, end time.Time, step time.Duration) ([]Series, error) {
+	if qc := queryCacheOf(ctx); qc != nil {
+		inner := context.WithValue(ctx, qcKey{}, (*QueryCache)(nil)) // a routed client asks once, uncached
+		return qc.get(ctx, c, q, start, end, step, func() ([]Series, error) { return c.queryRange0(inner, q, start, end, step) })
+	}
+	return c.queryRange0(ctx, q, start, end, step)
+}
+
+func (c *VMClient) queryRange0(ctx context.Context, q string, start, end time.Time, step time.Duration) ([]Series, error) {
 	harvest := IsHarvestQuery(q)
 	if harvest {
 		q = netAppSiteQuery(q) // clusters held at two sites (netappsites.go)
@@ -403,6 +420,9 @@ func (c *VMClient) queryRangeSplit(ctx context.Context, q string, start, end tim
 		limit = DefaultMaxQueryLen
 	}
 	if parts := splitQuery(q, limit); len(parts) > 1 {
+		if n := partsParallelOf(ctx); n > 1 {
+			return c.queryParts(ctx, parts, n, start, end, step)
+		}
 		// One after another: the parts are a page's one query, and the
 		// site's VictoriaMetrics has few query slots to spare.
 		var out []Series
@@ -438,7 +458,7 @@ func (c *VMClient) queryRange(ctx context.Context, q string, start, end time.Tim
 		// VictoriaMetrics and Prometheus ignore the parameter.
 		"deny_partial_response": {"1"},
 	}
-	if c.NoCache {
+	if c.NoCache || ctx.Value(noCacheKey{}) != nil {
 		v.Set("nocache", "1")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.URL+c.Replica.Prefix()+"/api/v1/query_range", strings.NewReader(v.Encode()))

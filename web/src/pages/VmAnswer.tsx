@@ -140,7 +140,10 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
   // The Aria that reports this VM's vCenter, when it is stale or never answered:
   // "no speed data yet" read as a new VM, not as Aria being down.
   const fresh = useFreshness().data;
-  const ariaSrc = fresh?.Sources.find((s) => s.Type === "aria" && s.Name === fresh.Aria?.[d.VC]);
+  // A VM a vcenter source feeds has no Aria numbers on purpose (vCenter's own win): Aria is not named for it.
+  const vcSrc = fresh?.VCenter?.[d.VC];
+  const ariaSrc = vcSrc ? undefined : fresh?.Sources.find((s) => s.Type === "aria" && s.Name === fresh.Aria?.[d.VC]);
+  const noSamples = vcSrc ? `vCenter ${vcSrc} has no samples for it` : "Aria has no samples for it";
   const ariaDown = ariaSrc?.Stale
     ? `No speed data: Aria ${ariaSrc.Name} ${ariaSrc.AgeSeconds != null ? `has sent nothing new for ${ageText(ariaSrc.AgeSeconds)}` : "has never answered"}${ariaSrc.Reason ? ` (${ariaSrc.Reason})` : ""}`
     : "";
@@ -149,7 +152,7 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
   const checks: Check[] = [];
   checks.push({
     k: "speed", label: "Speed now", tone: hopsPending ? "pending" : vmSt,
-    text: hopsPending ? "checking…" : w?.Now != null ? <>Disks answer{/^(reads|writes) /.test(speed) ? ": " : " in "}{speed}</> : noAria ? "No speed data: Aria is not set up" : ariaDown || "Aria has no samples for it (powered off, a template, or just added)",
+    text: hopsPending ? "checking…" : w?.Now != null ? <>Disks answer{/^(reads|writes) /.test(speed) ? ": " : " in "}{speed}</> : noAria ? "No speed data: Aria is not set up" : ariaDown || `${noSamples} (powered off, a template, or just added)`,
     onOpen: () => open("why"), open: "Why",
   });
   // Writes and reads: a VM slow on reads only must not read "1.4 ms at its worst" next to 14 ms reads now.
@@ -241,7 +244,7 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
     lines.push({ label: "What to do", body: <>{r.todo}{topLink ? <> <Link to={topLink.to}>{topLink.label}</Link></> : null}</> });
   } else if (w?.Now == null && hops?.Read?.Now == null) {
     tone = "none";
-    headline = noAria ? <>SANset cannot tell how fast {name} is: Aria is not set up.</> : <>No speed data for {name}: Aria has no samples for it. It may be powered off, a template, or just added.</>;
+    headline = noAria ? <>SANset cannot tell how fast {name} is: Aria is not set up.</> : <>No speed data for {name}: {noSamples}. It may be powered off, a template, or just added.</>;
     lines.push({ label: "What it means", body: "The storage path is checked below, but not the VM's own speed." });
   } else if (dg?.Stale?.length) {
     // Its array's numbers are old (Unisphere not answering): a hung Unisphere in an outage is exactly when
@@ -284,7 +287,8 @@ export function vmSpeedText(w: Lat, r: Lat, slowRead: boolean): string {
 
 /** The simple path: VM, ESXi host, SAN network (fabric A and B), array, storage. */
 export function vmStops(d: VMDetail, vc: string, disks: Disk[], plats: string[], fabrics: string[], hbas: number, upHBAs: number,
-  fc: VMDetail["Paths"], dg: Diagnosis | undefined, vmSt: "crit" | "warn" | "ok" | "none", pending: boolean, openPath: () => void): Stop[] {
+  fc: VMDetail["Paths"], dg: Diagnosis | undefined, vmSt: "crit" | "warn" | "ok" | "none", pending: boolean, openPath: () => void,
+  groupSize?: (array: string, group: string) => number | undefined): Stop[] {
   const stops: Stop[] = [];
   const t = (k: string): Tone => (pending ? "pending" : stopTone(dg, k));
   const w = dg?.VM.WriteNow, r = dg?.VM.ReadNow;
@@ -336,7 +340,7 @@ export function vmStops(d: VMDetail, vc: string, disks: Disk[], plats: string[],
     const home = disks.find((x) => x.via === "datastore");
     // The stop opens the group's own page (storage group, NetApp volume, PowerFlex pool), not a LUN page.
     // It leads with the group the diagnosis blames (a red card never names a healthy group first:
-    // app-na-throttle is the NetApp volume at its QoS limit, not its PowerMax home group), else the
+    // the na-throttle case VM's cause is the NetApp volume at its QoS limit, not its PowerMax home group), else the
     // home disk's group; "and N more" for the rest.
     const blamed = pending ? "" : faultGroup(dg?.Hops, storageKeys, groups);
     const first = (blamed ? disks.find((x) => groupOf(x) === blamed) : undefined)
@@ -345,7 +349,7 @@ export function vmStops(d: VMDetail, vc: string, disks: Disk[], plats: string[],
     const more = groups.length - 1;
     stops.push({ key: "storage", title: what, term: one === "PowerMax" ? "sg" : one === "NetApp" ? "volume" : undefined,
       name: gName ? (more > 0 ? `${gName} and ${more} more` : gName) : `${disks.length} ${disks.every(isNamespace) ? "namespace" : "LUN"}${disks.length > 1 ? "s" : ""}`,
-      sub: sst.unread ? "not measured yet" : `${disks.length} disk${disks.length > 1 ? "s" : ""}${disks.some((x) => x.via === "rdm") ? `, ${disks.filter((x) => x.via === "rdm").length} RDM` : ""}`,
+      sub: sst.unread ? "not measured yet" : `${groupSub(disks, first, gName, groupOf, groupSize)}${disks.some((x) => x.via === "rdm") ? `, ${disks.filter((x) => x.via === "rdm").length} RDM` : ""}`,
       tone: sst.tone, to: first ? groupHref(first) : home ? `/luns/${enc(home.naa)}` : undefined, onOpen: first || home ? undefined : openPath });
   }
   return stops;
@@ -362,4 +366,16 @@ function useObjVerdict(to?: string): ObjVerdict | undefined {
   });
   const v = q.data?.Verdict;
   return v && v.Tone !== "ok" && v.Tone !== "unknown" ? v : undefined;
+}
+
+/** The storage stop's line: "1 of its 29 devices" when the group's size is known (a PowerMax storage group),
+ *  so one VM disk is not read as the group's only device; else the VM's disk count. */
+export function groupSub<D extends { platform: string; array: string }>(disks: D[], first: D | undefined, gName: string, groupOf: (x: D) => string,
+  groupSize?: (array: string, group: string) => number | undefined): string {
+  const n = first && gName && first.platform === "powermax" ? groupSize?.(first.array, gName) : undefined;
+  if (n && n > 0) {
+    const mine = disks.filter((x) => groupOf(x) === gName).length;
+    return `${mine} of its ${n} device${n > 1 ? "s" : ""}`;
+  }
+  return `${disks.length} disk${disks.length > 1 ? "s" : ""}`;
 }

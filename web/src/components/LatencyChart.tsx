@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ApiError, fmtDateTime, fmtDayMonth, iopsShort, ms, type Change, type Latency } from "../api";
 import { latencyQ } from "../queries";
 import { DefMarkNote, defMarkPlugin, type DefMark } from "./DefMarks";
+import { fitAxis } from "../axis";
 
 /** Metric, legend label, colour, width, dash. */
 export type ChartLine = [string, string, string, number, number[] | undefined];
@@ -127,6 +128,32 @@ function changeMarks(marks: Change[]): uPlot.Plugin {
   };
 }
 
+/** The past view's chosen time: one plain dashed line, "you are here". Not a change, so not counted as one. */
+function atMarkPlugin(at: string | undefined): uPlot.Plugin {
+  return {
+    hooks: {
+      draw: (u) => {
+        const t = at ? Date.parse(at) / 1000 : NaN;
+        if (!(t >= (u.scales.x.min ?? Infinity) && t <= (u.scales.x.max ?? -Infinity))) return;
+        const ctx = u.ctx;
+        const x = Math.round(u.valToPos(t, "x", true));
+        ctx.save();
+        ctx.strokeStyle = "#1e1b2e";
+        ctx.fillStyle = "#1e1b2e";
+        ctx.lineWidth = 1.5 * devicePixelRatio;
+        ctx.setLineDash([5 * devicePixelRatio, 4 * devicePixelRatio]);
+        ctx.font = `600 ${11 * devicePixelRatio}px Inter, sans-serif`;
+        ctx.beginPath();
+        ctx.moveTo(x, u.bbox.top);
+        ctx.lineTo(x, u.bbox.top + u.bbox.height);
+        ctx.stroke();
+        ctx.fillText("you are here", x + 4 * devicePixelRatio, u.bbox.top + 12 * devicePixelRatio);
+        ctx.restore();
+      },
+    },
+  };
+}
+
 /** The write latency's 4-week normal as a thin dotted line, so the step above it reads at a glance. */
 function normalLine(normal: number | null | undefined): uPlot.Plugin {
   return {
@@ -210,7 +237,7 @@ function markText(shown: Change[]): string {
  * A latency chart with the hour-of-week normal band when there is one. The VM's by default; a storage
  * object (device page) passes its own query, lines and empty text.
  */
-export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, lines: allLines = vmLines, empty: emptyText, slowAt, unit = "ms", bands: bandDefs, extra, below, defMarks = noDefMarks }: {
+export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, lines: allLines = vmLines, empty: emptyText, slowAt, unit = "ms", bands: bandDefs, extra, below, defMarks = noDefMarks, win, chosenAt }: {
   vc: string; name: string; range: string; marks?: Change[]; normal?: number | null; slowAt?: number | null;
   query?: ReturnType<typeof latencyQ>; lines?: ChartLine[]; empty?: string;
   /** The y axis: latency (the default) with its slow limit and normal band, or IOPS or throughput without them. */
@@ -223,6 +250,10 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
   below?: ReactNode;
   /** "Definition changed" markers: a source upgrade changed how the number is computed (docs/definition-changes.md). */
   defMarks?: DefMark[];
+  /** The x axis: [from, to] in seconds (chartWindow), so the chart draws the chosen range, not just its data. */
+  win?: [number, number];
+  /** The past view's chosen time (ISO): drawn as a plain "you are here" line, not as a change. */
+  chosenAt?: string;
 }) {
   const q = useQuery(query ?? latencyQ(vc, name, range));
   const isMs = unit === "ms";
@@ -249,6 +280,7 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
   const zone = useMemo(() => slowZone(isMs ? slowAt : null), [slowAt, isMs]);
   const defKey = defMarks.map((m) => m.At + m.Text).join("|");
   const defPlug = useMemo(() => defMarkPlugin(defMarks), [defKey]);
+  const atPlug = useMemo(() => atMarkPlugin(chosenAt), [chosenAt]);
 
   useEffect(() => {
     if (!q.data || !el.current) return;
@@ -276,7 +308,7 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
     const idxOf = (m: string) => lines.findIndex(([k]) => k === m) + 1;
     const peakBands = (bandDefs ?? []).filter(([hi, lo]) => idxOf(hi) > 0 && idxOf(lo) > 0)
       .map(([hi, lo, fill]) => ({ series: [idxOf(hi), idxOf(lo)] as [number, number], fill }));
-    const multiDay = x.length > 1 && x[x.length - 1] - x[0] > 2 * 86400;
+    const multiDay = win ? win[1] - win[0] > 2 * 86400 : x.length > 1 && x[x.length - 1] - x[0] > 2 * 86400;
     data.current = [x, ...ys] as uPlot.AlignedData;
     built.current = { lines, extras, band: !!band };
     setHover(null);
@@ -287,7 +319,7 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
         height: HEIGHT,
         legend: { show: false },
         // Latency always from 0, so a line's height reads as its size; the slow limit stays in view when it is near.
-        scales: { y: { range: (_u: uPlot, _min: number, max: number) => [0, Math.max(max, isMs && slowAt != null && slowAt > 0 && slowAt < max * 3 ? slowAt * 1.15 : 0, isMs ? 1 : 0, 1e-6) * 1.08] } },
+        scales: { ...(win ? { x: { time: true, range: (): uPlot.Range.MinMax => [win[0], win[1]] } } : {}), y: { range: (_u: uPlot, _min: number, max: number) => [0, Math.max(max, isMs && slowAt != null && slowAt > 0 && slowAt < max * 3 ? slowAt * 1.15 : 0, isMs ? 1 : 0, 1e-6) * 1.08] } },
         cursor: { points: { size: 6 } },
         series: [{}, ...lines.map(([, label, stroke, width, dash]) => ({ label, stroke, width, dash, spanGaps: false, points: { show: false } })),
           ...(band ? [{ label: "Normal", stroke: NORMAL_STROKE, width: 1, dash: [2, 3], spanGaps: true, points: { show: false } },
@@ -297,11 +329,11 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
         axes: [
           { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: 30,
             values: (_u: uPlot, splits: number[]) => splits.map((t) => (multiDay ? (new Date(t * 1000).getHours() === 0 ? dayMon(t) : hhmm(t)) : hhmm(t))).map((l, i, a) => (i > 0 && l === a[i - 1] ? "" : l)) }, // a few minutes of data: no repeated "23:15"
-          { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: unit === "ms" ? 40 : 48, label: unit === "KB/s" ? "KB/s" : unit, labelSize: 14, labelFont: AXIS_FONT,
+          { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: fitAxis(unit === "ms" ? 40 : 48), label: unit === "KB/s" ? "KB/s" : unit, labelSize: 14, labelFont: AXIS_FONT,
             values: unit === "ms" ? undefined : (_u: uPlot, splits: number[]) => splits.map((v) => (unit === "%" ? `${Math.round(v * 10) / 10}` : iopsShort(v))) },
         ],
         hooks: { setCursor: [(u) => setHover(u.cursor.idx ?? null)] },
-        plugins: [zone, plugin, norm, defPlug],
+        plugins: [zone, plugin, norm, defPlug, atPlug],
       },
       data.current,
       el.current,
@@ -312,7 +344,7 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
       ro.disconnect();
       plot.destroy();
     };
-  }, [q.data, plugin, norm, zone, lines, slowAt, extras, unit, bandDefs, defPlug]);
+  }, [q.data, plugin, norm, zone, lines, slowAt, extras, unit, bandDefs, defPlug, atPlug, win?.[0], win?.[1]]);
 
   if (q.isError) {
     const e = q.error;
@@ -369,7 +401,7 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
       </ul>
       {below}
       {q.data.NormalError && <p className="note muted" title={q.data.NormalError}>Normal band not readable just now; the lines are drawn without it.</p>}
-      <div ref={el} className="lat-plot" role="img" aria-label={`${unit === "%" ? "CPU" : unit === "ms" ? "Latency" : unit === "IO/s" ? "IOPS" : "Throughput"} of ${name}, last ${rangeText[range] ?? range}`} onMouseLeave={() => setHover(null)} />
+      <div ref={el} className="lat-plot" role="img" aria-label={`${unit === "%" ? "CPU" : unit === "ms" ? "Latency" : unit === "IO/s" ? "IOPS" : "Throughput"} of ${name}, ${chosenAt ? `around ${fmtDateTime(chosenAt)}` : `last ${rangeText[range] ?? range}`}`} onMouseLeave={() => setHover(null)} />
       <DefMarkNote marks={defMarks.filter((m) => { const t = Date.parse(m.At) / 1000; return d != null && d[0].length > 0 && t >= (d[0][0] as number) && t <= (d[0][d[0].length - 1] as number); })} />
       {shown.length > 0 && (
         <p className="note chg-marks">

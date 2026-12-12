@@ -20,6 +20,8 @@ export type Platform = "powermax" | "powerflex" | "netapp" | "vast" | "";
 export type PathRow = {
   VM: string; VC: string; Host: string; Cluster: string; FI: string; WWPN: string; NAA: string; Via: string; LUNKind: string; HostSeesLUN: boolean;
   Fabric: string; Switch: string; SwitchPort: string; VSAN: number; Targets: Target[] | null; ZonesRead: boolean; UCSDomain: string; FISide: string;
+  /** The site of Switch ("" without sites): each site has its own fabrics A and B, so zone links carry it (fsite). */
+  FabricSite?: string;
   FIPortChannel?: string; FIUplinks?: string[]; SwitchPCMembers?: string[];
   /** How FIUplinks was found: "ucs" (FI pinning), "logins" (matched by fabric login), "only" (the FI's only port-channel). */
   FIPinnedBy?: "ucs" | "logins" | "only" | "";
@@ -93,7 +95,7 @@ export type VMDetail = {
   PathCounts?: PathCount[] | null;
 };
 export type VMDatastore = { Name: string; Cluster: string; Home: boolean; SizeBytes: number; NAAs: string[] | null; NotSAN?: string };
-export type HBAHop = { WWPN: string; Fabric: string; Switch: string; Port: string; Zones: number; UCSDomain: string; FISide: string; Profile: string; Model?: string; Driver?: string; Firmware?: string;
+export type HBAHop = { WWPN: string; Fabric: string; Switch: string; Port: string; Zones: number; UCSDomain: string; FISide: string; Profile: string; /** UCS server of the vHBA, "chassis-1/blade-3". */ Server?: string; Model?: string; Driver?: string; Firmware?: string;
   PortState?: string; PortSpeed?: string; FIUplinks?: number; FIUplinksUp?: number; LoginUnknown?: string };
 export type HostDetail = HostRow & { URL: string; WWPNs: string[] | null; Fabric: HBAHop[] | null; VMNames: string[] | null; Issues: Issue[] | null; UsedLUNs: number; SeenLUNs: number; VMList: { Name: string; Datastore: string; DatastoreNAA?: string; RDMs: number; FC?: boolean }[] | null;
   Arrays?: HostArray[] | null };

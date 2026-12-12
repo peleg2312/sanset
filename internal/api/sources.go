@@ -4,14 +4,17 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/advisory"
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/metrics"
+	"github.com/peleg2312/sanset/internal/topology"
 )
 
 // SourceStatus is one configured source with its latest pull numbers.
@@ -168,7 +171,26 @@ func (s *Server) loadSources(ctx context.Context, now time.Time) *sourcesResp {
 	}
 	if ser, err := s.Metrics.QueryRange(ctx, "max by (source, instance, version) (last_over_time(sanset_source_info[1d]))", now, now, time.Minute); err == nil {
 		for _, x := range ser {
-			versions[x.Labels["source"]+"/"+x.Labels["instance"]] = x.Labels["version"]
+			k := x.Labels["source"] + "/" + x.Labels["instance"]
+			if old := versions[k]; old == "" || advisory.Compare(x.Labels["version"], old) > 0 { // an upgrade today: two series
+				versions[k] = x.Labels["version"]
+			}
+		}
+	}
+	// NX-OS per switch: the topology's, as Switch inventory, Rollouts and
+	// Advisories show it (advEstate: one version per switch).
+	if t, err := s.snapOrNil(); t != nil && err == nil {
+		for n, v := range topoVersions(ctx, t).byName[topology.CompNXOS] {
+			versions[config.TypeMDS+"/"+n] = v.Version
+		}
+	}
+	// NetApp clusters through Harvest: their ONTAP release (node_labels), from
+	// the same resolver as Advisories and the array header.
+	if est, err := s.advEstate(ctx); err == nil {
+		for k, v := range arrayVersions(est.objects) {
+			if c, ok := strings.CutPrefix(k, topology.PlatONTAP+"\x00"); ok {
+				versions["harvest/"+c] = v
+			}
 		}
 	}
 	notes := s.sourceNotes(ctx, now) // half-working or stopped (NetApp clusters through Harvest): source_notes.go
@@ -595,6 +617,10 @@ func SourceList(srcs []config.Source) []config.Source {
 	out := make([]config.Source, len(srcs))
 	for i, s := range srcs {
 		out[i] = config.Source{Name: s.Name, Type: s.Type, URL: s.URL, Interval: s.Interval, Budget: config.Budget{MaxSessions: s.Budget.MaxSessions, MaxCallsPerSecond: s.Budget.MaxCallsPerSecond}}
+		// The PowerMax telemetry setting (no secret): the Sources telemetry
+		// table's Setting column reads it (it said "poll" on every row while
+		// the arrays streamed).
+		out[i].Unisphere.PerfSource, out[i].Unisphere.PerfSourceArrays = s.Unisphere.PerfSource, maps.Clone(s.Unisphere.PerfSourceArrays)
 	}
 	return out
 }

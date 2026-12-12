@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -99,5 +100,99 @@ func TestNetAppFeedsPerKind(t *testing.T) {
 	}
 	if NetAppKind("lun_map_labels") != "paths" || NetAppKind("ems_events") != "events" || NetAppKind("volume_size") != "inventory" || NetAppKind("lun_avg_read_latency") != "perf" {
 		t.Errorf("kinds wrong")
+	}
+}
+
+// TestNetAppSplitOverTime: a range query reads each reader for the time it
+// fed: Harvest before the direct reader's first marker, the direct reader
+// after, never both for one step; the answers join into one series.
+func TestNetAppSplitOverTime(t *testing.T) {
+	const step = 300
+	t0 := time.Unix(1_800_000_000/step*step, 0) // aligned
+	start, end := t0, t0.Add(6*step*time.Second)
+	directFrom := t0.Unix() + 3*step // the direct reader's first marker
+	type ask struct {
+		q          string
+		start, end int64
+	}
+	var mu sync.Mutex
+	var asks []ask
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		q := r.Form.Get("query")
+		s, _ := strconv.ParseInt(r.Form.Get("start"), 10, 64)
+		e, _ := strconv.ParseInt(r.Form.Get("end"), 10, 64)
+		res := []any{}
+		vals := func(from, to int64, v string) [][2]any {
+			var out [][2]any
+			for ts := max(from, s); ts <= min(to, e); ts += step {
+				out = append(out, [2]any{ts, v})
+			}
+			return out
+		}
+		switch {
+		case strings.Contains(q, "sanset_ontap_direct_info"):
+			res = append(res, map[string]any{"metric": map[string]string{"cluster": "c1", "sanset_source": "ontap-rest", "kinds": "inventory,paths,perf,events", "prefer": "direct"},
+				"values": vals(directFrom, e, "1")})
+		case strings.Contains(q, "group by (cluster)"):
+			res = append(res, map[string]any{"metric": map[string]string{"cluster": "c1"}, "values": vals(s, e, "1")})
+		default:
+			mu.Lock()
+			asks = append(asks, ask{q, s, e})
+			mu.Unlock()
+			v := "2" // Harvest
+			if strings.Contains(q, `sanset_source="ontap-rest"`) {
+				v = "1"
+			}
+			res = append(res, map[string]any{"metric": map[string]string{}, "values": vals(s, e, v)})
+		}
+		json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": map[string]any{"result": res}})
+	}))
+	defer srv.Close()
+	c := &VMClient{URL: srv.URL}
+	SetNetAppDirect(true)
+	defer SetNetAppDirect(false)
+	if err := RefreshNetAppDirect(context.Background(), c, end); err != nil {
+		t.Fatal(err)
+	}
+	ser, err := c.queryNetAppSplit(context.Background(), `max(lun_avg_write_latency{cluster="c1"})`, start, end, step*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ser) != 1 {
+		t.Fatalf("%d series, want 1 joined: %+v", len(ser), ser)
+	}
+	var got []string
+	for _, p := range ser[0].Points {
+		got = append(got, strconv.FormatInt(int64(p[0])-t0.Unix(), 10)+"="+strconv.FormatFloat(p[1], 'f', -1, 64))
+	}
+	want := "0=2 300=2 600=2 900=1 1200=1 1500=1 1800=1"
+	if strings.Join(got, " ") != want {
+		t.Errorf("points %v, want %s (asks %+v)", got, want, asks)
+	}
+	for _, a := range asks {
+		direct := strings.Contains(a.q, `sanset_source="ontap-rest",cluster=~`)
+		switch {
+		case direct && a.start < directFrom:
+			t.Errorf("direct asked before its first marker: %+v", a)
+		case !direct && strings.Contains(a.q, `sanset_source=""}`) && a.end >= directFrom:
+			t.Errorf("Harvest (all clusters) asked for the direct reader's time: %+v", a)
+		}
+	}
+}
+
+// TestNetAppSplitSegmentsSteady: with the same readers throughout, one query per
+// reader over the whole range (as before).
+func TestNetAppSplitSegmentsSteady(t *testing.T) {
+	m := []Series{{Labels: map[string]string{"cluster": "c1", "sanset_source": "ontap-rest", "kinds": "perf"}, Points: [][2]float64{{0, 1}, {60, 1}, {120, 1}}}}
+	segs := netAppSegmentsOf(m, nil, false, time.Unix(0, 0), time.Unix(120, 0), time.Minute)
+	if len(segs) != 1 || segs[0].win["c1"]["perf"] != "ontap-rest" {
+		t.Fatalf("segs %+v", segs)
+	}
+	// Down for a while (the 15-minute lookback ran out): Harvest's in between.
+	m[0].Points = [][2]float64{{0, 1}, {180, 1}}
+	segs = netAppSegmentsOf(m, map[string]map[string]bool{"c1": {"perf": true}}, false, time.Unix(0, 0), time.Unix(180, 0), time.Minute)
+	if len(segs) != 3 || segs[1].win["c1"]["perf"] != "" || segs[1].from.Unix() != 60 || segs[1].to.Unix() != 120 {
+		t.Fatalf("segs %+v", segs)
 	}
 }

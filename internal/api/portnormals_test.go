@@ -181,7 +181,8 @@ func TestDemoPortNormals(t *testing.T) {
 			fe = &r.Rows[i]
 		}
 	}
-	if surge == nil || surge.Link != "host" || surge.Host == "" || surge.Ratio < 3 {
+	// NPV: the hosts' surge is on their FI's port-channel (Link "fi").
+	if surge == nil || surge.Link != "host" && surge.Link != "fi" || surge.Host == "" || surge.Ratio < 3 {
 		t.Errorf("surge port %s: %+v", pn.Surge, surge)
 	}
 	if fe == nil || fe.Switch == "" || fe.Ratio < 3 {

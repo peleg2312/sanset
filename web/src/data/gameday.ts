@@ -2,13 +2,15 @@
 export type GameStep = { where: string; say: string; cmd?: string };
 export type GameLab = { before?: GameStep[]; do?: GameStep[]; undo?: GameStep[]; safety?: string[]; wait: string };
 export type GameScenario = { id: string; title: string; story: string; level: "easy" | "medium" | "hard"; platforms: string[]; minutes: number; has_sim: boolean; lab?: GameLab };
-export type GameChoice = { value: string; label: string };
+export type GameChoice = { value: string; label: string; group?: string; platform?: string; layer?: string };
 export type GameRun = {
   id: string; scenario: string; mode: "sim" | "lab"; player: string; master?: string; vc: string; vm: string; naa?: string; fabric?: string;
   vars: Record<string, string>; objects: string[]; start: string; end?: string; status: "running" | "solved" | "gave-up" | "stopped"; hints: number; blind?: boolean;
-  answer?: { cause: string; where: string; fix: string; root?: string; at: string };
+  answer?: { cause: string; where: string; fix: string; root?: string; root_vm?: string; at: string };
   roots?: GameChoice[];
-  score?: { points: number; max: number; cause_ok: boolean; where_ok: boolean; fix_ok: boolean; root_ok?: boolean; cause_near?: boolean; minutes: number; lines: string[] };
+  /** The second root step: the VM behind the root object (value vc/vm). */
+  root_vms?: GameChoice[];
+  score?: { points: number; max: number; cause_ok: boolean; where_ok: boolean; fix_ok: boolean; root_ok?: boolean; root_vm_ok?: boolean; cause_near?: boolean; minutes: number; lines: string[] };
 };
 export type GameView = {
   run: GameRun; title: string; level: string; story: string; par: number; hints?: GameClue[]; hints_max: number; fix_options: GameChoice[]; root_ask?: string;

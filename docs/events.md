@@ -93,8 +93,8 @@ a short label and why it may matter, from the sample lines only; counts stay SAN
 
 ## Demo and sansim
 
-Browser demo and `sanset-demo`: made-up lines about the estate (`demo.Events`); VMs
-`app-host-queue-full` and `app-path-dead-events`. sansim: a fake LogsQL endpoint and
+Browser demo and `sanset-demo`: made-up lines about the estate (`demo.Events`); the VMs of the cases
+`host-queue-full` and `path-dead-events`. sansim: a fake LogsQL endpoint and
 `-syslog-to` (docs/simulation.md).
 
 ## Assumptions to check on site

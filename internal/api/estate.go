@@ -36,6 +36,8 @@ type GroupHealth struct {
 	IOPS  *float64
 	Read  *float64 `json:",omitempty"` // read response time now, ms (VM page only)
 	IOMix          // I/O size and read share (LUN page only)
+	// Devices in the group (VM page: "1 of its 29 devices"); 0 = not known.
+	Devices int `json:",omitempty"`
 }
 
 // VolumeHealth is one PowerFlex volume or ONTAP LUN behind a VM's disk.
@@ -49,6 +51,12 @@ type VolumeHealth struct {
 	Read                     *float64 // read latency now, ms
 	IOPS                     *float64
 	IOMix                    // I/O size and read share (LUN page only)
+	// NetApp LUN page only (device_why.go): where ONTAP spends the time (the
+	// biggest delay center, plain words, ms) and the writes not 4 KB aligned
+	// (%). Left out in a detective game day: they name the cause.
+	Delay      string   `json:",omitempty"`
+	DelayMs    *float64 `json:",omitempty"`
+	Misaligned *float64 `json:",omitempty"`
 }
 
 // PortHealth is one MDS port's utilisation and CRC errors in the last hour.
@@ -165,6 +173,9 @@ func (s *Server) hops(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		h := s.loadHops(ctx, s.vmNameIndex(t), d)
+		for i := range h.Groups {
+			h.Groups[i].Devices, _ = t.GroupDeviceCount(ctx, h.Groups[i].Array, h.Groups[i].Name)
+		}
 		return h, ctx.Err() // out of time: serve what came back, do not cache it
 	})
 	if h == nil {
@@ -602,6 +613,10 @@ type ArrayHealth struct {
 	// write-pending limit), srdf (SRDF/S write time), array or group (slow
 	// groups of their own), "" (nothing slow).
 	Cause string `json:",omitempty"`
+	// NoNumbers: an array in the topology with no storage group latency
+	// now (its Unisphere lacks the field, or the array answers nothing):
+	// listed and counted, not dropped (Home said "18 PowerMax" for 24).
+	NoNumbers bool `json:",omitempty"`
 
 	worstSlow bool // Worst is a slow group
 }
@@ -905,6 +920,27 @@ func arraysNotIn(ps []arrayReadings) (notIn []string, all bool) {
 	return notIn, has > 0 && len(notIn) == has
 }
 
+// addNoNumbers lists the PowerMax arrays of the topology that have no
+// storage group latency now (a missing metric field on their Unisphere, a
+// broken array): NoNumbers, with what IOPS they do have. An array is never
+// dropped from Home for a missing metric.
+func addNoNumbers(arrays map[string]*ArrayHealth, known map[string]string, gIOPS map[string]float64) {
+	var iops map[string]float64
+	for arr := range known {
+		if arr == "" || arrays[arr] != nil {
+			continue
+		}
+		if iops == nil {
+			iops = map[string]float64{}
+			for k, v := range gIOPS {
+				g, _, _ := strings.Cut(k, "/")
+				iops[g] += v
+			}
+		}
+		arrays[arr] = &ArrayHealth{Array: arr, NoNumbers: true, IOPS: iops[arr]}
+	}
+}
+
 func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate, error) {
 	e := &Estate{SlowMs: lim().SlowMs, SlowRatio: lim().SlowRatio, At: time.Now()}
 	gkey := func(l map[string]string) string { return l["array"] + "/" + l["id"] }
@@ -924,7 +960,13 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 	sync := map[string]rdfSync{}
 	var fis fiBad
 	var hostFIs map[string][]string
+	var pmaxArrays map[string]string // every PowerMax array of the topology -> its Unisphere
 	parallel(
+		func() {
+			if so, err := t.SourceObjects(ctx); err == nil {
+				pmaxArrays = so.Arrays
+			}
+		},
 		func() { // UCS fabric interconnects (fihome.go); best effort
 			if hostFIs, _ = t.HostFIs(ctx); len(hostFIs) > 0 {
 				fis, _ = s.badFIs(ctx, t)
@@ -1068,6 +1110,7 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 			e.Groups = append(e.Groups, GroupHealth{Array: arr, Name: g, Measure: Measure{ptr(gNow, k), ptr(gNorm, k)}, IOPS: ptr(gIOPS, k)})
 		}
 	}
+	addNoNumbers(arrays, pmaxArrays, gIOPS)
 	for k, b := range dirBusy {
 		arr, _, _ := strings.Cut(k, "/")
 		if a := arrays[arr]; a != nil && (a.Busy == nil || b > *a.Busy) {

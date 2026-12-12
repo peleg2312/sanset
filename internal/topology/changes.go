@@ -4,12 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/sources/ontap"
+	"github.com/peleg2312/sanset/internal/sources/vcenter/vcevents"
 )
 
 // Change history ("what changed, and when").
@@ -73,7 +75,7 @@ const (
 
 // ChangeKinds lists every kind in display order.
 var ChangeKinds = []string{ChangeLogin, ChangePort, ChangeZone, ChangeMasking, ChangeSG, ChangeDevice, ChangeRDM,
-	ChangeDatastore, ChangeVM, ChangeHost, ChangePowerFlex, ChangeOpenShift, ChangeUCS, ChangeEMS, ChangeVersion, ChangeConfig, ChangeProblem, ChangeSource}
+	ChangeDatastore, ChangeVM, ChangeHost, ChangePowerFlex, ChangeOpenShift, ChangeUCS, ChangeEMS, ChangeVCEvent, ChangeVersion, ChangeConfig, ChangeProblem, ChangeSource}
 
 type changeRow struct {
 	kind, action, object, detail string
@@ -110,7 +112,7 @@ func (l *changeLog) finish() {
 // recordChanges compares the freshly built db (main) with prev and writes the
 // change history into main. db must hold a single connection. A missing prev
 // (first build) records nothing but the start of history.
-func recordChanges(ctx context.Context, db *sql.DB, prev string, at time.Time, ems []ontap.Event) (int, error) {
+func recordChanges(ctx context.Context, db *sql.DB, prev string, at time.Time, ems []ontap.Event, vce []*vcevents.File) (int, error) {
 	nowS := at.UTC().Format(time.RFC3339)
 	if prev == "" {
 		// No history to compare with (first build, or the previous snapshot
@@ -122,10 +124,16 @@ func recordChanges(ctx context.Context, db *sql.DB, prev string, at time.Time, e
 		if err := initObjHistory(ctx, db, nowS); err != nil { // time machine (timemachine.go)
 			return 0, err
 		}
-		rows, err := emsChanges(ctx, db, ems, at.Add(-ChangeKeepDays*24*time.Hour).UTC().Format(time.RFC3339), nowS)
+		cut := at.Add(-ChangeKeepDays * 24 * time.Hour).UTC().Format(time.RFC3339)
+		rows, err := emsChanges(ctx, db, ems, cut, nowS)
 		if err != nil {
 			return 0, fmt.Errorf("ems events: %w", err)
 		}
+		vrows, err := vcEventChanges(ctx, db, vce, cut, nowS) // vCenter events carry their own time too
+		if err != nil {
+			return 0, fmt.Errorf("vcenter events: %w", err)
+		}
+		rows = append(rows, vrows...)
 		return len(rows), writeChanges(ctx, db, rows, "", nowS)
 	}
 	if _, err := db.ExecContext(ctx, "ATTACH DATABASE ? AS p", "file:"+prev+"?mode=ro"); err != nil {
@@ -177,6 +185,11 @@ func recordChanges(ctx context.Context, db *sql.DB, prev string, at time.Time, e
 	if err != nil {
 		return 0, fmt.Errorf("ems events: %w", err)
 	}
+	vcRows, err := vcEventChanges(ctx, db, vce, cutoff, nowS) // vCenter events (vcevents.go), at their own time
+	if err != nil {
+		return 0, fmt.Errorf("vcenter events: %w", err)
+	}
+	emsRows = append(emsRows, vcRows...)
 	if err := writeChanges(ctx, db, emsRows, prevAt, nowS); err != nil {
 		return 0, err
 	}
@@ -1042,8 +1055,13 @@ func (d *differ) problems(l *changeLog) {
 		}
 		for _, kind := range sortedKeys(by) {
 			rows := by[kind]
+			// SANset's own knowledge (a switch unread): in the history, on no path.
+			knowledge := slices.Contains(KnowledgeProblems, kind)
 			if len(rows) > 8 {
 				detail, refs := problemGroup(kind, act, rows)
+				if knowledge {
+					refs = nil
+				}
 				l.add(ChangeProblem, act, issueLabel(kind), detail, refs...)
 				continue
 			}
@@ -1052,11 +1070,20 @@ func (d *differ) problems(l *changeLog) {
 				if r[1] != "" {
 					obj += " in " + r[1]
 				}
-				l.add(ChangeProblem, act, r[2], fmt.Sprintf("%s (%s): %s", issueLabel(kind), obj, r[3]), issueRef(r[0], r[1], r[2]))
+				ref := issueRef(r[0], r[1], r[2])
+				if knowledge {
+					ref = ""
+				}
+				l.add(ChangeProblem, act, r[2], fmt.Sprintf("%s (%s): %s", issueLabel(kind), obj, r[3]), ref)
 			}
 		}
 	}
 }
+
+// KnowledgeProblems are problem kinds about what SANset could read, not
+// about the estate: they appear and clear with a source (a switch read at
+// startup), so they are never a change on an object's path.
+var KnowledgeProblems = []string{"hba_login_unknown"}
 
 // Problem kinds that the switches decide (logins, zones), and the ones the
 // LUN lists of every vCenter decide (vc is "" on those).
@@ -1147,6 +1174,7 @@ var issueLabels = map[string]string{
 	"zone_member_unresolved": "Zone member without a pWWN", "powerflex_volume_unmapped": "PowerFlex volume mapped to no SDC",
 	"powerflex_unmapped_in_use": "PowerFlex volume ESXi uses, mapped to no SDC",
 	"pv_unbound":                "Released PV still holding a LUN", "single_fabric": "VM on one fabric only",
+	"hba_login_unknown": "HBA login not known (switch unread)",
 }
 
 func issueLabel(kind string) string {

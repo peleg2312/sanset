@@ -22,13 +22,14 @@ export type FlowRow = {
   Verdict: string; Trend: [number, number][] | null;
 };
 type FlowSwitch = { Name: string; Fabric: string; Available: boolean; AnalyticsPorts: number; Note: string; Flows: number };
-export type FlowsResp = { Window: string; Switches: FlowSwitch[] | null; Rows: FlowRow[] | null; Total: number; Off: number; OffArray: number; Scatter: [number, number][] | null; Errors: string[] | null };
+export type FlowsResp = { Window: string; Switches: FlowSwitch[] | null; Rows: FlowRow[] | null; Total: number; Off: number; OffArray: number; OffUnsplit?: number; Scatter: [number, number][] | null; Errors: string[] | null };
 export type ITLRow = { Target: string; LUN: string; ReadIOs: number; WriteIOs: number; ReadAvgMs: number | null; WriteAvgMs: number | null; DALMs: number | null; ReadMaxMs: number; WriteMaxMs: number; TargetEnd: FlowEnd };
 
 export const ms = (v: number | null | undefined) => (v == null ? "–" : `${v < 9.95 ? v.toFixed(1) : v.toFixed(0)} ms`);
 export const verdictText: Record<string, [string, string]> = {
   array: ["Array", "crit"],
   fabric: ["Fabric/host", "warn"],
+  unsplit: ["Slow, no DAL", "warn"],
   normal: ["Normal", "info"],
   idle: ["No I/O", "info"],
 };
@@ -67,7 +68,7 @@ export function Target({ e }: { e: FlowEnd }) {
   );
 }
 
-const showTitle: Record<string, string> = { "": "All flows, slow first", slow: "Slow flows", array: "Slow in the array", fabric: "Slow in fabric or host" };
+const showTitle: Record<string, string> = { "": "All flows, slow first", slow: "Slow flows", array: "Slow in the array", fabric: "Slow in fabric or host", unsplit: "Slow, switch gives no DAL" };
 
 function LUNs({ f }: { f: FlowRow }) {
   const q = useQuery({
@@ -206,6 +207,7 @@ export function FlowsPage() {
   const rows = r.data?.Rows ?? [];
   const off = r.data?.Off ?? 0;
   const offArr = r.data?.OffArray ?? 0;
+  const offUns = r.data?.OffUnsplit ?? 0;
   const fin = flowsIn(switches);
   return (
     <div className="fz">
@@ -226,7 +228,7 @@ export function FlowsPage() {
         <div className="st-kpis">
           <button type="button" className={`kpi${off ? " crit" : ""}`} aria-pressed={show === "slow"} onClick={() => set("show", show === "slow" ? "" : "slow")}><b>{num(off)}</b><div><span title="Over the slow limit and off their 7-day normal; a flow with no normal yet (new estate, new flow) counts on the limit alone">slow now</span></div></button>
           <button type="button" className={`kpi${offArr ? " crit" : ""}`} aria-pressed={show === "array"} disabled={!offArr && show !== "array"} onClick={() => set("show", show === "array" ? "slow" : "array")}><b>{num(offArr)}</b><div><span>time lost in the array</span></div></button>
-          <button type="button" className={`kpi${off - offArr ? " warn" : ""}`} aria-pressed={show === "fabric"} disabled={off - offArr <= 0 && show !== "fabric"} onClick={() => set("show", show === "fabric" ? "slow" : "fabric")}><b>{num(Math.max(0, off - offArr))}</b><div><span>in the fabric or host</span></div></button>
+          <button type="button" className={`kpi${off - offArr - offUns ? " warn" : ""}`} aria-pressed={show === "fabric"} disabled={off - offArr - offUns <= 0 && show !== "fabric"} onClick={() => set("show", show === "fabric" ? "slow" : "fabric")}><b>{num(Math.max(0, off - offArr - offUns))}</b><div><span>in the fabric or host</span></div></button>
           <div className={`kpi${without.length || fin.none ? " warn" : ""}`} title={[...without.map((x) => `${x.Name}: ${x.Note}`), ...(fin.none ? ["SAN Analytics is on, but no flow numbers are stored yet"] : [])].join("\n") || "Every switch has SAN Analytics"}>
             <b>{fin.reporting} / {switches.length}</b><div><span>switches report flows</span></div>
           </div>
@@ -242,7 +244,7 @@ export function FlowsPage() {
 
       <section className="pn fz-bar" aria-label="Filters">
         <Select size="sm" label="Show" prefix="Show" value={show} onChange={(v) => set("show", v)}
-          options={[{ value: "", label: "All flows" }, { value: "slow", label: "Slow" }, { value: "array", label: "Slow: array" }, { value: "fabric", label: "Slow: fabric/host" }]} />
+          options={[{ value: "", label: "All flows" }, { value: "slow", label: "Slow" }, { value: "array", label: "Slow: array" }, { value: "fabric", label: "Slow: fabric/host" }, { value: "unsplit", label: "Slow: no DAL" }]} />
         <Chips label="Fabric" value={fabric} onChange={(v) => set("fabric", v)} options={[{ value: "A", label: "Fabric A" }, { value: "B", label: "Fabric B" }]} />
         <Select size="sm" label="Switch" prefix="Switch" value={sw} onChange={(v) => set("switch", v)}
           options={[{ value: "", label: "Any" }, ...withA.map((x) => ({ value: x.Name, label: x.Name, count: x.Flows })), ...(sw && !withA.some((x) => x.Name === sw) ? [{ value: sw, label: sw }] : [])]} />
@@ -279,7 +281,7 @@ export function FlowsPage() {
                         <td><Spark points={(f.Trend ?? []).map((p) => p[1])} state={tone} w={80} h={26} /></td>
                         <td className="n" title={`Read ${ms(f.ReadMs)}, write ${ms(f.WriteMs)}, normal ${ms(f.NormalMs)}`}><b>{ms(f.ECTMs)}</b><div className="note">{f.ECTMs != null && f.NormalMs ? `${ratio(f.ECTMs / f.NormalMs)} normal` : `normal ${ms(f.NormalMs)}`}</div></td>
                         <td className="n">{ms(f.DALMs)}<div className="note">{num(Math.round(f.IOPS))} IOPS</div></td>
-                        <td><span className={`tag ${tone}`} title={f.Verdict === "array" ? "Most of the time is before the first data comes back from the array (DAL)" : f.Verdict === "fabric" ? "The array answers fast, the time is lost between switch and host" : undefined}>{vt}</span></td>
+                        <td><span className={`tag ${tone}`} title={f.Verdict === "array" ? "Most of the time is before the first data comes back from the array (DAL)" : f.Verdict === "fabric" ? "The array answers fast, the time is lost between switch and host" : f.Verdict === "unsplit" ? "Slow, but this switch exports no DAL (needs a recent NX-OS), so the time cannot be split between array and fabric" : undefined}>{vt}</span></td>
                         <td><button type="button" className="more" aria-expanded={open === key} onClick={() => setOpen(open === key ? null : key)}>LUNs<span className="fz-chev" /></button></td>
                       </tr>
                       {open === key && <tr><td colSpan={7}><LUNs f={f} /></td></tr>}

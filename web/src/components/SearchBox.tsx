@@ -9,6 +9,7 @@ const kindLabel: Record<string, string> = {
   pfvol: "PowerFlex volume", pfpool: "PowerFlex pool", sds: "PowerFlex SDS", svm: "NetApp SVM", ontap_volume: "NetApp volume", ontap_lun: "NetApp LUN", lif: "NetApp FC LIF", aggr: "NetApp aggregate", netapp_node: "NetApp node",
   igroup: "NetApp initiator group", pmax_ig: "PowerMax initiator group", mview: "PowerMax masking view",
   srp: "PowerMax SRP", director: "PowerMax director", pmax_pg: "PowerMax port group", pfpd: "Protection domain", sdc: "PowerFlex SDC", zone: "Zone",
+  vast_view: "VAST view", vast_volume: "VAST block volume",
 };
 
 /** A group heading: the kind in the plural ("PowerMax LUNs", "Switch ports"). */

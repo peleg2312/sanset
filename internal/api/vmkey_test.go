@@ -273,3 +273,15 @@ func TestVMListMinLatKeepsSort(t *testing.T) {
 		}
 	}
 }
+
+// A name in three vCenters (vcls agents, templates) must stay ambiguous: the
+// third vCenter used to take it over, so a series without vc went to that VM.
+func TestVMIndexThreeVCenters(t *testing.T) {
+	vi := newVMIndex([]topology.VMKey{{VC: "vc01", Name: "tmpl"}, {VC: "vc02", Name: "tmpl"}, {VC: "vc03", Name: "tmpl"}})
+	if got := vi.resolve("/tmpl"); got != "" {
+		t.Errorf("resolve(/tmpl) = %q, want it dropped", got)
+	}
+	if vi.unique("vc03", "tmpl") {
+		t.Error("tmpl is not unique to vc03")
+	}
+}

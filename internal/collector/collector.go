@@ -732,9 +732,13 @@ func (c *Collector) lead(ctx context.Context) {
 	})
 	reemit := c.cfg.Collector.Reemit.Duration
 	start(ctx, "reemit", reemit, reemit/2, func(ctx context.Context, now time.Time) error {
-		s := c.lv.Reemit(now, reemit)
-		metrics.Gauge("sanset_reemit_series", float64(len(s)))
-		return c.sink.Write(ctx, s)
+		// In batches of the writer's size: the whole re-emit as one slice
+		// was ~150 MB at the 5-minute mark, when the source cycles peak.
+		n, err := c.lv.ReemitEach(now, reemit, reemitBatch, func(s []metrics.Sample) error {
+			return c.sink.Write(ctx, s)
+		})
+		metrics.Gauge("sanset_reemit_series", float64(n))
+		return err
 	})
 	for { // until leadership or the process ends; then the deferred Wait drains every job
 		select {
@@ -745,6 +749,9 @@ func (c *Collector) lead(ctx context.Context) {
 		}
 	}
 }
+
+// reemitBatch is the re-emit's batch (the metrics writer's request size).
+const reemitBatch = 50000
 
 // gapMetric is the metric each source writes for every object every cycle;
 // the gap checker counts its series per bucket. Inventory-only sources have none.

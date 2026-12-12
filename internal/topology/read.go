@@ -80,10 +80,16 @@ type PathRow struct {
 	// Fabric hop, from the MDS FLOGI database. Empty when the HBA is not logged in to a polled switch.
 	Fabric, Switch, SwitchPort string
 	VSAN                       int
+	// FabricSite: the data center of Switch (docs/sites.md), "" without sites.
+	// Each site has its own fabrics A and B, so a zone link needs it (fsite).
+	FabricSite string `json:",omitempty"`
 	// Targets are the WWPNs zoned with this HBA (array ports), with where they log in.
 	Targets []Target
 	// UCSDomain and FISide: the fabric interconnect carrying this vHBA (from UCS), if known.
 	UCSDomain, FISide string
+	// UCSServer: the UCS server carrying this vHBA ("chassis-1/blade-3",
+	// as the server-port series label it; ucs.ServerKey), "" when unknown.
+	UCSServer string `json:",omitempty"`
 	// FIPortChannel and FIUplinks: the FI's SAN port-channel and FC uplink
 	// ports the vHBA leaves through (fiuplinks.go); SwitchPCMembers: the
 	// MDS ports of SwitchPort when it is a port-channel.
@@ -194,6 +200,10 @@ type Target struct {
 	// (active, standby, dead, off) when a vCenter source reads the host;
 	// "" when not known (esxits.go).
 	PathState string `json:",omitempty"`
+	// ESXHBA and ESXT: ESXi's adapter and target number for this port
+	// ("vmhba2" and 1 of vmhba2:C0:T1:L5), when the vCenter source read it.
+	ESXHBA string `json:",omitempty"`
+	ESXT   *int   `json:",omitempty"`
 }
 
 // setVendor names the target's vendor: PowerMax when Unisphere lists the
@@ -577,6 +587,7 @@ func (s *Snapshot) addFabric(ctx context.Context, rows []PathRow) error {
 	type hop struct {
 		fabric, sw, port string
 		domain, fi       string
+		server           string
 		vsan             int
 		targets          []Target
 	}
@@ -586,6 +597,7 @@ func (s *Snapshot) addFabric(ctx context.Context, rows []PathRow) error {
 	zonesRead := map[string]bool{}
 	swFab := map[string]string{}
 	swPlain := map[string]string{} // switch -> its fabric letter, for targets
+	swSite := map[string]string{}  // switch -> its site, for zone links
 	zr, err := s.db.QueryContext(ctx, "SELECT name, fabric, site, zones_read FROM switches")
 	if err != nil {
 		return err
@@ -600,6 +612,7 @@ func (s *Snapshot) addFabric(ctx context.Context, rows []PathRow) error {
 		fd := fabricDom(site, f)
 		swFab[name] = fd
 		swPlain[name] = f
+		swSite[name] = site
 		zonesRead[fd] = zonesRead[fd] || r
 	}
 	zr.Close()
@@ -633,12 +646,12 @@ WHERE l.wwpn IN (%s) ORDER BY l.wwpn, h.wwpn IS NULL, l.switch, l.port`, wwpns, 
 	if err != nil {
 		return err
 	}
-	err = s.eachIn(ctx, "SELECT wwpn, domain, fi FROM ucs_vhbas WHERE wwpn IN (%s)", wwpns, func(rs *sql.Rows) error {
-		var w, dom, fi string
-		if err := rs.Scan(&w, &dom, &fi); err != nil {
+	err = s.eachIn(ctx, "SELECT wwpn, domain, fi, COALESCE(server,'') FROM ucs_vhbas WHERE wwpn IN (%s)", wwpns, func(rs *sql.Rows) error {
+		var w, dom, fi, server string
+		if err := rs.Scan(&w, &dom, &fi, &server); err != nil {
 			return err
 		}
-		done[w].domain, done[w].fi = dom, fi
+		done[w].domain, done[w].fi, done[w].server = dom, fi, ucsServerKey(server)
 		return nil
 	})
 	if err != nil {
@@ -669,6 +682,7 @@ WHERE l.wwpn IN (%s) ORDER BY l.wwpn, h.wwpn IS NULL, l.switch, l.port`, wwpns, 
 		}
 		r := &rows[i]
 		r.Fabric, r.Switch, r.SwitchPort, r.VSAN, r.Targets = h.fabric, h.sw, h.port, h.vsan, tg[r.WWPN]
+		r.FabricSite = swSite[h.sw]
 		for j := range r.Targets {
 			// The target's own fabric (its switch's), also when this HBA is not logged in.
 			r.Targets[j].Fabric = swPlain[r.Targets[j].Switch]
@@ -678,7 +692,7 @@ WHERE l.wwpn IN (%s) ORDER BY l.wwpn, h.wwpn IS NULL, l.switch, l.port`, wwpns, 
 		if why := unknown[r.WWPN]; why != "" && h.sw == "" {
 			r.FabricPolled, r.LoginUnknown = false, why
 		}
-		r.UCSDomain, r.FISide = h.domain, h.fi
+		r.UCSDomain, r.FISide, r.UCSServer = h.domain, h.fi, h.server
 	}
 	// An HBA that logged in nowhere while a switch is unread (or one fabric only is polled) may be logged in
 	// there: its login is not known, so it is no "not logged in" (hba_login_unknown, as the issues say).

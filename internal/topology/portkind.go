@@ -91,7 +91,8 @@ func ArrayWWPN(w string) bool {
 // PortKind says what a switch port connects to:
 //   - down with nothing seen on it: unused (a down E port is not an ISL);
 //   - a port-channel with no mode of its own takes its members' mode; with
-//     none known it is an ISL only when nothing logged in on it;
+//     none known it is never called an ISL (no evidence: other, or fi with
+//     logins); an MDS with no ISLs has only F/NPV uplink channels;
 //   - E/TE: isl; NP/TNP: core (the uplink of an NPV-mode MDS, never a host);
 //   - an array front-end port by match or target OUI: array;
 //   - an FI's own login, or several logins on one port: fi (NPV uplink);
@@ -121,10 +122,6 @@ func PortKind(f PortFacts) string {
 		return KindISL
 	case "NP", "TNP":
 		return KindCore
-	case "":
-		if pc && f.Logins == 0 && f.WWPN == "" {
-			return KindISL
-		}
 	}
 	switch {
 	case f.Array != "" || ArrayWWPN(f.WWPN):
@@ -174,6 +171,25 @@ LEFT JOIN switch_ports p ON p.switch = m.switch AND p.port = m.member`, func(rs 
 			ports[i].MemberModes = modes[k]
 		} else {
 			ports[i].Channel = chOf[k]
+		}
+	}
+	// NPV: a member of an F port-channel with logins (an FI's uplinks, the
+	// vHBAs behind them) has none of its own: it carries what logs in on its
+	// channel, so its optics and errors say what they reach.
+	at := map[string]int{}
+	for i := range ports {
+		if IsPortChannel(ports[i].Port) {
+			at[ports[i].Switch+"/"+ports[i].Port] = i
+		}
+	}
+	for i := range ports {
+		p := &ports[i]
+		j, ok := at[p.Switch+"/"+p.Channel]
+		if p.Channel == "" || !ok || p.WWPN != "" || p.Logins > 0 {
+			continue
+		}
+		if c := ports[j]; c.Logins > 1 || c.FIUplink {
+			p.Host, p.FIUplink = c.Host, true
 		}
 	}
 	return nil

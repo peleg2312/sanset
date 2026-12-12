@@ -28,6 +28,13 @@ type ESXPaths struct {
 	// masking, LUN maps): Aria's "active" counts optimized and non-optimized
 	// alike. nil when the topology has no FC paths for the host.
 	ALUA *topology.HostALUA `json:",omitempty"`
+	// Host page only (not the diagnosis): host CPU usage now (15 min) and its
+	// 7-day median, %; each VM's CPU ready % now (15 min), by VM name; and
+	// HBAImbalance, said when one HBA carries over 3x the other's MB/s.
+	CPUUsage       *float64           `json:",omitempty"`
+	CPUUsageNormal *float64           `json:",omitempty"`
+	VMReady        map[string]float64 `json:",omitempty"`
+	HBAImbalance   string             `json:",omitempty"`
 }
 
 // ESXHBA is one FC HBA's numbers (last 15 minutes).
@@ -50,7 +57,11 @@ func (s *Server) esxPaths(w http.ResponseWriter, r *http.Request, t *topology.Sn
 	ctx := r.Context()
 	vc, name := r.PathValue("vc"), r.PathValue("name")
 	fabric := map[string]string{}
+	var vms []string
 	if d, err := t.Host(ctx, vc, name); err == nil && d != nil {
+		for _, v := range d.VMList {
+			vms = append(vms, v.Name)
+		}
 		vc, name = d.VC, d.Name
 		for _, h := range d.Fabric {
 			f := h.Fabric
@@ -69,7 +80,40 @@ func (s *Server) esxPaths(w http.ResponseWriter, r *http.Request, t *topology.Sn
 	}
 	out := *s.loadESXPaths(ctx, vc, name, fabric) // a copy: the loaded answer may be cached
 	out.ALUA = alua
+	s.hostCPU(ctx, vc, name, vms, &out)
+	if busy, quiet, bmb, qmb, off, ok := hbaSplit(out.HBAs); ok && off {
+		out.HBAImbalance = fmt.Sprintf("%s carries %.0f MB/s, %s %.0f MB/s: I/O is not spread over both fabrics", busy.HBA, bmb, quiet.HBA, qmb)
+	}
 	return &out, nil
+}
+
+// hostCPU reads the host's CPU usage (now and its 7-day median) and its VMs'
+// CPU ready: a VM limited by its own CPU limit has high ready while the host
+// is not busy; host contention raises ready on many VMs with the host busy.
+func (s *Server) hostCPU(ctx context.Context, vc, host string, vms []string, out *ESXPaths) {
+	sel := esxSel(vc, host)
+	one := func(q string) *float64 {
+		m, _ := s.instant(ctx, q, func(map[string]string) string { return "" })
+		if v, ok := m[""]; ok {
+			return &v
+		}
+		return nil
+	}
+	fns := []func(){
+		func() { out.CPUUsage = one("max(avg_over_time(sanset_esx_cpu_usage_pct" + sel + "[15m]))") },
+		func() {
+			out.CPUUsageNormal = one("max(quantile_over_time(0.5, sanset_esx_cpu_usage_pct" + sel + "[7d]))")
+		},
+	}
+	if len(vms) > 0 && len(vms) <= 500 {
+		fns = append(fns, func() {
+			m, _ := s.instant(ctx, "max by (vm) (avg_over_time(sanset_vm_cpu_ready_pct{vc="+pql(vc)+",vm=~"+metricRE(vms)+"}[15m]))", func(l map[string]string) string { return l["vm"] })
+			if len(m) > 0 {
+				out.VMReady = m
+			}
+		})
+	}
+	parallel(fns...)
 }
 
 func (s *Server) loadESXPaths(ctx context.Context, vc, host string, fabric map[string]string) *ESXPaths {

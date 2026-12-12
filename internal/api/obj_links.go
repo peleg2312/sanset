@@ -13,9 +13,22 @@ import (
 func objZonesTable(ctx context.Context, t *topology.Snapshot, wwpn, title string) ObjTable {
 	zr := zonesWith(ctx, t, wwpn)
 	zt := ObjTable{Key: "zones", Title: title, Total: len(zr), Cols: []ObjCol{{Key: "zone", Label: "Zone"}, {Key: "fab", Label: "Fabric"}, {Key: "vsan", Label: "VSAN", Unit: "count"}, {Key: "n", Label: "Members", Unit: "count"}}}
+	// The same zone can be read at two sites (each its own copy): a Site
+	// column tells the rows apart when any zone has one.
+	sites := false
 	for _, r := range zr {
-		zt.Rows = append(zt.Rows, ObjRow{Cells: []ObjCell{cLink(rowStr(r, "name"), zoneHref(rowStr(r, "fabric"), rowInt(r, "vsan"), rowStr(r, "site"), rowStr(r, "name"))),
-			cText(rowStr(r, "fabric")), cNum(rowFloat(r, "vsan")), cNum(rowFloat(r, "members"))}})
+		sites = sites || rowStr(r, "site") != ""
+	}
+	if sites {
+		zt.Cols = append(zt.Cols, ObjCol{Key: "site", Label: "Site"})
+	}
+	for _, r := range zr {
+		cells := []ObjCell{cLink(rowStr(r, "name"), zoneHref(rowStr(r, "fabric"), rowInt(r, "vsan"), rowStr(r, "site"), rowStr(r, "name"))),
+			cText(rowStr(r, "fabric")), cNum(rowFloat(r, "vsan")), cNum(rowFloat(r, "members"))}
+		if sites {
+			cells = append(cells, cText(rowStr(r, "site")))
+		}
+		zt.Rows = append(zt.Rows, ObjRow{Cells: cells})
 	}
 	if len(zt.Rows) > 300 {
 		zt.Rows = zt.Rows[:300]

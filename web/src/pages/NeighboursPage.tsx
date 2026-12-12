@@ -28,6 +28,7 @@ import { setFilters } from "../components/urlState";
 import { neighboursQuiet } from "../sitetext";
 import { stressRank, worstRank } from "../nbsort";
 import { objectHref, poolHref, unitHref } from "../links";
+import { headroomText, windowLabel } from "../format";
 
 const kindText: Record<Resource["Kind"], string> = { array: "Array pool", director: "FE director", port: "FE port", pool: "PowerFlex pool", aggr: "NetApp aggregate", isl: "ISL" };
 
@@ -91,7 +92,7 @@ function stressText(r: Resource): string {
   const s = r.Stress;
   if (!s) return "";
   // An aggregate is measured against its optimal point (Harvest headroom), so it can pass 100%: not "busy".
-  if (s.Unit === "%") return r.Kind === "aggr" ? `${s.Now.toFixed(0)}% of optimal` : `${s.Now.toFixed(0)}% busy`;
+  if (s.Unit === "%") return r.Kind === "aggr" ? `aggregate headroom ${headroomText(s.Now, "15m")}` : `${s.Now.toFixed(0)}% busy (${windowLabel("15m")})`;
   if (s.Unit === "ms") return s.Normal > 0 ? `${ms(s.Now)} ${ratio(s.Now / s.Normal)} normal` : ms(s.Now);
   return `${rateBytes(s.Now)} rebuild`;
 }

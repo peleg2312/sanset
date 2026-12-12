@@ -104,6 +104,11 @@ collector:
   # Last-value store for ~1M series (~300 MB heap) plus a topology build of
   # ~1.6M objects. Memory request = limit, so the node never overcommits it.
   # GOMAXPROCS and GOMEMLIMIT (85%) follow the limits.
+  # Measured at full scale on a bad day (14 direct vCenters, ONTAP REST, MDS
+  # ITL read port by port, fingerprints run, topology build): live heap
+  # 1.3-2.2 GB, RSS at most 3.5 GB with GOMEMLIMIT 3400MiB (was 3.5 GB live,
+  # 4.45 GB RSS before the 2026-12 memory fixes: vCenter paths and strings,
+  # fingerprint results, batched re-emit, ITL totals).
   resources:
     requests: {cpu: "1", memory: 4Gi}
     limits: {cpu: "4", memory: 4Gi}
@@ -287,6 +292,12 @@ victoriametrics:
     maxSamplesPerQuery: 5000000000
     maxUniqueTimeseries: 3000000
     maxSeries: 3000000
+    # Samples carry the source's time (Aria sample time, Unisphere interval
+    # end), often 5-10 minutes old when they land. VictoriaMetrics caches
+    # answers for times older than 5 min by default, so a chart asked before
+    # those samples arrived kept missing them (7d/30d charts empty). Keep the
+    # last 30 minutes out of the answer cache.
+    cacheTimestampOffset: 30m
   extraArgs: []
 
 vmagent:
@@ -402,10 +413,29 @@ harvest:
     # SANset's own template (in the chart): FC LIF WWPNs, SVM and home port,
     # so the SAN path links each NetApp LUN to its LIFs' switch ports.
     FcLif: sanset_fc_lif.yaml
+  # NVMe namespace performance (perfObjects.Namespace). false leaves the
+  # object out of RestPerf and ZapiPerf: one rows call per cluster per 5 min
+  # less; NVMe datastores then show capacity and paths but no IOPS or latency.
+  namespacePerf: true
+  # Per-disk busy and latency (perfObjects.Disk: sanset_disk.yaml): the
+  # aggregate page's disk table and "which disk is slow" (disk_busy,
+  # disk_user_read_latency, disk_user_write_latency with disk, raid_group,
+  # aggr, node). The same rows call Harvest's stock Disk template makes (no
+  # call added); more series (3 per disk partition). false: Harvest's stock
+  # disk.yaml (aggregate averages and max only; the table says "not exported").
+  diskPerDisk: true
   perfObjects:
     FCP: fcp.yaml
     LIF: lif.yaml
     Lun: lun.yaml
+    # NVMe namespaces' own IOPS, latency and MB/s: the LUN page of an NVMe
+    # datastore and a Trident volume read them as they read lun_* for a LUN
+    # (WP8 F44). SANset's trimmed copy of Harvest's RestPerf template (in the
+    # chart): read/write ops, data and latency only. One rows call per cluster
+    # per 5 min (500 namespaces a page), 1 instance call an hour, 1 schema call
+    # a day (docs/source-load.md). ZapiPerf clusters use Harvest's stock one.
+    # Off: harvest.namespacePerf: false.
+    Namespace: sanset_namespace.yaml
     Node: system_node.yaml
     Volume: volume.yaml
     # "Why is it slow": node and aggregate headroom, and where ONTAP spends
@@ -420,7 +450,10 @@ harvest:
     # templates, on by default in a site's Harvest too. Node above already
     # brings node_cpu_domain_busy; FCP the port link-error counters.
     WAFL: wafl.yaml
-    Disk: disk.yaml
+    # SANset's trimmed copy of Harvest's RestPerf Disk template (in the chart),
+    # export_data on; ZapiPerf clusters use the stock disk.yaml. Off:
+    # harvest.diskPerDisk: false.
+    Disk: sanset_disk.yaml
   # - name: ontap01
   #   addr: ontap01.example.local
   #   caFile: ontap-ca.pem                # optional, overrides harvest.caFile

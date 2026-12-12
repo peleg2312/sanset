@@ -146,7 +146,7 @@ func TestDemoNeighbours(t *testing.T) {
 			isl = &out.Resources[i]
 		}
 	}
-	if aggr == nil || aggr.System != "ntap-01" || len(aggr.Greedy) == 0 || aggr.Greedy[0].ID != "svm_esx/vol_aggr_batch" || aggr.VictimsTotal < 2 {
+	if aggr == nil || aggr.System != "ntap-01" || len(aggr.Greedy) == 0 || aggr.Greedy[0].ID != "svm_esx/vol_etl_01" || aggr.VictimsTotal < 2 {
 		t.Errorf("hot aggregate: %+v", aggr)
 	}
 	if isl == nil || len(isl.Greedy) == 0 || isl.Greedy[0].ID != e.ISLCase[1] || isl.VictimsTotal == 0 {

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strconv"
@@ -31,6 +32,30 @@ func TestFindingSubjects(t *testing.T) {
 		if el != c.wantEl || !slices.Equal(subj, c.wantSubj) {
 			t.Errorf("%v: got %q %v, want %q %v", c.refs, el, subj, c.wantEl, c.wantSubj)
 		}
+	}
+}
+
+// TestTwoOwnerFindingsStayApart: volumes with two owners on a PowerMax and a
+// PowerFlex system share only their OpenShift cluster. They are two incidents,
+// each about its own volume (not every VM and PV of the cluster or array).
+func TestTwoOwnerFindingsStayApart(t *testing.T) {
+	now := time.Date(2026, 12, 8, 17, 24, 0, 0, time.UTC)
+	var obs []incidents.Signal
+	for i, refs := range [][]string{
+		{"lun:naa.60000970000120000001533030303031", "ocp:ocp-1", "array:000120000001"},
+		{"ocp:ocp-1", "ocp:ocp-2", "pflex:pflex-02", "pfvol:pflex-02/pf02-vol0012"},
+	} {
+		el, subj := findingSubjects("volume_two_owners", refs)
+		if want := []string{"lun:naa.60000970000120000001533030303031", "pfvol:pflex-02/pf02-vol0012"}[i]; el != "" || !slices.Equal(subj, []string{want}) {
+			t.Errorf("%v: subjects %q %v, want the volume alone", refs, el, subj)
+		}
+		obs = append(obs, incidents.Signal{Key: "check:volume_two_owners:" + strconv.Itoa(i), Title: "two owners", Severity: "crit", Start: now,
+			Element: cmp.Or(el, subj[0]), Subjects: subj, Elements: append(slices.Clone(subj), "ocp:ocp-1")})
+	}
+	st := &incidents.State{}
+	incidents.Apply(st, now, incidents.Observation{Full: map[string][]incidents.Signal{incidents.SrcCheck: obs}}, incidents.Params{})
+	if len(st.Incidents) != 2 {
+		t.Fatalf("want 2 incidents (one per storage system), got %d", len(st.Incidents))
 	}
 }
 

@@ -21,6 +21,7 @@ const (
 	portDrain  = "drain"  // TxWait past api.thresholds.txwait_warn on a link under the busy threshold: frames wait for credits (slow drain)
 	portBusy   = "busy"   // a congestion culprit by over-utilization: TxWait on a link past port_warn, or past port_bad
 	portNoZone = "nozone" // logged in, in no active zone
+	portLook   = "look"   // a detective game day: errors, slow drain or busy, without saying which (blindPortState)
 	portOK     = "ok"
 	portUnused = "unused"
 )
@@ -35,6 +36,7 @@ type ProblemPort struct {
 	Switch, Fabric, Port, State string
 	WWPN, Host, Attached        string
 	CRC, Util, TxWaitPct        *float64
+	CreditLoss                  *float64 `json:",omitempty"` // credit-loss recoveries in the last hour
 	Cause                       string
 	// Array and ArrayPort name the array front-end port on the port (PowerMax
 	// serial and "FA-1D:4", or NetApp cluster and "svm/lif"), for a link.
@@ -206,7 +208,7 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 	}
 	h := &FabricHealth{Symmetry: sym, Maps: map[string][]PortCell{}, Hygiene: counts, Examples: ex, PortsSeen: len(ports) - portChannels(ports), Metrics: s.Metrics != nil}
 
-	var util, crc, up, upNow, wasUp, txw, flaps, downs map[string]float64
+	var util, crc, up, upNow, wasUp, txw, flaps, downs, credit map[string]float64
 	if s.Metrics != nil {
 		key := func(l map[string]string) string { return l["instance"] + "/" + l["port"] }
 		try := func(q string) map[string]float64 {
@@ -224,6 +226,7 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 		wasUp = try("max by (instance, port) (max_over_time(sanset_mds_port_up[1d]))")
 		// The same 15-minute window as the congestion page, so the two agree.
 		txw = try("max by (instance, port) (" + counterInc("sanset_mds_port_txwait_total", "", "15m") + ")")
+		credit = try("max by (instance, port) (" + counterInc("sanset_mds_port_credit_loss_total", "", "1h") + ")")
 		flaps = try(fmt.Sprintf(flapChangesQ, ""))
 		downs = try(fmt.Sprintf(flapDownQ, "", ""))
 	}
@@ -285,7 +288,7 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 		k := p.Switch + "/" + p.Port
 		used := portUsed(p)
 		pp := ProblemPort{Switch: p.Switch, Fabric: p.Fabric, Port: p.Port, WWPN: p.WWPN, Host: p.Host, Attached: attached(p),
-			Array: p.Array, ArrayPort: p.ArrayPort, Util: ptr(util, k), CRC: ptr(crc, k)}
+			Array: p.Array, ArrayPort: p.ArrayPort, Util: ptr(util, k), CRC: ptr(crc, k), CreditLoss: ptr(credit, k)}
 		if v, ok := txw[k]; ok {
 			pct := ticksPct(v) // TxWait ticks are 2.5 µs, over 15 minutes
 			pp.TxWaitPct = &pct
@@ -307,6 +310,9 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 			pp.State, pp.DownPolls = portFlap, int(downs[k])
 			pp.Cause = fmt.Sprintf("Bounced: down %d of last %d polls, up now", pp.DownPolls, flapPolls)
 		}
+		if s.gameBlind && pp.Cause != "" { // a practice server: its own cache
+			pp.State, pp.Cause = blindPortState(pp.State, pp.Cause)
+		}
 		for _, x := range []*FabricSide{sd, ss} {
 			if x == nil {
 				continue
@@ -324,7 +330,7 @@ func (s *Server) loadFabric(ctx context.Context, t *topology.Snapshot) (*FabricH
 			h.Problems = append(h.Problems, pp)
 		}
 	}
-	rank := map[string]int{portFlap: 0, portDown: 1, portErrors: 2, portDrain: 3, portBusy: 4, portNoZone: 5}
+	rank := map[string]int{portFlap: 0, portDown: 1, portErrors: 2, portLook: 2, portDrain: 3, portBusy: 4, portNoZone: 5}
 	val := func(p *float64) float64 {
 		if p == nil {
 			return 0
@@ -431,6 +437,10 @@ func fabricPortState(p topology.FabricPort, pp ProblemPort, mdown bool, txWarn, 
 			return portErrors, "Rising CRC, check SFP"
 		}
 		return portErrors, "Bad cable or SFP"
+	case pp.CreditLoss != nil && *pp.CreditLoss > 0:
+		// Before TxWait: a link that loses credits (R_RDYs dropped by a bad
+		// SFP or cable) waits on them too, and is not a slow device.
+		return portErrors, "Credit loss: check the SFP and cable at both ends"
 	case pp.TxWaitPct != nil && *pp.TxWaitPct >= txWarn:
 		if txWaitCause(util, utilWarn) == "over-utilization" {
 			return portBusy, "Busy link: frames wait on a link over the busy threshold"
@@ -483,4 +493,16 @@ func portChannels(ports []topology.FabricPort) (n int) {
 		}
 	}
 	return n
+}
+
+// blindPortState is a problem port's state in a detective game day: what is
+// plainly seen stays (down, flapping, not zoned); errors, slow drain and a
+// busy link become one neutral "look" with no cause, so the port map shows
+// where to look and the numbers say what it is.
+func blindPortState(state, cause string) (string, string) {
+	switch state {
+	case portDown, portFlap, portNoZone, portOK, portUnused:
+		return state, cause
+	}
+	return portLook, "Off its normal: read its numbers"
 }
