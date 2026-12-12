@@ -1032,8 +1032,11 @@ func diagVerdict(d *Diagnosis) Verdict {
 			fmt.Sprintf("SAN Analytics (%s) measures the exchange taking much longer than the array's share, %s", strings.TrimPrefix(it.Sub, "seen on "), bt),
 			bn...)
 	}
-	// Flows: the array is slow for this VM's devices though the group average is not.
-	if arraySlow == nil {
+	// Flows: the array is slow for this VM's devices though the group average
+	// is not. PowerMax only: a NetApp or PowerFlex VM's LUNs are measured one
+	// by one (na-lun, pf-volume), so "the storage group looks normal" and
+	// "check Unisphere" would send the wrong team.
+	if arraySlow == nil && hopListed(d, "group") {
 		if it, c := find("flows", "Of which in the array", "bad"); it != nil && slow {
 			set("flows", "pmax-few-devices", "The array is slow for this VM's LUNs, though its storage group looks normal",
 				fmt.Sprintf("SAN Analytics (%s) measures %s in the array for this VM's flow: one or a few LUNs are slow.", strings.TrimPrefix(it.Sub, "seen on "), msText(c.Now)),
@@ -1169,7 +1172,7 @@ func diagVerdict(d *Diagnosis) Verdict {
 		// Flows that point the same way as the verdict back it up rather than add a second problem.
 		if h.Key == "flows" && st == "suspect" && v.Layer != "" {
 			fabricSide := v.Layer == "host-port" || v.Layer == "array-port" || v.Layer == "fi"
-			arraySide := v.Layer == "fe" || v.Layer == "group" || v.Layer == "pool"
+			arraySide := v.Layer == "fe" || v.Layer == "group" || v.Layer == "pool" || slices.Contains(arrayHops, v.Layer)
 			if _, c := find("flows", "Between host and array", "bad"); c != nil && fabricSide {
 				h.Status = "confirms"
 			}
@@ -1487,6 +1490,17 @@ func hopBad(d *Diagnosis, key string) (*DiagItem, *Check) {
 		}
 	}
 	return nil, nil
+}
+
+// hopListed says whether the step key lists any item (the VM has that
+// platform's objects on its path: "group" only for PowerMax LUNs).
+func hopListed(d *Diagnosis, key string) bool {
+	for _, h := range d.Hops {
+		if h.Key == key && len(h.Items) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // hopsRead says whether any check of the given hops has a number: a hop with

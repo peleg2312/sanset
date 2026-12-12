@@ -5,10 +5,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -137,11 +139,30 @@ func TestEndpoints(t *testing.T) {
 func TestLatency(t *testing.T) {
 	var mu sync.Mutex // the five series are queried side by side
 	queries := map[string]bool{}
+	nocache := 0
+	fresh := false
 	vm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		queries[r.FormValue("query")] = true
+		if r.FormValue("nocache") == "1" {
+			nocache++
+		}
+		if e, _ := strconv.ParseInt(r.FormValue("end"), 10, 64); e > time.Now().Unix() {
+			t.Errorf("end %d is in the future", e)
+		}
+		isFresh := fresh
 		mu.Unlock()
-		w.Write([]byte(`{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"vm":"db\"01"},"values":[[1765087500,"2.5"],[1765087800,"3"]]}]}}`))
+		vals := `[1765087500,"2.5"],[1765087800,"3"]`
+		if isFresh { // every step of the range, the newest 10 min late
+			st, _ := strconv.ParseInt(r.FormValue("start"), 10, 64)
+			e, _ := strconv.ParseInt(r.FormValue("end"), 10, 64)
+			var b strings.Builder
+			for ts := st; ts <= e-600; ts += 300 {
+				fmt.Fprintf(&b, `[%d,"3"],`, ts)
+			}
+			vals = strings.TrimSuffix(b.String(), ",")
+		}
+		fmt.Fprintf(w, `{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"vm":"db\"01"},"values":[%s]}]}}`, vals)
 	}))
 	defer vm.Close()
 	snaps := &Snapshots{}
@@ -157,8 +178,22 @@ func TestLatency(t *testing.T) {
 		t.Errorf("series %+v", out)
 	}
 	// vCenter + name: no snapshot here, so no name-only fallback (vc="").
-	if !queries[`max(sanset_vm_write_latency_ms{vc="vc-a",vm="db\"01"})`] {
+	// Every sample of the step counts (avg over exactly the step).
+	if !queries[`max(avg_over_time(sanset_vm_write_latency_ms{vc="vc-a",vm="db\"01"}[5m0s]))`] {
 		t.Errorf("query not escaped: %v", queries)
+	}
+	// The answer ends a year ago: short, asked again past the cache.
+	if nocache == 0 {
+		t.Error("a short answer was not asked again with nocache=1")
+	}
+	mu.Lock()
+	fresh, nocache = true, 0
+	mu.Unlock()
+	if code := get(t, h, `/api/vms/vc-a/db%2201/latency?range=1h`, &out); code != 200 {
+		t.Fatalf("code %d", code)
+	}
+	if nocache != 0 {
+		t.Errorf("a fresh answer was asked again past the cache (%d queries)", nocache)
 	}
 }
 

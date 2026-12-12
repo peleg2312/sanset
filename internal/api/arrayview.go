@@ -38,19 +38,21 @@ const vmMax5Suffix = "_max5"
 // vmMax5Series are the averages that get one.
 var vmMax5Series = []string{"sanset_vm_read_iops", "sanset_vm_write_iops", "sanset_vm_read_kbps", "sanset_vm_write_kbps"}
 
-// vmSeriesQuery is the VM chart's query of metric m: the value at each
-// step, except that a peak, or a _max5 fallback, is the highest in the step
-// (with steps over 5 minutes a sample would skip the worst moments).
+// vmSeriesQuery is the VM chart's query of metric m: every sample of each
+// step counts, through a rollup over exactly that step, (t-step, t]: the
+// average of an average, and the highest of a peak or a _max5 fallback.
+// A bare max(m) took one sample per step through VictoriaMetrics' own
+// lookback, which reaches past the step: at an Aria -> vCenter switch it
+// kept picking Aria's stale last value, and a step with no sample yet
+// repeated the previous step's.
 func vmSeriesQuery(m, sel string, step time.Duration) string {
 	if base, ok := strings.CutSuffix(m, vmMax5Suffix); ok {
 		return fmt.Sprintf("max(max_over_time(%s%s[%s]))", base, sel, step)
 	}
 	if strings.HasSuffix(m, "_peak") || strings.Contains(m, "_peak_") {
-		if step > 5*time.Minute {
-			return fmt.Sprintf("max(max_over_time(%s%s[%s]))", m, sel, step)
-		}
+		return fmt.Sprintf("max(max_over_time(%s%s[%s]))", m, sel, step)
 	}
-	return fmt.Sprintf("max(%s%s)", m, sel)
+	return fmt.Sprintf("max(avg_over_time(%s%s[%s]))", m, sel, step)
 }
 
 // vmChartNames are the VM chart's series for a step: the averages and peaks,
