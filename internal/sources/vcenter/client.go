@@ -19,6 +19,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -130,9 +131,12 @@ func (c *Client) session(ctx context.Context) (*vim25.Client, int, error) {
 			return nil, 0, err
 		}
 		c.about = v.ServiceContent.About
-		// Speak the server's own API version (6.7.3, 7.0.3.0, 8.0.3.0 ...).
+		// Speak the server's own API version (6.7.3, 7.0.3.0, 8.0.3.0 ...),
+		// capped at the newest one this build's library knows: a newer
+		// vCenter (9.2 when the library knows 9.1) still answers the older
+		// version, and never sends object types the decoder cannot read.
 		if av := c.about.ApiVersion; av != "" {
-			c.sc.Version = av
+			c.sc.Version = speakVersion(av, vim25.Version)
 		}
 		c.vim = v
 	}
@@ -217,4 +221,43 @@ func (c *Client) content() types.ServiceContent {
 		return types.ServiceContent{}
 	}
 	return c.vim.ServiceContent
+}
+
+// speakVersion is the API version to ask in: the server's, or the library's
+// when the server is newer. Versions compare part by part as numbers
+// (6.7.3 < 7.0.3.0 < 8.0.3.0 < 9.0.0.0 < 9.1.0.0); an unreadable server
+// version is kept as it is.
+func speakVersion(server, lib string) string {
+	if cmpVersion(server, lib) > 0 {
+		return lib
+	}
+	return server
+}
+
+func cmpVersion(a, b string) int {
+	pa, pb := strings.Split(strings.TrimSpace(a), "."), strings.Split(strings.TrimSpace(b), ".")
+	for i := 0; i < len(pa) || i < len(pb); i++ {
+		x, y := 0, 0
+		if i < len(pa) {
+			n, err := strconv.Atoi(pa[i])
+			if err != nil {
+				return 0
+			}
+			x = n
+		}
+		if i < len(pb) {
+			n, err := strconv.Atoi(pb[i])
+			if err != nil {
+				return 0
+			}
+			y = n
+		}
+		if x != y {
+			if x < y {
+				return -1
+			}
+			return 1
+		}
+	}
+	return 0
 }
