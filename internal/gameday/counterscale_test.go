@@ -33,3 +33,36 @@ func TestCounterScale(t *testing.T) {
 		t.Fatalf("5-minute TxWait reads %.1f%%, want the game's 18%%", pct)
 	}
 }
+
+// The top ports' TxWait over 1h or 24h is a sum of 15-minute steps
+// (sum_over_time(...[1h:15m])): it holds as many steps as the game has run
+// in the window, so 1h reads the game's 18% like the Congestion page.
+func TestCounterScaleSubquery(t *testing.T) {
+	st := time.Unix(100_000, 0)
+	o := &Overlay{Rules: []Rule{port("sanset_mds_port_txwait_total", "mds-a01", "fc9/40", txwaitTicks(18))}, Start: st}
+	for _, c := range []struct {
+		win     string
+		d       time.Duration
+		ran     time.Duration
+		wantPct float64
+	}{
+		{"1h", time.Hour, 2 * time.Hour, 18},
+		{"1h", time.Hour, 30 * time.Minute, 9},
+		{"24h", 24 * time.Hour, 2 * time.Hour, 18.0 * 2 / 24},
+		{"1d", 24 * time.Hour, 2 * time.Hour, 18.0 * 2 / 24},
+	} {
+		q := `max by (instance, port) (sum_over_time((increase(sanset_mds_port_txwait_total[15m]) <= 1e9)[` + c.win + `:15m]))`
+		at := st.Add(c.ran)
+		ser := o.Apply(q, []metrics.Series{{Labels: map[string]string{"instance": "mds-a01", "port": "fc9/40"}, Points: [][2]float64{{float64(at.Unix()), 0}}}}, at, at, time.Minute)
+		if pct := ser[0].Points[0][1] * 2.5e-6 / c.d.Seconds() * 100; math.Abs(pct-c.wantPct) > 0.01 {
+			t.Errorf("%s after %s: %.2f%%, want %.2f%%", c.win, c.ran, pct, c.wantPct)
+		}
+	}
+	// a 24-hour worst 15 minutes is one step
+	q := `max by (instance, port) (max_over_time((increase(sanset_mds_port_txwait_total[15m]) <= 1e9)[24h:15m]))`
+	at := st.Add(2 * time.Hour)
+	ser := o.Apply(q, []metrics.Series{{Labels: map[string]string{"instance": "mds-a01", "port": "fc9/40"}, Points: [][2]float64{{float64(at.Unix()), 0}}}}, at, at, time.Minute)
+	if pct := ser[0].Points[0][1] * 2.5e-6 / 900 * 100; math.Abs(pct-18) > 0.01 {
+		t.Errorf("peak: %.2f%%, want 18%%", pct)
+	}
+}

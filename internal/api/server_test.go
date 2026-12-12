@@ -108,6 +108,10 @@ func TestEndpoints(t *testing.T) {
 	if code := get(t, h, "/api/impact?kind=rack&value=x", nil); code != 400 {
 		t.Errorf("bad impact kind: %d", code)
 	}
+	// kind=portchannel is kind=port (a port-channel is a port of its switch): not refused as a kind
+	if code := get(t, h, "/api/impact?kind=portchannel&value=nosw/port-channel9", nil); code == 400 {
+		t.Errorf("impact kind=portchannel refused: %d", code)
+	}
 	if code := get(t, h, "/api/fabric/nope", nil); code != 404 {
 		t.Errorf("missing switch: %d", code)
 	}

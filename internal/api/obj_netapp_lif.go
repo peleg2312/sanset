@@ -152,15 +152,7 @@ func objNetAppLIF(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 			Href: portHref(rowStr(r, "switch"), rowStr(r, "port"))})
 		p.Up = append(p.Up, ObjLink{Kind: "Switch port", Name: rowStr(r, "switch") + " " + rowStr(r, "port"), Href: portHref(rowStr(r, "switch"), rowStr(r, "port"))})
 	}
-	zr := zonesWith(ctx, t, l.WWPN)
-	zt := ObjTable{Key: "zones", Title: "Zones it is in", Total: len(zr), Cols: []ObjCol{{Key: "zone", Label: "Zone"}, {Key: "fab", Label: "Fabric"}, {Key: "vsan", Label: "VSAN", Unit: "count"}, {Key: "n", Label: "Members", Unit: "count"}}}
-	for _, r := range zr {
-		zt.Rows = append(zt.Rows, ObjRow{Cells: []ObjCell{cLink(rowStr(r, "name"), zoneHref(rowStr(r, "fabric"), rowInt(r, "vsan"), rowStr(r, "site"), rowStr(r, "name"))),
-			cText(rowStr(r, "fabric")), cNum(rowFloat(r, "vsan")), cNum(rowFloat(r, "members"))}})
-	}
-	if len(zt.Rows) > 300 {
-		zt.Rows = zt.Rows[:300]
-	}
+	zt := objZonesTable(ctx, t, l.WWPN, "Zones it is in")
 
 	// Who reaches it: initiators zoned with it, and the igroups that hold them.
 	inits := zonedInitiators(ctx, t, l.WWPN)
