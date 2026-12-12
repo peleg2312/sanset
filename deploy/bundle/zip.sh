@@ -52,7 +52,9 @@ sed -e "s|__VERSION__|$v|g" -e "s|__BUNDLE_SIZE__|$size MB|g" -e "s|__K3S__|$k3s
   deploy/bundle/README-FIRST.html > "$d/README-FIRST.html"
 if grep -q '__[A-Z_]*__' "$d/README-FIRST.html"; then echo "zip.sh: README-FIRST.html has an unfilled field" >&2; exit 1; fi
 
-(cd "$d" && find . -type f ! -name SHA256SUMS -printf '%P\n' | LC_ALL=C sort | xargs -d '\n' sha256sum > SHA256SUMS)
+# Hash first, then write: SHA256SUMS is not created while find walks the folder.
+sums=$(cd "$d" && find . -type f ! -name SHA256SUMS -printf '%P\n' | LC_ALL=C sort | xargs -d '\n' sha256sum)
+printf '%s\n' "$sums" > "$d/SHA256SUMS"
 mkdir -p "$out"
 zipf=$(cd "$out" && pwd)/sanset-install-$v.zip
 rm -f "$zipf"

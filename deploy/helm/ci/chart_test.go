@@ -1,6 +1,7 @@
 package ci
 
 import (
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -196,7 +197,9 @@ func TestVmauthSignIn(t *testing.T) {
 	want := []string{"/api/v1/query", "/api/v1/query_range", "/api/v1/series", "/api/v1/labels", "/api/v1/label/[^/]+/values", "/api/v1/metadata", "/api/v1/status/buildinfo"}
 	checkPaths := func(who string, u authUser) {
 		t.Helper()
-		if len(u.URLMap) != 1 {
+		// The shared route, then one /replica/<i>/ route per VictoriaMetrics
+		// replica (2 by default) for SANset's reads when replica 0 is behind.
+		if len(u.URLMap) != 3 {
 			t.Fatalf("%s: url_map %+v", who, u.URLMap)
 		}
 		got := strings.Join(u.URLMap[0].SrcPaths, " ")
@@ -205,9 +208,16 @@ func TestVmauthSignIn(t *testing.T) {
 				t.Errorf("%s: %s not routed (Grafana needs it)", who, p)
 			}
 		}
-		for _, p := range u.URLMap[0].SrcPaths {
-			if strings.Contains(p, "export") || strings.Contains(p, "import") || strings.Contains(p, "write") || strings.Contains(p, "admin") || strings.Contains(p, ".+") || strings.Contains(p, "tsdb") {
-				t.Errorf("%s: %s routed", who, p)
+		for i, r := range u.URLMap[1:] {
+			if w := fmt.Sprintf("/replica/%d/api/v1/query /replica/%d/api/v1/query_range", i, i); strings.Join(r.SrcPaths, " ") != w {
+				t.Errorf("%s: replica route %d is %v, want %s", who, i, r.SrcPaths, w)
+			}
+		}
+		for _, r := range u.URLMap {
+			for _, p := range r.SrcPaths {
+				if strings.Contains(p, "export") || strings.Contains(p, "import") || strings.Contains(p, "write") || strings.Contains(p, "admin") || strings.Contains(p, ".+") || strings.Contains(p, "tsdb") {
+					t.Errorf("%s: %s routed", who, p)
+				}
 			}
 		}
 	}
