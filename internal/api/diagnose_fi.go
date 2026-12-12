@@ -31,6 +31,9 @@ type fiDiag struct {
 	faults                    map[string]string      // item name -> its first open fault in full, for the verdict
 	land                      map[string][][2]string // domain/side -> MDS switch and port its lane's uplinks land on
 	mUtil, mUtilPk, mTW, mCRC map[string]float64     // MDS side, by switch/port
+	// blades: the blade side of each vHBA on the paths (VIC, IOM host
+	// port, the chassis' FI server ports; fi_server.go), by WWPN.
+	blades map[string]*BladeLink
 }
 
 // fiQueries starts the FI step's reads in q (one goroutine: the UCS
@@ -66,6 +69,13 @@ func (s *Server) fiQueries(q *queries, t *topology.Snapshot, d *topology.VMDetai
 			return v
 		}
 		fis := s.fiHealth(q.ctx, paths, try)
+		var keys []bladeKey
+		for _, p := range paths {
+			if p.UCSServer != "" {
+				keys = append(keys, bladeKey{WWPN: p.WWPN, Domain: p.UCSDomain, Side: p.FISide, Server: p.UCSServer})
+			}
+		}
+		blades := bladeLinks(try, keys)
 		// Where each lane's uplinks (or port-channel) land on the MDS.
 		ports := map[[2]string]bool{}
 		if t != nil {
@@ -115,7 +125,7 @@ func (s *Server) fiQueries(q *queries, t *topology.Snapshot, d *topology.VMDetai
 			)
 		}
 		q.mu.Lock()
-		fd.fis = fis
+		fd.fis, fd.blades = fis, blades
 		q.mu.Unlock()
 	}()
 	return fd
@@ -229,6 +239,7 @@ func (fd *fiDiag) items() []DiagItem {
 			fd.faults[name] = faultText(other[0])
 		}
 		checks = append(checks, fc)
+		checks = append(checks, fd.bladeChecks(h)...)
 		sub := "uplinks " + strings.Join(h.Uplinks, ", ")
 		if h.PortChannel != "" {
 			sub = fmt.Sprintf("SAN port-channel %s (%d uplinks)", h.PortChannel, len(h.Uplinks))
@@ -252,6 +263,13 @@ func (fd *fiDiag) notCollected() []string {
 	stats := false
 	for _, h := range fd.fis {
 		stats = stats || h.Util != nil || h.Errors != nil
+	}
+	bstats := false
+	for _, b := range fd.blades {
+		bstats = bstats || b.StatsAvailable
+	}
+	if len(fd.blades) > 0 && !bstats {
+		out = append(out, "UCS counters of the blade side (VIC vHBA, IOM host port, FI server ports): the source keeps none (UCS Central 2.0 and later), so only their up/down state is checked; a UCS Manager source per domain gives them.")
 	}
 	if !stats {
 		out = append(out, "UCS port counters for the FI uplinks: the source keeps none (UCS Central 2.0 and later), so their load and errors are read at the MDS port each uplink lands on.")
@@ -330,6 +348,15 @@ func fiVerdict(fd *fiDiag, slow bool, find func(k, label string, states ...strin
 				"Replace or reseat the SFP or cable. If the port is in a port-channel, shutting that one member moves its traffic to the others.")
 		}
 	}
+	for _, label := range []string{"Blade link errors", "Chassis links to this FI", "Errors on the chassis' FI server ports"} {
+		if it, c := find("fi", label, "bad"); it != nil {
+			set("fi", "fi-server-link", fmt.Sprintf("The blade side of %s loses frames: %s", it.Name, c.Note),
+				"Between the host's VIC adapter and the fabric interconnect (the blade's backplane lane, its IOM and the IOM's cables to the FI server ports) UCS counts errors or a link down on this VM's path. The MDS never sees this segment, so the switch ports look clean; the HBA on this side is slow while the other one is fine.",
+				"In UCS Manager open the chassis' IOM on this side (Equipment > Chassis > IO Modules): host port and fabric port errors, and the FI server ports (Equipment > Fabric Interconnects > Ethernet ports, server role).",
+				"A host port or VIC with errors: reseat the blade, or move the vHBA to the other VIC port; an IOM fabric port or FI server port: check that cable and its optic.",
+				"Until fixed, mark the host's paths on this HBA standby if the other fabric has room.")
+		}
+	}
 	if it, c := find("fi", "Open UCS faults", "bad"); it != nil {
 		sev := "major"
 		if strings.Contains(c.Note, "(critical)") {
@@ -344,4 +371,114 @@ func fiVerdict(fd *fiDiag, slow bool, find func(k, label string, states ...strin
 			"Open the fault in UCS Manager (Admin > Faults) and follow its recommended action.",
 			"Check the port's SFP and cable, and on the MDS the port it lands on (show interface, show port-channel summary).")
 	}
+}
+
+// bladeChecks are the FI step's checks of the blade side of the vHBAs on
+// FI h: errors on the VIC and IOM host port, the chassis' links to the FI
+// (up, errors, load). Nothing when no vHBA's server is known.
+func (fd *fiDiag) bladeChecks(h FIHealth) []Check {
+	var bs []*BladeLink
+	for _, b := range fd.blades {
+		if b.Domain == h.Domain && b.Side == h.Side {
+			bs = append(bs, b)
+		}
+	}
+	if len(bs) == 0 {
+		return nil
+	}
+	sort.Slice(bs, func(i, j int) bool { return bs[i].Server+bs[i].WWPN < bs[j].Server+bs[j].WWPN })
+	var errs, linkErr, util *float64
+	worst, worstLink := "", ""
+	var worstV float64 = -1
+	links, up := 0, 0
+	seenChassis := map[string]bool{}
+	for _, b := range bs {
+		if e := b.bladeErrors(); e != nil {
+			if errs == nil {
+				errs = new(float64)
+			}
+			*errs += *e
+			if *e > worstV {
+				worstV = *e
+				var parts []string
+				if b.HostPortErrors != nil && *b.HostPortErrors > 0 {
+					parts = append(parts, fmt.Sprintf("IOM %s host port %s: %s", b.IOM, b.HostPort, num(b.HostPortErrors)))
+				}
+				if v := sumPtr(b.VHBAErrors, b.VHBADropped); v != nil && *v > 0 {
+					parts = append(parts, "VIC vHBA …"+tail(b.WWPN, 5)+": "+num(v))
+				}
+				worst = b.Server
+				if len(parts) > 0 {
+					worst += " (" + strings.Join(parts, "; ") + ")"
+				}
+			}
+		}
+		key := b.Chassis + "/" + b.IOM
+		if seenChassis[key] {
+			continue
+		}
+		seenChassis[key] = true
+		links, up = links+b.Links, up+b.LinksUp
+		if b.LinkErrors != nil {
+			if linkErr == nil {
+				linkErr = new(float64)
+			}
+			*linkErr += *b.LinkErrors
+			if *b.LinkErrors > 0 {
+				worstLink = b.Chassis
+			}
+		}
+		if b.LinkUtil != nil && (util == nil || *b.LinkUtil > *util) {
+			x := *b.LinkUtil
+			util = &x
+		}
+	}
+	noStats := "UCS Central keeps no counters for the blade side; a UCS Manager source per domain gives them"
+	be := limitCheck("Blade link errors, last hour (VIC and IOM host port)", "count", errs, nil, fiErrWarn, fiErrBad)
+	switch {
+	case be.State == "nodata":
+		be.Note = noStats
+	case be.State == "bad" || be.State == "warn":
+		be.Note = worst
+	}
+	down := float64(links - up)
+	lc := Check{Label: "Chassis links to this FI down (IOM to FI server port)", Unit: "count", State: "nodata", Note: "UCS reports no server ports for this chassis"}
+	if links > 0 {
+		lc = limitCheck("Chassis links to this FI down (IOM to FI server port)", "count", &down, nil, 1, float64(links))
+		if down > 0 {
+			lc.Note = fmt.Sprintf("%d of %d links of %s down", int(down), links, strings.Join(chassisNames(seenChassis), ", "))
+		}
+	}
+	se := limitCheck("Errors on the chassis' FI server ports, last hour", "count", linkErr, nil, fiErrWarn, fiErrBad)
+	if se.State == "nodata" {
+		se.Note = noStats
+	} else if worstLink != "" && (se.State == "bad" || se.State == "warn") {
+		se.Note = "the links of " + worstLink + ": IOM fabric ports or FI server ports, a cable or optic between them"
+	}
+	pct := func(v *float64) *float64 {
+		if v == nil {
+			return nil
+		}
+		x := *v * 100
+		return &x
+	}
+	su := limitCheck("Utilisation of the chassis' FI server ports", "%", pct(util), nil, lim().PortWarn, lim().PortBad)
+	if su.State == "nodata" {
+		su.Note = noStats
+	}
+	return []Check{be, lc, se, su}
+}
+
+// chassisNames lists "chassis-1 IOM 1" of chassis/iom keys.
+func chassisNames(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		c, iom, _ := strings.Cut(k, "/")
+		if iom != "" {
+			c += " IOM " + iom
+		}
+		out = append(out, c)
+	}
+	sort.Strings(out)
+	return out
 }

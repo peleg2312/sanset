@@ -1,0 +1,4 @@
+<configResolveClass cookie="c1" response="yes" classId="etherServerIntFIo"><outConfigs>
+<etherServerIntFIo dn="compute/sys-1008/chassis-1/slot-1/host/port-1" peerDn="compute/sys-1008/chassis-1/blade-1/adaptor-1/ext-eth-1" operState="up"/>
+<etherServerIntFIo dn="compute/sys-1008/chassis-1/slot-2/host/port-1" peerDn="compute/sys-1008/chassis-1/blade-1/adaptor-1/ext-eth-2" operState="up"/>
+</outConfigs></configResolveClass>

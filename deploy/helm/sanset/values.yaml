@@ -406,6 +406,13 @@ harvest:
   # object out of RestPerf and ZapiPerf: one rows call per cluster per 5 min
   # less; NVMe datastores then show capacity and paths but no IOPS or latency.
   namespacePerf: true
+  # Per-disk busy and latency (perfObjects.Disk: sanset_disk.yaml): the
+  # aggregate page's disk table and "which disk is slow" (disk_busy,
+  # disk_user_read_latency, disk_user_write_latency with disk, raid_group,
+  # aggr, node). The same rows call Harvest's stock Disk template makes (no
+  # call added); more series (3 per disk partition). false: Harvest's stock
+  # disk.yaml (aggregate averages and max only; the table says "not exported").
+  diskPerDisk: true
   perfObjects:
     FCP: fcp.yaml
     LIF: lif.yaml
@@ -432,7 +439,10 @@ harvest:
     # templates, on by default in a site's Harvest too. Node above already
     # brings node_cpu_domain_busy; FCP the port link-error counters.
     WAFL: wafl.yaml
-    Disk: disk.yaml
+    # SANset's trimmed copy of Harvest's RestPerf Disk template (in the chart),
+    # export_data on; ZapiPerf clusters use the stock disk.yaml. Off:
+    # harvest.diskPerDisk: false.
+    Disk: sanset_disk.yaml
   # - name: ontap01
   #   addr: ontap01.example.local
   #   caFile: ontap-ca.pem                # optional, overrides harvest.caFile

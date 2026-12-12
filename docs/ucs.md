@@ -71,6 +71,95 @@ tables `ucs_uplink_info`, `ucs_pcs`, `ucs_pins` (absent in older snapshots).
 sansim: `-fault ucs-fi` plants a down uplink with a fault, a busy FI and CRC
 errors; `-fault ucs-no-stats` answers like Central 2.0+.
 
+## Server ports, IOMs and VIC (the blade side of each path, 2026-12-12)
+
+Between a blade's VIC adapter and the FI the FC traffic is FCoE on UCS's own
+Ethernet: VIC -> IOM host (backplane) port -> IOM fabric port -> cable -> FI
+server port. The MDS never sees this segment, so a "one HBA slow" with clean
+switch ports (game day one-eye-shut) is read here. On by default per source
+(`ucs: {server_ports: false}` turns it off; docs/config.md).
+
+| Data | Class (ucsmsdk) | How often | UCS Central | UCS Manager |
+|---|---|---|---|---|
+| IOM (or FEX) fabric ports: chassis, IOM slot, port, state, speed, and the FI server port at the other end of the cable (`peerDn`, else `peerSlotId`/`peerPortId`) | `etherSwitchIntFIo` | hourly, with the inventory | yes (inventory class) | yes |
+| IOM host ports: which blade adaptor port (`peerDn` `.../chassis-1/blade-3/adaptor-1/ext-eth-1`) is on which IOM port | `etherServerIntFIo` | hourly | yes | yes |
+| vHBA to VIC interface (`.../adaptor-1/host-fc-1`), so VIC counters name their WWPN | Central: the `adaptorHostFcIf` dn it reads anyway; Manager: `adaptorHostFcIf` (1 more hourly call) | hourly | yes | yes |
+| Errors: FCS (CRC), rcv, xmit, outDiscard of FI server ports, IOM fabric and host ports | `etherErrStats`, `inFilter` wcard dn `(switch-ether\|/fabric\|/host)/` | every 5 min | **no**: Central 2.0 removed statistics (as `fcStats`) | yes |
+| Load: totalBytes sent by the FI server port (toward the IOM) and by the IOM fabric port (toward the FI): both directions of each link | `etherTxStats`, wcard dn `(switch-ether\|/fabric)/` | every 5 min | **no** | yes |
+| VIC per vHBA: bytes, errors and drops in and out | `adaptorVnicStats`, wcard dn `/host-fc-` | every 5 min | **no** | yes |
+
+The counters are asked every 5 minutes only when the hourly read got them
+(as `fcStats`): on a Central that has no statistics `etherErrStats` is asked
+at its 5 data managers once an hour (then remembered absent for the hour;
+classes.go) and the other two are not asked: 5 calls an hour, never a
+5-minute call. **On UCS Central the server
+ports, IOM host ports and their up/down state are read; the counters need a
+UCS Manager**: add one source per domain with `ucs: {mode: manager}` (url the
+domain's UCS Manager VIP, the same read-only user) next to the Central
+source. Both can run: the manager source names its domain by the source name,
+so name it as Central names the domain to see its counters on the same pages.
+The probe says "server-port, IOM and VIC counters ... NOT available from this
+source" on a Central without them.
+
+FI server ports that no IOM fabric port names (uplinks, appliance ports) and
+IOM host ports with no blade (empty slots) are left out. Rack servers behind
+a FEX are read the same way (`fex-<n>` as the chassis); a rack server cabled
+straight to an FI has no IOM and shows its VIC counters only.
+
+Metrics (labels `instance` = UCS domain, `source`; samples carry UCS's
+`timeCollected`; the states are re-sent every 5 minutes):
+
+- `sanset_ucs_server_port_up`, `sanset_ucs_server_port_speed_gbps` {`fi`, `port`
+  (FI server port `1/17`), `chassis`, `iom`, `iom_port`};
+- `sanset_ucs_server_port_<crc_errors|rx_errors|tx_errors|out_discards|tx_bytes>_total`
+  {`fi`, `port`, `chassis`, `iom`} (the FI end of the link);
+- `sanset_ucs_iom_port_up` {`fi`, `chassis`, `iom`, `port`, `kind="host"`, `server`};
+  `sanset_ucs_iom_port_<crc_errors|rx_errors|tx_errors|out_discards|tx_bytes>_total`
+  {`fi`, `chassis`, `iom`, `port`, `kind` = `fabric` (the IOM end of a
+  link) or `host` (with `server`)};
+- `sanset_ucs_vhba_<rx_bytes|tx_bytes|rx_errors|tx_errors|rx_dropped|tx_dropped>_total`
+  {`fi`, `server`, `vhba`, `wwpn`};
+- `sanset_ucs_server_stats_available` {`instance` = source}: 1 when the
+  hourly read got counters.
+
+Series at site scale (about 320 chassis, 2,540 blades, 10,000 vHBAs, UCS
+Manager sources): about 2,600 links x 7 + 5,100 host ports x 5 + 10,000 vHBAs
+x 6, about 103k; with UCS Central only, the states: about 8k.
+
+Where it shows:
+
+- **FI page**: "Server ports" (FI port, chassis, IOM port, state, speed;
+  with counters load and errors in the last hour at both ends), worst first.
+- **UCS domain page** (`/fabric/fi/<domain>`): per FI "n of m server ports
+  up (k chassis), errors 1h", linking to that table.
+- **Host page**, tab Paths: "Blade side of each HBA": VIC errors and drops
+  (1 h) and traffic, the IOM host port and its errors, the chassis' links to
+  the FI (up, busiest, errors). `GET /api/hosts/{vc}/{name}/ucs-links`.
+- **Why-is-it-slow, FI step**: four checks per FI of the VM's paths:
+  "Blade link errors, last hour (VIC and IOM host port)", "Chassis links to
+  this FI down", "Errors on the chassis' FI server ports, last hour",
+  "Utilisation of the chassis' FI server ports"; cause `fi-server-link`
+  (docs/diagnosis.md). A blade is found by `ucs_vhbas.server` (no new
+  topology table: `PathRow.UCSServer`, `HBAHop.Server`).
+
+Calls (docs/source-load.md), in the same session as the rest: UCS Manager
++6 hourly (3 state classes, 3 counter classes) and +3 per 5 minutes; UCS
+Central without statistics +7 hourly (2 state classes, `etherErrStats` at 5
+data managers) and none per 5 minutes; a Central that does answer counters
+(as sansim's) +5 hourly and +3 per 5 minutes. sansim serves all of
+them on its Central (`-fault ucs-no-stats` answers no counters, as Central
+2.0+; `-fault ucs-server-link` plants CRC errors on the first host's IOM 1
+host port and receive errors on its VIC host-fc-1).
+
+Assumptions to check with the probe (field check table: `etherSwitchIntFIo.peerDn`,
+`etherServerIntFIo.peerDn`, `etherErrStats.fcs`, `etherTxStats.totalBytes`,
+`adaptorVnicStats.errorsRx`): class and attribute names are from the UCS
+Manager object model; the dn layouts `chassis-<n>/slot-<n>/(fabric|host)/port-<n>`
+and `switch-<A|B>/slot-<n>/switch-ether/port-<n>` (under `compute/sys-<id>/`
+on Central); that Central answers `etherSwitchIntFIo` and `etherServerIntFIo`
+from its inventory; and that a wcard `inFilter` works on the stats classes
+(if not, every port is answered and the unknown ones are dropped here).
+
 ## Assumptions to check
 
 `sanset probe` checks each of these keys in its field check table (found / empty / MISSING). See docs/site-day.md.

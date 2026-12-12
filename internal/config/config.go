@@ -580,7 +580,20 @@ type UCSOptions struct {
 	// Endpoint is the XML API path: "/xmlIM/central-mgr" on UCS Central,
 	// "/nuova" on UCS Manager. Leave empty for the default of the mode.
 	Endpoint string `yaml:"endpoint,omitempty"`
+	// ServerPorts reads the blade side of each vHBA's path (docs/ucs.md,
+	// "Server ports, IOMs and VIC"): hourly the IOM fabric ports with the FI
+	// server port each is cabled to (etherSwitchIntFIo) and the IOM host
+	// ports with the blade behind each (etherServerIntFIo); every 5 minutes,
+	// only when the hourly read got them, their error and byte counters and
+	// the VIC vHBA counters (etherErrStats, etherTxStats, adaptorVnicStats):
+	// 2 calls an hour and 3 per 5 minutes. UCS Central 2.0+ keeps no
+	// statistics: there only the states are read; point a mode: manager
+	// source at each domain's UCS Manager for the counters. Default on.
+	ServerPorts *bool `yaml:"server_ports,omitempty"`
 }
+
+// ServerPortsOn: the server-port, IOM and VIC reads are on (the default).
+func (o UCSOptions) ServerPortsOn() bool { return o.ServerPorts == nil || *o.ServerPorts }
 
 // UCS modes.
 const (

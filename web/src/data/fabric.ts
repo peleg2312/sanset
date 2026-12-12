@@ -26,7 +26,16 @@ export type FIDetail = { Domain: string; Side: string; Site: string; Peer: strin
   /** UCS Central cannot see this domain now: the numbers are the last good read, kept since StaleSince. */
   Stale?: boolean; StaleReason?: string; StaleSince?: string;
   Uplinks: FIUplink[] | null; PortChannels: FIPortChannel[] | null; VHBAs: FIVHBA[] | null;
-  Numbers: Record<string, FIPortNumbers> | null; Faults: FIFault[] | null; StatsAvailable: boolean; Notes: string[] | null };
+  Numbers: Record<string, FIPortNumbers> | null; Faults: FIFault[] | null; StatsAvailable: boolean; Notes: string[] | null;
+  /** The FI's server ports (each the cable to one IOM fabric port of a chassis); ServerStats: their counters are known (UCS Manager), else states only. */
+  ServerPorts?: FIServerPort[] | null; ServerStats?: boolean };
+/** One FI server port: the link from the FI to IOM IOMPort of Chassis. Util 0..1 (busier direction, 15 min), Errors in the last hour at both ends. */
+export type FIServerPort = { Port: string; Chassis: string; IOM: string; IOMPort: string; Up: boolean; Speed: number; Util?: number; Errors?: number };
+/** The blade side of one vHBA (GET /api/hosts/{vc}/{name}/ucs-links): VIC counters, the IOM host port, the chassis' links to its FI. */
+export type BladeLink = { WWPN: string; Domain: string; Side: string; Server: string; Chassis?: string; IOM?: string; HostPort?: string; HostPortUp?: boolean;
+  HostPortErrors?: number; VHBAErrors?: number; VHBADropped?: number; VHBARxBps?: number; VHBATxBps?: number;
+  Links: number; LinksUp: number; LinkUtil?: number; LinkErrors?: number; StatsAvailable: boolean };
+export type HostBladeLinks = { Links: BladeLink[]; Notes?: string[] | null };
 /** The FI step of a VM's or host's SAN path (HopHealth.FIs). Util 0..1 and Errors (last hour) from UCS counters. */
 export type FIHealth = { Domain: string; Side: string; PortChannel?: string; Uplinks: string[] | null; Down: string[] | null;
   Faults: FIFault[] | null; Util: number | null; Errors: number | null;

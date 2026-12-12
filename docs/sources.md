@@ -172,6 +172,18 @@ Read-only, inside calls SANset already makes; no new call. Each is a field a gam
 | Harvest | `fc_lif_labels{state}` | Harvest's own poll (SANset's fc_lif template) | read live by the LIF, node and SVM pages and the diagnosis' target-port step |
 | Harvest | per-disk `disk_busy`, `disk_user_read_latency`, `disk_user_write_latency` | Harvest's Disk template; the stock template has `export_data: false` (only the aggregate's Aggregator and Max numbers are exported). The aggregate page shows the per-disk table when the series exist and says so when not | no SANset call |
 
+### Approved after review (2026-12-12)
+
+Two reads left for review above were approved and are in:
+
+| Source | What | Calls | Series |
+|---|---|---|---|
+| UCS (`ucs.server_ports`, default on; docs/ucs.md "Server ports, IOMs and VIC") | Hourly `etherSwitchIntFIo` (IOM fabric port to FI server port) and `etherServerIntFIo` (IOM host port to blade), plus `adaptorHostFcIf` on UCS Manager; every 5 min, only where the hourly read got counters, `etherErrStats`, `etherTxStats`, `adaptorVnicStats`, each `inFilter`-ed by dn to server ports, IOM ports and host-fc interfaces | UCS Manager +6 an hour and +3 per 5 min; UCS Central without statistics +7 an hour (`etherErrStats` asked at its 5 data managers once, the other two counter classes not at all) and +0 per 5 min; same session | `sanset_ucs_server_port_*`, `sanset_ucs_iom_port_*`, `sanset_ucs_vhba_*`, `sanset_ucs_server_stats_available` |
+| Harvest RestPerf Disk (chart `harvest.perfObjects.Disk: sanset_disk.yaml`, `harvest.diskPerDisk`, default on; docs/vendor/harvest.md) | Harvest's Disk template trimmed to `disk_busy_percent => busy`, `user_read_latency`, `user_write_latency` with labels disk, partition, node, raid_group (aggr, plex, raid split from it), `export_data: true`; Aggregator and Max kept (aggr_disk_busy, aggr_disk_max_busy); Disk plugin (shelves, fans, power) dropped | no call added: the same `disk:constituent` rows call per 5 min the stock template makes; the Disk plugin's hourly shelf calls are gone | `disk_busy`, `disk_user_read_latency`, `disk_user_write_latency` per disk partition (3 each) |
+
+UCS Central 2.0+ keeps no statistics: on Central the server ports and IOM host ports are read with their state only; the
+counters need a `mode: manager` source per UCS Manager domain (docs/ucs.md).
+
 Left for review (each needs a call SANset does not make today, or a schema change):
 
 - **vCenter `VmReconfiguredEvent`** (who changed a VM's disk limit or CPU limit, and when): `EventManager.CreateCollectorForEvents`
@@ -182,9 +194,5 @@ Left for review (each needs a call SANset does not make today, or a schema chang
   already (`config.storageDevice.multipathInfo`); keeping the target number of each HBA-to-array-port pair in the export's
   `fc_paths` (`"target": 1`) and in the topology's `esx_its` maps T exactly. Today the log step maps by HBA and lists every
   array port that HBA reaches ("vmhba3 T0 = one of FA-2D:4, FA-3D:4"). Needs a field in the export and a column in esx_its.
-- **UCS server-port and IOM counters** (IOM-to-FI link errors behind one blade's vHBA): `etherServerIntFIo` state and
-  `etherErrStats` / `etherLossStats` of the server ports, `configResolveClass` per class, hourly for state and every
-  5 minutes for counters filtered to the server ports carrying vHBAs: 2-3 new calls per cycle per UCS Central. UCS Central
-  may not answer stats classes at all (as with `fcStats`); probe first.
 - **PowerFlex SDS join time**: the REST API reports no join time; the "SDS added" row needs the topology change history to
   diff the SDS list (`pflex_sds`) between builds (internal/topology/changes.go).
