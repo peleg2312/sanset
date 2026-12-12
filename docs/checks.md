@@ -29,6 +29,7 @@ Page: **Health checks** (`/checks`). API: `GET /api/checks?area=`,
 | zone_no_target | warning | zone with one member, or only initiators (ESXi HBAs, UCS vHBAs, PowerMax initiator group members) |
 | zone_member_offline | warning | zone member logged in nowhere |
 | array_port_fan_in | note | array port zoned with more than 64 host HBAs |
+| wwpn_dup_flogi | critical | same WWPN logged in on two ports of one fabric and VSAN at the same sync (cloned vHBA WWPN pool, a moved vHBA still logged in, a copied WWPN) ([Duplicate FLOGI](#duplicate-flogi)) |
 | wwpn_two_fabrics | warning | one WWPN logged in on both fabrics (shared UCS WWPN pool, array port cabled into both) |
 | hba_speed_mismatch | warning | a host's HBAs on switch ports of different speeds |
 | vm_one_fabric | critical | VM whose working paths are all on one fabric |
@@ -131,3 +132,19 @@ Assumptions:
 - A PowerMax view's devices are the devices whose storage group list names the
   view's storage group (a parent storage group is counted when Unisphere lists
   it on the device).
+
+## Duplicate FLOGI
+
+`wwpn_dup_flogi` (critical): one WWPN in the FLOGI database of two ports (one or
+two switches) of the same fabric (site + letter) and VSAN in one build. Read from the
+FLOGI lists already collected and the stored port-channel membership: no new switch call.
+Not reported (never a false alarm):
+
+- NPIV through an F port-channel: the WWPN on a port-channel and on one of its
+  members, or on two members of one channel (logins are folded by `port_channel_members`;
+  port and channel spellings such as `fc01/01`, `san-port-channel5` are the same port).
+- A switch that is stale (not read for 3 hours) or whose FLOGI read failed, was refused or is
+  NPV: its last known list may still name where a vHBA was before it moved.
+- Two switches read more than 15 minutes apart (the vHBA may have moved between the reads).
+- Two different VSANs (a login with no VSAN joins either).
+- Two fabrics: that is `wwpn_two_fabrics` (warning), a WWPN pool shared across fabrics.

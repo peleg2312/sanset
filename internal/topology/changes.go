@@ -74,7 +74,8 @@ const (
 
 // ChangeKinds lists every kind in display order.
 var ChangeKinds = []string{ChangeLogin, ChangePort, ChangeZone, ChangeMasking, ChangeSG, ChangeDevice, ChangeRDM,
-	ChangeDatastore, ChangeVM, ChangeHost, ChangePowerFlex, ChangeOpenShift, ChangeUCS, ChangeEMS, ChangeVersion, ChangeConfig, ChangeProblem, ChangeSource}
+	ChangeDatastore, ChangeVM, ChangeHost, ChangePowerFlex, ChangeOpenShift, ChangeUCS, ChangeEMS, ChangeVersion, ChangeConfig, ChangeProblem, ChangeSource,
+	ChangePortChannel}
 
 type changeRow struct {
 	kind, action, object, detail string
@@ -201,6 +202,7 @@ func recordChanges(ctx context.Context, db *sql.DB, prev string, at time.Time, e
 	d.zones(&log)
 	d.logins(&log)
 	d.ports(&log)
+	d.portChannels(&log) // port-channel members joined, left, up, down (changes_pc.go)
 	d.storageGroups(&log)
 	d.devices(&log)
 	d.powerflex(&log)
