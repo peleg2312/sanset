@@ -206,9 +206,24 @@ func (inv *Inventory) Fill(prev *Inventory) {
 	for _, v := range prev.Volumes {
 		vs[vk(v)] = v.SizeBytes
 	}
+	// A LUN's serial never changes: one read without it (the serial series
+	// aged out of the 6 h window, a failed side poller) must not drop the
+	// LUN from its ESXi device (NAA) until the next good hour.
+	sn := map[string]string{}
+	for _, l := range prev.LUNs {
+		if len(l.SerialHex) == 24 {
+			sn[lk(l)] = l.SerialHex
+		}
+	}
 	for i := range inv.LUNs {
 		if inv.LUNs[i].SizeBytes == 0 {
 			inv.LUNs[i].SizeBytes = ls[lk(inv.LUNs[i])]
+		}
+		if len(inv.LUNs[i].SerialHex) != 24 {
+			if s := sn[lk(inv.LUNs[i])]; s != "" {
+				inv.LUNs[i].SerialHex = s
+				inv.Read.NoSerial = max(inv.Read.NoSerial-1, 0)
+			}
 		}
 	}
 	for i := range inv.Volumes {

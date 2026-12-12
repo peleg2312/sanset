@@ -387,3 +387,38 @@ func TestMergeKeepsLUNsOfLiveClusterWithoutLUNs(t *testing.T) {
 		}
 	}
 }
+
+// A LUN read without its serial this hour keeps the serial it had (the NAA
+// link to its ESXi device must not drop for an hour).
+func TestFillKeepsSerial(t *testing.T) {
+	const hx = "38304b733030313530303030"
+	prev := &Inventory{LUNs: []LUN{
+		{Cluster: "c", SVM: "s", Volume: "v", Name: "l1", SerialHex: hx},
+		{Cluster: "c", SVM: "s", Volume: "v", Name: "l2", SerialHex: hx[:20]}, // not 24 digits: not trusted
+	}}
+	tests := []struct {
+		name string
+		lun  LUN
+		want string
+	}{
+		{"missing serial", LUN{Cluster: "c", SVM: "s", Volume: "v", Name: "l1"}, hx},
+		{"new serial wins", LUN{Cluster: "c", SVM: "s", Volume: "v", Name: "l1", SerialHex: strings.Repeat("a", 24)}, strings.Repeat("a", 24)},
+		{"same name other volume", LUN{Cluster: "c", SVM: "s", Volume: "w", Name: "l1"}, ""},
+		{"bad old serial", LUN{Cluster: "c", SVM: "s", Volume: "v", Name: "l2"}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			inv := &Inventory{LUNs: []LUN{tt.lun}}
+			if tt.lun.SerialHex == "" {
+				inv.Read.NoSerial = 1
+			}
+			inv.Fill(prev)
+			if got := inv.LUNs[0].SerialHex; got != tt.want {
+				t.Errorf("serial %q want %q", got, tt.want)
+			}
+			if tt.want != "" && tt.lun.SerialHex == "" && inv.Read.NoSerial != 0 {
+				t.Errorf("NoSerial %d", inv.Read.NoSerial)
+			}
+		})
+	}
+}
