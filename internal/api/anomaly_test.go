@@ -174,7 +174,7 @@ func TestDemoAnomaly(t *testing.T) {
 	if code := get(t, h, "/api/capacity/surges", &sr); code != 200 {
 		t.Fatalf("surges: %d", code)
 	}
-	if len(sr.Surges) != 1 || sr.Surges[0].Platform != "powermax" || math.Abs(sr.Surges[0].Grew-9*(1<<40)) > 0.2*(1<<40) {
+	if len(sr.Surges) != 1 || sr.Surges[0].Platform != "powermax" || math.Abs(sr.Surges[0].Grew-9*(1<<40)) > 0.7*(1<<40) /* the day's snapshot saw tooth adds up to 0.5 TB in 3 h (demo/capshape.go) */ {
 		t.Fatalf("surges %+v", sr.Surges)
 	}
 	s := sr.Surges[0]
