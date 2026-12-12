@@ -44,6 +44,7 @@ accounts, and joins them into one picture. It never changes anything. Grafana ke
         pages: ["/"],
         body: `
 <ul>
+<li><b>Open SANset</b> at the address your admin set up (the cluster VIP, for example <code>http://10.10.20.10/</code>) and sign in with your AD username and password.</li>
 <li><b>Search</b> (top bar, or press <kbd>/</kbd>): a VM, host, LUN or NAA, array, storage group, switch port, WWPN or PVC. Part of a name works.</li>
 <li><b>Site picker</b>: narrows every page to one data center.</li>
 <li><b>?</b> (top right): opens this guide at the job for the page you are on.</li>
@@ -273,19 +274,72 @@ accounts, and joins them into one picture. It never changes anything. Grafana ke
   },
   {
     id: "inside",
-    title: "How it works",
+    title: "How SANset works",
     sections: [
       {
         id: "how",
-        title: "In short",
+        title: "The parts",
         body: `
-<ul>
-<li><b>Reads, never writes.</b> One reader per source with read-only accounts and a small call budget. It slows down by itself when a source is busy.</li>
-<li><b>Two kinds of data.</b> Who connects to what is read hourly (vCenter every 5 minutes). Latency, IOPS and errors every 5 minutes, kept for a year.</li>
-<li><b>Slow</b> means over the slow limit (5 ms by default) and well above the object's own normal for that hour of the week.</li>
-<li><b>No gaps.</b> After an outage SANset fills the missed time from the sources' history.</li>
-<li><b>Three nodes.</b> Any one can go down and SANset keeps working.</li>
-</ul>`,
+<svg class="gd-diagram" viewBox="0 0 860 330" role="img" aria-label="Sources are read by the collector, which writes the topology file and the numbers database; the api pods serve the web app; Grafana reads the same numbers">
+<defs><marker id="gda" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#736d85"/></marker></defs>
+<g font-family="Inter, sans-serif" font-size="13" fill="#1e1b2e">
+<text x="10" y="18" font-weight="600" fill="#736d85" font-size="12">YOUR SYSTEMS (READ-ONLY)</text>
+<rect x="10" y="30" width="200" height="44" rx="8" fill="#fffdf9" stroke="#e3d8c9"/><text x="22" y="50">vCenter, Aria</text><text x="22" y="66" font-size="11.5" fill="#736d85">VMs, hosts, paths, latency</text>
+<rect x="10" y="84" width="200" height="44" rx="8" fill="#fffdf9" stroke="#e3d8c9"/><text x="22" y="104">Unisphere, PowerFlex, VAST</text><text x="22" y="120" font-size="11.5" fill="#736d85">arrays, groups, LUNs</text>
+<rect x="10" y="138" width="200" height="44" rx="8" fill="#fffdf9" stroke="#e3d8c9"/><text x="22" y="158">NetApp ONTAP / AIQUM</text><text x="22" y="174" font-size="11.5" fill="#736d85">clusters, volumes, LUNs</text>
+<rect x="10" y="192" width="200" height="44" rx="8" fill="#fffdf9" stroke="#e3d8c9"/><text x="22" y="212">MDS switches, UCS Central</text><text x="22" y="228" font-size="11.5" fill="#736d85">ports, zones, FIs</text>
+<rect x="10" y="246" width="200" height="44" rx="8" fill="#fffdf9" stroke="#e3d8c9"/><text x="22" y="266">OpenShift</text><text x="22" y="282" font-size="11.5" fill="#736d85">PVs and claims</text>
+<rect x="250" y="120" width="150" height="76" rx="10" fill="#4b3a9c"/><text x="264" y="146" fill="#fff" font-weight="600">Collector</text><text x="264" y="164" fill="#e7e3f6" font-size="11.5">2 pods, 1 active</text><text x="264" y="180" fill="#e7e3f6" font-size="11.5">one reader per source</text>
+<rect x="450" y="60" width="170" height="60" rx="10" fill="#efe6da" stroke="#e3d8c9"/><text x="464" y="84" font-weight="600">topology.db</text><text x="464" y="102" font-size="11.5" fill="#4a4560">who connects to what</text>
+<rect x="450" y="160" width="170" height="60" rx="10" fill="#efe6da" stroke="#e3d8c9"/><text x="464" y="184" font-weight="600">VictoriaMetrics x2</text><text x="464" y="202" font-size="11.5" fill="#4a4560">numbers, kept 1 year</text>
+<rect x="450" y="250" width="170" height="60" rx="10" fill="#fffdf9" stroke="#e8902a" stroke-dasharray="4 3"/><text x="464" y="274" font-weight="600">Your Harvest</text><text x="464" y="292" font-size="11.5" fill="#4a4560">NetApp numbers, read only</text>
+<rect x="670" y="110" width="170" height="70" rx="10" fill="#1e1b2e"/><text x="684" y="136" fill="#fff" font-weight="600">api, 3 pods</text><text x="684" y="154" fill="#d9d4e6" font-size="11.5">web app, API, search</text><text x="684" y="170" fill="#d9d4e6" font-size="11.5">one per node</text>
+<rect x="670" y="20" width="170" height="44" rx="8" fill="#fffdf9" stroke="#e3d8c9"/><text x="684" y="47">You, in a browser</text>
+<rect x="670" y="236" width="170" height="44" rx="8" fill="#fffdf9" stroke="#e3d8c9"/><text x="684" y="263">Grafana (alerts)</text>
+</g>
+<g stroke="#736d85" stroke-width="1.6" fill="none" marker-end="url(#gda)">
+<path d="M210 52 C230 52 225 140 248 145"/><path d="M210 106 C225 106 228 150 248 152"/><path d="M210 160 L248 160"/><path d="M210 214 C228 214 228 170 248 168"/><path d="M210 268 C230 268 228 180 248 176"/>
+<path d="M400 145 C425 145 425 90 448 90"/><path d="M400 172 C425 172 425 190 448 190"/>
+<path d="M620 90 C645 90 645 130 668 132"/><path d="M620 190 C645 190 645 160 668 158"/><path d="M620 280 C650 280 650 175 668 172"/>
+<path d="M755 110 L755 66"/><path d="M620 200 C650 210 660 250 668 258"/>
+</g>
+</svg>
+<ol class="gd-steps">
+<li><b>The collector reads your systems.</b> One reader per source, with a read-only account and a small call budget. It slows down by itself when a source is busy. Two collector pods run; one is active, the other takes over if it stops.</li>
+<li><b>It writes two things.</b> <b>topology.db</b>: who connects to what (VM, host, HBA, FI, switch port, array port, group, LUN), one file copied to every api pod. <b>VictoriaMetrics</b>: the numbers (latency, IOPS, busy, errors, space), two copies, kept a year.</li>
+<li><b>NetApp numbers come from your Harvest.</b> SANset reads Harvest's own database, read-only, and never installs Harvest. It can also read ONTAP or Unified Manager directly.</li>
+<li><b>The api pods serve the web app.</b> Three pods, one per node, behind one address. Any one node can go down and SANset keeps working.</li>
+<li><b>Grafana</b> reads the same VictoriaMetrics and keeps the alerting.</li>
+</ol>`,
+      },
+      {
+        id: "how-sources",
+        title: "What it reads, and how often",
+        body: `
+<table>
+<tr><th>Source</th><th>How</th><th>How often</th></tr>
+<tr><td>vCenter</td><td>vSphere API, read-only role (or kuparashit exports)</td><td>Changes every 5 min, full read daily, 20-second VM numbers</td></tr>
+<tr><td>Aria</td><td>Aria API</td><td>Every 5 min, missed time refilled</td></tr>
+<tr><td>PowerMax</td><td>Unisphere 10.1+ REST</td><td>Inventory hourly, numbers every 5 min, refilled</td></tr>
+<tr><td>NetApp</td><td>Your Harvest database, or ONTAP / Unified Manager REST</td><td>Inventory hourly, numbers every 5 min</td></tr>
+<tr><td>PowerFlex, VAST</td><td>Gateway / VMS REST</td><td>Inventory hourly, numbers every 5 min</td></tr>
+<tr><td>MDS switches</td><td>NX-API, read-only user</td><td>Ports and errors every 5 min, zones hourly, configs daily</td></tr>
+<tr><td>UCS Central</td><td>XML API, read-only</td><td>Hourly, faults every 5 min</td></tr>
+<tr><td>OpenShift</td><td>Kubernetes API, read-only token</td><td>Hourly, and on change</td></tr>
+</table>
+<p>Opening a page can ask a source for one live value; those reads are capped at 30 a minute per source. Numbers keep the source's own time, so a short outage leaves no gap.</p>`,
+      },
+      {
+        id: "how-state",
+        title: "Where your data lives",
+        body: `
+<table>
+<tr><td><b>Numbers</b></td><td>VictoriaMetrics on the 3 nodes, two copies, one year.</td></tr>
+<tr><td><b>Topology and 90 days of changes</b></td><td>topology.db, rebuilt by the collector, a copy in every api pod.</td></tr>
+<tr><td><b>Settings, incidents, notes</b></td><td>In the cluster; backed up before every upgrade.</td></tr>
+<tr><td><b>Passwords</b></td><td>Kubernetes Secrets. Never shown in the web app or logs.</td></tr>
+</table>
+<p>Slow means over the slow limit (5 ms by default) and well above the object's own normal for that hour of the week.</p>`,
       },
     ],
   },
@@ -295,14 +349,15 @@ accounts, and joins them into one picture. It never changes anything. Grafana ke
     sections: [
       {
         id: "install",
-        title: "Install",
-        when: "you set SANset up on 3 new RHEL 8 or 9 VMs.",
+        title: "Install and open SANset",
+        when: "you set SANset up on 3 new RHEL 8 or 9 VMs and want to open it.",
         body: `
 <ol class="gd-steps">
 <li>Copy <code>sanset-bundle-&lt;version&gt;.tar.gz</code> from the install zip to node 1 and unpack it. Nothing is downloaded.</li>
 <li>Fill in <code>cluster.env</code> (3 node IPs, the web address) and <code>site-values.yaml</code> (AD sign-in).</li>
 <li>Run <code>sudo ./install.sh check</code> on each node and fix every FAIL.</li>
-<li>Run <code>sudo ./install.sh cluster</code> on node 1. About 10 minutes later it prints <b>ALL GOOD</b>.</li>
+<li>Run <code>sudo ./install.sh cluster</code> on node 1. About 10 minutes later it prints <b>ALL GOOD</b> and the web address.</li>
+<li><b>Open SANset</b> in a browser at <code>http://&lt;VIP&gt;/</code>, the free address you put in <code>VIP</code> in cluster.env (<code>https://</code> if you gave a certificate). Sign in with your AD username and password.</li>
 </ol>
 <p class="gd-tip"><code>offline-install.md</code> in the zip lists known problems and fixes. <code>sudo ./install.sh support</code> collects logs.</p>`,
       },
