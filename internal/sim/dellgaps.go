@@ -112,7 +112,9 @@ func rewrite(h http.Handler, take func(path string) bool, edit func(r *http.Requ
 // uniGaps adds the alert routes and the SRP efficiency keys.
 func (e *Estate) uniGaps(idx int, arrays []int, mux *http.ServeMux) http.Handler {
 	e.uniAlertRoutes(mux, idx, arrays)
-	return rewrite(mux, func(p string) bool { return strings.Contains(p, "/sloprovisioning/symmetrix/") && strings.Contains(p, "/srp/") },
+	return rewrite(mux, func(p string) bool {
+		return strings.Contains(p, "/sloprovisioning/symmetrix/") && strings.Contains(p, "/srp/")
+	},
 		func(r *http.Request, v any) any {
 			m, ok := v.(map[string]any)
 			if !ok {
