@@ -56,7 +56,7 @@ func (m *Metrics) esxSeries(name, q string) ([]gen, bool) {
 			} else if only != "" && hn != only {
 				continue
 			}
-			l := map[string]string{"vc": ex.VC, "host": hn, "instance": m.AriaOf(ex.VC)}
+			l := map[string]string{"vc": ex.VC, "host": hn, "instance": m.sourceOf(ex.VC)}
 			paths := float64(4 * max(len(h.LUNs), 1))
 			c := func(v float64) func(float64) float64 { return func(float64) float64 { return v } }
 			switch {

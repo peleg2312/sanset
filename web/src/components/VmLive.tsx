@@ -99,7 +99,7 @@ export function VmLive({ vc, name }: { vc: string; name: string }) {
         {on && <button type="button" className="btn xs" onClick={() => setOn(false)}>Stop</button>}
       </div>
       <div className="pb">
-        <p className="note">Where this page's numbers come from: latency, IOPS, CPU and memory from vCenter (real 20 s samples, 5-minute average and worst 20 s); if vCenter stops answering, Aria's numbers fill in after 15 minutes. Paths and HBAs from vCenter too.</p>
+        <p className="note">Where this page's numbers come from: latency, IOPS, CPU and memory from vCenter (real 20 s samples, 5-minute average and worst 20 s); if vCenter stops answering and an Aria also reports this VM, Aria's numbers fill in after 15 minutes. Paths and HBAs from vCenter too.</p>
         {body}
       </div>
     </section>

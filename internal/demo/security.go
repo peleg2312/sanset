@@ -35,7 +35,7 @@ func SourceVersion(typ, name string) string {
 		}
 		return "4.6.0.200"
 	}
-	return map[string]string{"aria": "8.18.2", "unisphere": "10.1.0.6", "ucs": "2.0(1q)", "kuparashit": "1.4", "openshift": "4.16"}[typ]
+	return map[string]string{"aria": "8.18.2", "unisphere": "10.1.0.6", "ucs": "2.0(1q)", "kuparashit": "1.4", "openshift": "4.16", "vcenter": "8.0.3"}[typ]
 }
 
 // ontapVersion: Harvest's node_labels version, by cluster.

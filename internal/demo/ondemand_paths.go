@@ -26,11 +26,15 @@ const (
 func (o *OnDemand) servePaths(w http.ResponseWriter, r *http.Request, now float64) {
 	q := r.URL.Query()
 	host := q.Get("host")
+	src := o.M.directOf(q.Get("vc")) // the demo's vcenter source on its vCenter (vcdirect.go)
+	if src == "" {
+		src = "vcenter-demo"
+	}
 	if q.Get("check") != "" {
-		answer(w, map[string]any{"Covered": host != "", "Source": "vcenter-demo"})
+		answer(w, map[string]any{"Covered": host != "", "Source": src})
 		return
 	}
-	out := vcenter.LivePaths{VC: q.Get("vc"), Host: host, Source: "vcenter-demo"}
+	out := vcenter.LivePaths{VC: q.Get("vc"), Host: host, Source: src}
 	type hp struct{ naa, hba, tgt, alua, state string }
 	byDev := map[string][]hp{}
 	var devs []string
