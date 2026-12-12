@@ -36,7 +36,7 @@ var (
 	hostProps = []string{"name", "parent", "runtime.connectionState", "runtime.inMaintenanceMode",
 		"config.product.version", "config.product.build"}
 	hostHeavyProps = []string{"config.storageDevice.hostBusAdapter", "config.storageDevice.scsiLun", "config.storageDevice.multipathInfo"}
-	dsProps        = []string{"name", "parent", "summary.capacity", "summary.freeSpace", "summary.type", "summary.url", "info"}
+	dsProps        = []string{"name", "parent", "summary.capacity", "summary.freeSpace", "summary.uncommitted", "summary.type", "summary.url", "info"}
 	viewTypes      = []string{"VirtualMachine", "HostSystem", "Datastore", "ComputeResource", "StoragePod", "Datacenter"}
 )
 
@@ -63,6 +63,12 @@ type Disk struct {
 	RDM       string // the device of a raw device mapping (naa...), "" otherwise
 	LunUUID   string
 	CapKB     int64
+	// RVTools-style facts from the same config.hardware.device (no extra
+	// read): thin | thick-lazy | thick-eager (flat disks; "" otherwise),
+	// RDM compatibility (physical | virtual), the disk's sharing
+	// (sharingNone | sharingMultiWriter), its controller's bus sharing
+	// (noSharing | virtualSharing | physicalSharing) and the disk mode.
+	Provision, RDMMode, Sharing, BusSharing, Mode string
 	IOPSLimit int64  // StorageIOAllocation.Limit; 0 = unlimited (vCenter sends -1 or nothing)
 	Shares    string // StorageIOAllocation.Shares.Level: low, normal, high, custom; "" if not sent
 }
@@ -163,6 +169,16 @@ type Datastore struct {
 	Capacity, Free                int64
 	Extents                       []string // VMFS devices, head first
 	NAS                           string   // NFS remote host:path
+
+	// Uncommitted: summary.uncommitted, what thin disks may still grow by
+	// (nil = vCenter gave none). Provisioned = Capacity - Free + Uncommitted.
+	Uncommitted *int64
+	// From info (VMFS only): VMFS major version, UNMAP priority (none | low
+	// | medium | high) and granularity (KB); 0/"" = not given.
+	VMFSMajor     int32
+	VMFSVersion   string
+	UnmapPriority string
+	UnmapGranKB   int32
 }
 
 // Inventory is the vCenter's objects as last read.
@@ -516,6 +532,7 @@ func dsOfPath(p string) string {
 
 func (vm *VM) setDevices(devs []types.BaseVirtualDevice) {
 	ctl := map[int32]string{}
+	bus := map[int32]string{}
 	for _, d := range devs {
 		var prefix string
 		switch d.(type) {
@@ -533,6 +550,9 @@ func (vm *VM) setDevices(devs []types.BaseVirtualDevice) {
 		if bc, ok := d.(types.BaseVirtualController); ok {
 			c := bc.GetVirtualController()
 			ctl[c.Key] = fmt.Sprintf("%s%d", prefix, c.BusNumber)
+		}
+		if sc, ok := d.(types.BaseVirtualSCSIController); ok {
+			bus[sc.GetVirtualSCSIController().Key] = string(sc.GetVirtualSCSIController().SharedBus)
 		}
 	}
 	for _, d := range devs {
@@ -557,6 +577,7 @@ func (vm *VM) setDevices(devs []types.BaseVirtualDevice) {
 			x.LunUUID = r.LunUuid
 			x.RDM = deviceOf(r.DeviceName)
 		}
+		x.diskFacts(disk, bus)
 		x.IOPSLimit, x.Shares = ioAllocation(disk.StorageIOAllocation)
 		vm.Disks = append(vm.Disks, x)
 	}
@@ -834,6 +855,12 @@ func (d *Datastore) set(c types.PropertyChange) {
 		d.Capacity = intOf(c.Val)
 	case "summary.freeSpace":
 		d.Free = intOf(c.Val)
+	case "summary.uncommitted":
+		d.Uncommitted = nil
+		if c.Val != nil {
+			n := intOf(c.Val)
+			d.Uncommitted = &n
+		}
 	case "summary.type":
 		d.Type = str(c.Val)
 	case "summary.url":
@@ -842,6 +869,7 @@ func (d *Datastore) set(c types.PropertyChange) {
 		d.Extents, d.NAS = nil, ""
 		switch x := c.Val.(type) {
 		case *types.VmfsDatastoreInfo:
+			d.vmfsFacts(x)
 			if x.Vmfs != nil {
 				for _, e := range x.Vmfs.Extent {
 					d.Extents = append(d.Extents, e.DiskName)

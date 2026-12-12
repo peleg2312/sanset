@@ -823,6 +823,7 @@ func Build(sc Scale) *Estate {
 	e.finCase()
 	e.portNormCases() // ports off their hour-of-week normal (portnorms.go)
 	e.nvmeCases()     // NVMe/TCP to PowerMax and NVMe/FC to ONTAP (nvme.go)
+	e.vsphereFacts()
 	e.dupFLOGICase()  // one vHBA WWPN on two domains' port-channels (pcdup.go)
 	for _, a := range e.Arrays {
 		t := float64(400+int(h32(a)%600)) * (1 << 40)

@@ -67,6 +67,8 @@ export type CapRow = {
   Count: number; VMs?: number; NAA?: string; UsedBy?: string; Trend?: "new" | "stale";
   /** Array rows with more than one pool: the pool DaysLeft is for (the array's first pool to fill). */
   FirstPool?: string;
+  /** Datastores with vSphere's numbers (UsedBy "vsphere"): what the array holds for the LUN, what thin disks may grow to, and that over Size. */
+  ArrayUsed?: number | null; Provisioned?: number | null; Overcommit?: number | null;
 };
 export type CapFind = { Rows: CapRow[]; Total: number; Kinds: Partial<Record<CapKind, number>>; Errors?: string[] };
 export type CapOverview = {

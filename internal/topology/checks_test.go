@@ -62,6 +62,7 @@ func TestHealthChecks(t *testing.T) {
 			r.ID != "vhba_vsan_not_trunked" && // nor UCS (TestVHBAVSANNotTrunked)
 			r.ID != "mds_port_monitor" && // nor switch config backups (TestDemoPortMonitorAudit)
 			r.ID != "masked_not_zoned" && r.ID != "masked_one_fabric" && r.ID != "zoned_not_masked" && // nor masking (TestZoneMask)
+			!strings.HasPrefix(r.ID, "ds_") && // nor vSphere datastore numbers (TestVSphereFacts)
 			!strings.HasPrefix(r.ID, "mp_") && !strings.HasPrefix(r.ID, "hba_mixed_") { // nor multipath records or HBA details (TestMultipathChecks, TestHBAInfo; hba_mixed_ucs: TestInteropHosts)
 			t.Errorf("%s did not run: %s", r.ID, r.Note)
 		}

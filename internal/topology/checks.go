@@ -276,6 +276,7 @@ func runChecks(w *writer, at string) {
 	q("SELECT count(*) FROM ocp_clusters", &nOCP)
 	q("SELECT count(*) FROM pflex_volumes", &nPF)
 	mp := w.mpNeeds()
+	vs := w.vsNeeds()
 	var nPmon int
 	q("SELECT count(*) FROM pmon_switches", &nPmon)
 	var nMask int
@@ -304,6 +305,9 @@ func runChecks(w *writer, at string) {
 		default:
 			if strings.HasPrefix(c.needs, "mp:") {
 				ran, note = mp[c.needs] > 0, mpNeedNote[c.needs]
+			}
+			if strings.HasPrefix(c.needs, "vs:") {
+				ran, note = vs[c.needs] > 0, vsNeedNote[c.needs]
 			}
 		}
 		if ran {
