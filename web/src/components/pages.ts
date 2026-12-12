@@ -99,6 +99,7 @@ export const sections: Section[] = [
       { path: "/tuner", hub: "alerts", label: "Tune rules", icon: "alerts", purpose: "Thresholds your team keeps snoozing: a backtested new value that still catches every confirmed incident." },
       { path: "/settings", hub: "settings", label: "Settings", icon: "settings", purpose: "Sources, owners, thresholds and the metrics database." },
       { path: "/api-docs", hub: "settings", label: "API reference", icon: "report", purpose: "Every API route with its parameters and answer, for scripts and Grafana." },
+      { path: "/guide", label: "Guide", icon: "report", purpose: "How to use SANset: everyday jobs, every page, how it works, install and upgrades. The ? button opens the part about the page you are on." },
     ],
   },
 ];

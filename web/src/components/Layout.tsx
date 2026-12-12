@@ -271,6 +271,7 @@ export function Layout() {
             </Link>
           )}
           {nothing(present) ? <Link className="alerts calm unk" to="/sources">No sources configured</Link> : !has(present, ["VMware", ...storage, "MDS", "UCS", "OpenShift"]) ? <Link className="alerts calm unk" to="/sources">Nothing to map yet</Link> : <Link className={`alerts${open ? "" : unknown ? " calm unk" : " calm"}`} to="/#problems" title={unknown && !open ? "The problem counts could not be read" : cn.open_problems ? [cn.open_problems.Label, ...(cn.open_problems.Parts ?? []).map((x) => x.Label)].join("\n") : undefined}>{open ? `${num(open)} open problem${open > 1 ? "s" : ""}` : unknown ? (counts.isPending && !sum.isError ? "Checking…" : "Problems not known") : "No open problems"}</Link>}
+          <Link className="theme-pick help-pick" to={pathname === "/guide" ? "/guide" : `/guide?for=${encodeURIComponent(pathname)}`} title="Guide: how this page works" aria-label="Guide: how this page works"><svg className="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5v.7 M12 17h.01" /></svg></Link>
           <ThemeMenu />
           <UserMenu />
         </div>
