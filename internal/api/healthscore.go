@@ -221,6 +221,8 @@ type healthInputs struct {
 	capr     *capacityResp
 	neigh    *neighboursResp
 	napress  *naPressureResp // NetApp headroom and consistency points (netapp_pressure.go)
+	nabox    *naBox          // NetApp disks, aggregate and RAID state, takeover (netapp_box.go)
+	navol    *naVolFill      // NetApp LUN volumes that fill (netapp_volfill.go)
 	repl     *replSet
 	cong     *congestionResp
 	opt      *opticsResp
@@ -392,6 +394,8 @@ func buildHealth(in healthInputs) *healthSet {
 
 	// NetApp: nodes and aggregates past their optimal point, CP trouble (netapp_pressure.go).
 	naPressureDeductions(in.napress, add)
+	naBoxDeductions(in.nabox, add)
+	naVolDeductions(in.navol, add)
 
 	// Arrays: pools filling up (Capacity's trend line).
 	if in.capr != nil {
@@ -753,6 +757,9 @@ func buildHealth(in healthInputs) *healthSet {
 			}
 		}
 		notes = append(notes, in.notes[o.Kind]...)
+		if o.Kind == hkNetApp && in.nabox != nil {
+			notes = append(notes, naBoxNotes(in.nabox, o.Name)...)
+		}
 		if len(notes) > 0 {
 			o.Uncertain, o.Note = true, strings.Join(notes, "; ")
 		}
@@ -909,6 +916,13 @@ func (s *Server) loadHealth(ctx context.Context, t *topology.Snapshot) (*healthS
 					return s.loadNAPressure(ctx, t)
 				})
 				note("NetApp headroom and consistency points", err, hkNetApp)
+			},
+			func() {
+				in.nabox = s.naBox(ctx)
+				if in.nabox == nil {
+					note("NetApp disks, aggregate and RAID state", errors.New("no answer"), hkNetApp)
+				}
+				in.navol = s.naVolFillFor(t)
 			},
 			func() {
 				var err error

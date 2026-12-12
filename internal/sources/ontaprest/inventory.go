@@ -57,6 +57,27 @@ type aggrRec struct {
 			Available *float64 `json:"available"`
 		} `json:"block_storage"`
 	} `json:"space"`
+	BlockStorage struct {
+		Primary struct {
+			RaidType string `json:"raid_type"`
+			DiskType string `json:"disk_type"`
+		} `json:"primary"`
+	} `json:"block_storage"`
+}
+
+// diskRec is one disk (GET /api/storage/disks, hourly, one call per cluster).
+type diskRec struct {
+	Name          string  `json:"name"`
+	State         string  `json:"state"`          // present, spare, broken, reconstructing, copy, zeroing, ...
+	ContainerType string  `json:"container_type"` // aggregate, shared, spare, broken, unassigned, ...
+	Type          string  `json:"type"`           // ssd, fsas, sas, ssd_nvm, ...
+	Node          named   `json:"node"`
+	HomeNode      named   `json:"home_node"`
+	Aggregates    []named `json:"aggregates"`
+	Bay           *int    `json:"bay"`
+	Shelf         struct {
+		UID string `json:"uid"`
+	} `json:"shelf"`
 }
 
 type volRec struct {
@@ -83,6 +104,9 @@ type volRec struct {
 		Mode    string   `json:"mode"`
 		Maximum *float64 `json:"maximum"`
 	} `json:"autosize"`
+	Guarantee struct {
+		Type string `json:"type"` // volume, none
+	} `json:"guarantee"`
 	SnapshotCount  *float64 `json:"snapshot_count"`
 	SnapshotPolicy named    `json:"snapshot_policy"`
 	AntiRansomware struct {
@@ -102,8 +126,11 @@ type lunRec struct {
 		LogicalUnit string `json:"logical_unit"`
 	} `json:"location"`
 	Space struct {
-		Size *float64 `json:"size"`
-		Used *float64 `json:"used"`
+		Size      *float64 `json:"size"`
+		Used      *float64 `json:"used"`
+		Guarantee struct {
+			Requested *bool `json:"requested"` // space reservation on
+		} `json:"guarantee"`
 	} `json:"space"`
 	Status struct {
 		State string `json:"state"`
@@ -224,6 +251,7 @@ type Inventory struct {
 	Gen        [3]int // 9, 12, 1
 	Nodes      []nodeRec
 	Aggrs      []aggrRec
+	Disks      []diskRec // nil: not read (refused, or an older read)
 	Volumes    []volRec
 	LUNs       []lunRec
 	LunMaps    []lunMapRec
@@ -258,6 +286,7 @@ func (inv *Inventory) AtLeast(gen, major, minor int) bool {
 // Inventory paths.
 const (
 	pathNodes      = "/api/cluster/nodes"
+	pathDisks      = "/api/storage/disks"
 	pathAggrs      = "/api/storage/aggregates"
 	pathVolumes    = "/api/storage/volumes"
 	pathLUNs       = "/api/storage/luns"
@@ -305,17 +334,25 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 	inv.Nodes, _, _, e = list[nodeRec](ctx, c, pathNodes, []string{"name", "uuid"}, []string{"model", "serial_number", "state", "version.full", "ha.partners.name"}, nil)
 	note("nodes", e)
 	inv.Aggrs, _, _, e = list[aggrRec](ctx, c, pathAggrs, []string{"name", "uuid"},
-		[]string{"home_node.name", "node.name", "state", "space.block_storage.size", "space.block_storage.used", "space.block_storage.available"}, nil)
+		[]string{"home_node.name", "node.name", "state", "space.block_storage.size", "space.block_storage.used", "space.block_storage.available",
+			"block_storage.primary.raid_type", "block_storage.primary.disk_type"}, nil)
 	note("aggregates", e)
+	// Disks: spares per node and type, broken and reconstructing disks (one call, hourly; docs/netapp-health.md).
+	inv.Disks, _, _, e = list[diskRec](ctx, c, pathDisks, []string{"name"},
+		[]string{"state", "container_type", "type", "node.name", "home_node.name", "aggregates.name", "bay", "shelf.uid"}, nil)
+	if e != nil && !isMissing(e) {
+		note("disks", e)
+	}
 	inv.Volumes, _, _, e = list[volRec](ctx, c, pathVolumes, []string{"name", "uuid", "svm.name"},
 		[]string{"aggregates.name", "type", "style", "state", "is_svm_root", "space.size", "space.used", "space.available",
 			"space.overwrite_reserve", "space.snapshot.reserve_percent", "space.snapshot.used", "space.snapshot.autodelete_enabled",
-			"autosize.mode", "autosize.maximum", "snapshot_count", "snapshot_policy.name", "anti_ransomware.state"}, nil)
+			"autosize.mode", "autosize.maximum", "snapshot_count", "snapshot_policy.name", "anti_ransomware.state", "guarantee.type"}, nil)
 	if e != nil {
 		errs = append(errs, fmt.Errorf("volumes: %w", e))
 	}
 	inv.LUNs, _, _, e = list[lunRec](ctx, c, pathLUNs, []string{"name", "uuid", "svm.name", "location.volume.name"},
-		[]string{"serial_number", "location.qtree.name", "location.logical_unit", "os_type", "space.size", "space.used", "status.state"}, nil)
+		[]string{"serial_number", "location.qtree.name", "location.logical_unit", "os_type", "space.size", "space.used", "status.state",
+			"space.guarantee.requested"}, nil)
 	if e != nil && !isMissing(e) {
 		errs = append(errs, fmt.Errorf("luns: %w", e))
 	}

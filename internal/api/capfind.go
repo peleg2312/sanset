@@ -45,6 +45,9 @@ type CapRow struct {
 	// DaysLeft is (the array is "full" when its first pool is, whatever
 	// space the others have). "" when the array's own sum is sooner.
 	FirstPool string `json:",omitempty"`
+	// Note and Tone: NetApp LUN volume rows say why they fill (netapp_volfill.go); VAST quota rows their path.
+	Note string `json:",omitempty"`
+	Tone string `json:",omitempty"`
 }
 
 type capIndex struct {
@@ -204,6 +207,8 @@ func (s *Server) capIndex(t *topology.Snapshot, win string) (*capIndex, error) {
 			}
 			ix.rows = append(ix.rows, datastoreRows(ds, naUsed)...)
 		}
+		ix.rows = append(ix.rows, naVolCapRows(s.naVolFillFor(t))...) // NetApp LUN volumes that fill (netapp_volfill.go)
+		ix.rows = append(ix.rows, s.vastQuotaCapRows()...)            // VAST quotas near their hard limit (capacity_netapp.go)
 		return ix, nil
 	}))
 }
@@ -543,6 +548,8 @@ func holds(r *CapRow) int64 {
 	case "datastore", "dscluster":
 		return int64(r.VMs)
 	case "group":
+		return int64(r.Count)
+	case "volume":
 		return int64(r.Count)
 	}
 	return -1

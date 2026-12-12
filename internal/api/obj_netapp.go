@@ -894,6 +894,7 @@ func objNetAppAggr(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 		}
 		p.Problems = append(p.Problems, ObjLine{Tone: "crit", Text: text, Href: naVolHref(cluster, sp.v.SVM, sp.v.Name), LinkText: "Open the volume"})
 	}
+	s.naAggrExtras(ctx, t, p, cluster, aggr) // state, RAID, subscribed, thick volumes, LUN volumes filling (netapp_aggr.go)
 	sort.SliceStable(p.Problems, func(i, j int) bool { return toneRank(p.Problems[i].Tone) < toneRank(p.Problems[j].Tone) })
 	p.Tables = append(p.Tables, vt)
 	if len(topVMs.Cols) > 0 {
@@ -1085,6 +1086,7 @@ func objNetAppNode(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 		}
 		p.Tables = append(p.Tables, pt)
 	}
+	s.naNodeExtras(ctx, p, cluster, node) // HA partner, spares, takeover load (netapp_ha.go)
 	sort.SliceStable(p.Problems, func(i, j int) bool { return toneRank(p.Problems[i].Tone) < toneRank(p.Problems[j].Tone) })
 	p.Verdict = naVerdict(p, fmt.Sprintf("%s looks normal: CPU, consistency points and FC ports within their usual.", node))
 	return p, nil

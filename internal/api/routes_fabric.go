@@ -102,6 +102,9 @@ func (s *Server) fabricRoutes(mux *http.ServeMux) {
 			}
 			if q.Get("kind") == "node" {
 				out["Takeover"] = nodeTakeoverLine
+				if tl := s.naTakeoverText(r.Context(), q.Get("value")); tl != "" { // the partner's load (netapp_ha.go)
+					out["Takeover"] = nodeTakeoverLine + " " + tl
+				}
 			}
 			// A switch, FI or fabric: say which losing hosts already had a path down (their other fabric).
 			if k := q.Get("kind"); len(im.LoseAccess) > 0 && k != "host" && k != "array" && im.PowerFlex == nil {
