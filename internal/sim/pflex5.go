@@ -152,6 +152,11 @@ func (e *Estate) powerFlex5(idx int, sysID, pool string, vols []pfVol, unmapped 
 			x := res{ID: id, Metrics: []metric{}}
 			for _, m := range q.Metrics {
 				v, ok := pf5Value(idx, q.Type, id, m, now.Unix()/60, reb, unmapped[id])
+				if q.Type == "volume" && (m == "host_read_iops" || m == "host_write_iops") {
+					if f, isF := v.(float64); isF {
+						v = e.pfCoolIOPS(idx, id, f)
+					}
+				}
 				if lim, hot := e.PFQoSHot(idx, id); hot && q.Type == "volume" && (m == "host_read_iops" || m == "host_write_iops") {
 					v = pfQoSHotIOPS(lim)
 				}

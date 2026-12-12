@@ -1,6 +1,9 @@
 package sim
 
-import "strconv"
+import (
+	"fmt"
+	"strconv"
+)
 
 // PowerFlex per-SDC QoS limits (mappedSdcInfo limitIops / limitBwInMbps):
 // volumes hashing to 1 in 12, plus the second volume of every system (so a
@@ -63,4 +66,19 @@ func (e *Estate) pfAddLimit(idx, n int, maps []any) {
 		return
 	}
 	m["limitIops"], m["limitBwInMbps"] = iops, mbs
+}
+
+// pfCoolIOPS caps a limited volume that is not the hot one well under its
+// limit (35% per direction, 70% together), so only the planted volume reads
+// near its IOPS limit, whatever the minute's noise.
+func (e *Estate) pfCoolIOPS(idx int, id string, perDir float64) float64 {
+	var i, v int
+	if _, err := fmt.Sscanf(id, "4a1b%04x%08x", &i, &v); err != nil || i != idx || v < 1 {
+		return perDir
+	}
+	lim, _, ok := e.PFVolumeLimit(idx, v-1)
+	if !ok || lim <= 0 {
+		return perDir
+	}
+	return min(perDir, float64(lim)*0.35)
 }
