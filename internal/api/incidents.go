@@ -1449,6 +1449,7 @@ func (s *Server) incidentBlastText(st *incidents.State) []byte {
 // have none (at most incTitles per cycle). The title only names; the
 // element, members and numbers stay SANset's.
 func (s *Server) nameIncidents(ctx context.Context, now time.Time) {
+	ctx = withBackground(ctx) // nobody asked: background budget and model (aiduty.go)
 	mc := s.aiModelFor(FeatIncidentTitles)
 	if mc == nil || s.Incidents == nil {
 		return

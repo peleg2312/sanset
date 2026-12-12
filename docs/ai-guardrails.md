@@ -54,7 +54,8 @@ per feature; a run opens to show the text with the unsupported values marked and
 
 Settings > AI gateway: **AI on / off** (off: SANset's own answers everywhere, as with no gateway) and one tick per
 feature: `ask`, `ask_tables`, `change_plan`, `alert_drafts`, `incident_titles`. In config.yaml: `api.ai.off` and
-`api.ai.disabled_features`. A switch applies at once and keeps the gateway client.
+`api.ai.disabled_features`. A switch applies at once and keeps the gateway client. Daily token caps, background AI (auto investigations, watched lists), a background model and the
+tools the model may not call are in docs/ai-duty.md.
 
 ## 4. Evaluation: `sanset ai-eval`
 

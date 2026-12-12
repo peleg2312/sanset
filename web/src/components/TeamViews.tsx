@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { deleteView, fetchViews, saveView } from "../api";
+import { deleteView, fetchViews, saveView, watchView } from "../api";
+import { seenText } from "./AIDuty";
 import { viewQuery } from "./teamviews";
 import "./views.css";
 
@@ -22,6 +23,9 @@ export function TeamViews() {
     onSuccess: () => { setName(""); qc.invalidateQueries({ queryKey: ["views"] }); },
   });
   const del = useMutation({ mutationFn: deleteView, onSuccess: () => qc.invalidateQueries({ queryKey: ["views"] }) });
+  const watch = useMutation({ mutationFn: (x: { id: string; on: boolean }) => watchView(x.id, x.on),
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ["views"] }); void qc.invalidateQueries({ queryKey: ["ai-duty"] }); } });
+  const watchable = ["/vms", "/luns", "/ocp", "/reclaim"].includes(loc.pathname);
 
   useEffect(() => {
     if (!open) return;
@@ -48,7 +52,10 @@ export function TeamViews() {
               {here.map((v) => (
                 <li key={v.ID}>
                   <Link to={v.Open} aria-current={v.Query === cur ? "true" : undefined} onClick={() => setOpen(false)} title={v.Open}>{v.Name}</Link>
-                  <small>{v.By}</small>
+                  <small>{v.By}{v.Watch && <span className="tv-watch" title={seenText(v.Seen)}> · watched{v.Seen ? ` · ${v.Seen.Count}` : ""}</span>}</small>
+                  {watchable && v.CanDelete && <button type="button" className="linkish tv-watch" disabled={watch.isPending} aria-pressed={!!v.Watch}
+                    title={v.Watch ? "Stop counting this list in the background" : "SANset counts this list every 15 minutes and shows on Home what joined or left"}
+                    onClick={() => watch.mutate({ id: v.ID, on: !v.Watch })}>{v.Watch ? "unwatch" : "watch"}</button>}
                   {v.CanDelete && <button type="button" className="linkish" aria-label={`Delete ${v.Name}`} title="Delete for everyone"
                     disabled={del.isPending} onClick={() => confirm(`Delete the team view "${v.Name}" for everyone?`) && del.mutate(v.ID)}>×</button>}
                 </li>
@@ -59,7 +66,7 @@ export function TeamViews() {
             <input className="inp" value={name} maxLength={80} placeholder="Name this view" aria-label="View name" onChange={(e) => setName(e.target.value)} />
             <button type="submit" className="btn xs primary" disabled={!name.trim() || save.isPending}>Save view</button>
           </form>
-          {(save.error || del.error) && <p className="note tv-err">{(save.error ?? del.error)?.message}</p>}
+          {(save.error || del.error || watch.error) && <p className="note tv-err">{(save.error ?? del.error ?? watch.error)?.message}</p>}
           {save.isSuccess && !save.error && <p className="note">Saved. Everyone sees it here.</p>}
         </div>
       )}

@@ -197,7 +197,7 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 	s.Views = &api.ViewBook{Store: &api.MemStore{}, Seed: func() []api.SavedView {
 		var out []api.SavedView
 		for _, v := range e.SampleViews() {
-			out = append(out, api.SavedView{ID: v.ID, Name: v.Name, Path: v.Path, Query: v.Query, By: v.By, Saved: time.Now().UTC()})
+			out = append(out, api.SavedView{ID: v.ID, Name: v.Name, Path: v.Path, Query: v.Query, By: v.By, Saved: time.Now().UTC(), Watch: v.Watch})
 		}
 		return out
 	}}

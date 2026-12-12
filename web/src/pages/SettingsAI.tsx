@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { api, ApiError, fmtDateTime, num, type AIActivity } from "../api";
 import { GuardNote, Marked } from "../components/Guard";
 import { LoadingRows } from "../components/Status";
+import { aiDutyQuery } from "../components/AIDuty";
 
 /** Mirrors internal/api/aiaudit.go AIFeatures. */
 export const AI_FEATURES: { key: string; label: string }[] = [
@@ -89,4 +90,69 @@ export function AIActivityTab() {
       <p className="note pad">Kept in memory on this API replica ({d?.Replica || "this pod"}), last 300 runs. Counters for Grafana: sanset_ai_runs_total, sanset_ai_tokens_total, sanset_ai_unsupported_total.</p>
     </section>
   );
+}
+
+type DutyDraft = {
+  tokens_per_day?: number; denied_tools?: string[] | null;
+  background?: { off: boolean; model: string; tokens_per_day: number; investigate: string; per_hour: number; hours: string } | null;
+};
+const bgDefault = { off: false, model: "", tokens_per_day: 0, investigate: "crit", per_hour: 3, hours: "" };
+
+/** Settings > AI gateway, "AI on duty": the background AI, daily caps and what the model may look at (docs/ai-duty.md). */
+export function AIDutyFields({ draft, ro, set }: { draft: DutyDraft; ro: boolean; set: (x: DutyDraft) => void }) {
+  const duty = useQuery(aiDutyQuery);
+  const bg = { ...bgDefault, ...(draft.background ?? {}) };
+  const setBg = (x: Partial<typeof bg>) => set({ background: { ...bg, ...x } });
+  const denied = draft.denied_tools ?? [];
+  const d = duty.data;
+  const intOr = (v: string, dflt: number) => (v.trim() === "" ? dflt : Math.max(-1, Math.round(Number(v)) || 0));
+  return (
+    <div className="set-aid">
+      <h3>AI on duty</h3>
+      {d && (
+        <div className="set-aid-use note" role="status">
+          <span>Today on this pod: <b>{num(d.TokensToday)}</b> tokens{d.TokensPerDay > 0 && <> of {num(d.TokensPerDay)} <meter min={0} max={d.TokensPerDay} value={d.TokensToday} /></>}</span>
+          <span>Background: <b>{num(d.BgToday)}</b>{d.BgPerDay > 0 && <> of {num(d.BgPerDay)}</>}</span>
+          <span>{d.BackgroundOn ? `Background runs on ${d.BackgroundModel}` : `Background paused: ${d.Why}`}</span>
+        </div>
+      )}
+      <div className="set-form">
+        <Fieldish label="Background AI" hint="investigates new incidents and writes incident titles with nobody asking">
+          <div className="seg sm">{[false, true].map((v) => <button key={String(v)} type="button" disabled={ro} aria-pressed={bg.off === v} onClick={() => setBg({ off: v })}>{v ? "off" : "on"}</button>)}</div>
+        </Fieldish>
+        {!bg.off && <>
+          <Fieldish label="Investigate new incidents" hint="the investigation is ready before anyone opens the incident">
+            <div className="seg sm">{[["crit", "critical"], ["warn", "warning and up"], ["off", "off"]].map(([k, l]) => <button key={k} type="button" disabled={ro} aria-pressed={(bg.investigate || "crit") === k} onClick={() => setBg({ investigate: k })}>{l}</button>)}</div>
+          </Fieldish>
+          <Fieldish label="At most an hour" hint="auto investigations (default 3)">
+            <input className="inp sm num" type="number" min={0} max={30} disabled={ro} value={bg.per_hour || ""} placeholder="3" onChange={(e) => setBg({ per_hour: intOr(e.target.value, 0) })} />
+          </Fieldish>
+          <Fieldish label="Background model" hint="e.g. a faster, cheaper model on the same gateway; empty = the main model">
+            <input className="inp sm" disabled={ro} value={bg.model} placeholder="(main model)" onChange={(e) => setBg({ model: e.target.value })} />
+          </Fieldish>
+          <Fieldish label="Background tokens a day" hint="default 400,000; -1 = no cap">
+            <input className="inp sm num" type="number" min={-1} disabled={ro} value={bg.tokens_per_day || ""} placeholder="400000" onChange={(e) => setBg({ tokens_per_day: intOr(e.target.value, 0) })} />
+          </Fieldish>
+          <Fieldish label="Background hours" hint="HH:MM-HH:MM site time, e.g. 07:00-19:00; empty = always">
+            <input className="inp sm" disabled={ro} value={bg.hours} placeholder="always" onChange={(e) => setBg({ hours: e.target.value })} />
+          </Fieldish>
+        </>}
+        <Fieldish label="All AI tokens a day" hint="per API pod, every feature; past it SANset answers itself until tomorrow; empty = no cap">
+          <input className="inp sm num" type="number" min={0} disabled={ro} value={draft.tokens_per_day || ""} placeholder="no cap" onChange={(e) => set({ tokens_per_day: Math.max(0, intOr(e.target.value, 0)) })} />
+        </Fieldish>
+      </div>
+      <fieldset className="set-ai-feat" disabled={ro}>
+        <legend className="note">What the AI may look at (unticked: the model never gets that tool)</legend>
+        {(d?.Groups ?? []).map((g) => {
+          const on = !denied.includes(g.Key);
+          return <label key={g.Key} className="chk" title={g.Tools.join(", ")}><input type="checkbox" checked={on}
+            onChange={() => set({ denied_tools: on ? [...denied, g.Key].sort() : denied.filter((x) => x !== g.Key) })} /> {g.Label}</label>;
+        })}
+      </fieldset>
+    </div>
+  );
+}
+
+function Fieldish({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+  return <label className="set-f"><span className="set-l">{label}</span>{children}{hint && <small className="note">{hint}</small>}</label>;
 }
