@@ -1,6 +1,7 @@
 import "uplot/dist/uPlot.min.css";
 import { useEffect, useMemo, useRef } from "react";
 import uPlot from "uplot";
+import { hoverTip } from "../components/hoverTip";
 import { bytes, type Pool } from "../api";
 import { estateDaily } from "../data/estatetrend";
 
@@ -35,7 +36,9 @@ export function EstateTrend({ pools, win }: { pools: Pool[]; win: string }) {
         { label: "Trend ahead", stroke: "#1e1b2e", dash: [4, 4], width: 1.25, value: (_u, v) => (v == null ? "–" : bytes(v)) },
         { label: "Size of the pools", stroke: "#b4350f", dash: [6, 4], width: 1, value: (_u, v) => (v == null ? "–" : bytes(v)) }],
       axes: [{}, { size: 72, values: (_u, vs) => vs.map((v) => bytes(v)) }],
-      legend: { live: true }, cursor: { drag: { x: false, y: false } },
+      legend: { live: false }, cursor: { drag: { x: false, y: false } },
+      // Values read out in a box inside the plot (hoverTip), so the legend never changes width under the cursor.
+      plugins: [hoverTip({ fmt: (v) => bytes(v), skip: (l) => !l || l === "Size of the pools", time: (t) => new Date(t * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) })],
       scales: { y: { range: (): uPlot.Range.MinMax => [0, size * 1.05] } },
     }, [ts, total, ...lines, ahead, ts.map(() => size)] as uPlot.AlignedData, el);
     const ro = new ResizeObserver(() => u.setSize({ width: el.clientWidth, height: 180 }));
