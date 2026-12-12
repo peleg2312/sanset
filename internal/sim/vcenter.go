@@ -83,6 +83,9 @@ type fakeVC struct {
 	hot     map[string]bool
 	planted map[string]string
 	now     func() time.Time
+
+	vmconf     map[string]string // planted VM name -> kind (faults_vmconf.go)
+	vmconfOnce sync.Once
 }
 
 // VCenter serves fake vCenter idx (vc<idx+1>).
@@ -142,6 +145,7 @@ var fakeCounters = []string{
 	"disk.deviceLatency.average", "disk.kernelLatency.average", "disk.queueLatency.average", "disk.totalLatency.average",
 	"storagePath.totalReadLatency.average", "storagePath.totalWriteLatency.average",
 	"storagePath.numberReadAveraged.average", "storagePath.numberWriteAveraged.average",
+	"mem.swapinRate.average",
 }
 
 var vimTypes = types.TypeFunc()
@@ -547,7 +551,7 @@ func (f *fakeVC) objects(want map[string][]string) []func() *types.ObjectUpdate 
 	}
 	for _, d := range f.ds {
 		id := f.dsID[d.Name]
-		cs := []types.PropertyChange{change("name", d.Name), change("summary.capacity", d.Size), change("summary.freeSpace", d.Size*3/10)}
+		cs := []types.PropertyChange{change("name", d.Name), change("summary.capacity", d.Size), change("summary.freeSpace", f.vmConfFree(d))}
 		parent := ref("Folder", "group-s4")
 		if pod := f.pods[d.Cluster]; pod != "" {
 			parent = ref("StoragePod", pod)
@@ -623,8 +627,10 @@ func (f *fakeVC) devices(v *VM) []types.BaseVirtualDevice {
 		if lim > 0 {
 			alloc.Shares = &types.SharesInfo{Shares: 2000, Level: types.SharesLevelHigh}
 		}
-		out = append(out, &types.VirtualDisk{VirtualDevice: types.VirtualDevice{Key: int32(2000 + slot), ControllerKey: int32(1000 + c), UnitNumber: &unit,
-			Backing: backing}, CapacityInKB: kb, StorageIOAllocation: alloc})
+		vd := &types.VirtualDisk{VirtualDevice: types.VirtualDevice{Key: int32(2000 + slot), ControllerKey: int32(1000 + c), UnitNumber: &unit,
+			Backing: backing}, CapacityInKB: kb, StorageIOAllocation: alloc}
+		f.vmConfDisk(v, vd) // snapshot chain or IOPS limit (faults_vmconf.go)
+		out = append(out, vd)
 	}
 	dsRef := func(name string) *types.ManagedObjectReference {
 		r := ref("Datastore", f.dsID[name])
@@ -776,6 +782,7 @@ func (f *fakeVC) queryPerf(w http.ResponseWriter, q *types.QueryPerf) {
 		em := &types.PerfEntityMetricCSV{PerfEntityMetricBase: types.PerfEntityMetricBase{Entity: s.Entity}, SampleInfoCSV: info.String()}
 		var insts func(counter string) []string
 		hot := false
+		var vmv *VM
 		switch s.Entity.Type {
 		case "VirtualMachine":
 			i, ok := vmIdx[s.Entity.Value]
@@ -783,7 +790,8 @@ func (f *fakeVC) queryPerf(w http.ResponseWriter, q *types.QueryPerf) {
 				continue
 			}
 			v := f.vms[i]
-			hot = f.hot[AriaID(v)]
+			vmv = v
+			hot = f.hot[AriaID(v)] || f.vmConfHot(v)
 			disks := f.diskInstances(v)
 			insts = func(string) []string { return disks }
 		case "HostSystem":
@@ -812,7 +820,11 @@ func (f *fakeVC) queryPerf(w http.ResponseWriter, q *types.QueryPerf) {
 					if i > 0 {
 						vals.WriteByte(',')
 					}
-					vals.WriteString(strconv.FormatInt(fakeValue(cn, key, t, hot), 10))
+					x := fakeValue(cn, key, t, hot)
+					if vmv != nil {
+						x = f.vmConfValue(vmv, cn, x)
+					}
+					vals.WriteString(strconv.FormatInt(x, 10))
 				}
 				em.Value = append(em.Value, types.PerfMetricSeriesCSV{PerfMetricSeries: types.PerfMetricSeries{Id: types.PerfMetricId{CounterId: id.CounterId, Instance: inst}},
 					Value: vals.String()})
@@ -864,7 +876,7 @@ func fakeValue(counter, key string, t time.Time, hot bool) int64 {
 	case strings.HasSuffix(counter, "usage.average"):
 		return int64(1000 + 5000*r)
 	case strings.HasPrefix(counter, "mem."):
-		if strings.Contains(counter, "vmmemctl") || strings.Contains(counter, "swapped") {
+		if strings.Contains(counter, "vmmemctl") || strings.Contains(counter, "swap") {
 			return 0
 		}
 		return int64((1 + 3*r) * 1024 * 1024)

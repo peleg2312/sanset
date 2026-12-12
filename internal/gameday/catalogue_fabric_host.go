@@ -23,6 +23,8 @@ func init() {
 		{"fi-uplink-busy", "FI uplinks to the switch near line rate"},
 		{"fi-pc-imbalance", "One member of the FI's port-channel carries more than its share"},
 		{"fi-port-errors", "Bit errors on an FI uplink (a port-channel member link)"},
+		{"fab-timeout-drops", "The switch drops frames after a timeout on a port of the path"},
+		{"fab-path-aborts", "I/Os are aborted on one path between the host and the array"},
 	} {
 		if !slices.ContainsFunc(Causes, func(x Choice) bool { return x.Value == c.Value }) {
 			Causes = append(Causes, c)
@@ -306,6 +308,37 @@ var fabricHostGames = []Scenario{
 			{Page: "/vms/{{vc_q}}/{{vm_q}}", Do: "To confirm it follows the host: on the VM page, read What changed.",
 				Look:  "A \"vMotion by DRS\" row (a vCenter event) onto {{host}} at the minute the latency rose.",
 				Means: "The slowness came with the host, not with a change to the VM or the array."},
+		},
+	},
+	{
+		ID: "dropped-at-the-door", Title: "Dropped at the door", Level: "medium", Platforms: []string{"fc", "ucs"}, Minutes: 20,
+		NoRoot: "the drops are on the switch link toward the game host's own FI, which the fabric step names; the cause and fix name the link.",
+		Story:  "\"{{vm}} freezes for a few seconds now and then, for about an hour. On average it is only a little slower; the array team sees nothing.\"",
+		Cause:  "fab-timeout-drops", Accept: []string{"fab-slow-drain-host", "fab-credit-loss", "fab-path-aborts"}, Where: "switch", AcceptWhere: []string{"host"},
+		Fix: "Find what behind that FI uplink takes its frames too slowly (the slow-drain host or VM) and fix it; then consider a lower edge congestion-drop timeout, no-credit-drop or DIRL on the switch.",
+		Explain: "The switch port toward the host's fabric interconnect could not send some frames within the drop timeout (500 ms by default) and threw them away. " +
+			"Each dropped frame is a SCSI command or data that never arrives: the host waits out its timeout and retries, so a few I/Os take seconds while the 5-minute averages rise only a little. " +
+			"The host logs the commands it gave up on (H:0x5, aborted after the timeout); TxWait on the port stays low because the stalls are short, and the timeout discards counter is what shows them.",
+		Hints: []string{
+			"Freezes of seconds, averages almost normal: think of I/Os that are lost and retried, not slow ones.",
+			"Read every counter of the switch port toward the host, not only TxWait.",
+			"What does a switch do with a frame it cannot send for half a second?",
+		},
+		Herrings: []string{herringCRC},
+		Sim: append(vmSlow(9, 7), davg(8.5),
+			port("sanset_mds_port_timeout_discards_total", "{{switch}}", "{{port}}", 60),
+			port("sanset_mds_port_crc_errors_total", "{{other_switch}}", "{{other_port}}", 4),
+		),
+		// The host aborts the commands whose frames were dropped (H:0x5 after the SCSI timeout).
+		Logs: []LogLine{{App: "vmkernel", Msg: "NMP: nmp_ThrottleLogForDevice:3893: Cmd 0x2a (0x45d8c, 20998#N) to dev \"{{naa}}\" on path \"vmhba2:C0:T0:L3\" Failed: H:0x5 D:0x0 P:0x0 Invalid sense data: 0x0 0x0 0x0. Act:EVAL",
+			Every: 40 * time.Second, Before: 50 * time.Minute}},
+		Clues: []Clue{
+			lostBeforeArray("Time is lost before the array. Look at the path through the fabric."),
+			whyTab("Find the step \"Switch ports, host side\" and read \"Timeout discards, last hour\" on the port in fabric {{fabric}}.",
+				"Dozens of frames were dropped after waiting too long: each one is an I/O that times out and is retried on the host.", "host-port", "Timeout discards"),
+			{Page: "/fabric/{{switch}}?port={{port_q}}", Do: "Open the port on its switch page and read its congestion counters.",
+				Look:  "Timeout discards rise while TxWait stays low and there are no CRC errors on it.",
+				Means: "Answer: the switch drops frames toward the FI after the timeout. Fix: find the slow drain behind that FI uplink; tune the drop timeout or DIRL."},
 		},
 	},
 }

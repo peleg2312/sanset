@@ -85,7 +85,7 @@ reaches, as before.
 
 | Object | Counters | Series |
 |---|---|---|
-| VM (powered on, on a connected host) | `virtualDisk.totalReadLatency/totalWriteLatency/numberReadAveraged/numberWriteAveraged/read/write.average`, `readOIO/writeOIO.latest` per disk (`*`); `cpu.ready.summation`, `cpu.usage.average` (the VM page's CPU chart). Memory (`mem.active/consumed/vmmemctl/swapped`) only in the live view | the Aria names (`sanset_vm_read_latency_ms`, `_iops`, `_kbps`, `_outstanding_io` and the `*_peak` names of aria/peakkeys.go) with `vm`, `vc`, `moid`, `instance`; `sanset_vm_cpu_ready_pct`, `sanset_vm_cpu_usage_pct`; per disk `sanset_vm_disk_{read,write}_{latency_ms,iops}{disk}` only with `per_disk: true` (off: nothing charts them; the live view shows disks) |
+| VM (powered on, on a connected host) | `virtualDisk.totalReadLatency/totalWriteLatency/numberReadAveraged/numberWriteAveraged/read/write.average`, `readOIO/writeOIO.latest` per disk (`*`); `cpu.ready.summation`, `cpu.usage.average` (the VM page's CPU chart); `mem.swapped`, `mem.vmmemctl`, `mem.swapinRate.average` (host-vm-swap). `mem.active/consumed` only in the live view | the Aria names (`sanset_vm_read_latency_ms`, `_iops`, `_kbps`, `_outstanding_io` and the `*_peak` names of aria/peakkeys.go) with `vm`, `vc`, `moid`, `instance`; `sanset_vm_cpu_ready_pct`, `sanset_vm_cpu_usage_pct`; `sanset_vm_mem_swapped_mb`, `_balloon_mb`, `_swapin_mbps` (MB/s) only for VMs with a sample above 0 in the cycle's window (most VMs never swap: no series of zeros); per disk `sanset_vm_disk_{read,write}_{latency_ms,iops}{disk}` only with `per_disk: true` (off: nothing charts them; the live view shows disks) |
 | Host (connected, not in maintenance) | `storageAdapter.*` per vmhba (latency, IOPS, KBps, queue latency); `disk.deviceLatency/kernelLatency/queueLatency/totalLatency` for the 8 LUNs its VMs use most | `sanset_esx_hba_*{vc,host,hba,wwpn}`, `sanset_esx_lun_*{vc,host,naa}` (DAVG, KAVG, QAVG) |
 | Host paths (inventory, every cycle) | `multipathInfo` | `sanset_esx_paths`, `_paths_active`, `_paths_standby`, `_paths_dead`, `sanset_esx_multipath_policy{policy}`, and `sanset_esx_path_state{naa,hba,target_wwpn,state}=1` for each path that is not active |
 
@@ -130,6 +130,29 @@ Cost (measured, `TestFullScale` with sansim's meter, 2026-12-12): one `QueryEven
 calls/min per vCenter (steady 14–15 calls per cycle, 2.8–3.0 a minute; first cycle 35–37), a few KB
 (`disableFullMessage`). A busy DRS vCenter (30 events an hour in the fake) answers about 3 events per cycle. Off
 switch: `vcenter.events: false`.
+
+## VM configuration (snapshots, disk IOPS limits, datastore space)
+
+From answers the collector already gets: no call, property or counter is added for these
+(`internal/sources/vcenter/vmconf.go`). Written every cycle at collection time, like the path counts, so they are
+re-emitted every 5 minutes. The slow-VM causes `host-vm-snapshot`, `host-ds-full` and
+`host-vm-swap` read them (docs/diagnosis.md); any other page may too.
+
+| Series | Labels | From | Written for |
+|---|---|---|---|
+| `sanset_vcenter_vmconf_vms` | `vc`, `instance` | VMs whose `config.hardware.device` was read | every vCenter source; it says "this vCenter's VM configuration is known", so a VM without the series below has no snapshot and no limit (a vCenter read only through Aria or kuparashit has no marker: "no data") |
+| `sanset_vm_snapshot_depth` | `vc`, `vm`, `moid`, `instance` | each virtual disk's backing `parent` chain (flat, SE sparse, sparse, RDM), or a `-00000N.vmdk` file name when the answer has no parents; the deepest disk | VMs running on a snapshot only |
+| `sanset_vm_disk_iops_limit` | `vc`, `vm`, `instance`, `disk` (scsi0:1) | `VirtualDisk.storageIOAllocation.limit` (collector.go vmLimitSamples; cause `vm-iops-limit`) | each capped disk |
+| `sanset_datastore_capacity_bytes`, `sanset_datastore_free_bytes` | `vc`, `datastore` (name), `moid`, `type` (VMFS, NFS, vsan, VVOL), `instance` | `summary.capacity`, `summary.freeSpace` | every datastore with a capacity (a few thousand series at site scale) |
+
+The datastore pair is generic: used % = 1 - free / capacity per datastore; a datastore-free page can read it as is.
+Snapshot age: `count_over_time(sanset_vm_snapshot_depth{...}[7d])` × 5 minutes is the time on a snapshot in the
+last 7 days (no age property is read). Memory: `mem.swapped` and `mem.vmmemctl` (KB) and `mem.swapinRate` (KBps)
+are three more counter ids per VM in the same `QueryPerf` (13 ids a VM, 3,250 a call of 250 VMs: under the 4,000
+cap, so the number of calls is unchanged; requests about 20 % larger).
+
+Simulator: `sansim -fault vmconf` plants a 3-deep snapshot chain, a disk capped at 150 IOPS, a VM swapping at
+4 MB/s and a datastore at 2 % free on the first VMs of vc01 (`internal/sim/faults_vmconf.go`).
 
 ## No gaps
 

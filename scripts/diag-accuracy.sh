@@ -24,6 +24,6 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo"
 truth=$(mktemp -t sanset-truth.XXXXXX.json)
 trap 'rm -f "$truth"' EXIT
-go run ./cmd/sansim -day "$day" -fault combo -truth "$truth"
+go run ./cmd/sansim -day "$day" -fault "${SANSET_ACC_FAULTS:-combo}" -truth "$truth"
 SANSET_ACC_API=http://127.0.0.1:$((18100 + slot)) SANSET_ACC_TRUTH=$truth SANSET_ACC_WORKERS=$workers \
 	go test ./internal/api -run 'TestDiagAccuracyLive$' -count=1 -v -timeout 60m

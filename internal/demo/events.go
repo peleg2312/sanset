@@ -14,6 +14,11 @@ func Events(e *Estate) *events.Sample {
 	var se events.SampleEstate
 	seen := map[string]bool{}
 	for _, c := range e.LogCases {
+		if pl, ok := esxLogPlant(e, c); ok { // host-side plants on hosts of their own (cases_esxlog.go)
+			se.Plants = append(se.Plants, pl)
+			seen[c.Host] = true
+			continue
+		}
 		se.Hosts = append(se.Hosts, events.SampleHost{Name: c.Host, Devices: []string{c.NAA}, HBAs: []string{"vmhba2", "vmhba3"}})
 		seen[c.Host] = true
 	}

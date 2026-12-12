@@ -61,10 +61,13 @@ instead of write.
 | NetApp node and aggregate | Harvest headroom and `fcp` | CPU and aggregate headroom used 85 / 100 % of the optimal point (`current_utilization` / `optimal_point_utilization`; past 100 % with the latency still under 90 % of the optimal point's it stays a warning: the curve has not bent), latency as a % of the optimal point's latency 100 / 150 %, the daily EWMA (`ewma_daily{metric="utilization"}` / `{metric="optimal_point_utilization"}`) to tell a spike from a trend (docs/netapp-pressure.md); busiest FC target port: utilisation 70 / 90 %, over its command limit (`fcp_threshold_full`) 1 / 10 per second |
 | Inside the NetApp node | Harvest default SystemNode, WAFL, Disk, FcpPort, Volume, SnapMirror (`internal/api/diagnose_ontap_deep.go`) | per owning node: CPU busy 75 / 90 %; the CPU domain that grew most over its 4-week normal (`node_cpu_domain_busy{metric}`; bad when the CPU is 90 % busy or past its headroom and the domain grew 10 points), grouped as kahuna (serialized), WAFL (`wafl_*`, `exempt`: incl. efficiency scanners), protocol (`nwk_*`, `protocol`, `target`, `ssan_*`: front end), RAID (`raid*`, `xor*`, `storage`: back end); kahuna 50 / 80 %; back-to-back CPs 2 / 10 % of all CPs, with the share of CP time flushing to disk; deferred back-to-back CPs 5 / 20 %; CPs started by a full NVLog (warn: half the CPs or more at 2× their 4-week normal rate; bad when the node is also in CPs 70 % of the time); time in CPs 70 / 90 % against its 4-week normal (CP types by label: docs/netapp-pressure.md); FC port link errors (CRC, invalid words, loss of sync/signal, link failures) in the worst poll of the last hour 1 / 5. Per aggregate: disk busy average 50 / 70 %, busiest disk 60 / 80 % (one slow disk when at 2× the average). SnapMirror transfers running from the LUN's volume or its aggregate. Other volumes on the aggregate at 2× their normal IOPS and 2,000 more |
 | ESXi HBAs on the host | Aria `storageAdapter:<vmhba>` (`sanset_esx_hba_*`, already pulled) | each FC HBA's latency (worse of read and write) against the fastest other HBA carrying I/O (20 IOPS or more): warn at 3 ms and 2x, bad at 5 ms and 3x; every HBA at 5 ms or more: warn on each, "beyond the HBAs"; the HBA's path (FI, port-channel, MDS port, array ports) as its subtitle |
+| VM configuration (vCenter) | vcenter source only (`internal/sources/vcenter/vmconf.go`, docs/vcenter.md "VM configuration"); left out with a "not collected" line for a vCenter read through Aria or kuparashit | snapshot delta disks 1 / 3 deep, or on a snapshot 72 h of the last 7 days (bad); memory read back from the swap file 256 KB/s / 1 MB/s (with swapped and ballooned MB); disk IOPS limit used 80 / 90 % (the VM's IOPS against the summed limits when every disk is capped, else each capped disk's own IOPS where per-disk IOPS are stored); each datastore's free space under 10 % / 5 % (or under 200 MB) |
 | ESXi latency per LUN, added checks | Aria `disk:<naa>` (`sanset_esx_lun_*`), queue depth `sanset_esx_lun_queue_depth` (hourly) | what the LUN is (datastore name or RDM); device queue depth (DQLEN): bad at 32 or less with QAVG 2 ms (warn 1 ms); the LUN against the VM's other LUNs (DAVG + KAVG): bad at 10 ms and 4x their median |
 | Switch ports, host side, added | MDS `sanset_mds_port_rxwait_total` | RxWait 1 / 10 % (the switch holding receive credits back from the FI), shown only where the release reports it |
 | FI or host-side port-channel members | MDS `sanset_mds_port_utilization_ratio` of the members (topology `port_channel_members`, or `SwitchPCMembers` of the path) | busiest member against the median of the others: warn at 50 % and 3x, bad at 70 % and 3x |
 | SAN Analytics flows, added | the cached flow set (flows page) | on each of the VM's flows, the other host with the most IOPS to the same array port and its share: bad at 50 % and 5x this host's, when the flow loses time between host and array or the array-side port is at 70 % |
+| Switch ports, timeout discards | MDS `sanset_mds_port_timeout_discards_total` (already stored) | timeout discards in the last hour (sum of plausible 15-minute steps): warn 1, bad 50; the note names the FI or array port on the link |
+| SAN Analytics flows, per path | MDS `sanset_mds_path_errors_total`, `_timed_ios_total`, `_ect_us_total{op="write"}`, `_write_host_delay_us_total`, `_write_array_delay_us_total`, `_write_seqs_total` (ITL rows summed per path, already stored), filtered to the VM's switches and its flows' initiator and target FCIDs, 30-minute rates | aborted or failed I/Os per 15 minutes on each flow's path: warn 1, bad 5; write data wait on the host side per write sequence: bad at 1 ms and 50 % of the write completion time when above the array's wait (NX-OS 9.2(2)+, 64G analytics; no row where the switch does not fill it); the array's wait to ask for data, shown |
 
 **I/O size and read share.** The PowerMax group, NetApp LUN and PowerFlex volume steps also show the average
 I/O size and the share of reads, from numbers already pulled (no new calls): `HostMBs / HostIOs` and
@@ -92,6 +95,7 @@ normal array puts it in the fabric or the host.
 | `pmax-compression` | Back-end directors busy compressing and decompressing data | a group slow, back-end director bad and half or more of its requests compressed |
 | `pmax-be-director` | Back-end directors saturated: read misses and destaging wait | a group slow, back-end director bad (before the pool: more precise) |
 | `pmax-drives` | The drives answer slowly (failing drive, rebuild, full drives) | a group slow, a disk group's response time bad |
+| `pmax-srp-full` | The SRP is 95 % full or more: PowerMax allocates space while each new write waits (Dell KB 000190439); past the reserved capacity snapshots and XCOPY fail too | the group's writes slow, SRP space used (`sanset_powermax_srp_used_bytes / _capacity_bytes`) bad (warn 90 %); with several SRPs on the array the least full counts (the group's SRP is not in the topology); before the pool and write-pending rules, which it explains |
 | `pmax-pool` | Array back end (pool) slow | a group slow and the SRP bad |
 | `pmax-write-pending` | Array cache near its write-pending limit: writes held back | the group's writes slow, its reads normal, write pending bad |
 | `pmax-wp-limit` | The array hits its write-pending limit in bursts (the 15-minute % looks fine) | the group's writes slow, its reads normal, write-pending limit hits bad, write pending % not bad |
@@ -105,6 +109,7 @@ normal array puts it in the fabric or the host.
 | `pmax-group-load` | The group's own workload grew | the group slow with IOPS 1.8× normal |
 | `pmax-group` | The group alone is slow: snapshots, one hot LUN | the group slow and nothing else; adds "large I/O" when its average I/O is 64 KB or more |
 | `host-over-group` | The group is slow, but more of the VM's time is added before the array (guest, ESXi queue, fabric): host side named first, the group too | the group slow and the VM-minus-array gap bad and larger than the group's latency |
+| `pf-sdc-disconnected` | The VM's host's PowerFlex client (SDC) is disconnected from the MDM: it does I/O on its last map of the data, so after any SDS change (rebuild, rebalance, maintenance) I/O to moved data fails and is retried, and the next change can drop the datastore | VM slow, on a PowerFlex volume of that system, the host's SDC `mdmConnectionState` Disconnected (topology `pflex_sdcs.state`, hourly); first of the PowerFlex rules |
 | `pf-rebuild` | PowerFlex rebuilding after a failure | volume off normal, pool rebuild traffic bad |
 | `pf-degraded` | PowerFlex pool degraded, rebuild due | volume slow, unprotected data |
 | `pf-rebalance` | PowerFlex rebalancing | volume slow, rebalance traffic bad |
@@ -116,6 +121,8 @@ normal array puts it in the fabric or the host.
 | `vast-cluster` | The whole VAST cluster is slow (busy CNodes or DBoxes) | VAST volume slow and cluster write latency off normal |
 | `vast-volume` | VAST volume slow, cluster fine: view QoS or the NVMe/TCP network to the CNodes | VAST volume slow and nothing else |
 | `na-ems-space`, `na-ems-port`, `na-ems-lun`, `na-ems-aggregate`, `na-ems-disk` | ONTAP logged an EMS event on the LUN, its volume, aggregate or node: volume full, FC port or LIF down, LUN state change, aggregate fault, failed disk ([ems.md](ems.md)) | LUN slow, event error or worse, still active or cleared within the hour (checked before every other ONTAP rule) |
+| `na-takeover` | The LUN's node runs alone: its HA partner is taken over (or waits for giveback), or the LUN's own node is taken over and the partner serves it; one node carries both nodes' CPU, NVRAM and port load | LUN slow, the LUN's node or its partner (`node_labels{ha_partner}`) in state `taken_over`, `waiting_for_giveback` or `down`, or Harvest's `node_new_status` 0, in the last 20 min; before the inside-the-node rules, which it explains |
+| `na-aggr-full` | The aggregate is 90 % full or more: WAFL finds few free stripes, consistency points read before they write and run long, writes wait | LUN writes slow, `aggr_space_used / aggr_space_total` bad (warn 85 %), and writes wait in WAFL: top delay center suspend or disk, or back-to-back, deferred back-to-back or time in CPs warn, or the aggregate's headroom warn; top none, suspend, disk, data or nvlog; ahead of the CP, disk and aggregate headroom findings |
 | `na-fcp-port` | ONTAP FC target port out of command slots (queue full to the hosts) | LUN slow, port over its limit bad |
 | `na-misaligned` | Writes not aligned to 4 KB: read-modify-write | LUN slow, misaligned writes bad |
 | `na-fcp-link-errors` | Front end: the owning node's FC port has link errors (bad optic, cable or switch port); I/Os time out and are retried | LUN slow, port errors bad, no bad switch port on the path (the fabric rules name it), top delay center none, network or frontend |
@@ -148,14 +155,24 @@ normal array puts it in the fabric or the host.
 | `fi-pc-imbalance` | One member of the FI's SAN port-channel (its MDS end) carries most of the load: frames hashed to it wait in the FI | busiest member bad (70 % and 3x the others' median), after the other FI and switch-port causes |
 | `fab-rxwait-host` | The switch port toward the FI holds receive credits back (RxWait): congestion elsewhere in the switch backs up toward the host | RxWait warn or bad on a host-side port with no TxWait cause named |
 | `fab-noisy-neighbour` | Another host drives most of the I/O on the array port this VM uses; the VM's frames queue behind it | flows: the busiest other host bad (50 % of the port's IOPS, 5x this host's) and the flow losing time or the array-side port busy |
+| `fab-timeout-drops` | The switch drops frames on a port of the VM's path after waiting past the drop timeout (500 ms congestion-drop, or no-credit-drop): each one is a SCSI timeout and a retry on the host; on the FI uplink the FI or its hosts are the slow drain, on the array side the array port | timeout discards on a host-side or array-side port: warn at 1 in the last hour, bad at 50; a side effect of slow drain, credit loss or over-utilisation on the path |
+| `fab-path-aborts` | I/Os on one host-to-array path end in an abort (ABTS) or a failed exchange: the host waits out the SCSI timeout and retries | SAN Analytics path errors (aborts + failures) bad at 5 per 15 minutes on one of the VM's flows (30-minute rate); the note says whether the VM's other paths are clean; a side effect of CRC, credit loss, timeout drops, slow drain or FI port errors |
+| `fab-write-host-delay` | Writes wait on the host side: after the array asks for data (XFER_RDY) the host, its HBA or FI takes long to send it, not the array | SAN Analytics write host delay per write sequence at least 1 ms and 50 % of the write completion time, and above the array's own wait; VM slow on writes |
 | `fab-between` | Time lost between host and array that no port shows: on the ISLs where the path crosses one; with host and array on the same switch (no ISLs, every port-channel to an FI), on the FI uplinks or inside the FI | flows: ECT minus DAL bad |
 | `pmax-few-devices` | A few devices slow while the group average is normal | flows: DAL bad, no group slow; PowerMax LUNs only (a storage group on the path) |
 | `host-psp-not-rr` | The host sends a PowerMax or NetApp LUN's I/O down one path (MRU or FIXED, not Round Robin) ([multipath.md](multipath.md)) | the VM slow, array and fabric fine, a LUN's path policy bad (kuparashit multipath records) |
 | `path-dead-events` | Paths to the VM's device dying, or the device all paths down / lost (ESXi syslog, docs/events.md) | a dead or lost path in the last hour, or APD/PDL/lost access in 24 h |
 | `host-queue-full` | The array answers QUEUE FULL (D:0x28) or BUSY: ESXi throttles the device's queue (ESXi syslog) | 10 or more in the last hour for one of the VM's devices on its host |
+| `host-thinprov-space` | The array's thin pool behind the VM's device is out of space: writes that need new space fail and are retried, the VM freezes (ESXi syslog, any array) | sense `0x7 0x27 0x7` (space allocation failed) for one of the VM's devices on its host in 24 h; the soft threshold (`0x6 0x38 0x7`, `thinprov.atquota`) alone is a warning, a risk |
+| `host-reservation-conflict` | The array answers RESERVATION CONFLICT (D:0x18): another host holds a SCSI reservation on the VM's device (ESXi syslog) | 10 or more in the last hour for one of the VM's devices on its host; not for a raw device mapped to 2 or more VMs (a guest cluster such as WSFC reserves it by design) |
+| `host-vmfs-heartbeat` | VMFS heartbeat I/O to the VM's datastore times out or miscompares (ATS) while the paths stay up: the host drops and regains the datastore, VMs freeze for seconds (ESXi syslog) | 3 or more heartbeat failures (distinct minutes: ATS miscompare, HB timed out, "lost access to volume" with no dead path, APD or PDL on the host within 3 minutes) in 24 h on the VM's datastore, one in the last hour; 1 is a warning |
+| `host-scsi-aborts` | ESXi aborts or resets commands to the VM's device (H:0x5, H:0x8, "state in doubt", "Power-on Reset"): each waits for its timeout; the note says where they land (one device, one HBA, the host) (ESXi syslog) | 5 or more in the last hour for one of the VM's devices on its host (warn 2); after `host-queue-full`, `path-dead-events` and any array or fabric cause, of which it is a side effect |
 | `host-lun-qdepth` | The LUN's device queue depth is too small: I/O waits in ESXi's queue, before the HBA | queue depth check bad (DQLEN 32 or less, QAVG 2 ms or more); before `host-kavg`, which it explains |
 | `host-lun-one` | One of the VM's LUNs (datastore or RDM) is slow, its others fine: below the host, for that LUN only (its array object or its paths) | the LUN at 10 ms and 4x the median of the VM's other LUNs (DAVG + KAVG); before `host-davg` |
 | `host-hba-one` | One HBA of the host is slow, the other fine: that HBA's path (the HBA, its FI lane, its switch port) | an HBA at 5 ms and 3x the fastest other HBA carrying I/O; after every switch-port cause (a port at fault is named first) |
+| `host-vm-swap` | ESXi swaps the VM's memory to its swap file on the datastore (host short of RAM, or a memory limit): the guest stalls on disk reads of its own RAM, which looks like slow storage (vCenter direct only) | the VM slow, its array measured, memory swapped in from disk 256 KB/s (warn) / 1 MB/s (bad), 15-minute average |
+| `host-vm-snapshot` | The VM runs on snapshot delta disks: writes go to growing sparse files, reads may walk the chain; removing them later stuns the VM (vCenter direct only) | the VM slow, its array measured, delta disks 1 (warn) / 3 or more (bad), or on a snapshot 72 h or more of the last 7 days (bad) |
+| `host-ds-full` | A datastore of the VM nearly full: thin disks, snapshot deltas and swap files that grow pause the VMs on it (vCenter direct only; the check also shows as a risk on VMs that are not slow) | the VM slow, its array measured, datastore free under 5 % or under 200 MB (warn under 10 %) |
 | `host-wide` | Many VMs on the host slow, SAN clean: host HBA, driver, queues | other VMs on the host slow |
 | `host-peer-outlier` | The host stands out from the other hosts on the same storage (docs/outliers.md): its HBAs, driver or paths to that array | the host's VMs on a storage group at 3x the other hosts' median, over 5 ms |
 | `host-queue` | The VM queues more I/O than its virtual disks take | outstanding I/O warn or bad |
@@ -243,6 +260,10 @@ fallback when nothing else decides.
    | `pmax-be-director`, `pmax-compression` | write pending, WP limit, group WP, pool | slow destage piles writes up in cache |
    | `pmax-rdf-director`, `pmax-srdf-sync`, `pmax-srdfa-pacing` | write pending, WP limit, group WP | writes wait in cache for the remote array |
    | `fab-noisy-neighbour` | `port-*`, `pmax-fe-port`, `fab-slow-drain-array`, `fab-overload` | another host fills the array port |
+   | `fab-slow-drain-*`, `fab-credit-loss`, `fab-overload` | `fab-timeout-drops` | frames that wait too long for credits are dropped |
+   | `fab-crc`, `fab-credit-loss`, `fab-timeout-drops`, `fab-slow-drain-*`, `fab-overload`, `fi-port-errors` | `fab-path-aborts` | dropped or corrupt frames end in aborted I/Os |
+   | `fab-slow-drain-host`, `fab-rxwait-host`, `host-hba-one`, `fi-uplink-busy`, `fi-pc-imbalance`, `fi-uplink-down` | `fab-write-host-delay` | a congested or slow host side sends write data late |
+   | `fab-timeout-drops`, `fab-path-aborts`, `fab-write-host-delay` | `host-queue`, `host-kavg`, `host-lun-one`, `port-one-of-n` | I/O retried or waiting in the fabric fills the host's queues |
    | `na-slow-disk`, `na-disks-busy`, `na-ems-disk`, `na-ems-aggregate` | back-to-back CP, deferred back-to-back, CP time, `na-suspend`, `na-disk`, `na-aggr`, `na-nvlog` | slow disks make CPs late |
    | `na-snapmirror-transfer`, `na-neighbour` | `na-cpu-*`, disks busy, aggregate, node, `na-data`, `na-disk`, every CP finding | the transfer or neighbour loads CPU and disks |
    | `na-lun-load` | node, `na-cpu-*`, aggregate, disks busy, NVLog-full CPs | the LUN's own extra I/O |
@@ -250,6 +271,10 @@ fallback when nothing else decides.
    | `na-aggr` | back-to-back, deferred back-to-back, CP time, `na-suspend` | an aggregate past its optimal point writes each CP late |
    | `na-cpu-wafl`, `na-cpu-raid`, `na-cpu-kahuna` | CP time, deferred back-to-back | a busy CPU builds each CP slowly |
    | back-to-back, deferred back-to-back, CP time | `na-suspend`, `na-nvlog` | writes wait while CPs run into each other |
+   | `na-takeover` | `na-node`, `na-cpu-*`, every CP finding, `na-suspend`, `na-nvlog`, `na-data`, `na-frontend`, `na-fcp-port`, `na-indirect`, disks busy, `na-aggr`, `path-dead-events`, `port-one-of-n` | one node carries both nodes' work, and the paths through the taken-over node are gone |
+   | `na-aggr-full` | every CP finding, `na-aggr`, disks busy, `na-suspend`, `na-disk` | with little free space each CP reads before it writes and runs long |
+   | `pmax-srp-full` | write pending, WP limit, group WP, pool | writes wait for space allocation and pile up in cache |
+   | `pf-sdc-disconnected` | `pf-sds-network`, `pf-pool-load`, `host-queue`, `host-kavg` | I/O sent on a stale map fails and is retried |
    | `pf-rebuild`, `pf-degraded`, `pf-rebalance` | `pf-disk`, `pf-pool-load`, `pf-sds-network` | rebuild traffic uses the disks and SDS network |
    | `fab-crc` | `fab-credit-loss`, `path-dead-events` | bit errors lose frames and credits |
    | any fabric or FI fault | `host-queue`, `host-kavg`, `host-lun-one`, `host-hba-one`, `port-one-of-n` | I/O waiting in the fabric fills the host's queues |
@@ -258,9 +283,15 @@ fallback when nothing else decides.
    | `path-dead-events` | `port-one-of-n`, `pmax-fe-port`, `host-hba-one`, `host-queue`, `host-kavg` | the paths left carry it all |
    | any array finding | `host-queue`, `host-queue-full`, `host-kavg`, `host-lun-one`, `host-wide` | queues fill because the array is slow; the host's other VMs share it |
    | `host-queue-full` | `host-queue`, `host-kavg` | refused commands queue in the host |
+   | `host-thinprov-space`, `host-reservation-conflict`, `host-vmfs-heartbeat` | `host-scsi-aborts`, `host-queue`, `host-kavg`, `host-wide`, `host-peer-outlier`, `host-lun-one`, `host-davg` | refused or unanswered commands are retried and time out in the host |
+   | `path-dead-events`, `host-queue-full`, any array or fabric finding | `host-scsi-aborts` | commands time out while paths fail or the array answers slowly |
+   | `host-scsi-aborts` | `host-queue`, `host-kavg`, `host-wide`, `host-peer-outlier`, `host-lun-one`, `host-davg` | aborted commands wait for their timeout and are retried |
    | `host-lun-qdepth` | `host-kavg`, `host-queue` | a small device queue |
    | `fi-uplink-down` | `fi-uplink-busy`, `fi-pc-imbalance` | the uplinks left carry the load |
    | any fabric fault, `host-psp-not-rr` | `host-wide`, `host-peer-outlier` | every VM behind that path waits |
+   | `host-vm-snapshot` | `host-queue`, `host-kavg` | ESXi queues the delta disk's I/O |
+   | `host-vm-swap` | `host-wide`, `host-peer-outlier`, `host-queue` | a host short of memory swaps its VMs to the same datastores |
+   | `host-vm-snapshot` | `host-ds-full` | the snapshot's delta files fill the datastore |
 
    When both ends fire, the downstream gets Role `side-effect` with `Of` the
    upstream, and is never the verdict, unless its series rose at least 3
@@ -368,8 +399,39 @@ signal), and SnapVX copy cost (Unisphere has no performance number for it: the s
 - MDS fabric: TxWait counts 2.5 µs at zero transmit credits (slow drain), RxWait
   shows congestion spreading, fast flash arrays can over-utilise links
   ([Cisco](https://www.cisco.com/c/en/us/td/docs/dcn/whitepapers/identifying-san-congestion-victims-with-cisco-mds-rxwait-counter.html)).
+- Array state: a node
+  after a takeover serves its partner's load
+  ([NetApp KB](https://kb.netapp.com/on-prem/ontap/OHW/OHW-KBs/Node_experience_high_latency_or_appears_unresponsive_after_taking_over_its_partner));
+  a nearly full aggregate makes CPs long
+  ([NetApp KB](https://kb.netapp.com/on-prem/ontap/Perf/Perf-KBs/Performance_impact_due_to_low_aggregate_free_space));
+  a PowerMax SRP past 95 % allocates synchronously
+  ([Dell KB 000190439](https://www.dell.com/support/kbdoc/en-us/000190439/powermax-and-vmax-all-flash-storage-resource-pool-srp-effective-used-capacity-threshold-alert));
+  an ESXi SDC that lost the MDM fails I/O after an SDS change
+  ([Dell KB 000193693](https://dell.com/support/kbdoc/en-ws/000193693/powerflex-esxi-sdc-loses-connectivity-after-mdm-failover)).
+  Timeout discards are frames dropped after the congestion-drop (500 ms) or no-credit-drop timeout; Cisco's edge
+  sample alerts at 50 ([Cisco white paper](https://cisco.com/c/en/us/td/docs/dcn/whitepapers/monitoring-and-alerting-in-san-fabric-with-mds9000-and-ndfc.html)).
+  SAN Analytics counts aborts and failures per ITL
+  ([flow metrics](https://www.cisco.com/c/en/us/td/docs/switches/datacenter/mds9000/sw/8_x/config/san_analytics/cisco-mds9000-san-analytics-telemetry-streaming-config-guide-8x/flow-metrics-appendix.html),
+  [fnic aborts FAQ](https://www.cisco.com/c/en/us/support/docs/storage-networking/fiber-channel/214516-faq-fnic-aborts.html)),
+  and on 9.2(2)+ splits a write into the array's wait to ask for data and the host's wait to send it: high ECT with
+  normal DAL and a high host delay is not the array
+  ([Cisco blog](https://blogs.cisco.com/datacenter/cisco-mds-64g-san-analytics-architecture-evolution),
+  [BRKDCN-3645](https://www.ciscolive.com/c/dam/r/ciscolive/global-event/docs/2023/pdf/BRKDCN-3645.pdf)).
 - ESXi: DAVG (device), KAVG and QAVG (queued in the kernel), queue depth
   ([Broadcom KB 1008205](https://knowledge.broadcom.com/external/article?legacyId=1008205)).
+- VM configuration (research notes vmware.md 1, 4, 5, 11 and crosslayer.md 4, 5 of 2026-12-12): snapshots
+  ([Broadcom KB 318825](https://knowledge.broadcom.com/external/article/318825/best-practices-for-using-vmware-snapshots.html)),
+  per-disk IOPS limits no longer shown in the vSphere 8 client
+  ([William Lam](https://williamlam.com/2023/06/vsphere-ui-behavior-change-for-vm-disk-i-o-shares-limits-in-vsphere-8-x.html),
+  [StorageIOAllocationInfo](https://developer.broadcom.com/xapis/virtual-infrastructure-json-api/8.0.3/data-structures/StorageIOAllocationInfo/)),
+  memory swapping ([vSphere monitoring](https://docs.vmware.com/en/VMware-vSphere/8.0/vsphere-monitoring-performance/GUID-6DEE1DAB-50E2-4906-9564-2F5B02876A5A.html)),
+  a full datastore ([Broadcom KB 318352](https://knowledge.broadcom.com/external/article?articleNumber=318352)).
+- ESXi log, host side: SCSI aborts and resets
+  ([KB 446792](https://knowledge.broadcom.com/external/article/446792/high-storage-latency-and-scsi-io-aborts.html)),
+  thin pool out of space ([KB 391999](https://knowledge.broadcom.com/external/article/391999/vms-freeze-due-to-out-of-space-issue-wit.html),
+  [KB 343252](https://knowledge.broadcom.com/external/article/343252/space-utilization-on-thinprovisioned-dev.html)),
+  ATS heartbeat miscompares ([KB 326437](https://knowledge.broadcom.com/external/article/326437/esxi-host-loses-connectivity-to-a-vmfs-d.html)),
+  reservation conflicts ([KB 323126](https://knowledge.broadcom.com/external/article/323126/resolving-scsi-reservation-conflicts.html)).
 
 ## Inside the 5 minutes (VM page chart)
 Aria gives a VM 5-minute averages, and an average hides a 20-second stall. The VM page's disk chart (latency, IOPS,
@@ -451,9 +513,19 @@ step = the source's resolution when the range is 6 h or less. Each device is a c
 - Unisphere StorageGroup `HostMBs`, `HostReads`, `HostWrites` and Harvest `lun_read_ops`, `lun_write_ops`,
   `lun_read_data`, `lun_write_data` (I/O size): site assumptions, in the probe's field check. When a name differs,
   the size or read share is not shown.
+- vCenter direct (vcenter source, docs/vcenter.md "VM configuration"): `sanset_vcenter_vmconf_vms{vc}` (the vCenter's
+  VM configuration is read: without it the step is left out), `sanset_vm_snapshot_depth`, `count_over_time` of it over
+  7 days (5-minute cycles: time on a snapshot),
+  `sanset_vm_mem_swapin_mbps`, `_swapped_mb`, `_balloon_mb`, and `sanset_datastore_free_bytes`,
+  `_capacity_bytes` of the VM's datastores. Seven instant reads of the VM's own series and datastores.
 - ESXi syslog (only with events on, docs/events.md): vmkernel NMP lines with `H:0x.. D:0x.. P:0x..` and
   `naa.` / `vmhbaN:C:T:L`, vobd `pathstate.dead`, `redundancy`, `apd`, `permanentloss`, "Lost access to volume".
   The step "ESXi log (syslog)" shows per device QUEUE FULL, dead paths, APD/PDL and other failed commands.
+  Host-side lines (docs/events.md): aborts and resets (`H:0x5`, `H:0x8`, "state in doubt", "Power-on Reset",
+  "Cancelled from device layer"), thin pool sense `0x6 0x38 0x7` / `0x7 0x27 0x7` and vob `thinprov.atquota`,
+  VMFS heartbeat ("ATS Miscompare", "HB at offset ... timed out", `vmfs.heartbeat.*`, sense `0xe 0x1d 0x0`), and
+  `D:0x18` reservation conflicts; the step shows each only when logged. Raw-device sharing (`luns.rdm_vm_count`,
+  topology) excludes guest-cluster disks from reservation conflicts.
 - UCS (docs/ucs.md): `sanset_ucs_fc_port_rx_bytes_total`, `_tx_bytes_total`, the error counters
   (`crc_errors`, `rx_discards`, `tx_discards`, `link_failures`), `sanset_ucs_fc_uplink_speed_gbps`,
   `sanset_ucs_fault`; uplink state, port-channel and pinning from the topology; the MDS end from
@@ -469,6 +541,15 @@ step = the source's resolution when the range is 6 h or less. Each device is a c
   `fcp_loss_of_signal` (one query, worst poll of the hour); `aggr_disk_busy`, `aggr_disk_max_busy` and
   `volume_total_ops` (now and 4-week median) per aggregate; `snapmirror_labels{relationship_status="transferring"}`.
   Ten queries per diagnosis with NetApp LUNs, all filtered to the VM's clusters, nodes and aggregates.
+- Array state (`internal/api/diagnose_arrays.go`, no new call to any source): `node_labels{state, ha_partner}` of the
+  LUNs' nodes, then of their partners, and Harvest's `node_new_status` (the reads takeover.go makes, filtered to those
+  nodes); `aggr_space_used`, `aggr_space_total` of the LUNs' aggregates; `sanset_powermax_srp_used_bytes`,
+  `_capacity_bytes` of the VM's arrays; the host's SDC state from the topology (`pflex_sdcs`). Five more queries with
+  NetApp LUNs (one more read round for the partners), two with PowerMax groups, one SQLite read with PowerFlex volumes.
+  sansim fault modes (internal/sim/faults_arrays.go): `ontap-takeover` (ntap-01-02 taken over in ontap-rest's node
+  list, Harvest `health_ha_alerts` on ntap-01-01), `ontap-aggr-full` (aggr1_01 at 93 %), `unisphere-srp-full` (the
+  first array's SRP_1 at 96 %), `powerflex-sdc-disconnected` (the first ESXi SDC of the first system); the state only,
+  so combine them with `-day bad` for slow VMs there.
 
 ## Demo VMs (`internal/demo`)
 
@@ -506,6 +587,17 @@ slow-drain host's VM.
 | host-lun-qdepth | `host-lun-qdepth`: its datastore LUN at queue depth 16, QAVG 6 ms |
 | host-lun-one | `host-lun-one`: an RDM at 40 ms DAVG, its datastore 1-3 ms |
 | fab-noisy-neighbour | `fab-noisy-neighbour`: a VM on another host does enough I/O that its HBA's flow carries twice what every other flow on the array port does together; the VM's flows lose 5 ms |
+| host-vm-snapshot | `host-vm-snapshot`: 3 delta disks, on a snapshot about 5 days (vCenter read directly: vcsa-prod-03, as the next two) |
+| host-vm-swap | `host-vm-swap`: 3.2 MB/s read back from the swap file, 5 GB swapped, 1.5 GB ballooned |
+| host-ds-full | `host-ds-full`: its datastore 97 % full, no other case VM on it |
+| na-takeover | `na-takeover`: LUN on ntap-01-31, its HA partner ntap-01-32 taken over since the incident |
+| na-aggr-full | `na-aggr-full`: aggr1_33 (ntap-01-33) 93 % full, the volume's time in WAFL suspends (`na-suspend` a side effect) |
+| pmax-srp-full | `pmax-srp-full`: its array's SRP at 96 %, group writes slow, reads normal |
+| pf-sdc-disconnected | `pf-sdc-disconnected`: its host's SDC Disconnected, its PowerFlex volume slow |
+| fab-timeout-drops | `fab-timeout-drops`: 60 timeout discards an hour on the host's fabric A switch port (toward its FI), no TxWait |
+| fab-path-aborts | `fab-path-aborts`: 18 aborted I/Os per 15 minutes on its fabric A HBA's first path, its other paths clean |
+| fab-write-host-delay | `fab-write-host-delay`: on one fabric A path the host takes 4.5 ms to send write data after XFER_RDY; the path loses 5 ms outside the array |
+| host-scsi-aborts, host-thinprov-space, host-vmfs-heartbeat, host-reservation-conflict | the ESXi log causes, each on a host of its own (cases_esxlog.go) |
 | &lt;code&gt; | every other code in the table above, with the same key |
 | combo-xcopy-feq | cause `pmax-xcopy`; side effect `pmax-fe-queue` (FE director queues fill 8 min after the copies start) |
 | combo-drives | cause `pmax-drives`; side effects `pmax-be-director` (+6 min), `pmax-write-pending` (+10 min) |

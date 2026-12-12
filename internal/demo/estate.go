@@ -76,6 +76,8 @@ type Estate struct {
 	PCUneven   [3]string                      // the uneven port-channel: switch, port-channel, the member carrying the load (portchannel.go)
 	FIs        []FIInfo                       // UCS fabric interconnects: uplink loads, errors, faults (fi.go)
 	HostFab    map[string]*HostFabCase        // vc/host -> its host-side case's Aria numbers (cases_hostfab.go)
+	VMConf     map[string]*VMConfCase         // vc/vm -> its VM configuration case (cases_vmconf.go)
+	PathFault  map[string]PathFault           // initiator FCID -> aborts and write data delay on its paths (cases_hostfab.go)
 	ZoneMask   map[string]string              // zoned vs masked check -> planted "vc/host array[ fabric X]" (zonemask.go)
 	// Replication page: SRDF pairs, SnapMirror relationships, SnapVX counts.
 	SRDF      []SRDFInfo
@@ -88,6 +90,7 @@ type Estate struct {
 
 	pfInv      *powerflex.Inventory   // the ESXi PowerFlex system (datastores and case RDMs)
 	pfSDC      map[string]string      // vc/host -> SDC id
+	srpFull    map[string]bool        // arrays whose SRP the pmax-srp-full case fills (cases_arrays.go)
 	naLIFs     [2][]string            // ONTAP FC LIF WWPNs per fabric
 	naPortLIF  [2][2]string           // two more LIFs per fabric (lif_fc_x4, x5, home nodes 07 and 08) for the one-busy-port case alone
 	naFabLIF   [2]string              // one more LIF per fabric, for the NetApp fabric case alone
@@ -224,6 +227,7 @@ type PortInfo struct {
 	CRCRise                     float64 // CRC errors per hour now, grown from none 3 weeks ago
 	Surge                       float64 // traffic multiplier during the incident (0 = 1; portnorms.go)
 	Daily                       bool    // a daily backup around this time of day (portnorms.go)
+	Discards                    float64 // timeout discards per hour now (cases_hostfab.go)
 }
 
 // SRPInfo is one PowerMax pool for the capacity page.
@@ -829,6 +833,9 @@ func Build(sc Scale) *Estate {
 		used := t * (0.45 + 0.45*frac(a+"u"))
 		e.SRPs = append(e.SRPs, SRPInfo{Array: a, Name: "SRP_1", Total: t, Used: used, Subscribed: used * (1.3 + frac(a+"s")), PerDay: t * 0.0008 * (0.2 + 2*frac(a+"g"))})
 	}
+	// The pmax-srp-full case's array (cases_arrays.go).
+	e.fillSRPs()
+
 	e.configs(time.Now()) // after the zones: the configs list them
 	e.Inputs.Sites = SiteRules()
 	return e

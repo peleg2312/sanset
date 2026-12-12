@@ -140,7 +140,31 @@ var caseDeps = []struct {
 	{[]string{"host-queue-full"}, []string{"host-queue", "host-kavg"}, "the array refuses commands, so they queue in the host"},
 	{[]string{"host-lun-qdepth"}, []string{"host-kavg", "host-queue"}, "a small device queue makes I/O wait in ESXi"},
 	{[]string{"fi-uplink-down"}, []string{"fi-uplink-busy", "fi-pc-imbalance"}, "the uplinks left carry the load of the ones down"},
+	// Fabric path causes (diagnose_fabpath.go): a congested or erroring port
+	// drops frames, dropped or corrupt frames end in aborted I/Os.
+	{[]string{"fab-slow-drain-host", "fab-slow-drain-array", "fab-credit-loss", "fab-overload"}, []string{"fab-timeout-drops"}, "frames that wait too long for credits are dropped"},
+	{[]string{"fab-crc", "fab-credit-loss", "fab-timeout-drops", "fab-slow-drain-host", "fab-slow-drain-array", "fab-overload", "fi-port-errors"}, []string{"fab-path-aborts"},
+		"dropped or corrupt frames end in aborted I/Os"},
+	{[]string{"fab-slow-drain-host", "fab-rxwait-host", "host-hba-one", "fi-uplink-busy", "fi-pc-imbalance", "fi-uplink-down"}, []string{"fab-write-host-delay"}, "a congested or slow host side sends write data late"},
+	{[]string{"fab-timeout-drops", "fab-path-aborts", "fab-write-host-delay"}, []string{"host-queue", "host-kavg", "host-lun-one", "port-one-of-n"}, "I/O retried or waiting in the fabric fills the host's queues"},
 	{[]string{"@fabric", "host-psp-not-rr"}, []string{"host-wide", "host-peer-outlier"}, "every VM behind that path waits, so the host stands out from its peers"},
+	// VM configuration (diagnose_vmconf.go).
+	{[]string{"host-vm-snapshot"}, []string{"host-queue", "host-kavg"}, "every I/O to a delta disk costs more in ESXi, so its queue fills"},
+	{[]string{"host-vm-swap"}, []string{"host-wide", "host-peer-outlier", "host-queue"}, "a host short of memory swaps its VMs to the same datastores, so they all slow down"},
+	{[]string{"host-vm-snapshot"}, []string{"host-ds-full"}, "the snapshot's delta files grow and fill the datastore"},
+	// ESXi log, host side (diagnose_esxlog.go): a full thin pool, a held
+	// reservation or a failing heartbeat make commands wait and time out.
+	{[]string{"host-thinprov-space", "host-reservation-conflict", "host-vmfs-heartbeat"}, []string{"host-scsi-aborts", "host-queue", "host-kavg", "host-wide", "host-peer-outlier", "host-lun-one", "host-davg"},
+		"commands the array refuses or does not answer are retried and time out in the host"},
+	{[]string{"path-dead-events", "host-queue-full", "@array", "@fabric"}, []string{"host-scsi-aborts"}, "commands time out while paths fail or the array answers slowly, and ESXi aborts them"},
+	{[]string{"host-scsi-aborts"}, []string{"host-queue", "host-kavg", "host-wide", "host-peer-outlier", "host-lun-one", "host-davg"}, "aborted commands wait for their timeout and are retried, so the host's queues fill"},
+	// Array state (diagnose_arrays.go): a takeover, a full aggregate or SRP,
+	// an SDC cut off from the MDM explain what the busy-ness rules see.
+	{[]string{"na-takeover"}, []string{"na-node", "na-cpu-*", "na-back-to-back-cp", "na-cp-*", "na-suspend", "na-nvlog", "na-data", "na-frontend", "na-fcp-port", "na-indirect", "na-disks-busy", "na-aggr", "path-dead-events", "port-one-of-n"},
+		"one node carries both nodes' work, and the paths through the taken-over node are gone"},
+	{[]string{"na-aggr-full"}, []string{"na-back-to-back-cp", "na-cp-*", "na-aggr", "na-disks-busy", "na-suspend", "na-disk"}, "with little free space each consistency point reads before it writes and runs long"},
+	{[]string{"pmax-srp-full"}, []string{"pmax-write-pending", "pmax-wp-limit", "pmax-sg-write-pending", "pmax-pool"}, "writes wait for the array to allocate space, so they pile up in cache"},
+	{[]string{"pf-sdc-disconnected"}, []string{"pf-sds-network", "pf-pool-load", "host-queue", "host-kavg"}, "I/O sent on a stale map fails and is retried"},
 }
 
 // candLabels: the check a code rests on (the hop is the candidate's key).
@@ -161,6 +185,10 @@ var candLabels = map[string][]string{
 	"fab-credit-loss": {"Credit loss"}, "fab-slow-drain-host": {"TxWait"}, "fab-slow-drain-array": {"TxWait"},
 	"fab-overload": {"Utilisation", "TxWait"}, "fab-crc": {"CRC errors"}, "fab-rxwait-host": {"RxWait"},
 	"fab-noisy-neighbour": {"Busiest other host"}, "fab-between": {"Between host and array"},
+	// Fabric path causes (diagnose_fabpath.go).
+	"fab-timeout-drops": {"Timeout discards, last hour"}, "fab-path-aborts": {"Aborted or failed I/Os"},
+	"fab-write-host-delay": {"Write data wait on the host side"},
+
 	"pmax-few-devices": {"Of which in the array"}, "host-queue-full": {"QUEUE FULL"},
 	"pf-rebuild": {"Rebuild traffic"}, "pf-degraded": {"Data not fully protected"}, "pf-rebalance": {"Rebalance traffic"},
 	"pf-disk": {"Slowest disk"}, "pf-pool-load": {"IOPS"}, "pf-sds-network": {"Write latency"}, "pf-volume": {"Write latency"},
@@ -173,6 +201,17 @@ var candLabels = map[string][]string{
 	"na-cpu-protocol": {"Busiest CPU domain"}, "na-cpu-raid": {"Busiest CPU domain"}, "na-disks-busy": {"Aggregate disk busy"},
 	"na-cp-nvlog-full": {"CPs started by a full NVLog", "Time in consistency points"}, "na-cp-deferred-b2b": {"Deferred back-to-back"},
 	"na-cp-time": {"Time in consistency points"},
+	// VM configuration from vCenter (diagnose_vmconf.go).
+	"host-vm-swap": {"Memory swapped in"}, "host-vm-snapshot": {"Running on a snapshot"},
+	"host-ds-full": {"Datastore free space"},
+
+	// ESXi log (diagnose_events.go, diagnose_esxlog.go)
+	"path-dead-events": {"Paths dead", "All paths down"}, "host-scsi-aborts": {"Commands aborted"},
+	"host-thinprov-space": {"Array thin pool"}, "host-vmfs-heartbeat": {"VMFS heartbeat"},
+	"host-reservation-conflict": {"Reservation conflicts"},
+	// Array state (diagnose_arrays.go)
+	"na-takeover": {"Nodes' work it carries"}, "na-aggr-full": {"Aggregate space used"},
+	"pmax-srp-full": {"SRP space used"}, "pf-sdc-disconnected": {"Volumes behind a disconnected SDC"},
 }
 
 // lowerIsWorse: checks where a drop is the problem (no "as high as normal" test).
@@ -765,6 +804,7 @@ var timingQ = map[string][2]string{
 	"pmax-hot-device":       {"group", "sanset_powermax_storage_group_write_response_time%s"},
 	"host-queue":            {"vm", "sanset_vm_outstanding_io%s"},
 	"host-cpu":              {"vm", "sanset_vm_cpu_ready_pct%s"},
+	"host-vm-swap":          {"vm", "sanset_vm_mem_swapin_mbps%s"},
 	"fab-slow-drain-host":   {"port", "rate(sanset_mds_port_txwait_total%s[5m])"},
 	"fab-slow-drain-array":  {"port", "rate(sanset_mds_port_txwait_total%s[5m])"},
 	"fab-credit-loss":       {"port", "rate(sanset_mds_port_credit_loss_total%s[5m])"},

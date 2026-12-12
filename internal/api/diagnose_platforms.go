@@ -117,6 +117,9 @@ type platformData struct {
 
 	ems []OntapEvent // ONTAP EMS events of the last day on the LUNs, their volumes, aggregates or nodes
 
+	// HA takeovers, aggregate space, the host's SDC (diagnose_arrays.go).
+	arr arrState
+
 	deep naDeep // inside the ONTAP node: CPU domains, CPs, disks, FC port errors, SnapMirror, neighbours (diagnose_ontap_deep.go)
 
 	lifState map[string]float64 // cluster/svm/lif\x00state (fc_lif_labels, live; pickLIFStates)
@@ -188,6 +191,7 @@ func (s *Server) platformQueries(q *queries, t *topology.Snapshot, d *topology.V
 	}
 	sort.Slice(p.pf, func(i, j int) bool { return p.pf[i].system+p.pf[i].volume < p.pf[j].system+p.pf[j].volume })
 	sort.Strings(p.serials)
+	p.arr.sdcs = pfSDCsOf(q.ctx, t, d, p.pf) // the host's SDC on those systems (diagnose_arrays.go)
 
 	// The VM's host: its other VMs, to tell "this VM" from "this host".
 	if t != nil && d.Host != "" {
@@ -392,6 +396,7 @@ func (s *Server) ontapQueries(q *queries, p *platformData) {
 		sub.wg.Wait()
 	}
 	naDeepQueries(sub, p, cl, nodes, aggrs) // inside the node (diagnose_ontap_deep.go)
+	naArrQueries(sub, p, cl, nodes, aggrs)  // HA takeovers, aggregate space (diagnose_arrays.go)
 	if len(sub.errs) > 0 {
 		q.mu.Lock()
 		q.errs = append(q.errs, sub.errs...)
@@ -619,6 +624,9 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 				disks = append(disks, DiagItem{Name: x.sds, Sub: "SDS in pool " + r.pool, Link: objHref("pflex-sds", "system", r.system, "sds", x.sds), Checks: []Check{c}})
 			}
 		}
+		if h := p.pfSDCHop(); h != nil { // the host's SDC (diagnose_arrays.go)
+			hops = append(hops, *h)
+		}
 		hops = append(hops, DiagHop{Key: "pf-volume", Layer: "PowerFlex volume", Items: vols},
 			DiagHop{Key: "pf-pool", Layer: "PowerFlex pool", Items: pools})
 		if len(disks) > 0 {
@@ -726,6 +734,9 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 			out.NotCollected = append(out.NotCollected, "Where ONTAP spends the time (delay centers): Harvest's WorkloadDetail templates are not enabled, so node and aggregate headroom stand in.")
 		}
 		hops = append(hops, DiagHop{Key: "na-node", Layer: "NetApp node and aggregate", Items: nodes})
+		if h := p.naArrHop(); h != nil { // HA takeovers, aggregate space (diagnose_arrays.go)
+			hops = append(hops, *h)
+		}
 		if h := p.naDeepHop(); h != nil { // inside the node (diagnose_ontap_deep.go)
 			hops = append(hops, *h)
 		}
@@ -887,6 +898,7 @@ func platformVerdict(d *Diagnosis, find func(k, label string, states ...string) 
 	}
 	// PowerFlex. Every fault rule that fires is recorded (diagnose_rank.go weighs them).
 	fired := false
+	fired = pfSDCVerdict(d, find, set) // the host's SDC cut off from the MDM (diagnose_arrays.go)
 	if it, c := find("pf-volume", "Write latency", "bad", "warn"); it != nil {
 		if p, r := find("pf-pool", "Rebuild traffic", "bad"); p != nil {
 			set("pf-pool", "pf-rebuild", fmt.Sprintf("PowerFlex is rebuilding data in pool %s", p.Name),
@@ -972,6 +984,7 @@ ontap:
 		// SnapMirror transfer, a noisy neighbour, back-to-back CPs, a CPU domain,
 		// busy disks. Before the delay centers: each rule fires only when the top
 		// delay center agrees, and names the place more precisely than it.
+		fired = naArrVerdict(d, it, c, find, set) || fired // a takeover, a full aggregate (diagnose_arrays.go)
 		deep := naDeepVerdict(d, it, c, find, set)
 		fired = fired || deep
 		// The delay center alone is the coarse form of what the deep rules name.

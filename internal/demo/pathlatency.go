@@ -107,6 +107,9 @@ func (m *Metrics) pathSeries(name string) []gen {
 					case "bytes_total":
 						return ios * (0.6*32768 + 0.4*16384)
 					case "errors_total":
+						if pf, ok := e.PathFault[f.Init+"|"+f.Tgt]; ok && pf.Aborts > 0 {
+							return pf.Aborts * m.ramp(t)
+						}
 						if f.PathMs > 0 {
 							return 0.05
 						}
@@ -116,6 +119,9 @@ func (m *Metrics) pathSeries(name string) []gen {
 					case "write_seqs_total":
 						return ios * 0.4
 					case "write_host_delay_us_total":
+						if pf, ok := e.PathFault[f.Init+"|"+f.Tgt]; ok && pf.WriteHostMs > 0 {
+							return ios * 0.4 * pf.WriteHostMs * m.ramp(t) * 1000
+						}
 						return ios * 0.4 * (0.02 + 0.5*fabric) * 1000
 					case "write_array_delay_us_total":
 						return ios * 0.4 * arr * 0.3 * 1000

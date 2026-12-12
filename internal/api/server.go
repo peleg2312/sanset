@@ -262,6 +262,8 @@ type Server struct {
 	WarmParallel int
 
 	esxCache cache[[]esxInactive] // hosts with paths not active, Aria (esxpaths.go)
+
+	haAlertCache cache[[]haAlert] // ONTAP HA pairs that cannot take over, Harvest Health (hacheck.go)
 }
 
 // impactCacheMax bounds the impact cache: a whole-fabric answer lists every

@@ -234,6 +234,7 @@ func (e *Estate) hotVMs() map[string]bool {
 	out := map[string]bool{}
 	po := e.PeerOutlierHost()
 	facts := e.pathFacts()
+	elh := e.esxLogHotVMs() // ESXi log faults (faults_esxlog.go)
 	for i, v := range e.VMs {
 		// Slow when its own storage is: a hot group, a rebuilding PowerFlex
 		// system, a hot ONTAP aggregate; or its host's HBA port is slow
@@ -241,6 +242,7 @@ func (e *Estate) hotVMs() map[string]bool {
 		// in a cluster with a hot group is not slow (docs/simulation.md).
 		f := facts[i]
 		hot := f.hotSG || f.pfReb || f.naHot || f.drain || f.vastSlow || v.Host == po
+		hot = hot || elh[v.VC+"/"+v.Name]
 		if slow, ok := e.Clash[v.VC+"/"+v.Name]; ok {
 			hot = slow
 		}
@@ -337,6 +339,9 @@ func (e *Estate) unisphereBase(idx int) http.Handler {
 			used += float64(d.SizeBytes)
 		}
 		tb := used / (1 << 40)
+		if e.simSRPFullJSON(w, a, tb) { // the unisphere-srp-full fault (faults_arrays.go)
+			return
+		}
 		writeJSON(w, map[string]any{"srpId": "SRP_1", "srp_capacity": map[string]any{"usable_used_tb": tb * 0.45, "usable_total_tb": tb * 0.8, "subscribed_total_tb": tb}})
 	})
 	// Per-device metrics: one device (on demand) or a range of device ids
@@ -929,6 +934,7 @@ func (e *Estate) mdsBase(i int) http.Handler {
 						"tx_b2b_credit_transitions_to_zero": int64(zero), "tx_wait_last_1s_percent": 0, "rx_bb_credit": 32, "tx_bb_credit": 32}}})
 					e.mdsFaultCounterRow(rows[len(rows)-1], name, p.name, now)
 					e.hostFabRxWait(rows[len(rows)-1], i, p, now) // faults_hostfab.go
+					e.fabTimeoutDrops(rows[len(rows)-1], i, p, now)
 				}
 				body = map[string]any{"TABLE_interface": map[string]any{"ROW_interface": rows}}
 			case "show flogi database":
@@ -1665,6 +1671,7 @@ func (e *Estate) pfESXiSDCs(idx int) []any {
 	for i, h := range e.PFESXi[idx] {
 		out = append(out, map[string]any{"id": PFESXiSDCID(idx, i), "name": h.Name, "sdcIp": fmt.Sprintf("10.3.%d.%d", idx, i+1),
 			"osType": "Esx", "mdmConnectionState": "Connected", "hostType": "SdcHost"})
+		out[len(out)-1].(map[string]any)["mdmConnectionState"] = e.simSDCState(idx, i) // faults_arrays.go
 	}
 	return out
 }

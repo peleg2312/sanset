@@ -65,6 +65,9 @@ type Disk struct {
 	CapKB     int64
 	IOPSLimit int64  // StorageIOAllocation.Limit; 0 = unlimited (vCenter sends -1 or nothing)
 	Shares    string // StorageIOAllocation.Shares.Level: low, normal, high, custom; "" if not sent
+	// SnapDepth: the snapshot delta disks under it (backing parents), from
+	// the same config.hardware.device answer (vmconf.go).
+	SnapDepth int
 }
 
 // VM is one virtual machine.
@@ -558,6 +561,7 @@ func (vm *VM) setDevices(devs []types.BaseVirtualDevice) {
 			x.RDM = deviceOf(r.DeviceName)
 		}
 		x.IOPSLimit, x.Shares = ioAllocation(disk.StorageIOAllocation)
+		x.SnapDepth = diskDepth(disk)
 		vm.Disks = append(vm.Disks, x)
 	}
 	sort.Slice(vm.Disks, func(i, j int) bool { return vm.Disks[i].Key < vm.Disks[j].Key })
