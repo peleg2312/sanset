@@ -77,6 +77,7 @@ var routeDocList = []routeDoc{
 	{Pat: "GET /api/fabric/congestion", Sum: "Congested ports: slow drain, credit loss, over-use.", Query: "switch", Resp: (*congestionResp)(nil)},
 	{Pat: "GET /api/fabric/devices", Sum: "End devices logged in to the fabric (hosts and array ports), paged.", Query: "fabric kind limit notzoned offset page q site size sort switch", Resp: (*devicesResp)(nil)},
 	{Pat: "GET /api/fabric/fi/{domain}/{side}", Sum: "One UCS fabric interconnect: uplinks, servers and load.", Resp: (*FIDetailPage)(nil)},
+	{Pat: "GET /api/fabric/fi-load", Sum: "FI uplink load and one uplink down per FI landing on a switch (no switch: FIs with an issue).", Query: "switch", Resp: (*[]SwitchFILoad)(nil)},
 	{Pat: "GET /api/fabric/health", Sum: "Fabric health: port errors and state per switch.", Query: "fabric kind limit maps site", Resp: (*FabricHealth)(nil)},
 	{Pat: "GET /api/fabric/inventory", Sum: "Switch inventory: models, versions, licenses, modules.", Query: "site", Resp: (*InventoryResp)(nil)},
 	{Pat: "GET /api/fabric/map", Sum: "The fabric map: switches, FIs and arrays with their links.", Query: "site", Resp: (*FabricMapResp)(nil)},

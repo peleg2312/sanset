@@ -473,6 +473,11 @@ type VHBA struct {
 	// pinned this vHBA to, from its virtual circuit (dcxVc). "" when the
 	// source does not report circuits (Central often does not).
 	Pinned string `json:"pinned,omitempty"`
+	// VSAN: the vHBA's VSAN id, from the answers already read (vnicFcIf vnet
+	// when that class was read for WWPNs, else the circuit's dcxVc vnet).
+	// 0 when neither gave it: not known. VSANFrom says which.
+	VSAN     int    `json:"vsan,omitempty"`
+	VSANFrom string `json:"vsan_from,omitempty"`
 }
 
 // Uplink is one FC uplink port of an FI.
@@ -883,7 +888,8 @@ func profileVHBAs(servers, vnics []mo, sk *skips, idx *vnicIndex, place func(vni
 				sk.exKeyless = profile + "/" + name + " on FI " + fi
 			}
 		}
-		inv.VHBAs = append(inv.VHBAs, VHBA{WWPN: w, WWPNFrom: from, FI: fi, Name: name, Profile: profile, Server: p.pn})
+		vs, vsFrom := idx.vsan(m.get("dn"))
+		inv.VHBAs = append(inv.VHBAs, VHBA{WWPN: w, WWPNFrom: from, FI: fi, Name: name, Profile: profile, Server: p.pn, VSAN: vs, VSANFrom: vsFrom})
 	}
 }
 
@@ -1111,6 +1117,7 @@ func (c *Client) readCentral(ctx context.Context, s *Session, now time.Time) ([]
 			}
 		}
 		v := VHBA{WWPN: w, WWPNFrom: from, FI: fi, Name: m.get("name")}
+		v.VSAN, v.VSANFrom = idx.vsan(vnic) // only when the index was read anyway: no extra call
 		if pm := centralProfile.FindStringSubmatch(vnic + "/"); pm != nil {
 			v.Profile = pm[1]
 		}

@@ -1,6 +1,7 @@
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 import { api, enc, qs, type DeviceHealth, type Diagnosis, type FabricOverview, type HopHealth, type HostDetail, type Latency, type LUNDetail, type PortPerf, type SlowList, type VMDetail } from "./api";
 import { type FIDetail, type LunLoad } from "./api";
+import { type SwitchFILoad } from "./api";
 import { type ArrayView } from "./api";
 import { type ESXPaths } from "./api";
 
@@ -64,6 +65,10 @@ export const fabricQ = () =>
 /** One UCS fabric interconnect (FI page; the host page reads it for each HBA's port-channel). */
 export const fiQ = (domain: string, side: string) =>
   queryOptions({ queryKey: ["fi", domain, side], queryFn: ({ signal }) => api<FIDetail>(`/api/fabric/fi/${enc(domain)}/${enc(side)}`, signal), staleTime: 60_000, retry: false });
+
+// The FI uplink load and "one down" of every FI landing on a switch (switch page, FI rows).
+export const switchFILoadQ = (sw: string) =>
+  queryOptions({ queryKey: ["fi-load", sw], queryFn: ({ signal }) => api<SwitchFILoad[]>(`/api/fabric/fi-load${qs({ switch: sw })}`, signal), staleTime: 300_000, retry: false });
 
 // A VM a vcenter source reads (no call to vCenter): the VM chart draws its 1 h view at vCenter's 20 s.
 export type VmLiveCheck = { Covered: boolean; Source?: string };

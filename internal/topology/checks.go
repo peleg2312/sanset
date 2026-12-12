@@ -207,6 +207,14 @@ WHERE s.k > 0 AND s.k < cl.n`},
 		sql: `SELECT u.wwpn, 'vHBA ' || COALESCE(u.vhba, '') || ' of ' || COALESCE(u.profile, '') || ' is on FI ' || u.fi || ' but logs in to fabric ' || w.fabric || ' (' || w.switch || ' ' || w.port || ')',
   'wwpn:' || u.wwpn || ' fi:' || u.domain || '/' || u.fi
 FROM ucs_vhbas u JOIN wwpn_hop w ON w.wwpn = u.wwpn WHERE upper(u.fi) IN ('A', 'B') AND upper(w.fabric) IN ('A', 'B') AND upper(u.fi) <> upper(w.fabric)`},
+	{ID: "vhba_vsan_not_trunked", Area: "ucs", Severity: "crit", needs: "ucs",
+		Title: "vHBA's VSAN not carried by its FI uplink",
+		Why: "The vHBA is in a VSAN that no MDS port its fabric interconnect lands on carries (not in the port-channel's trunk VSANs that are up, or not the F port's VSAN), " +
+			"so it cannot log in: the host has one path fewer. Shown only when both the vHBA's VSAN (UCS) and the trunk VSANs (MDS show interface) are known.",
+		Fix: "Add the VSAN to the MDS port-channel's allowed trunk VSANs (switchport trunk allowed vsan add) and to the FI's SAN uplink, or put the vHBA in a VSAN the uplink carries.",
+		sql: `SELECT t.wwpn, 'vHBA ' || COALESCE(u.vhba, '') || ' of ' || COALESCE(u.profile, '') || ' (FI ' || t.fi || ') is in VSAN ' || t.vsan || '; ' || t.ports || ' carries ' || t.carried,
+  'wwpn:' || t.wwpn || ' fi:' || t.domain || '/' || t.fi
+FROM vhba_vsan_trunk t LEFT JOIN ucs_vhbas u ON u.wwpn = t.wwpn WHERE t.status = 'not_carried'`},
 	{ID: "volume_two_owners", Area: "storage", Severity: "crit", needs: "ocp",
 		Title: "Two owners write to one volume",
 		Why: "One PowerFlex volume, PowerMax device or NetApp LUN is bound by PVs in two OpenShift clusters, or by a PV and an ESXi datastore or RDM. " +

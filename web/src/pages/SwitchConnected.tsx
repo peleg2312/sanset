@@ -1,7 +1,8 @@
 // The switch page's Connected tab: everything attached to one MDS switch, grouped (ESXi hosts, UCS
 // fabric interconnects, arrays, ISLs, other devices), with a small diagram on top whose boxes filter
 // the list. Built only from what the switch page already loads (its port list with logins, the fabric
-// port states and the switch's syslog ports): no extra request.
+// port states and the switch's syslog ports): no extra request, except the FI uplink
+// load ("one down", /api/fabric/fi-load) read when the switch has FIs behind it.
 import { Fragment, type KeyboardEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { isISL, pcIsISL } from "../islkind";
@@ -10,6 +11,9 @@ import { ArrayLink } from "../components/ArrayLink";
 import { FilterInput } from "../components/FilterInput";
 import { matchText } from "../components/listFilter";
 import { fiHrefIn } from "../links";
+import { useQuery } from "@tanstack/react-query";
+import { switchFILoadQ } from "../queries";
+import { laneDown } from "../components/FILoad";
 
 export type Group = "host" | "fi" | "array" | "isl" | "other";
 type Tone = "" | "warn" | "crit";
@@ -83,6 +87,7 @@ export function SwitchConnected({ sw, fabric, ports, pcs, isISL, state, label, l
   q: string; grp: string; set: (kv: { cq?: string; grp?: string }) => void; portHref: (port: string) => string;
 }) {
   const c = connectedOf(ports, isISL);
+  const fiLoad = useQuery({ ...switchFILoadQ(sw), enabled: c.fis.length > 0 }).data ?? [];
   const isls = ports.filter(isISL);
   const members = new Set(pcs.flatMap((pc) => (pc.Members ?? []).map((m) => m.Port)));
   // Only port-channels that are ISLs: one to a UCS FI (F/TF, logins behind it) is listed under FIs.
@@ -167,13 +172,17 @@ export function SwitchConnected({ sw, fabric, ports, pcs, isISL, state, label, l
       {show("fi") && c.fis.length > 0 && <>
         {head("fi", "UCS fabric interconnects (NPV uplinks)", fis.length, c.fis.length)}
         <table className="fz-ctbl">
-          <thead><tr><th>Fabric interconnect</th><th>Uplink ports</th><th className="n">vHBAs behind it</th><th /></tr></thead>
+          <thead><tr><th>Fabric interconnect</th><th>Uplink ports</th><th className="n">vHBAs behind it</th><th title="vHBAs : uplink speed, last week's peak, and with one uplink or member down">Load, one down</th><th /></tr></thead>
           <tbody>
             {fis.map((f) => (
               <tr key={f.fi} className={worst(f.ports.map(tone)) === "crit" ? "hot" : undefined}>
                 <td>{fiHrefIn(f.fi) ? <Link to={fiHrefIn(f.fi)} title="Open this fabric interconnect: uplinks, port-channels, faults">{f.fi}</Link> : f.fi}</td>
                 <td><span className="fz-cports">{f.ports.map((p) => pill(p))}</span></td>
                 <td className="n">{num(f.vhbas)}</td>
+                <td>{(fiLoad.find((x) => x.FI === f.fi)?.Lanes ?? []).map((l) => (
+                  <span key={l.Lane} className={`sub${l.Over ? " crit" : ""}`} title={`${num(l.VHBAs)} vHBAs, ${num(l.Hosts)} hosts (${l.CountedBy === "logins" ? "by MDS logins" : l.CountedBy})`}>
+                    {l.Lane} {l.Ratio ? `${l.Ratio.toFixed(1)}:1` : ""}{l.PeakUtil != null ? `, peak ${Math.round(l.PeakUtil * 100)}%` : ""} · {laneDown(l)}
+                  </span>))}</td>
                 <td className="n fz-act"><Link to={`/impact?kind=fi&value=${enc(f.fi)}`}>Impact</Link></td>
               </tr>
             ))}
