@@ -16,6 +16,7 @@ import { feeds } from "../srcfeeds";
 import { sourceEditLink } from "./settingsnav";
 import { feedsMayBeOld, groupByReason, pausedNote, srcState } from "../srcstate";
 import { PowerMaxTelemetry } from "./SourcesTelemetry";
+import { EmptyIcon } from "../components/PagedTable";
 
 const typeName = SOURCE_TYPES;
 const how: Record<string, string> = {
@@ -339,7 +340,7 @@ export function SourcesPage() {
       {/* A stale type whose stale sources all have their own alert below needs no second note. */}
       <StaleNote types={types.filter((t) => !all.every((x) => x.Type !== t || !isStale(x) || x.Status === "failing" || x.Status === "late"))} />
       {groupByReason(bad).map(({ items, rep: x }) => (
-        <div key={x.Name} className="src-alert" role="alert">
+        <div key={x.Name} className="src-alert src-alert-row" role="alert">
           <span>
             {items.length > 1
               ? <><b>{num(items.length)} {typeName[x.Type] ?? x.Type} sources</b> ({items.slice(0, 4).map((y) => srcName(y.Name)).join(", ")}{items.length > 4 ? `, and ${items.length - 4} more` : ""}) are {srcState(x)}{x.Why ? `: ${why(x.Why.split(x.Name).join("each"))}` : ""}</>
@@ -378,8 +379,8 @@ export function SourcesPage() {
                     <td>
                       {g.bad.length ? (
                         <span>
-                          {g.bad.slice(0, 3).map((x, i) => <Fragment key={x.Name}>{i > 0 && ", "}<button type="button" className="linkish" style={{ color: "var(--critical)" }} onClick={() => show(x)} title={x.Why ? why(x.Why) : "Show this source"}>{srcName(x.Name)} {srcState(x)}</button></Fragment>)}
-                          {g.bad.length > 3 && <>, <button type="button" className="linkish" style={{ color: "var(--critical)" }} onClick={() => toggle(g.t)} title="Show them all">and {g.bad.length - 3} more</button></>}
+                          {g.bad.slice(0, 3).map((x, i) => <Fragment key={x.Name}>{i > 0 && ", "}<button type="button" className="linkish src-bad" onClick={() => show(x)} title={x.Why ? why(x.Why) : "Show this source"}>{srcName(x.Name)} {srcState(x)}</button></Fragment>)}
+                          {g.bad.length > 3 && <>, <button type="button" className="linkish src-bad" onClick={() => toggle(g.t)} title="Show them all">and {g.bad.length - 3} more</button></>}
                           {g.list.length > g.bad.length && g.last > 0 && <span className="muted"> · others {agoText(g.last)}</span>}
                         </span>
                       ) : lastSuccessText(g.last || null)}
@@ -404,7 +405,7 @@ export function SourcesPage() {
           </table>
         </div>
         {all.length === 0 && <div className="empty">No sources configured yet. Add vCenters (kuparashit), Aria, arrays and switches in <Link to="/settings">Settings</Link>.</div>}
-        {byType.length === 0 && all.length > 0 && <div className="empty">{status === "stale" ? "No source has stale numbers now." : status ? `No source is ${status} now.` : "No sources match."} <button type="button" className="linkish" onClick={() => set({ status: "", open: "" })}>Show all</button></div>}
+        {byType.length === 0 && all.length > 0 && <div className="empty empty-row"><EmptyIcon /><span>{status === "stale" ? "No source has stale numbers now." : status ? `No source is ${status} now.` : "No sources match."} <button type="button" className="linkish" onClick={() => set({ status: "", open: "" })}>Show all</button></span></div>}
       </section>
       <Drift all={all} show={show} />
       <PowerMaxTelemetry />

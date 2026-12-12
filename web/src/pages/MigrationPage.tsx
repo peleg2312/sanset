@@ -13,6 +13,7 @@ import { ErrLine, Failed, Loading } from "../components/Status";
 import { Purpose } from "../components/Purpose";
 import { FilterInput } from "../components/FilterInput";
 import { SortTh } from "../components/SortTh";
+import { EmptyIcon } from "../components/PagedTable";
 
 const stateWord: Record<string, string> = { old: "Still on old", moved: "Moved", split: "Split", gone: "Gone" };
 const stateTone: Record<string, string> = { old: "warn", moved: "good", split: "crit", gone: "" };
@@ -38,7 +39,7 @@ export function MigrationList() {
         <Purpose text="Name the old and the new arrays. SANset shows which VMs and OpenShift volumes are still on the old ones, which moved, and if they are slower after the move." />
       </div>
       {adding && <NewMigration onDone={() => setAdding(false)} />}
-      {rows.length === 0 ? <div className="empty">No migration yet. Name the old and new arrays with New migration.</div> : (
+      {rows.length === 0 ? <div className="empty empty-row"><EmptyIcon /><span>No migration yet. Name the old and new arrays with <button type="button" className="linkish" onClick={() => setAdding(true)}>New migration</button>.</span></div> : (
         <section className="pn">
           <div className="scroll"><table className="st-tbl st-1l">
             <thead><tr><th>Migration</th><th>Old</th><th>New</th><th className="n">VMs</th><th className="n">Moved</th><th className="n">Still on old</th><th className="n">Split</th><th className="n">Slower</th><th>Started</th></tr></thead>
