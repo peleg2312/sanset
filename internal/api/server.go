@@ -172,6 +172,7 @@ type Server struct {
 	impCache snapCache[*topology.Impact]
 	// summary, clusters, storage groups and fabric: once per snapshot
 	pageCache   snapCache[any]
+	listCache   snapCache[any]              // pages of lists that are not otherwise kept (hosts, NVMe): default size, own entries
 	tmCache     snapCache[*TimeMachinePath] // time machine paths per snapshot (timemachine.go)
 	hopsCache   cache[*HopHealth]
 	estateCache cache[*Estate]
@@ -293,6 +294,7 @@ func (s *Server) Handler() http.Handler {
 	for _, c := range []interface{ setMax(int) }{&s.hopsCache, &s.diagCache, &s.devCache, &s.pageCache, &s.lunListCache, &s.vmDetails} {
 		c.setMax(itemCacheMax)
 	}
+	s.listCache.setMax(256)
 	// Answers built before the first array pull landed are rebuilt within
 	// seconds of it, not after a minute plus a stale-served refresh.
 	// No VM latency yet (Aria's first samples land after the arrays'): kept 20 s, not a minute, or the

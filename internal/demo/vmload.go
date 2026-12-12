@@ -10,13 +10,27 @@ import "strings"
 
 // vmShare is one VM's part of a device's I/O.
 type vmShare struct {
-	v VMInfo
-	w float64 // the share of the VM's IOPS on this device (1 / its disks)
+	v      VMInfo
+	w      float64 // the share of the VM's IOPS on this device (1 / its disks)
+	hw, hi uint32  // the hashes of the VM's wobble keys (vmHashes)
+}
+
+// vmHashes are the hashes of a VM's two wobble keys, name+"w" and name+"i".
+func vmHashes(name string) (hw, hi uint32) {
+	h := fnvAdd(fnvOffset32, name)
+	return fnvAdd(h, "w"), fnvAdd(h, "i")
 }
 
 // vmIOPS is a VM's read plus write IOPS at t, as its Aria series give them.
 func (m *Metrics) vmIOPS(v VMInfo, t float64) float64 {
-	return v.IOPS * (0.6*wobble(v.Name+"w", t) + 0.4*wobble(v.Name+"i", t)) * m.vmRise(v, t)
+	hw, hi := vmHashes(v.Name)
+	return m.vmIOPSH(v, hw, hi, t)
+}
+
+// vmIOPSH is vmIOPS with the wobble keys hashed already: a group's sum asks
+// it for every VM at every point (most of the browser demo's Home time).
+func (m *Metrics) vmIOPSH(v VMInfo, hw, hi uint32, t float64) float64 {
+	return v.IOPS * (0.6*wobbleH(hw, t) + 0.4*wobbleH(hi, t)) * m.vmRise(v, t)
 }
 
 func (m *Metrics) vmLoad() {
@@ -55,6 +69,7 @@ func (m *Metrics) vmLoad() {
 						continue
 					}
 					s := vmShare{v: v, w: 1 / float64(len(disks))}
+					s.hw, s.hi = vmHashes(v.Name)
 					m.devVMs[d[0]] = append(m.devVMs[d[0]], s)
 					m.groupVMs[d[1]] = append(m.groupVMs[d[1]], s)
 				}
@@ -77,7 +92,7 @@ func vmIndexOf(e *Estate, vc string) []int {
 func sumShares(m *Metrics, ss []vmShare, t float64) float64 {
 	sum := 0.0
 	for _, s := range ss {
-		sum += s.w * m.vmIOPS(s.v, t)
+		sum += s.w * m.vmIOPSH(s.v, s.hw, s.hi, t)
 	}
 	return sum
 }

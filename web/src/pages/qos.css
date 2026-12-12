@@ -103,3 +103,12 @@ main .qs-why .tag { display: inline-block; max-width: 100%; overflow: hidden; te
 main li.qs-chk { display: block; color: var(--ink); }
 /* ten columns: under ~1300 px the table scrolls sideways rather than squeezing Why to nothing */
 main .qs-rows { min-width: 1080px; }
+
+/* Dashed "full at" handles, and VMs too big for the top tier */
+main .qs-ov .qs-f { cursor: ew-resize; pointer-events: all; }
+main .qs-ov .qs-f text { font-size: 10.5px; font-weight: 600; }
+main .qs-ov .qs-big-lab { font-size: 12px; font-weight: 600; fill: var(--ink); }
+main .qs-big { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; margin: 0 0 8px; padding: 8px 12px; background: #fff; border: 1px solid var(--line); border-left: 4px solid var(--critical); border-radius: 8px; font-size: 13px; }
+main .qs-big-act { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+main .qs-legend i.big { background: #1e1b2e; box-shadow: 0 0 0 1.5px var(--critical); }
+main .qs-ov .qs-big-lab { pointer-events: none; paint-order: stroke; stroke: #fff; stroke-width: 3px; }
