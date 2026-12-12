@@ -64,6 +64,11 @@ func TestIncidentsDemo(t *testing.T) {
 	top := est.Causes[0] // the busy front end
 	var lead *IncidentRow
 	for i, r := range list.Incidents {
+		// The cause's own incident: the array's planted Unisphere alert
+		// (director FA-2D offline, started long before) is one of its own.
+		if r.Sources["rootcause"] == 0 {
+			continue
+		}
 		if strings.HasSuffix(r.Element, top.Array) || strings.HasPrefix(r.Element, "director:"+top.Array) {
 			lead = &list.Incidents[i]
 		}

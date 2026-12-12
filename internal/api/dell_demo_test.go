@@ -54,8 +54,13 @@ func TestDemoDellGaps(t *testing.T) {
 	pfs := e.Inputs.PowerFlex[0].System
 	var pf HealthScore
 	get(t, h, healthPathGo("powerflex", pfs), &pf)
-	if !hasRule(pf.Deductions, "pflex_sds_maint") || !hasRule(pf.Deductions, "pflex_disk_error") {
-		t.Errorf("health of pflex-01: %+v", pf.Deductions)
+	if !hasRule(pf.Deductions, "pflex_disk_error") {
+		t.Errorf("health of %s: %+v", pfs, pf.Deductions)
+	}
+	var pf2 HealthScore // the SDS in maintenance is on the second system (dellgaps.go)
+	get(t, h, healthPathGo("powerflex", e.Inputs.PowerFlex[1].System), &pf2)
+	if !hasRule(pf2.Deductions, "pflex_sds_maint") {
+		t.Errorf("health of %s: %+v", e.Inputs.PowerFlex[1].System, pf2.Deductions)
 	}
 	for _, c := range append(sc.Categories, pf.Categories...) {
 		if c.Name == catComp && c.NotRead {

@@ -75,8 +75,12 @@ func (e *Estate) dellGapCases() {
 		}
 		for i := range inv.SDSs {
 			inv.SDSs[i].Maintenance, inv.SDSs[i].Version = "NoMaintenance", ver
-			if n == 0 && inv.SDSs[i].Name == "sds-03" {
-				inv.SDSs[i].Maintenance = "InMaintenance" // firmware upgrade on its server
+			// Firmware upgrade on its server, on the second system (the one
+			// already in work, MDM lost): on the first, whose one domain must
+			// take one SDS down safely (plan checks), it would make every
+			// further SDS down a loss of access.
+			if n == 1 && inv.SDSs[i].Name == "sds-03" {
+				inv.SDSs[i].Maintenance = "InMaintenance"
 			}
 		}
 		for i := range inv.Devices {
