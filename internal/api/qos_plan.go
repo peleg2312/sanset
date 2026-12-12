@@ -213,8 +213,26 @@ func (s *Server) qosPlanAll(w http.ResponseWriter, r *http.Request, t *topology.
 	if site != "" {
 		vcSite = t.SiteMap(r.Context(), topology.SiteVCenter)
 	}
-	return planAnswer(base, all, cfg, planScope{vc: q.Get("vc"), cluster: q.Get("cluster"), system: q.Get("system"), site: site, vcSite: vcSite}), nil
+	sc := planScope{vc: q.Get("vc"), cluster: q.Get("cluster"), system: q.Get("system"), site: site, vcSite: vcSite}
+	// The analysis of 36k VMs takes about a second: keep each answer (per
+	// settings and scope) for 5 minutes. Paging, sorting and search cut a copy.
+	key := fmt.Sprintf("%p/%p/%p/%p/%+v/%s|%s|%s|%s", s, t, base, all, cfg, sc.vc, sc.cluster, sc.system, sc.site)
+	resp, err := planAnswerCache.getTTL(key, 5*time.Minute, func() (*QoSPlanResp, error) {
+		return planAnswer(base, all, cfg, sc), nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	cp := *resp
+	return &cp, nil
 }
+
+// planAnswerCache holds whole plan answers; callers copy before cutting.
+var planAnswerCache = func() *cache[*QoSPlanResp] {
+	c := &cache[*QoSPlanResp]{}
+	c.setMax(32)
+	return c
+}()
 
 type planCfg struct {
 	tiers          int
@@ -968,6 +986,13 @@ func (o *QoSPlanResp) listCut(look, tier, text, by string, desc bool, offset, li
 			return float64(v.Tier)*1e9 + v.Need
 		case "over":
 			return float64(v.DaysOver)
+		case "look":
+			// Worst first: a limit already too low, over the tier often, no tier, load changed, peaks.
+			w := 0.0
+			for _, l := range v.Looks {
+				w += map[string]float64{"tight": 1e6, "over": 1e5, "notier": 1e4, "shift": 1e3, "peak": 1e2, "thin": 1}[l]
+			}
+			return w*1e7 + math.Min(v.Need, 1e7-1)
 		case "use":
 			if v.Limit > 0 {
 				return v.Max / v.Limit

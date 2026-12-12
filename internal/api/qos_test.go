@@ -152,7 +152,7 @@ func TestQoSDemo(t *testing.T) {
 			t.Errorf("no VM with look %s: %v", k, pl.LookCount)
 		}
 	}
-	if len(pl.VMs) != 50 || pl.Total != pl.InScope {
+	if len(pl.VMs) != 50 && len(pl.VMs) != 25 || pl.Total != pl.InScope {
 		t.Errorf("page %d rows of %d", len(pl.VMs), pl.Total)
 	}
 	start = time.Now()

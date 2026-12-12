@@ -59,14 +59,14 @@ const sysLabel = (key: string) => {
 };
 const iops = (x?: number) => (x && x > 0 ? num(Math.round(x)) : "–");
 const pct = (x: number) => (x < 0 ? "–" : `${Math.round(100 * x)}%`);
-const STEP = 100;
+const STEP = 30;
 
 export function QosPage() {
   const { site } = useSite();
   const [u, setU] = useUrlState({
     vc: "", cluster: "", sys: "", sec: "",
     tiers: 4, headroom: 1.5, days: 30, io: "", limits: "",
-    look: "", tier: "", q: "", sort: "-need", off: 0,
+    look: "", tier: "", q: "", sort: "-look", off: 0,
     state: "", pl: "", lq: "",
   });
   const sysName = u.sys ? u.sys.split("|")[1] ?? "" : "";
@@ -88,7 +88,7 @@ export function QosPage() {
   listQ.set("sort", u.sort.replace(/^-/, ""));
   listQ.set("desc", u.sort.startsWith("-") ? "1" : "0");
   listQ.set("offset", String(u.off));
-  listQ.set("limit", "50");
+  listQ.set("limit", "25");
   const plan = useQuery({
     queryKey: ["qos-plan", site, listQ.toString()],
     queryFn: ({ signal }) => api<Plan>(`/api/qos/plan?${listQ}`, signal),
@@ -252,9 +252,12 @@ function Dist({ p }: { p: Plan }) {
 function Spark({ v }: { v: PVM }) {
   const d = v.Days30 ?? [];
   if (d.length < 2) return null;
-  const mx = Math.max(v.Limit || 0, ...d, 1);
+  // Scale to the day highs; draw the tier limit only when it sits near them,
+  // else a far-away limit flattens every line.
+  const top = Math.max(...d, 1);
+  const mx = v.Limit && v.Limit <= top * 1.6 ? Math.max(v.Limit, top) : top;
   const pts = d.map((y, i) => `${(i / (d.length - 1)) * 60},${18 - (17 * y) / mx}`).join(" ");
-  const ly = v.Limit ? 18 - (17 * v.Limit) / mx : null;
+  const ly = v.Limit && v.Limit <= mx ? 18 - (17 * v.Limit) / mx : null;
   return (
     <svg className="qs-spark" viewBox="0 0 60 19" aria-label={`Day highs over ${d.length} days`}>
       {ly !== null && <line x1={0} x2={60} y1={ly} y2={ly} className="qs-sl" />}
@@ -277,8 +280,8 @@ function VMTable({ p, u, set, busy }: { p: Plan; u: U; set: SetU; busy: boolean 
             <SortTh id="need" sort={u.sort} onSort={sort} first="-" className="r" title="Highest normal day + headroom">Need</SortTh>
             <SortTh id="tier" sort={u.sort} onSort={sort} first="-" className="r">Tier</SortTh>
             <SortTh id="over" sort={u.sort} onSort={sort} first="-" className="r" title="Days over the tier limit">Over</SortTh>
-            <th className="r" title="The tightest limit in place now: vCenter disk, else array">Now limited</th>
-            <th>Why</th>
+            <th className="r" title="The tightest IOPS limit in place now: vCenter disk, else array">Limit now</th>
+            <SortTh id="look" sort={u.sort} onSort={sort} first="-">Why</SortTh>
           </tr></thead>
           <tbody>{p.VMs.map((v) => (
             <tr key={v.VC + "/" + v.Name}>
@@ -290,17 +293,17 @@ function VMTable({ p, u, set, busy }: { p: Plan; u: U; set: SetU; busy: boolean 
               <td className="r">{v.Tier ? <>T{v.Tier}<small className="qs-sub">{num(v.Limit)}</small></> : <span className="tag warn">none</span>}</td>
               <td className={`r${v.Looks.includes("over") ? " warn" : ""}`}>{v.DaysOver ? num(v.DaysOver) : "–"}</td>
               <td className={`r${v.Looks.includes("tight") ? " crit" : ""}`}>{v.VCLimit ? <span title="vCenter disk limit">{num(v.VCLimit)}</span> : v.ArrayLimit ? <span title={v.ArrayLimitOn}>{num(v.ArrayLimit)}</span> : "–"}</td>
-              <td className="qs-why">{v.Looks.map((k) => <span key={k} className={`tag ${k === "tight" ? "crit" : k === "over" || k === "notier" ? "warn" : "info"}`}>{lookWord[k]}</span>)} <span className="note">{v.Why}</span></td>
+              <td className="qs-why" title={v.Why}>{v.Looks.map((k) => <span key={k} className={`tag ${k === "tight" ? "crit" : k === "over" || k === "notier" ? "warn" : "info"}`}>{lookWord[k]}</span>)}<span className="note qs-1l">{v.Why}</span></td>
             </tr>
           ))}</tbody>
         </table>
       </div>
       {!p.VMs.length && <p className="empty">{p.InScope ? "No VM matches." : "No VM IOPS history in this scope yet."}</p>}
-      {p.Total > 50 && (
+      {p.Total > 25 && (
         <p className="note qs-pager">
-          {num(u.off + 1)}–{num(Math.min(u.off + 50, p.Total))} of {num(p.Total)}{" "}
-          <button type="button" className="more" disabled={u.off === 0} onClick={() => set({ off: Math.max(0, u.off - 50) })}>Previous</button>{" "}
-          <button type="button" className="more" disabled={u.off + 50 >= p.Total} onClick={() => set({ off: u.off + 50 })}>Next</button>
+          {num(u.off + 1)}–{num(Math.min(u.off + 25, p.Total))} of {num(p.Total)}{" "}
+          <button type="button" className="more" disabled={u.off === 0} onClick={() => set({ off: Math.max(0, u.off - 25) })}>Previous</button>{" "}
+          <button type="button" className="more" disabled={u.off + 25 >= p.Total} onClick={() => set({ off: u.off + 25 })}>Next</button>
         </p>
       )}
       <p className="note">From {fmtDate(p.Since)}. Tiers are a proposal: set limits in vCenter storage policies or on the array.</p>
@@ -337,7 +340,7 @@ function LimitsTab({ l, u, set }: { l: Limits; u: U; set: SetU }) {
       {l.Rows.length ? (
         <div className="qs-scroll">
           <table className="fixed qs-rows">
-            <thead><tr><th>State</th><th>Where</th><th>On</th><th className="r">Limit</th><th className="r" title="Last 15 minutes">Now</th><th className="r">Use</th><th className="r" title="Highest in 24 h against the limit">Day peak</th><th className="r" title="PowerMax: % of time over the limit. NetApp: ms each I/O waits in QoS">Held back</th><th className="r">VMs</th><th>Why</th></tr></thead>
+            <thead><tr><th>State</th><th>Where</th><th>On</th><th className="r" title="IOPS (MB/s below)">Limit</th><th className="r" title="IOPS, last 15 minutes">Now</th><th className="r">Use</th><th className="r" title="Highest in 24 h against the limit">Day peak</th><th className="r" title="PowerMax: % of time over the limit. NetApp: ms each I/O waits in QoS">Held</th><th className="r">VMs</th><th>Why</th></tr></thead>
             <tbody>{l.Rows.slice(0, n).map((r) => (
               <tr key={r.ID}>
                 <td><span className={`tag ${stTag[r.State]}`}>{stWord[r.State] ?? r.State}</span></td>
@@ -355,7 +358,7 @@ function LimitsTab({ l, u, set }: { l: Limits; u: U; set: SetU }) {
                 <td className="r">{pct(r.PeakUse)}</td>
                 <td className={`r${r.State === "held" && r.Held > 0 ? " crit" : ""}`}>{r.Held >= 0 ? (r.HeldUnit === "%" ? `${Math.round(r.Held)}%` : `${r.Held.toFixed(1)} ms`) : "–"}</td>
                 <td className="r" title={r.TopVMs?.map((v) => v.Name).join(", ")}>{r.VMs ? num(r.VMs) : "–"}{r.VCs.length > 0 && <small className="qs-sub">{r.VCs.length === 1 ? r.VCs[0] : `${r.VCs.length} vCenters`}</small>}</td>
-                <td className="note qs-why">{r.Why}{r.Note ? ` ${r.Note}` : ""}{r.Adaptive ? ` NetApp ${r.Adaptive}.` : ""}</td>
+                <td className="note qs-why" title={`${r.Why}${r.Note ? ` ${r.Note}` : ""}${r.Adaptive ? ` NetApp ${r.Adaptive}.` : ""}`}><span className="qs-1l">{r.Why}{r.Note ? ` ${r.Note}` : ""}{r.Adaptive ? ` NetApp ${r.Adaptive}.` : ""}</span></td>
               </tr>
             ))}</tbody>
           </table>
@@ -369,7 +372,7 @@ function LimitsTab({ l, u, set }: { l: Limits; u: U; set: SetU }) {
 
 function limText(r: Row): ReactNode {
   const parts: string[] = [];
-  if (r.MaxIOPS) parts.push(`${num(Math.round(r.MaxIOPS))} IOPS`);
+  if (r.MaxIOPS) parts.push(num(Math.round(r.MaxIOPS)));
   if (r.MaxMBs) parts.push(`${num(Math.round(r.MaxMBs))} MB/s`);
   if (!parts.length) return r.PerTB ? <span title="Per TB of space">per TB</span> : "–";
   return <>{parts[0]}{parts[1] && <small className="qs-sub">{parts[1]}</small>}{r.MinIOPS ? <small className="qs-sub">min {num(Math.round(r.MinIOPS))}</small> : null}</>;
@@ -400,7 +403,7 @@ function ByVC({ p, l, set }: { p?: Plan; l?: Limits; set: SetU }) {
   return (
     <div className="qs-scroll">
       <table className="fixed qs-roll">
-        <thead><tr><th>vCenter</th><th className="r">VMs</th>{p?.Tiers.map((t) => <th key={t.No} className="r" title={`${num(t.Limit)} IOPS`}>T{t.No}</th>)}<th className="r" title="VMs that need a look in the plan">Need a look</th><th className="r" title="VMs behind a limit in place">Behind a limit</th><th className="r" title="VMs behind a limit holding back now">Held now</th><th className="r" title="VM disks with an IOPS limit in vCenter">Disk limits</th><th className="r">Limited twice</th></tr></thead>
+        <thead><tr><th>vCenter</th><th className="r">VMs</th>{p?.Tiers.map((t) => <th key={t.No} className="r" title={`${num(t.Limit)} IOPS`}>T{t.No}</th>)}<th className="r" title="VMs that need a look in the plan">Look</th><th className="r" title="VMs behind a limit in place">Behind a limit</th><th className="r" title="VMs behind a limit holding back now">Held now</th><th className="r" title="VM disks with an IOPS limit in vCenter">Disk limits</th><th className="r">Limited twice</th></tr></thead>
         <tbody>{rows.map(({ vc, g, v }) => (
           <tr key={vc}>
             <td><button type="button" className="linkish" onClick={() => set({ vc, cluster: "", sec: "plan" })}>{vc}</button>{v?.Site && <small className="qs-sub">{v.Site}</small>}</td>
@@ -426,13 +429,13 @@ function Clusters({ p, set }: { p: Plan; set: SetU }) {
     <section className="qs-sub-sec" aria-label="Clusters">
       <h3>Clusters<span className="count">{num(p.ByCluster.length)}</span></h3>
       <table className="fixed qs-roll">
-        <thead><tr><th>Cluster</th><th>vCenter</th><th className="r">VMs</th>{p.Tiers.map((t) => <th key={t.No} className="r">T{t.No}</th>)}<th className="r">Need a look</th><th className="r" title="What the VMs may push together under their tier limits, against what they use at their usual day high">Limits ÷ usual</th></tr></thead>
+        <thead><tr><th>Cluster</th><th>vCenter</th><th className="r">VMs</th>{p.Tiers.map((t) => <th key={t.No} className="r">T{t.No}</th>)}<th className="r" title="VMs that need a look in the plan">Look</th><th className="r" title="What the VMs may push together under their tier limits, against what they use at their usual day high">Oversub.</th></tr></thead>
         <tbody>{rows.map((g) => {
           const vc = g.Key.slice(0, g.Key.length - g.Label.length - 1);
           return (
             <tr key={g.Key}>
               <td><button type="button" className="linkish" onClick={() => set({ vc, cluster: g.Label, sec: "plan" })}>{g.Label}</button></td>
-              <td>{vc}</td>
+              <td><span className="qs-1l" title={vc}>{vc}</span></td>
               <td className="r">{num(g.VMs)}</td>
               <TierCells g={g} n={p.Tiers.length} />
               <td className="r">{g.Looks ? num(g.Looks) : "–"}</td>
@@ -456,7 +459,7 @@ function BySystem({ p, l, set }: { p?: Plan; l?: Limits; set: SetU }) {
   return (
     <div className="qs-scroll">
       <table className="fixed qs-roll">
-        <thead><tr><th>Storage</th><th className="r">VMs</th>{p?.Tiers.map((t) => <th key={t.No} className="r" title={`${num(t.Limit)} IOPS`}>T{t.No}</th>)}<th className="r" title="What its VMs may push together under their tier limits, against what they use at their usual day high: how far the plan oversubscribes this system">Limits ÷ usual</th><th className="r">Limits in place</th><th className="r">Holding back</th><th className="r">Near</th></tr></thead>
+        <thead><tr><th>Storage</th><th className="r">VMs</th>{p?.Tiers.map((t) => <th key={t.No} className="r" title={`${num(t.Limit)} IOPS`}>T{t.No}</th>)}<th className="r" title="What its VMs may push together under their tier limits, against what they use at their usual day high: how far the plan oversubscribes this system">Oversub.</th><th className="r">Limits in place</th><th className="r">Holding back</th><th className="r">Near</th></tr></thead>
         <tbody>{rows.map(({ k, g, x }) => {
           const [pl, name] = k.split("|");
           return (

@@ -19,7 +19,7 @@ func qosVMLimit(v VMInfo) float64 {
 	}
 	switch h := h32(v.Name + "qos"); {
 	case h%300 == 7:
-		return math.Ceil(v.IOPS*1.02/10) * 10 // at the limit: the VM's IOPS swing up to it
+		return math.Ceil(v.IOPS*1.08/10) * 10 // at the limit: the VM's IOPS swing up to it
 	case h%40 == 3:
 		return math.Max(500, math.Ceil(v.IOPS*3/500)*500)
 	}
@@ -27,14 +27,14 @@ func qosVMLimit(v VMInfo) float64 {
 }
 
 // qosPFLimit is the IOPS limit on a PowerFlex volume's first host (0 = none):
-// one volume in 12, the one in 60 at it.
+// one volume in 12, one in 400 at it.
 func qosPFLimit(v PFVolInfo) float64 {
 	if v.IOPS <= 0 {
 		return 0
 	}
 	switch h := h32(v.System + "/" + v.Name + "qos"); {
-	case h%60 == 5:
-		return math.Ceil(v.IOPS*1.03/10) * 10
+	case h%400 == 5:
+		return math.Ceil(v.IOPS*1.1/10) * 10
 	case h%12 == 1:
 		return math.Max(1000, math.Ceil(v.IOPS*4/1000)*1000)
 	}
