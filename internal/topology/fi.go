@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -378,3 +379,11 @@ func (s *Snapshot) mdsMembers(ctx context.Context, sw, ch string) ([]string, err
 	}, sw, ch)
 	return out, err
 }
+
+// ucsServerRe finds the server part of a UCS dn (as ucs.ServerKey).
+var ucsServerRe = regexp.MustCompile(`(chassis-\d+/blade-\d+|rack-unit-\d+)`)
+
+// ucsServerKey gives "chassis-1/blade-3" of "sys/chassis-1/blade-3" (UCS
+// Manager pnDn) or "chassis-1/blade-3" (Central): the label the UCS
+// server-port series carry. "" when the dn names no server.
+func ucsServerKey(dn string) string { return ucsServerRe.FindString(dn) }

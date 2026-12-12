@@ -77,7 +77,13 @@ JOIN host_luns hl ON hl.lun_id = v.lun_id JOIN hosts h ON h.id = hl.host_id WHER
 		// PowerFlex hosts are its SDCs (ESXi hosts, OpenShift nodes, any
 		// other host): the count is the SDCs, not the ESXi hosts alone.
 		{PlatPowerFlex, `SELECT system, '', count(*), 0, 0, 0 FROM pflex_sdcs GROUP BY system`,
-			func(a *ArrayInv, _ string, n [4]int64) { a.Hosts = max(a.Hosts, int(n[0])) }},
+			// The SDC count wins over the ESXi hosts that see its LUNs (one
+			// count on the arrays list and the array's "Hosts (SDCs)" tile).
+			func(a *ArrayInv, _ string, n [4]int64) {
+				if n[0] > 0 {
+					a.Hosts = int(n[0])
+				}
+			}},
 		{PlatPowerFlex, `SELECT system, '', count(*), 0, 0, 0 FROM pflex_sds GROUP BY system`,
 			func(a *ArrayInv, _ string, n [4]int64) { a.Ports = int(n[0]) }},
 

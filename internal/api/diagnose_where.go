@@ -138,6 +138,7 @@ var caseWhere = map[string]string{
 	"host-queue-full":  whereFront,
 	"host-davg":        whereSAN,
 	"host-psp-not-rr":  whereHost,
+	"vm-iops-limit":    whereHost, // a limit on the VM's virtual disk, applied by ESXi
 
 	// Host and fabric depth (diagnose_hostfab.go)
 	"host-lun-qdepth":     whereHost,   // waits in ESXi's device queue, before the HBA

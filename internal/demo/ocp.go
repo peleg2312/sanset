@@ -22,7 +22,13 @@ type PFVolInfo struct {
 type NANamespace struct {
 	Cluster, SVM, Volume, Path, LUN, Subsystem string
 	Base, Hot, IOPS                            float64
+	Size                                       int64 // the PV's size: Trident sizes the FlexVol to it
 }
+
+// Node and Aggr: where a Trident FlexVol of the demo sits (Harvest
+// volume_labels; the aggregate the capacity numbers count it on).
+func (n NANamespace) Node() string { return n.Cluster + "-01" }
+func (n NANamespace) Aggr() string { return "aggr1_01" }
 
 // OCPClusters are the demo OpenShift clusters (source names).
 var OCPClusters = []string{"ocp-prod-01", "ocp-prod-02", "ocp-dev-01", "ocp-edge-01"}
@@ -63,7 +69,7 @@ func (e *Estate) openShift(sc Scale, newDev func(array, sg string, size int64, n
 	perCluster := max(40, 3100*sc.VMs/Full.VMs)
 	pf := make([]*powerflex.Inventory, len(PFSystems))
 	for i, n := range PFSystems {
-		pf[i] = &powerflex.Inventory{Name: n, System: n, SystemID: fmt.Sprintf("7b2f7c3a%08x", 0xd1+i), Version: "4.6.0", Collected: time.Now(),
+		pf[i] = &powerflex.Inventory{Name: n, System: n, SystemID: fmt.Sprintf("7b2f7c3a%08x", 0xd1+i), Version: SourceVersion("powerflex", n), Collected: time.Now(),
 			Pools: []powerflex.Pool{{ID: fmt.Sprintf("p%d", i), Name: "pool-ssd-01"}}}
 	}
 	pfSeq := 0
@@ -82,7 +88,10 @@ func (e *Estate) openShift(sc Scale, newDev func(array, sg string, size int64, n
 			id := fmt.Sprintf("%s-sdc-%02d", cl, w)
 			name := fmt.Sprintf("%s-worker-%02d", cl, w)
 			workers = append(workers, id)
-			sys.SDCs = append(sys.SDCs, powerflex.SDC{ID: id, Name: name, IP: fmt.Sprintf("10.%d.40.%d", 60+ci, 10+w), OS: "Linux", State: "Connected"})
+			sys.SDCs = append(sys.SDCs, powerflex.SDC{ID: id, Name: name, IP: fmt.Sprintf("10.%d.40.%d", 60+ci, 10+w), OS: "Linux", State: "Connected", Version: sdcVersion(sys.Name)})
+			// The node itself (the OpenShift collector's node list): its SDC is
+			// matched to it by name and address (topology ocpNodeIndex).
+			inv.Nodes = append(inv.Nodes, ocp.Node{Name: name, Addrs: []string{fmt.Sprintf("10.%d.40.%d", 60+ci, 10+w)}})
 		}
 		n := 0
 		for k := 0; n < perCluster; k++ {
@@ -158,7 +167,7 @@ func (e *Estate) openShift(sc Scale, newDev func(array, sg string, size int64, n
 							hot = 3.2 + 2*frac(key+"ah")
 						}
 						ns := NANamespace{Cluster: []string{"ntap-ocp-01", "ntap-ocp-02"}[ci%2], SVM: "svm_" + strings.ReplaceAll(cl, "-", "_"), Volume: vol,
-							Base: base, Hot: hot, IOPS: 80 + 4000*frac(key+"io"), Subsystem: fmt.Sprintf("%s-worker-%02d", cl, 1+h32(key+"w")%24)}
+							Base: base, Hot: hot, IOPS: 80 + 4000*frac(key+"io"), Subsystem: fmt.Sprintf("%s-worker-%02d", cl, 1+h32(key+"w")%24), Size: size}
 						if frac(key+"iscsi") < 0.12 {
 							pv.StorageClass, ns.LUN = "ontap-san", "lun0"
 						} else {

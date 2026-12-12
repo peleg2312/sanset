@@ -104,7 +104,7 @@ func (s *Server) listVMs(w http.ResponseWriter, r *http.Request, t *topology.Sna
 func (s *Server) listVMRows(r *http.Request, t *topology.Snapshot) (any, error) {
 	q := r.URL.Query()
 	f := topology.VMFilter{Q: q.Get("q"), VC: q.Get("vc"), Cluster: q.Get("cluster"), Host: q.Get("host"),
-		HasRDM: q.Get("rdm") == "1", Problems: q.Get("problems") == "1", Array: q.Get("array")}
+		HasRDM: q.Get("rdm") == "1", Problems: q.Get("problems") == "1", Problem: q.Get("tile"), Array: q.Get("array")}
 	site, err := siteParam(nil, r, t)
 	if err != nil {
 		return nil, err

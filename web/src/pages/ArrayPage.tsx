@@ -187,7 +187,7 @@ function ArrayListRow({ a }: { a: ArrayRow }) {
       <td><UsedBar used={a.Used} total={a.Total} of={false} /></td>
       <td className={`n ${daysTone(a.DaysLeft)}`} title={a.SoonestPool ? `Pool ${a.SoonestPool}` : undefined}>{a.Total > 0 ? <Days d={a.DaysLeft} young={!!a.NoTrend} /> : <span className="muted">–</span>}</td>
       <td className="n">{a.Measured ? <Link to={arrayHref(a.Name, "groups", a.Platform)} className={a.Slow ? "crit" : "muted"}>{a.Slow ? num(a.Slow) : "none"}</Link> : <span className="muted">–</span>}
-        <span className="sub" title={a.Measured ? `of ${sOf(a.Measured, word)}` : undefined}>{a.Measured ? `of ${num(a.Measured)}` : ""}</span></td>
+        <span className="sub" title={a.Measured ? `of ${sOf(a.UnitCount || a.Measured, word)}${a.UnitCount && a.UnitCount !== a.Measured ? `; ${num(a.Measured)} with a latency now` : ""}` : undefined}>{a.Measured ? `of ${num(a.UnitCount || a.Measured)}` : ""}</span></td>
       <td className="n">{a.WorstNow != null ? <Lat now={a.WorstNow} normal={a.WorstNormal} /> : <span className="muted">–</span>}</td>
       <td className="n">{a.IOPS != null ? iopsShort(a.IOPS) : <span className="muted">–</span>}</td>
       <td className={`n ${busyTone(a.Busy)}`}>{a.Busy != null ? <Link to={arrayHref(a.Name, "frontend", a.Platform)} className={busyTone(a.Busy) || undefined}>{pct(a.Busy)}</Link> : <span className="muted">–</span>}</td>
@@ -267,7 +267,7 @@ export function ArrayPage() {
   const fullPools = d.PoolList.filter((p) => p.Total > 0 && p.Used / p.Total >= 0.9 && !(p.DaysLeft != null && p.DaysLeft < 90)).length;
   const counts: Record<string, number> = { groups: d.Slow, capacity: soon + fullPools + ld.busyPools.length, frontend: feBad + ld.hotPorts, replication: replBad };
   const critTab: Record<string, boolean> = { groups: d.Slow > 0, capacity: ld.busyPools.some((r) => r.Tone === "crit") || d.PoolList.some((p) => daysTone(p.DaysLeft) === "crit"), frontend: ld.hotCrit, replication: d.ReplCrit > 0 };
-  const meta = [d.Model, d.Code && `code ${d.Code}`, d.Source && `from ${srcName(d.Source)}`, d.Site && `site ${d.Site}`].filter(Boolean).join(" · ");
+  const meta = [d.Model, d.Code && `${d.Platform === "ontap" ? "ONTAP" : d.Platform === "powerflex" ? "PowerFlex" : "code"} ${d.Code}`, d.Source && `from ${srcName(d.Source)}`, d.Site && `site ${d.Site}`].filter(Boolean).join(" · ");
   return (
     <div className="ar">
       <Link className="ar-back" to="/arrays">‹ Arrays</Link>
@@ -938,7 +938,7 @@ function TabProblems({ d, tab, ld }: { d: ArrayPageResp; tab: string; ld: Load }
   if (tab === "capacity") {
     for (const r of ld.busyPools.slice(0, 8)) {
       const why = r.Cells[r.Cells.length - 1];
-      lines.push({ tone: r.Tone === "crit" ? "crit" : "warn", text: `${r.Cells[0].Text} is busy: ${why?.Text ?? ""}`, href: r.Cells[0].Href });
+      lines.push({ tone: r.Tone === "crit" ? "crit" : "warn", text: why?.Text ? `${r.Cells[0].Text} is busy: ${why.Text}` : `${r.Cells[0].Text}: off normal, see its numbers`, href: r.Cells[0].Href });
     }
     for (const p of d.PoolList) {
       if (p.Total > 0 && p.Used / p.Total >= 0.9 && !(d.Health?.Deductions ?? []).some((x) => x.Title.includes(p.Name)))

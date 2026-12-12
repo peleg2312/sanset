@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A QueryEvents answer in vCenter's shape (EventTypeId filter, disableFullMessage), built from the vSphere API
+     reference and govmomi's vcsim, with neutral names, users, keys and morefs (no live vCenter was called). Replace it
+     with a sanitized recording from the site when one is taken (docs/vcenter.md, "Events"). -->
+<QueryEventsResponse xmlns="urn:vim25" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <returnval xsi:type="VmReconfiguredEvent">
+    <key>918211</key><chainId>918210</chainId><createdTime>2026-12-10T20:25:03.114Z</createdTime><userName>CORP\jdoe</userName>
+    <datacenter><name>dc-a</name><datacenter type="Datacenter">datacenter-3</datacenter></datacenter>
+    <computeResource><name>cl-prod-01</name><computeResource type="ClusterComputeResource">domain-c8</computeResource></computeResource>
+    <host><name>esx-r35-16.corp.local</name><host type="HostSystem">host-1201</host></host>
+    <vm><name>app-2272</name><vm type="VirtualMachine">vm-4410</vm></vm>
+    <configSpec>
+      <changeVersion>2026-12-10T20:20:11.000Z</changeVersion>
+      <deviceChange><operation>edit</operation>
+        <device xsi:type="VirtualDisk"><key>2001</key><controllerKey>1000</controllerKey><unitNumber>1</unitNumber>
+          <backing xsi:type="VirtualDiskFlatVer2BackingInfo"><fileName>[ds-prod-07] app-2272/app-2272_1.vmdk</fileName><diskMode>persistent</diskMode></backing>
+          <capacityInKB>209715200</capacityInKB>
+          <storageIOAllocation><limit>150</limit><shares><shares>1000</shares><level>normal</level></shares></storageIOAllocation>
+        </device>
+      </deviceChange>
+    </configSpec>
+    <configChanges><modified>config.hardware.device(2001).storageIOAllocation.limit: -1 -&gt; 150; 
+</modified></configChanges>
+  </returnval>
+  <returnval xsi:type="VmReconfiguredEvent">
+    <key>918300</key><chainId>918299</chainId><createdTime>2026-12-10T21:02:44.500Z</createdTime><userName>CORP\automation</userName>
+    <host><name>esx-r35-16.corp.local</name><host type="HostSystem">host-1201</host></host>
+    <vm><name>db-0193</name><vm type="VirtualMachine">vm-4502</vm></vm>
+    <configSpec>
+      <cpuAllocation><limit>2000</limit></cpuAllocation>
+      <memoryMB>16384</memoryMB>
+    </configSpec>
+    <configChanges><modified>config.cpuAllocation.limit: -1 -&gt; 2000; 
+config.hardware.memoryMB: 8192 -&gt; 16384; 
+</modified></configChanges>
+  </returnval>
+  <returnval xsi:type="VmReconfiguredEvent">
+    <key>918301</key><chainId>918301</chainId><createdTime>2026-12-10T21:03:00.000Z</createdTime><userName>CORP\svc-backup</userName>
+    <host><name>esx-r35-02.corp.local</name><host type="HostSystem">host-1187</host></host>
+    <vm><name>backup-proxy-01</name><vm type="VirtualMachine">vm-77</vm></vm>
+    <configSpec>
+      <deviceChange><operation>add</operation>
+        <device xsi:type="VirtualDisk"><key>-100</key><controllerKey>1000</controllerKey><unitNumber>3</unitNumber>
+          <backing xsi:type="VirtualDiskFlatVer2BackingInfo"><fileName>[ds-prod-07] app-2272/app-2272_1.vmdk</fileName><diskMode>independent_nonpersistent</diskMode></backing>
+          <capacityInKB>209715200</capacityInKB>
+        </device>
+      </deviceChange>
+    </configSpec>
+    <configChanges><added>config.hardware.device(2003): (key = 2003, deviceInfo = (label = "Hard disk 4"...)); </added></configChanges>
+  </returnval>
+  <returnval xsi:type="DrsVmMigratedEvent">
+    <key>918320</key><chainId>918318</chainId><createdTime>2026-12-10T21:10:15.000Z</createdTime><userName></userName>
+    <host><name>esx-r35-16.corp.local</name><host type="HostSystem">host-1201</host></host>
+    <vm><name>app-3310</name><vm type="VirtualMachine">vm-5120</vm></vm>
+    <sourceHost><name>esx-r35-11.corp.local</name><host type="HostSystem">host-1196</host></sourceHost>
+  </returnval>
+  <returnval xsi:type="VmMigratedEvent">
+    <key>918325</key><chainId>918322</chainId><createdTime>2026-12-10T21:12:40.000Z</createdTime><userName>CORP\jdoe</userName>
+    <host><name>esx-r35-04.corp.local</name><host type="HostSystem">host-1189</host></host>
+    <vm><name>app-2272</name><vm type="VirtualMachine">vm-4410</vm></vm>
+    <sourceHost><name>esx-r35-16.corp.local</name><host type="HostSystem">host-1201</host></sourceHost>
+  </returnval>
+  <returnval xsi:type="VmRelocatedEvent">
+    <key>918330</key><chainId>918327</chainId><createdTime>2026-12-10T21:15:00.000Z</createdTime><userName>CORP\jdoe</userName>
+    <host><name>esx-r35-04.corp.local</name><host type="HostSystem">host-1189</host></host>
+    <vm><name>web-0042</name><vm type="VirtualMachine">vm-6001</vm></vm>
+    <ds><name>ds-prod-09</name><datastore type="Datastore">datastore-91</datastore></ds>
+    <sourceHost><name>esx-r35-02.corp.local</name><host type="HostSystem">host-1187</host></sourceHost>
+    <sourceDatastore><name>ds-prod-07</name><datastore type="Datastore">datastore-88</datastore></sourceDatastore>
+  </returnval>
+  <returnval xsi:type="VmPoweredOnEvent">
+    <key>918331</key><chainId>918331</chainId><createdTime>2026-12-10T21:16:00.000Z</createdTime><userName>CORP\jdoe</userName>
+    <vm><name>web-0042</name><vm type="VirtualMachine">vm-6001</vm></vm>
+  </returnval>
+</QueryEventsResponse>

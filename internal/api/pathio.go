@@ -57,6 +57,8 @@ type PathIO struct {
 	Fabric              string
 	Switch, SwitchPort  string // where the HBA logs in
 	TargetWWPN          string
+	T                   *int   `json:",omitempty"` // ESXi's target number of the array port on the HBA: HBA:C:T names this exact port
+	Zone                string `json:",omitempty"` // the zone that allows HBA and array port
 	Target, TargetHref  string // "FA-1D:4" / "lif_fc_01 (node-02)", its object page
 	TSwitch, TSwitchPrt string // where the array port logs in
 	Platform            string
@@ -143,6 +145,13 @@ func (ht *hostPathsTopo) fill(p *PathIO) {
 	}
 	tg := tt.t
 	p.Platform = tt.row.Platform
+	if p.T == nil {
+		p.T = tg.ESXT
+	}
+	if p.HBA == "" {
+		p.HBA = tg.ESXHBA
+	}
+	p.Zone = tg.Zone
 	if p.Fabric == "" {
 		p.Fabric = tt.row.Fabric
 	}
@@ -226,7 +235,7 @@ func (s *Server) livePaths(ctx context.Context, r *http.Request, t *topology.Sna
 	out.Source, out.Capped, out.NotFC = lp.Source, lp.Capped, lp.NotFC
 	for _, p := range lp.Paths {
 		wk := p.Working
-		x := PathIO{NAA: p.NAA, Name: p.Name, HBA: p.HBA, HBAWWPN: p.HBAWWPN, TargetWWPN: p.TargetWWPN, State: p.State, Working: &wk,
+		x := PathIO{NAA: p.NAA, Name: p.Name, HBA: p.HBA, HBAWWPN: p.HBAWWPN, TargetWWPN: p.TargetWWPN, T: p.T, State: p.State, Working: &wk,
 			Policy: p.Policy, ReadIOPS: p.ReadIOPS, WriteIOPS: p.WriteIOPS, ReadMs: p.ReadMs, WriteMs: p.WriteMs, PeakMs: p.PeakMs, Share: p.Share, Points: p.Points}
 		ht.fill(&x)
 		if x.Target == "" {

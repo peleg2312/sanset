@@ -71,12 +71,18 @@ structured rules work either way.
 
 | Product | Version from | Features known |
 |---|---|---|
-| PowerMax | `sanset_powermax_array_info{model,ucode}`: Unisphere's array details (`/sloprovisioning/symmetrix/{id}`), once a day per array (the same call the remote-array check makes) | SRDF (replication state), SnapVX |
-| MDS | NX-OS from `show version` (`sanset_source_info`) | SAN Analytics, 64G/32G ports up (topology) |
-| PowerFlex | the gateway's version, for every system behind it | none |
-| ONTAP | Harvest `node_labels{version}` | none |
+| PowerMax | the topology's versions table (Unisphere array details, `ucode`); `sanset_powermax_array_info{model,ucode}` for the model and where the topology has none | SRDF (replication state), SnapVX |
+| MDS | NX-OS from `show version`: the topology's versions table (what Switch inventory and Rollouts show), `sanset_source_info` where it has none | SAN Analytics, 64G/32G ports up (topology) |
+| PowerFlex | the system's version (topology), else the gateway's | none |
+| ONTAP | Harvest `node_labels{version}`, per node | none |
 | UCS | UCS Central version only | none |
-| ESXi, HBA | not polled: rules cannot match yet (Coverage on the page) | |
+| ESXi | the build per host (kuparashit esx export, the Interop and Rollouts pages' field) | |
+| HBA | the driver per host (kuparashit esx export); firmware is on the Interop page | |
+
+One resolver (`advEstate`, internal/api/advisory_estate.go) answers every page that shows a version:
+Advisories, Interop, Sources, the slow-drain page and the array header. The topology's versions table wins
+over the pull series, so a switch has one NX-OS release on every page (UX audit F1, F2). Interop counts only
+the systems its hosts use (one ONTAP cluster), Advisories every node: the coverage rows say which.
 
 ## Assumptions to check on site
 

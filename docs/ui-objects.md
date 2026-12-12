@@ -235,3 +235,23 @@ pools, and Up links.
 
 Not done here: SDS and SDC totals (no per-SDS or per-SDC rate is collected yet), OpenShift PVC IOPS
 (F73), MDS switch, FI and fabric totals (F131), and port speed or RAID facts (F75, F98).
+
+## Verdicts roll up, one normal (UX audit WP4)
+
+- One normal for a storage object's write latency (`internal/api/normal.go`, `latNorms`): its
+  hour-of-week normal when stored, else the stored 4-week median, else (storage groups) the live
+  4-week median. The array page's groups and volumes, the health score's "slow" line, Insights and the
+  object pages' write latency tiles (`metricSpec.NormalOf`) all use it, so one group reads the same
+  "× its normal" everywhere (`TestOneNormalDemo`). A "worst volume" tile takes the normal of the
+  volume slowest now.
+- A pool, director or port verdict rolls up its storage groups: one slow group (the array page's slow
+  rule) or one well over its service level makes the SRP "Worth a look" with a link to it; a director
+  or port that is not busy says the cause is elsewhere (`TestSRPProblemRollsUpFromSG`).
+- A PowerFlex system page shows its array page's health reasons as its problems; its pools and
+  protection domains point at them. A vSphere cluster shows its Failure pairs answer.
+- NetApp aggregate, SVM and igroup pages: "Worst volume write latency" is the array page's series
+  (LUN write latency); the verdict names the slowest volume with a link, and the node's consistency
+  points with a link to the node. The array-load page reads fixed windows (`Range: "fixed"`, no range
+  picker) and counts its pools past a limit in the verdict.
+- Headroom values say their window (`windowLabel`, `headroomText` in `web/src/format.ts`): 15-minute
+  average on Health and Noisy neighbours, busiest daily p95 of 7 days on Capacity, now on object tiles.

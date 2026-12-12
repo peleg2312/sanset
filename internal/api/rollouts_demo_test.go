@@ -13,7 +13,7 @@ import (
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
-// The demo plants two rollouts: NX-OS on 6 of 12 switches (healthy) and an
+// The demo plants two rollouts: NX-OS on 6 of the 8 switches on 9.3(9) (healthy; four stay on 8.4(2c)) and an
 // ESXi build on cluster WEB-PROD with more path flaps (stop).
 func TestDemoRollouts(t *testing.T) {
 	if testing.Short() {
@@ -53,7 +53,7 @@ func TestDemoRollouts(t *testing.T) {
 		t.Logf("%s %s -> %s: %d of %d, %s", r.Component, r.From, r.To, r.Upgraded, r.Total, r.Reason)
 	}
 	nx, esx := by["NX-OS"], by["ESXi"]
-	if nx.Upgraded != 6 || nx.Total != 12 || nx.Verdict != badchange.Fine {
+	if nx.Upgraded != 6 || nx.Total != 8 || nx.Verdict != badchange.Fine {
 		t.Errorf("NX-OS rollout: %d of %d, %s", nx.Upgraded, nx.Total, nx.Reason)
 	}
 	if esx.Verdict != badchange.Stop || !strings.Contains(esx.Reason, "path flaps") || esx.From != "8.0U3b" || esx.To != "8.0U3c" {

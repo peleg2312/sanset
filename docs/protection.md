@@ -9,7 +9,7 @@ capacity owner rules, else who uses it).
 | --- | --- | --- |
 | PowerMax storage group | none of its devices is in a group (child or parent) with an SRDF pair or SnapVX snapshots | topology devices and groups; `sanset_powermax_srdf_state`, `sanset_powermax_sg_snapshots` (docs/replication.md) |
 | ONTAP volume | in no SnapMirror relationship (source or destination), 0 snapshots, and no snapshot policy (or `none`) | topology ONTAP volumes; Harvest `snapmirror_labels`, `volume_snapshot_count`, `volume_labels{snapshot_policy}` |
-| OpenShift PV | its PowerMax device's groups or its Trident FlexVol have no copy | topology PVs |
+| OpenShift PV | its PowerMax device's groups or its Trident FlexVol have no copy: counted on that group's or volume's row (PVs, Claims), not as a row of its own, so "No copy at all" counts each object once (UX audit F118); the platform chip "OpenShift PVs" lists the rows they are on | topology PVs |
 
 DP (mirror destination) volumes and root volumes are left out. A platform whose replication data was not read is
 "not checked" (never a gap). The verdicts are SANset's own; nothing extra is asked of any source.

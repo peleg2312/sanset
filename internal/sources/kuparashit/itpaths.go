@@ -8,7 +8,7 @@ package kuparashit
 // does not send:
 //
 //	"fc_paths": [{"hba": "vmhba2", "hba_wwpn": "..", "target_wwpn": "..", "target_wwnn": "..",
-//	              "active": 120, "standby": 0, "dead": 0}, ...]
+//	              "target": 1, "active": 120, "standby": 0, "dead": 0}, ...]
 //	"multipath": [{"naa": "naa.6000..", "psp": "VMW_PSP_RR", ..., "it": "0A1A2A3A"}, ...]
 //
 // fc_paths are the host's initiator-target pairs (HBA port to array port),
@@ -44,9 +44,12 @@ type ITNexus struct {
 	HBAWWPN    string `json:"hba_wwpn"`
 	TargetWWPN string `json:"target_wwpn"`
 	TargetWWNN string `json:"target_wwnn,omitempty"`
-	Active     int    `json:"active"`
-	Standby    int    `json:"standby"`
-	Dead       int    `json:"dead"`
+	// Target is ESXi's target number T of this pair on its HBA (the T of
+	// vmhba2:C0:T1:L5), nil when the export does not say.
+	Target  *int `json:"target,omitempty"`
+	Active  int  `json:"active"`
+	Standby int  `json:"standby"`
+	Dead    int  `json:"dead"`
 }
 
 // ITPath is one device path: an index into Host.ITs and its state.
@@ -138,6 +141,9 @@ func parseITs(b json.RawMessage) []ITNexus {
 		it := ITNexus{HBA: strOf(f["hba"]), HBAWWPN: NormWWPN(strOf(f["hbawwpn"])), TargetWWPN: NormWWPN(strOf(f["targetwwpn"])),
 			TargetWWNN: NormWWPN(strOf(f["targetwwnn"]))}
 		it.Active, it.Standby, it.Dead = max(firstInt(f, []string{"active"}), 0), max(firstInt(f, []string{"standby"}), 0), max(firstInt(f, []string{"dead"}), 0)
+		if t := firstInt(f, []string{"target", "targetnumber", "targetno", "t"}); t >= 0 {
+			it.Target = &t // kuparashit's own export may carry it too, under any of these keys
+		}
 		out = append(out, it) // kept even when unreadable: the indexes stay aligned
 	}
 	return out
