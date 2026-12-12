@@ -351,9 +351,19 @@ func Build(ctx context.Context, path string, exports []*kuparashit.Export, in In
 	// The checksum file and the db change together under swapMu, so a
 	// download (OpenSnapshot) never pairs one build's file with another's sum.
 	swapMu.Lock()
+	oldSum, oldErr := os.ReadFile(path + ".sha256")
 	err = writeAtomic(path+".sha256", []byte(sum+"  "+filepath.Base(path)+"\n"))
 	if err == nil {
 		err = os.Rename(tmp, path)
+		if err != nil {
+			// The old db stays: put its checksum back, or replicas would
+			// refuse every download (old file, new sum) until the next build.
+			if oldErr == nil {
+				_ = writeAtomic(path+".sha256", oldSum)
+			} else {
+				_ = os.Remove(path + ".sha256")
+			}
+		}
 	}
 	swapMu.Unlock()
 	if err != nil {
