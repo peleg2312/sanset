@@ -94,6 +94,7 @@ var caseCoarse = map[string][]string{
 	"host-davg":          {"@array", "@fabric", "host-lun-one"},
 	"host-guest":         {"host-*"},
 	"fab-between":        {"fab-*", "fi-*"},
+	"fab-fec-degrading":  {"fab-crc"}, // FEC no longer corrects: the CRC finding says it (diagnose_linkfab.go)
 	// The same finding from two rules: counted once, under the more precise.
 	"pmax-fe-port":      {"port-one-of-n", "port-all-busy"},
 	"pf-degraded":       {"pf-rebuild"},
@@ -151,6 +152,14 @@ var caseDeps = []struct {
 		"dropped or corrupt frames end in aborted I/Os"},
 	{[]string{"fab-slow-drain-host", "fab-rxwait-host", "host-hba-one", "fi-uplink-busy", "fi-pc-imbalance", "fi-uplink-down"}, []string{"fab-write-host-delay"}, "a congested or slow host side sends write data late"},
 	{[]string{"fab-timeout-drops", "fab-path-aborts", "fab-write-host-delay"}, []string{"host-queue", "host-kavg", "host-lun-one", "port-one-of-n"}, "I/O retried or waiting in the fabric fills the host's queues"},
+	// Link causes (diagnose_linkfab.go): credit loss recovers with a link
+	// reset; a degrading optic ends in resets; resets lose frames in flight;
+	// a slow-drain device makes DIRL slow the whole port.
+	{[]string{"fab-credit-loss", "fab-crc", "fab-fec-degrading"}, []string{"fab-link-reset"}, "the link is reset to recover from lost credits or bad bits"},
+	{[]string{"fab-link-reset", "fab-fec-degrading"}, []string{"fab-path-aborts", "fab-timeout-drops", "path-dead-events", "host-scsi-aborts"}, "frames lost on the link end in aborted I/Os"},
+	{[]string{"fab-slow-drain-host", "fab-slow-drain-array"}, []string{"fab-dirl-active"}, "the switch rate-limits the port of the slow device"},
+	{[]string{"fab-link-reset", "fab-fec-degrading", "fab-dirl-active"}, []string{"host-queue", "host-kavg", "host-lun-one", "port-one-of-n", "fab-write-host-delay"},
+		"I/O retried or held back on the link fills the host's queues"},
 	{[]string{"@fabric", "host-psp-not-rr"}, []string{"host-wide", "host-peer-outlier"}, "every VM behind that path waits, so the host stands out from its peers"},
 	// VM configuration (diagnose_vmconf.go).
 	{[]string{"host-vm-snapshot"}, []string{"host-queue", "host-kavg"}, "every I/O to a delta disk costs more in ESXi, so its queue fills"},
@@ -199,6 +208,8 @@ var candLabels = map[string][]string{
 	// Fabric path causes (diagnose_fabpath.go).
 	"fab-timeout-drops": {"Timeout discards, last hour"}, "fab-path-aborts": {"Aborted or failed I/Os"},
 	"fab-write-host-delay": {"Write data wait on the host side"},
+	// Link causes (diagnose_linkfab.go).
+	"fab-link-reset": {"Link resets"}, "fab-fec-degrading": {"FEC corrected blocks"}, "fab-dirl-active": {"DIRL rate limit"},
 
 	"pmax-few-devices": {"Of which in the array"}, "host-queue-full": {"QUEUE FULL"},
 	"pf-rebuild": {"Rebuild traffic"}, "pf-degraded": {"Data not fully protected"}, "pf-rebalance": {"Rebalance traffic"},

@@ -67,6 +67,7 @@ instead of write.
 | FI or host-side port-channel members | MDS `sanset_mds_port_utilization_ratio` of the members (topology `port_channel_members`, or `SwitchPCMembers` of the path) | busiest member against the median of the others: warn at 50 % and 3x, bad at 70 % and 3x |
 | SAN Analytics flows, added | the cached flow set (flows page) | on each of the VM's flows, the other host with the most IOPS to the same array port and its share: bad at 50 % and 5x this host's, when the flow loses time between host and array or the array-side port is at 70 % |
 | Switch ports, timeout discards | MDS `sanset_mds_port_timeout_discards_total` (already stored) | timeout discards in the last hour (sum of plausible 15-minute steps): warn 1, bad 50; the note names the FI or array port on the link |
+| Switch ports, link resets, FEC, DIRL | MDS `sanset_mds_port_link_resets_total`, `_link_failures_total`, `_fec_corrected_total`, `_fec_uncorrected_total` (same counter answers, no new command), `sanset_mds_port_dirl_rate_percent` (`show fpm ingress-rate-limit status` in the 5-minute counter call, only on 8.5(1)+ switches whose config turns DIRL on); on the port and its port-channel members, the worst member named | link resets + failures in the last hour warn 1, bad 2 (warn at most with credit loss on the link); FEC corrected blocks in the last hour against the 7-day hourly median: bad at 1,000 and 10x or any uncorrected, warn at 3x; DIRL lowest rate in the hour, bad under 100 % (now, or lifted since) |
 | SAN Analytics flows, per path | MDS `sanset_mds_path_errors_total`, `_timed_ios_total`, `_ect_us_total{op="write"}`, `_write_host_delay_us_total`, `_write_array_delay_us_total`, `_write_seqs_total` (ITL rows summed per path, already stored), filtered to the VM's switches and its flows' initiator and target FCIDs, 30-minute rates | aborted or failed I/Os per 15 minutes on each flow's path: warn 1, bad 5; write data wait on the host side per write sequence: bad at 1 ms and 50 % of the write completion time when above the array's wait (NX-OS 9.2(2)+, 64G analytics; no row where the switch does not fill it); the array's wait to ask for data, shown |
 
 **I/O size and read share.** The PowerMax group, NetApp LUN and PowerFlex volume steps also show the average
@@ -161,6 +162,9 @@ normal array puts it in the fabric or the host.
 | `fab-timeout-drops` | The switch drops frames on a port of the VM's path after waiting past the drop timeout (500 ms congestion-drop, or no-credit-drop): each one is a SCSI timeout and a retry on the host; on the FI uplink the FI or its hosts are the slow drain, on the array side the array port | timeout discards on a host-side or array-side port: warn at 1 in the last hour, bad at 50; a side effect of slow drain, credit loss or over-utilisation on the path |
 | `fab-path-aborts` | I/Os on one host-to-array path end in an abort (ABTS) or a failed exchange: the host waits out the SCSI timeout and retries | SAN Analytics path errors (aborts + failures) bad at 5 per 15 minutes on one of the VM's flows (30-minute rate); the note says whether the VM's other paths are clean; a side effect of CRC, credit loss, timeout drops, slow drain or FI port errors |
 | `fab-write-host-delay` | Writes wait on the host side: after the array asks for data (XFER_RDY) the host, its HBA or FI takes long to send it, not the array | SAN Analytics write host delay per write sequence at least 1 ms and 50 % of the write completion time, and above the array's own wait; VM slow on writes |
+| `fab-link-reset` | A link of the VM's path re-initialises (OLS, NOS, LRR primitives, link failure, loss of sync or signal): the frames in flight are lost and I/Os abort and retry, but the port is back within a second, so the 5-minute up/down poll never sees it | `sanset_mds_port_link_resets_total` + `_link_failures_total` on a host-side or array-side port or its port-channel members: warn at 1 in the last hour, bad at 2, with no credit loss on that link in the hour (credit-loss recoveries reset the link too: `fab-credit-loss`); a side effect of credit loss, CRC or a degrading optic |
+| `fab-fec-degrading` | On a 32G/64G link FEC corrects far more bit errors than usual, or fails to correct some: the optic or cable is weakening; CRC errors and aborts come next (a risk; the check shows on VMs that are not slow too) | FEC corrected blocks in the last hour at least 1,000 and 10x the port's 7-day hourly median (warn at 3x), or any uncorrected block; not while the link's CRC check is bad (`fab-crc` names it then) |
+| `fab-dirl-active` | DIRL (NX-OS 8.5(1)+) rate-limits a port of the VM's path: with the FIs in NPV mode that is the FI's F port-channel, so every server on that FI slows, not only the slow one; TxWait looks clean because DIRL removed the symptom | the port (or a member) listed by `show fpm ingress-rate-limit status` under 100 % in the last hour (`sanset_mds_port_dirl_rate_percent`), named with its FI and whether it is still limited; a side effect of slow drain on that port |
 | `fab-between` | Time lost between host and array that no port shows: on the ISLs where the path crosses one; with host and array on the same switch (no ISLs, every port-channel to an FI), on the FI uplinks or inside the FI | flows: ECT minus DAL bad |
 | `pmax-few-devices` | A few devices slow while the group average is normal | flows: DAL bad, no group slow; PowerMax LUNs only (a storage group on the path) |
 | `host-psp-not-rr` | The host sends a PowerMax or NetApp LUN's I/O down one path (MRU or FIXED, not Round Robin) ([multipath.md](multipath.md)) | the VM slow, array and fabric fine, a LUN's path policy bad (kuparashit multipath records) |
@@ -272,6 +276,10 @@ fallback when nothing else decides.
    | `fab-crc`, `fab-credit-loss`, `fab-timeout-drops`, `fab-slow-drain-*`, `fab-overload`, `fi-port-errors` | `fab-path-aborts` | dropped or corrupt frames end in aborted I/Os |
    | `fab-slow-drain-host`, `fab-rxwait-host`, `host-hba-one`, `fi-uplink-busy`, `fi-pc-imbalance`, `fi-uplink-down` | `fab-write-host-delay` | a congested or slow host side sends write data late |
    | `fab-timeout-drops`, `fab-path-aborts`, `fab-write-host-delay` | `host-queue`, `host-kavg`, `host-lun-one`, `port-one-of-n` | I/O retried or waiting in the fabric fills the host's queues |
+   | `fab-credit-loss`, `fab-crc`, `fab-fec-degrading` | `fab-link-reset` | the link is reset to recover from lost credits or bad bits |
+   | `fab-link-reset`, `fab-fec-degrading` | `fab-path-aborts`, `fab-timeout-drops`, `path-dead-events`, `host-scsi-aborts` | frames lost on the link end in aborted I/Os |
+   | `fab-slow-drain-host`, `fab-slow-drain-array` | `fab-dirl-active` | the switch rate-limits the port of the slow device |
+   | `fab-link-reset`, `fab-fec-degrading`, `fab-dirl-active` | `host-queue`, `host-kavg`, `host-lun-one`, `port-one-of-n`, `fab-write-host-delay` | I/O retried or held back on the link fills the host's queues |
    | `na-slow-disk`, `na-disks-busy`, `na-ems-disk`, `na-ems-aggregate` | back-to-back CP, deferred back-to-back, CP time, `na-suspend`, `na-disk`, `na-aggr`, `na-nvlog` | slow disks make CPs late |
    | `na-snapmirror-transfer`, `na-neighbour` | `na-cpu-*`, disks busy, aggregate, node, `na-data`, `na-disk`, every CP finding | the transfer or neighbour loads CPU and disks |
    | `na-lun-load` | node, `na-cpu-*`, aggregate, disks busy, NVLog-full CPs | the LUN's own extra I/O |
@@ -436,6 +444,16 @@ signal), and SnapVX copy cost (Unisphere has no performance number for it: the s
   normal DAL and a high host delay is not the array
   ([Cisco blog](https://blogs.cisco.com/datacenter/cisco-mds-64g-san-analytics-architecture-evolution),
   [BRKDCN-3645](https://www.ciscolive.com/c/dam/r/ciscolive/global-event/docs/2023/pdf/BRKDCN-3645.pdf)).
+  Link resets (OLS, NOS, LRR) lose the frames in flight and are counted in `show interface counters detailed`; Cisco's
+  sample alerts on link resets and link, sync and signal loss rising
+  ([Cisco white paper](https://cisco.com/c/en/us/td/docs/dcn/whitepapers/monitoring-and-alerting-in-san-fabric-with-mds9000-and-ndfc.html),
+  [MDS congestion counters](https://www.cisco.com/c/en/us/support/docs/storage-networking/mds-9000-nx-os-san-os-software/226524-understanding-mds-congestion-counters.html)).
+  On 32G/64G links FEC corrections rise before CRC errors
+  ([SFP troubleshooting](https://www.cisco.com/c/en/us/support/docs/storage-networking/mds-9000-fabricware-software/212910-troubleshoot-small-form-factor-pluggable.html)).
+  DIRL (8.5(1)+) rate-limits a port it judges congested, the whole port, so on an FI uplink every host behind it
+  ([NX-API fpm](https://developer.cisco.com/cisco-mds-9000-series-nx-api-reference/latest/fpm),
+  [Cisco blog](https://blogs.cisco.com/datacenter/san-congestion-innovation-with-cisco-dirl/)).
+  Research notes: cisco.md 3, 5, 9 of 2026-12-12 (docs/research/kb-2026-12-12/cisco.md).
 - ESXi: DAVG (device), KAVG and QAVG (queued in the kernel), queue depth
   ([Broadcom KB 1008205](https://knowledge.broadcom.com/external/article?legacyId=1008205)).
 - VM configuration (research notes vmware.md 1, 4, 5, 11 and crosslayer.md 4, 5 of 2026-12-12): snapshots
@@ -536,6 +554,12 @@ step = the source's resolution when the range is 6 h or less. Each device is a c
   lists it). No new call: the host stats queries stay at 100 hosts each (13 per Aria at site scale, with or without the key).
 - MDS: `sanset_mds_port_rxwait_total` (already pulled; NX-OS 9.3(2)+ on 64G ports, 9.4(5) in plain show interface, absent on
   8.x), member port utilisation of port-channels, and SAN Analytics per-initiator IOPS from the flows set (no new query to a switch).
+- MDS link causes (round 2, new fields and one command): `sanset_mds_port_link_resets_total` (OLS + NOS + LRR in and
+  out), `_link_failures_total` (link failures, loss of sync, loss of signal), `_fec_corrected_total`,
+  `_fec_uncorrected_total`, all from the counter answers already read every 5 minutes (keys matched loosely per release:
+  `sanset probe` lists them; site capture still needed), and `sanset_mds_port_dirl_rate_percent` /
+  `sanset_mds_dirl_limited_ports` from `show fpm ingress-rate-limit status`, joined into the 5-minute counter call only
+  on switches at NX-OS 8.5(1)+ whose newest config copy turns DIRL on (docs/mds.md, "DIRL state").
 - PowerFlex: pool rebuild, rebalance and degraded capacity, and per-SDS disk write latency (devices and SDSs read hourly).
 - PowerFlex settings and maintenance (`diagnose_pflex_risk.go`): the mapping limits of the VM's volumes on its host
   (topology `pflex_maps.limit_iops` / `limit_mbps` via `PFLimitsOnHost`, hourly Volume list), the pools' `rebuildIoPriorityPolicy` and
@@ -645,6 +669,9 @@ slow-drain host's VM.
 | fab-timeout-drops | `fab-timeout-drops`: 60 timeout discards an hour on the host's fabric A switch port (toward its FI), no TxWait |
 | fab-path-aborts | `fab-path-aborts`: 18 aborted I/Os per 15 minutes on its fabric A HBA's first path, its other paths clean |
 | fab-write-host-delay | `fab-write-host-delay`: on one fabric A path the host takes 4.5 ms to send write data after XFER_RDY; the path loses 5 ms outside the array |
+| fab-dirl-active | `fab-dirl-active`: DIRL holds the host's FI port-channel (fabric A) at 40 %, TxWait clean; a UCS domain of its own (two more domains are kept in the full estate) |
+| fab-link-reset | `fab-link-reset`: one member of the host's FI port-channel re-initialises 6 times an hour, no credit loss, no CRC |
+| fab-fec-degrading | `fab-fec-degrading`: one member of the host's FI port-channel corrects 24,000 FEC blocks an hour against a usual 600 and fails 3, no CRC |
 | host-scsi-aborts, host-thinprov-space, host-vmfs-heartbeat, host-reservation-conflict | the ESXi log causes, each on a host of its own (cases_esxlog.go) |
 | ocp-node-over-device, ocp-path-lost, ocp-no-multipath, ocp-node-fenced, ocp-attach-stale | not VMs: one PowerMax PV each on ocp-prod-01, on workers 21, 22, 23, 24 and 20 that no other PV uses (`Estate.PVScenarios`, cases_ocp.go; its PV page names the cause, TestDemoPVDiagnosis): 18 ms on the node with the array under 1 ms; 2 of 4 paths; 4 sd devices, no multipath; out-of-service taint; still attached to worker-20 for 2 hours while its pod runs on worker-03 |
 | &lt;code&gt; | every other code in the table above, with the same key |

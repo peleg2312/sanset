@@ -10,6 +10,7 @@ All timings are estimates for this estate; replace them with `sanset probe` resu
 | ONTAP via Harvest (18 clusters) | RestPerf, objects trimmed to what SANset shows (volume, lun, namespace, node, aggr, fcp, lif) | Rest collector (adds SnapMirror for the replication page; Aggregate for capacity). SANset reads the LUN, volume and FC LIF labels from VictoriaMetrics hourly for the topology, never ONTAP itself | 1 poller per cluster group, jitter | 10–40 s per cluster |
 | PowerFlex (20 systems) | One bulk statistics call per system (verify `querySelectedStatistics` on the gateway version) | Inventory via the delta mechanism | 5 at a time | 10–20 s total |
 | MDS (12 switches) | One NX-API call per switch with the smallest command set that returns CRC, credit loss, TxWait, utilisation | Zones, FLOGI, FCNS | 1 per switch, spread 25 s apart | 3–10 s each |
+| MDS DIRL (round 2) | `show fpm ingress-rate-limit status`, joined into the same 5-min call, only on switches at 8.5(1)+ with DIRL in the port-monitor config | — | 0 extra (1 on a switch read command by command) | < 1 s |
 | kuparashit (14 vCenters) | — | Diff of each new snapshot only | 1 | 10–30 s per change |
 | OpenShift (4 clusters) | — | Paged LIST (limit 500) of PVs, PVCs, pods and storage classes, hourly (docs/source-load.md) | 1 | a few seconds |
 | OpenShift Thanos (with `thanos_url`) | — | Instant queries: PVC fullness every 15 min (2), node paths hourly (1), node-side await and IOPS of the PVs' multipath devices every 5 min (1) (docs/openshift.md) | 1 | under a second each |

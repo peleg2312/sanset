@@ -938,6 +938,7 @@ func (e *Estate) mdsBase(i int) http.Handler {
 					e.mdsFaultCounterRow(rows[len(rows)-1], name, p.name, now)
 					e.hostFabRxWait(rows[len(rows)-1], i, p, now) // faults_hostfab.go
 					e.fabTimeoutDrops(rows[len(rows)-1], i, p, now)
+					e.mdsLinkCounters(rows[len(rows)-1], i, p, now) // faults_mds_link.go
 				}
 				body = map[string]any{"TABLE_interface": map[string]any{"ROW_interface": rows}}
 			case "show flogi database":
@@ -983,6 +984,11 @@ func (e *Estate) mdsBase(i int) http.Handler {
 						}}}}})
 				}
 				body = map[string]any{"TABLE_interface_trans": map[string]any{"ROW_interface_trans": rows}}
+			case mds.DIRLCommand: // faults_mds_link.go
+				var ok bool
+				if body, ok = e.mdsDIRLBody(i); !ok {
+					return nil, false
+				}
 			default:
 				var ok bool
 				if body, ok = e.mdsHardware(i, strings.TrimSpace(cmd), vsan, now); ok {

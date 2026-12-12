@@ -237,6 +237,9 @@ type PortInfo struct {
 	Surge                       float64 // traffic multiplier during the incident (0 = 1; portnorms.go)
 	Daily                       bool    // a daily backup around this time of day (portnorms.go)
 	Discards                    float64 // timeout discards per hour now (cases_hostfab.go)
+	// Link causes (cases_linkfab.go): resets an hour, FEC blocks corrected an
+	// hour now and usually, uncorrected an hour, DIRL rate % (0: not limited).
+	LinkResets, FECRate, FECNorm, FECBad, DIRL float64
 }
 
 // SRPInfo is one PowerMax pool for the capacity page.
