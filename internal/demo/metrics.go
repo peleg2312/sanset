@@ -538,6 +538,9 @@ func (m *Metrics) series(name, q string) []gen {
 		"sanset_powermax_storage_group_host_mbs", "sanset_powermax_storage_group_host_reads", "sanset_powermax_storage_group_host_writes":
 		for _, g := range e.Groups {
 			g := g
+			if name == "sanset_powermax_storage_group_host_io_limit_percent_time_exceeded" && g.IOLimit <= 0 {
+				continue // as on the full-scale sim: a group without a host I/O limit has no series
+			}
 			out = append(out, gen{labels: map[string]string{"array": g.Array, "id": g.Name, "instance": "unis01"}, f: func(t float64) float64 {
 				ios := pmaxGroupIOS(m, g, t)
 				if x, ok := m.pmaxDeepGroup(name, g, t); ok { // a read-miss group (cases_pmax_deep.go)

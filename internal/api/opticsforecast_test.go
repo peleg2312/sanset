@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/peleg2312/sanset/internal/config"
@@ -128,6 +129,21 @@ func TestForecastOptics(t *testing.T) {
 	}
 	if out.Optics[0].Port != "fc1/1" {
 		t.Errorf("soonest first: %s", out.Optics[0].Port)
+	}
+}
+
+// A new install: a few days of readings fit nothing, and the answer says why.
+func TestForecastOpticsShortHistory(t *testing.T) {
+	cfg := config.DefaultOpticsForecast
+	now := 1.8e9
+	rx := map[string][][2]float64{"a/fc1/1": fcSeries(now, 5, func(ago float64, i int) float64 { return -8 + 0.2*ago }, nil)}
+	out := forecastOptics([]OpticPort{{Switch: "a", Port: "fc1/1", RxWarnLo: -11, RxAlarmLo: -15}}, rx, nil, nil, nil, cfg, now)
+	if len(out.Optics) != 0 || out.Fitted != 0 || !strings.Contains(out.Note, "Not enough history") || out.HistoryDays < 4 || out.HistoryDays > 5 {
+		t.Fatalf("short history: %d rows, %d fitted, %.1f days, note %q", len(out.Optics), out.Fitted, out.HistoryDays, out.Note)
+	}
+	if full := forecastOptics([]OpticPort{{Switch: "a", Port: "fc1/1", RxWarnLo: -11, RxAlarmLo: -15}},
+		map[string][][2]float64{"a/fc1/1": fcSeries(now, 30, func(ago float64, i int) float64 { return -8 + 0.2*ago }, nil)}, nil, nil, nil, cfg, now); full.Note != "" {
+		t.Errorf("30 days: note %q", full.Note)
 	}
 }
 

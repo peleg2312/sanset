@@ -217,6 +217,23 @@ var Causes = []Choice{
 	{"pmax-io-limit", "PowerMax host I/O limit on the storage group"},
 	{"pmax-fe-director", "PowerMax front-end director saturated"},
 	{"pf-rebuild", "PowerFlex rebuilding after a failure"},
+	// Close answers (Accept): what SANset sees on the way to the cause.
+	{"na-node", "NetApp node past its optimal point (CPU)"},
+	{"na-disk", "ONTAP's disk delay center takes the LUN's time"},
+	{"na-data", "ONTAP's data (WAFL) delay center takes the LUN's time"},
+	{"na-suspend", "ONTAP suspends I/O (consistency points) and the LUN waits"},
+	{"na-network", "ONTAP's network delay center takes the LUN's time"},
+	{"na-frontend", "ONTAP's front-end (protocol) delay center takes the LUN's time"},
+	{"na-ems-port", "ONTAP logged an FC port or LIF down"},
+	{"fab-slow-drain-array", "Slow drain toward the array port"},
+	{"fab-rxwait-host", "Switch holds frames back toward the host (RxWait): congestion elsewhere"},
+	{"fi-uplink-busy", "FI uplinks near line rate"},
+	{"host-davg", "The device answers slowly below the host (DAVG)"},
+	{"host-wide", "Many VMs on the ESXi host slow while the SAN is clean"},
+	{"pmax-group", "PowerMax storage group slow on its own"},
+	{"pmax-wp-limit", "PowerMax hits its write-pending limit in bursts"},
+	{"pf-degraded", "PowerFlex pool degraded (data not fully protected)"},
+	{"pf-volume", "One PowerFlex volume slow, its pool and disks fine"},
 	{"clean", "Nothing is wrong"},
 }
 
