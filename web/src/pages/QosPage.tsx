@@ -19,6 +19,7 @@ import { ErrText } from "../components/ErrText";
 import { useUrlState } from "../components/urlState";
 import { useSite, withSite } from "../site";
 import { csvName, download } from "../csv";
+import { PeakHeat, TierEditor, type Points } from "./QosEditor";
 
 type Member = { Name: string; Href?: string };
 type QVM = { VC: string; Name: string };
@@ -37,7 +38,7 @@ type Limits = {
   Rows: Row[]; Total: number; Counts: { Limits: number; Held: number; Near: number; Room: number; Idle: number; Unread: number; VMsBehind: number; VMsHeld: number; Twice: number };
   VCenters: VCRoll[]; Systems: SysRoll[]; Levels: Level[]; Checks: Check[]; Gaps: Gap[]; Platforms: string[]; Facets: Record<string, string[]>; Errors: string[];
 };
-type Tier = { No: number; Limit: number; VMs: number; Active: number; Idle: number; NeedMin: number; NeedMax: number; MBsMax: number; Over: number };
+type Tier = { No: number; Limit: number; VMs: number; Active: number; Idle: number; NeedMin: number; NeedMax: number; MBsMax: number; Over: number; JobsOver?: number };
 type PVM = {
   VC: string; Name: string; Cluster: string; Systems: string[]; Typical: number; Max: number; Need: number; NeedMBs: number; Tier: number; Limit: number; Idle: boolean;
   DaysOver: number; Days: number; OutlierDays: number; Shift?: string; ShiftUp?: boolean; Peaks: number; Check?: string; Suggest?: number;
@@ -47,6 +48,7 @@ type Group = { Key: string; Label: string; Platform?: string; VMs: number; Idle:
 type Plan = {
   Tiers: Tier[]; Manual: boolean; VMs: PVM[]; Total: number; InScope: number; Idle: number; LookCount: Record<string, number>; Dist: number[];
   ByVC: Group[]; ByCluster: Group[]; BySystem: Group[]; Facets: Record<string, string[]>; Settings: Record<string, number>; Notes: string[]; Days: number; Since: string; Errors: string[];
+  HeatDays: string[]; Heat: number[][];
 };
 
 const plWord: Record<string, string> = { ontap: "NetApp", powermax: "PowerMax", powerflex: "PowerFlex", vast: "VAST", vmware: "vCenter" };
@@ -67,7 +69,7 @@ export function QosPage() {
   const [u, setU] = useUrlState({
     vc: "", cluster: "", sys: "", sec: "",
     tiers: 4, headroom: 1.5, days: 30, io: "", limits: "",
-    look: "", tier: "", q: "", sort: "-look", off: 0,
+    look: "", tier: "", q: "", sort: "-look", off: 0, nmin: 0, nmax: 0,
     state: "", pl: "", lq: "",
   });
   const sysName = u.sys ? u.sys.split("|")[1] ?? "" : "";
@@ -87,6 +89,7 @@ export function QosPage() {
   if (u.look) listQ.set("look", u.look);
   if (u.tier) listQ.set("tier", u.tier);
   if (u.q) listQ.set("q", u.q);
+  if (u.nmax > 0) { listQ.set("nmin", String(u.nmin)); listQ.set("nmax", String(u.nmax)); }
   listQ.set("sort", u.sort.replace(/^-/, ""));
   listQ.set("desc", u.sort.startsWith("-") ? "1" : "0");
   listQ.set("offset", String(u.off));
@@ -94,6 +97,11 @@ export function QosPage() {
   const plan = useQuery({
     queryKey: ["qos-plan", site, listQ.toString()],
     queryFn: ({ signal }) => api<Plan>(`/api/qos/plan?${listQ}`, signal),
+    placeholderData: keepPreviousData, staleTime: 5 * 60_000,
+  });
+  const points = useQuery({
+    queryKey: ["qos-points", site, pq.toString()],
+    queryFn: ({ signal }) => api<Points>(`/api/qos/plan/points?${pq}`, signal),
     placeholderData: keepPreviousData, staleTime: 5 * 60_000,
   });
   const lq = new URLSearchParams();
@@ -151,7 +159,8 @@ export function QosPage() {
         {l && l.Counts.Twice > 0 && <button type="button" className="kpi warn" onClick={() => set({ sec: "limits", state: "twice" })}><b>{num(l.Counts.Twice)}</b><div><span>VMs limited twice</span><small>in vCenter and on the array</small></div></button>}
       </div>
       <PageTabs label="QoS" first="plan" tabs={[
-        { key: "plan", label: "Tier plan", badge: looks ? { n: looks, tone: "warn" } : undefined, node: p ? <PlanTab p={p} u={u} set={set} csv={`/api/qos/plan.csv?${pq}`} busy={plan.isFetching} /> : plan.isError ? <Failed error={plan.error} onRetry={() => plan.refetch()} /> : <LoadingRows what="the tier plan" /> },
+        { key: "plan", label: "Tier plan", badge: looks ? { n: looks, tone: "warn" } : undefined, node: p ? <PlanTab p={p} pts={points.data} u={u} set={set} csv={`/api/qos/plan.csv?${pq}`} busy={plan.isFetching} /> : plan.isError ? <Failed error={plan.error} onRetry={() => plan.refetch()} /> : <LoadingRows what="the tier plan" /> },
+        { key: "when", label: "When peaks happen", node: p ? <PeakHeat days={p.HeatDays} heat={p.Heat} /> : <LoadingRows what="the peaks" /> },
         { key: "limits", label: "Limits in place", badge: held ? { n: held, tone: "crit" } : undefined, node: l ? <LimitsTab l={l} u={u} set={set} /> : lim.isError ? <Failed error={lim.error} onRetry={() => lim.refetch()} /> : <LoadingRows what="the limits" /> },
         { key: "vcenters", label: "By vCenter", node: <ByVC p={p} l={l} set={set} /> },
         { key: "storage", label: "By storage", node: <BySystem p={p} l={l} set={set} /> },
@@ -165,12 +174,12 @@ function uniq(a: string[]): string[] {
   return [...new Set(a)].sort();
 }
 
-type U = { vc: string; cluster: string; sys: string; sec: string; tiers: number; headroom: number; days: number; io: string; limits: string; look: string; tier: string; q: string; sort: string; off: number; state: string; pl: string; lq: string };
+type U = { vc: string; cluster: string; sys: string; sec: string; tiers: number; headroom: number; days: number; io: string; limits: string; look: string; tier: string; q: string; sort: string; off: number; nmin: number; nmax: number; state: string; pl: string; lq: string };
 type SetU = (kv: Partial<U>) => void;
 
 // ---- Tier plan ----
 
-function PlanTab({ p, u, set, csv, busy }: { p: Plan; u: U; set: SetU; csv: string; busy: boolean }) {
+function PlanTab({ p, pts, u, set, csv, busy }: { p: Plan; pts?: Points; u: U; set: SetU; csv: string; busy: boolean }) {
   const [mine, setMine] = useState(u.limits);
   const [dl, setDl] = useState("");
   const lc = p.LookCount;
@@ -179,7 +188,7 @@ function PlanTab({ p, u, set, csv, busy }: { p: Plan; u: U; set: SetU; csv: stri
     <div className="qs-plan">
       <div className="qs-set" role="group" aria-label="Plan settings">
         <label>Tiers <span className="seg sm">{[2, 3, 4, 5, 6].map((n) => <button key={n} type="button" aria-pressed={!u.limits && u.tiers === n} onClick={() => set({ tiers: n, limits: "" })}>{n}</button>)}</span></label>
-        <label>Headroom <span className="seg sm">{[1.25, 1.5, 2].map((h) => <button key={h} type="button" aria-pressed={u.headroom === h} onClick={() => set({ headroom: h })}>+{Math.round((h - 1) * 100)}%</button>)}</span></label>
+        <label title="The margin on top of what a VM really used: its need = its busiest normal day x this. At +50%, a VM whose normal busiest day was 2,000 IOPS needs 3,000.">Headroom <span className="seg sm">{[1.25, 1.5, 2].map((h) => <button key={h} type="button" aria-pressed={u.headroom === h} onClick={() => set({ headroom: h })}>+{Math.round((h - 1) * 100)}%</button>)}</span></label>
         <label>Days <span className="seg sm">{[7, 14, 30].map((d) => <button key={d} type="button" aria-pressed={u.days === d} onClick={() => set({ days: d })}>{d}</button>)}</span></label>
         <label title="ESXi 8.0 U3+ (mClock) and vSAN count an I/O over 32 KB as several">Count <span className="seg sm">
           <button type="button" aria-pressed={u.io !== "32k"} onClick={() => set({ io: "" })}>IOPS</button>
@@ -199,14 +208,18 @@ function PlanTab({ p, u, set, csv, busy }: { p: Plan; u: U; set: SetU; csv: stri
             <span className="qs-tn">Tier {t.No}</span>
             <b>{num(t.Limit)}<small> IOPS</small></b>
             <span className="qs-bar" aria-hidden="true"><i style={{ width: `${Math.max(2, (100 * t.VMs) / maxTier)}%` }} /></span>
-            <span className="qs-tv">{num(t.VMs)} VMs{t.Idle ? `, ${num(t.Idle)} idle` : ""}</span>
+            <span className="qs-tv">{num(t.VMs)} VMs{t.Idle ? `, ${num(t.Idle)} idle` : ""} <span className="note">({p.InScope ? Math.round((100 * t.VMs) / p.InScope) : 0}%)</span></span>
             <span className="note">{t.Active ? `needs ${num(Math.round(t.NeedMin))}–${num(Math.round(t.NeedMax))} IOPS, up to ${num(Math.round(t.MBsMax))} MB/s` : "no active VM"}</span>
             {t.Over > 0 && <span className="note">{num(t.Over)} went over it on some day</span>}
+            {(t.JobsOver ?? 0) > 0 && <span className="note">{num(t.JobsOver ?? 0)} with a routine job over it</span>}
           </button>
         ))}
         {p.Manual && lc.notier ? <button type="button" className={`qs-tier${u.look === "notier" ? " on" : ""}`} onClick={() => set({ look: u.look === "notier" ? "" : "notier" })}><span className="qs-tn">Above every tier</span><b>{num(lc.notier)}<small> VMs</small></b><span className="note">need more than your top limit allows at 80%</span></button> : null}
       </div>
-      <Dist p={p} />
+      <p className="note qs-hr">Need = each VM's busiest normal day + {Math.round((u.headroom - 1) * 100)}% headroom (a VM at 2,000 IOPS on its busiest normal day needs {num(Math.round(2000 * u.headroom))}). Tier limits leave 20% more on top.</p>
+      {pts ? <TierEditor pts={pts} fill={p.Settings.fill ?? 0.8}
+        onCommit={(l) => set({ limits: l.join(","), tier: "" })} onReset={() => set({ limits: "" })}
+        range={u.nmax > 0 ? [u.nmin, u.nmax] : null} onRange={(r) => set(r ? { nmin: r[0], nmax: r[1] } : { nmin: 0, nmax: 0 })} /> : <Dist p={p} />}
       <div className="qs-looks" role="group" aria-label="Which VMs">
         <span className="seg sm">
           <button type="button" aria-pressed={!u.look} onClick={() => set({ look: "" })}>All <small>{num(p.InScope)}</small></button>
