@@ -110,39 +110,41 @@ export function menuMode(): MenuMode {
 export function setMenuMode(m: MenuMode) { try { localStorage.setItem("sanset.menu", m); } catch { /* no storage */ } location.reload(); }
 
 export const newHubs: Record<string, Hub> = {
-  perf: { label: "Why slow", icon: "heat", purpose: "Where latency comes from: heatmap, health, noisy neighbours, slow paths and flows, ports off normal." },
-  fabric: { label: "Fabric", icon: "fabric", purpose: "The switches: problem ports, congestion, optics, zones, switch health and configs.", groups: ["Health", "Inventory", "Traffic"] },
+  perf: { label: "Why slow", icon: "heat", purpose: "Where latency comes from: heatmap, health scores, what crept worse, noisy neighbours, array ports, workload changes." },
+  fabric: currentHubs.fabric,
   risks: { label: "Risks", icon: "checks", purpose: "What could bite you: setup mistakes, replication, ransomware, two-failure gaps, interop and advisories." },
   capacity: currentHubs.capacity,
   changes: { label: "What changed", icon: "history", purpose: "Changes, events, rollouts and definition changes, by time." },
   plan: { label: "Plan a change", icon: "change", purpose: "Before you change something: check it, what if, what stops, and migrations." },
+  alerts: { label: "Alerts", icon: "alerts", purpose: "Write alerts in plain words and tune the thresholds your team keeps snoozing." },
+  settings: { label: "Settings", icon: "settings", purpose: "Sources, owners, thresholds, the metrics database, and the API reference." },
 };
-// Where each moved page goes in the New menu, and where it came from (shown as a highlight).
+// Where each moved page goes in the New menu, and where it came from (shown as a highlight; "" = no tag).
 const regroup: Record<string, { hub?: string; section?: string; from: string }> = {
-  "/paths": { hub: "perf", from: "Fabric" },
-  "/flows": { hub: "perf", from: "Fabric" },
-  "/port-normals": { hub: "perf", from: "Fabric" },
   "/checks": { hub: "risks", from: "own entry" },
   "/replication": { hub: "risks", from: "Performance" },
   "/ransomware": { hub: "risks", from: "Performance" },
   "/failure-pairs": { hub: "risks", from: "Plan a change" },
   "/interop": { hub: "risks", from: "What changed" },
   "/advisories": { hub: "risks", from: "What changed" },
-  "/gameday": { section: "System", from: "Change and maintenance" },
+  "/alerts": { hub: "alerts", from: "own entry" },
+  "/tuner": { hub: "alerts", from: "own entry" },
+  "/settings": { hub: "settings", from: "" },
+  "/api-docs": { hub: "settings", from: "own entry" },
+  "/wall": { section: "Start here", from: "System" },
 };
 export type NewPage = PageInfo & { from?: string };
 const flat = currentSections.flatMap((s) => s.pages);
 const pick = (pred: (p: PageInfo) => boolean): NewPage[] => flat.filter(pred).map((p) => {
   const r = regroup[p.path];
   if (!r) return p;
-  const tab = r.hub === "perf" ? undefined : p.tab;
-  return { ...p, hub: r.hub, tab, from: r.from };
+  return { ...p, hub: r.hub, from: r.from || undefined };
 });
 const hubOf = (p: PageInfo) => regroup[p.path]?.hub ?? (regroup[p.path]?.section ? undefined : p.hub);
 // Risks tab order: Setup checks first (the hub's menu entry leads there).
 const riskOrder = ["/checks", "/replication", "/ransomware", "/failure-pairs", "/interop", "/advisories"];
 export const newSections: Section[] = [
-  currentSections[0],
+  { title: "Start here", pages: [...currentSections[0].pages, ...pick((p) => p.path === "/wall")] },
   currentSections[1],
   {
     title: "Across the SAN",
@@ -153,8 +155,8 @@ export const newSections: Section[] = [
       ...pick((p) => hubOf(p) === "capacity"),
     ],
   },
-  { title: "Change and maintenance", pages: [...pick((p) => hubOf(p) === "changes"), ...pick((p) => hubOf(p) === "plan")] },
-  { title: "System", pages: [...pick((p) => p.path === "/gameday"), ...currentSections[4].pages] },
+  { title: "Change and maintenance", pages: [...pick((p) => hubOf(p) === "changes"), ...pick((p) => hubOf(p) === "plan"), ...pick((p) => p.path === "/gameday")] },
+  { title: "System", pages: [...pick((p) => p.path === "/sources"), ...pick((p) => hubOf(p) === "alerts"), ...pick((p) => hubOf(p) === "settings").sort((a) => (a.path === "/settings" ? -1 : 1))] },
 ];
 // Menu entry key (hub or page path) -> label and page set, for marking what differs between the two menus.
 function entries(secs: Section[], hb: Record<string, Hub>) {
@@ -168,9 +170,11 @@ function entries(secs: Section[], hb: Record<string, Hub>) {
   return m;
 }
 const curE = entries(currentSections, currentHubs), newE = entries(newSections, newHubs);
-/** How a menu entry differs between the menus: "new", "renamed", "changed" (pages in or out), "moved", "goes" or none. */
+// A new hub that stands where a single page was (Settings hub = old Settings page).
+const alias: Record<string, string> = { settings: "/settings" };
+const unalias: Record<string, string> = { "/settings": "settings" };
 export function entryDiff(key: string, side: "current" | "new"): { kind?: string; note?: string } {
-  const a = curE.get(key), b = newE.get(key);
+  const a = curE.get(key) ?? curE.get(alias[key] ?? ""), b = newE.get(key) ?? newE.get(unalias[key] ?? "");
   if (side === "new") {
     if (!a) return { kind: "new", note: "New menu entry" };
     if (!b) return {};
@@ -180,7 +184,7 @@ export function entryDiff(key: string, side: "current" | "new"): { kind?: string
     return {};
   }
   if (!a) return {};
-  if (!b) return { kind: "goes", note: key === "/checks" ? "Moves into Risks" : "Moves" };
+  if (!b) return { kind: "goes", note: `Moves into ${goesTo(key) ?? "another entry"}` };
   if (a.label !== b.label) return { kind: "renamed", note: `Becomes "${b.label}"` };
   if (a.section !== b.section) return { kind: "moved", note: `Moves to ${b.section}` };
   if (a.paths !== b.paths) return { kind: "changed", note: "Different pages inside" };
