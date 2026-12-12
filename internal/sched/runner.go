@@ -84,7 +84,7 @@ func EveryFrom(ctx context.Context, name string, interval, offset time.Duration,
 	if now {
 		cctx, cancel := context.WithTimeout(ctx, deadline)
 		t0 := time.Now()
-		err := job(cctx, wallNow())
+		err := Recover(job)(cctx, wallNow())
 		cancel()
 		record(err, time.Since(t0).Round(time.Millisecond))
 	}
