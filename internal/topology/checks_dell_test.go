@@ -74,7 +74,7 @@ func TestDellChecksPowerMax(t *testing.T) {
 	inv := &unisphere.Inventory{Source: "u1", Arrays: []unisphere.ArrayInventory{{Array: arr,
 		Ports: []unisphere.Port{{ID: "FA-1D:4", WWPN: "50:00:09:73:00:00:00:01"}, {ID: "FA-1D:5", WWPN: "50:00:09:73:00:00:00:02"}, {ID: "FA-2D:4", WWPN: "50:00:09:73:00:00:00:03"}},
 		Masking: &unisphere.Masking{
-			Views: []unisphere.MaskingView{{ID: "mv1", SG: "SG_A", PG: "PG_ONE", IG: "IG_MIX"}, {ID: "mv2", SG: "SG_A", PG: "PG_TWO", IG: "IG_E2"}},
+			Views:      []unisphere.MaskingView{{ID: "mv1", SG: "SG_A", PG: "PG_ONE", IG: "IG_MIX"}, {ID: "mv2", SG: "SG_A", PG: "PG_TWO", IG: "IG_E2"}},
 			PortGroups: []unisphere.PortGroup{{ID: "PG_ONE", Ports: []string{"FA-1D:4", "FA-1D:5"}}, {ID: "PG_TWO", Ports: []string{"FA-1D:4", "FA-2D:4"}}},
 			Initiators: []unisphere.InitiatorGroup{
 				{ID: "IG_MIX", WWPNs: []string{"10:00:00:00:00:00:00:01", "10:00:00:00:00:00:00:03"}}, // esx1 and esx2: two clusters; each host split

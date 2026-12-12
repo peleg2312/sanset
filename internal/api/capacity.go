@@ -380,7 +380,8 @@ func forecast(p *Pool) {
 	p.DaysLeft = daysAt(slope)
 	p.DaysLow = daysAt(slope + 1.96*se)  // faster growth, sooner
 	p.DaysHigh = daysAt(slope - 1.96*se) // slower growth; nil = may never fill
-	capDays(p)                            // a nearly flat trend is "not growing", not 36 trillion days (dell_cap.go)
+	// A nearly flat trend is "not growing", not 36 trillion days (dell_cap.go).
+	capDays(p)
 }
 
 // unreadNote says how many arrays and clusters are not read ("2 arrays not

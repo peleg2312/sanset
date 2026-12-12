@@ -48,9 +48,9 @@ type PmaxAlert struct {
 }
 
 type pmaxAlertSet struct {
-	Alerts []PmaxAlert       // worst and newest first
-	Read   map[string]bool   // Unisphere source -> its alert list answered
-	Open   map[string]int    // Unisphere source -> open alerts at the last hourly count
+	Alerts []PmaxAlert     // worst and newest first
+	Read   map[string]bool // Unisphere source -> its alert list answered
+	Open   map[string]int  // Unisphere source -> open alerts at the last hourly count
 	at     time.Time
 }
 
