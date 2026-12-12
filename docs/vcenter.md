@@ -90,17 +90,17 @@ sansim's meter counting every call, budget 5 calls/s per vCenter, all 14 at once
 |---|---|---|
 | | Before (2026-12-10 morning) | Now |
 |---|---|---|
-| Steady 5-minute cycle, calls per vCenter | 45–167 (2 `WaitForUpdatesEx` + 43–165 `QueryPerf`) | 8 (2 `WaitForUpdatesEx` + 6 `QueryPerf`, one at a time; see "Least load on vCenter" below) |
-| Calls per minute, steady | 9–33 | 1.6 |
-| First cycle, calls per vCenter | 69–193 | 29–30 (1 `RetrieveServiceContent`, 1 `Login`, 1 view, 2 collectors, 2 filters, 13–14 `WaitForUpdatesEx`, 1 `RetrievePropertiesEx`, 2 `QueryOptions`, 6 `QueryPerf`) |
+| Steady 5-minute cycle, calls per vCenter | 45–167 (2 `WaitForUpdatesEx` + 43–165 `QueryPerf`) | 14 (2 `WaitForUpdatesEx` + 12 `QueryPerf`, 250 a call, one at a time; see "Least load on vCenter" below) |
+| Calls per minute, steady | 9–33 | 2.8 |
+| First cycle, calls per vCenter | 69–193 | 34–36 (1 `RetrieveServiceContent`, 1 `Login`, 1 view, 2 collectors, 2 filters, 13–14 `WaitForUpdatesEx`, 1 `RetrievePropertiesEx`, 2 `QueryOptions`, 12 `QueryPerf`) |
 | Answer bytes, steady cycle per vCenter | 14–17 MB | 2.7–3.3 MB (gzip) |
 | Answer bytes, first cycle per vCenter | 295–358 MB | 11–14 MB (gzip) |
 | Request bytes, steady cycle per vCenter | ~3 MB | ~3 MB (the metric ids of every entity; vCenter is not known to take gzip requests) |
-| All 14 at once, steady / first | 34 s / 91–114 s | 13 s / 81–93 s, one call at a time per vCenter (the first read is CPU on the test machine: 14 fakes building and compressing 4 GB of multipath XML) |
+| All 14 at once, steady / first | 34 s / 91–114 s | 19 s / 81–117 s, one call at a time per vCenter (the first read is CPU on the test machine: 14 fakes building and compressing 4 GB of multipath XML) |
 | Logins after the first | 0 | 0 |
 
 Samples are identical before and after (587,740 per cycle at site scale with today's counters). The number of `QueryPerf` calls is now
-about `entities / 500` (VMs and hosts together): 6 for a 2,700-VM vCenter, asked one at a time, whatever `vpxd.stats.maxQueryMetrics`
+about `entities / 250` (VMs and hosts together): 12 for a 2,700-VM vCenter, asked one at a time, whatever `vpxd.stats.maxQueryMetrics`
 is set to. In the collector the 14 vCenters start 5 s apart (45 s, 50 s ... 110 s after the boundary), so they never
 start in the same second. vCenter reads real-time data from the hosts' own memory, so the cost on vCenter is small;
 SANset never asks for historical intervals.
@@ -116,9 +116,17 @@ The goal is the least struggle for vCenter and its API, not the fewest calls. Wh
   `QueryAvailablePerfMetric`).
 - **Real time only.** Interval 20 s, from the end of the last stored 5 minutes to now (15 samples). vCenter reads
   these from the hosts' memory; SANset never asks historical intervals, so the vCenter database is never queried.
-- **One call at a time, moderate size.** At most one SANset QueryPerf in vCenter at any moment, of up to 500 VMs
-  and hosts (about 3 MB before gzip). vpxd builds each answer whole in memory, so smaller answers asked in turn keep
-  its peak memory and threads low. 1,000 a call (3 calls) was tried and left: twice the answer for two calls saved.
+- **One call at a time, moderate size.** At most one SANset QueryPerf in vCenter at any moment, of up to 250 VMs
+  and hosts and 4,000 metric ids (about 1.5 MB before gzip). vpxd builds each answer whole in memory, so smaller
+  answers asked in turn keep its peak memory and threads low. 250 follows VMware's guide for large-scale performance
+  retrieval (moderate batches, neither one entity per call nor one giant call) and stays under the 256 real-time
+  entities a call that Telegraf's vSphere input uses as the vCenter 6.5+ limit, so no vCenter version refuses a batch
+  for its size. 500 (8 calls) and 1,000 (5 calls) a call were tried and left: fewer calls, but bigger answers held
+  in vpxd memory. Steady cycle: 2 `WaitForUpdatesEx` + 12 `QueryPerf`, max 1 at once.
+- **Ways looked at and not taken (2026-12-12).** vStats REST (`/api/stats`): Technology Preview, and it needs
+  acquisition specs created in vCenter, a write. Historical intervals (5 min rollups): read from the vCenter database,
+  the expensive path. Asking ESXi hosts directly: SANset reads ESX through vCenter only. A faster poll than 20 s:
+  real-time refresh is 20 s, so it would only repeat data.
 - **Backs off by itself.** A call slower than 10 s halves the batch from the next cycle; a failed or 60 s call is
   split and asked again (at most 8 a cycle, never on login or network errors); a busy answer slows the whole source
   (docs/source-load.md).
