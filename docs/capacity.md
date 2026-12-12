@@ -157,3 +157,26 @@ For every ONTAP volume that holds LUNs (volumes without LUNs are skipped), the s
 - Rules from NetApp: keep a LUN 5-10% smaller than its volume (KB "recommended volume size relative to LUN size");
   snapshot reserve and fractional reserve per "Recommended volume and file or LUN configuration combinations".
 - 9 instant queries per answer, LUNs summed in Go; cached 1 minute. SANset changes nothing.
+
+## In Dell terms (array page Capacity tab, Capacity page; `GET /api/dell/capacity?array=`)
+
+No new call. Per PowerMax SRP and PowerFlex storage pool, and one total row per array or system:
+
+| Column | PowerMax SRP | PowerFlex pool |
+|---|---|---|
+| Usable, used, free | `sanset_powermax_srp_capacity_bytes`, `_used_bytes` | `sanset_powerflex_pool_capacity_bytes`, `_used_bytes` |
+| Allocated | `sanset_powermax_srp_allocated_bytes` (written by hosts) | provisioned by volumes |
+| Subscribed, overcommit % | `sanset_powermax_srp_subscribed_bytes` / usable | `sanset_powerflex_pool_subscribed_bytes` (sum of volume sizes from the hourly inventory, snapshots left out; also `_thin_provisioned_bytes`, `_thick_provisioned_bytes`) |
+| DRR, overall efficiency | `sanset_powermax_srp_drr`, `_efficiency_ratio` | not read |
+| Effective used % | `sanset_powermax_srp_effective_used_percent` | not read |
+| Snapshot space | `sanset_powermax_srp_snapshot_used_bytes`, `_snapshot_total_bytes` | not read (would need new pool statistics properties) |
+
+The SRP values come from the SRP read SANset already makes (`sloprovisioning/symmetrix/{id}/srp/{srp}`,
+hourly), block `srp_efficiency` / `srp_capacity` or top level. Key names differ by release, so several
+spellings are tried (`data_reduction_ratio_to_one`, `overall_efficiency_ratio_to_one`, `subscribed_allocated_tb`,
+`snapshot_modified_tb`, `total_snapshot_allocated_cap_gb`, `effective_used_capacity_percent`, ratios as `2.4:1` too).
+Check on site with `sanset probe`. Anything not sent is **not read** (null in JSON), never 0. The total's DRR is
+weighted by used space.
+
+Also fixed in this round: `Subscribed` is null (not 0) for platforms where it is not read (ONTAP), and
+a forecast over 10 years (a pool barely growing) is no date ("not growing"), not "full in 36502036084578 days".

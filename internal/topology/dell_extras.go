@@ -12,6 +12,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
+
+	"github.com/peleg2312/sanset/internal/sources/powerflex"
 )
 
 const dellSchema = `
@@ -160,4 +162,26 @@ func dintp(v any) *int {
 		return &n
 	}
 	return nil
+}
+
+// pfDellImpact reads, for one PowerFlex source, the SDSs in a maintenance
+// mode (id -> state) and the MDM cluster state when it is clearly bad.
+// Missing tables (older snapshot) or unread fields give nothing.
+func (s *Snapshot) pfDellImpact(ctx context.Context, source string) (maint map[string]string, mdmBad string) {
+	maint = map[string]string{}
+	rows, err := s.db.QueryContext(ctx, "SELECT sds_id, maintenance FROM pflex_sds_more WHERE source = ?", source)
+	if err == nil {
+		for rows.Next() {
+			var id, m string
+			if rows.Scan(&id, &m) == nil && powerflex.SDSInMaintenance(m) {
+				maint[id] = m
+			}
+		}
+		rows.Close()
+	}
+	var st string
+	if s.db.QueryRowContext(ctx, "SELECT COALESCE(state,'') FROM pflex_mdm WHERE source = ?", source).Scan(&st) == nil && powerflex.MDMStateBad(st) {
+		mdmBad = st
+	}
+	return maint, mdmBad
 }

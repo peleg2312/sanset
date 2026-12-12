@@ -139,3 +139,18 @@ Aria no longer reports vcsa-prod-03 (Sources: Aria covers 13 vCenters, vCenter 1
 the vcenter source as `instance`, they keep coming when Aria goes down, and the VM page's chart draws the last hour at 20 s
 for its VMs only. Try `app-host-cpu` (the CPU ready case): CPU view of the chart,
 "Worst 5 min" line, the last hour at 20 s.
+
+## Dell gaps (2026-12-12)
+
+Planted by internal/demo/dellgaps.go (sansim: internal/sim/dellgaps.go answers the same calls):
+
+- Alerts: the first PowerMax array has a critical alert "Director FA-2D offline" (array page, Home
+  problems, Events, health *components*); the second a fatal failed drive; the third warnings.
+- The first PowerMax array has a port group `PG_BACKUP_<dir>` with both ports on one director, an
+  initiator group and masking view for it, and a storage group with SRDF groups in Synchronous and
+  Asynchronous mode (Health checks: `pmax_pg_one_director`, `pmax_sg_mixed_srdf`).
+- A Diamond storage group over its line: array page, Storage groups tab, "Service levels now"; 30-day
+  compliance under 95%, also in the monthly report.
+- DRR, effective used and snapshot space per SRP (Capacity tab, Capacity page).
+- PowerFlex: the first system has `sds-03` in maintenance and a disk with `MediumError`; every fourth
+  system's MDM cluster is `ClusteredDegraded` (Storage servers tab, health, impact).

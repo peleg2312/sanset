@@ -176,3 +176,12 @@ The probe also asks pool `netCapacityInUseInKb` / `netUnusedCapacityInKb` and VT
 | 5.x: latency in microseconds, bandwidth in KB/s | probe `5.x latency sample`: compare with PowerFlex Manager |
 | 5.x: pool activity names (`host_*_iops`, `rebuild_bandwidth`, `rebalance_bandwidth`) | probe `5.x pool activity` |
 | 5.x: ESXi names NVMe/TCP namespaces `eui.<system id><volume id>` like SDC volumes | probe `5.x NVMe hosts`, then `esxcli storage core device list` on one host |
+
+## MDM cluster, SDS maintenance, disk errors (2026-12)
+
+Extra fields on existing reads, no new call (docs/powermax-alerts.md):
+`mdmCluster.clusterState/clusterMode/goodNodesNum/goodReplicasNum` on the System read,
+`maintenanceState` and the software version on the SDS list, `errorState` on the device list.
+An SDS in maintenance counts as already down in **Impact**; a degraded MDM cluster makes the answer
+**check first**. Setup checks: `pflex_pd_no_fault_sets`, `pflex_spare_below_sds`, `pflex_mixed_versions`
+(docs/checks.md). Field names: check on site.

@@ -108,3 +108,34 @@ func TestDellChecksPowerMax(t *testing.T) {
 		}
 	}
 }
+
+// An SDS in maintenance counts as already down in the impact of another one;
+// a degraded MDM cluster makes it check first.
+func TestDellImpactPowerFlex(t *testing.T) {
+	ctx := context.Background()
+	s := pfImpactEstate(t, func(pf *powerflex.Inventory) {
+		pf.SDSs[1].Maintenance = "InMaintenance"
+	})
+	im, err := s.ImpactMany(ctx, []Element{{"sds", "pflex-01/sds-1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pf := im.PowerFlex; pf == nil || pf.Verdict != PFLoseAccess || !strings.Contains(strings.Join(pf.Reasons, " "), "sds-2 (in maintenance)") {
+		t.Fatalf("maintenance: %+v", im.PowerFlex)
+	}
+	s = pfImpactEstate(t, func(pf *powerflex.Inventory) {
+		pf.MDM = &powerflex.MDMCluster{State: "ClusteredDegraded"}
+	})
+	im, err = s.ImpactMany(ctx, []Element{{"sds", "pflex-01/sds-1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pf := im.PowerFlex; pf == nil || pf.Verdict != PFCheckFirst || !strings.Contains(strings.Join(pf.Reasons, " "), "MDM cluster is ClusteredDegraded") {
+		t.Fatalf("mdm: %+v", im.PowerFlex)
+	}
+	// Not read: no change.
+	s = pfImpactEstate(t, nil)
+	if im, err = s.ImpactMany(ctx, []Element{{"sds", "pflex-01/sds-1"}}); err != nil || im.PowerFlex.Verdict != PFSurvivable {
+		t.Fatalf("plain: %+v %v", im.PowerFlex, err)
+	}
+}

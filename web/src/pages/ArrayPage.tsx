@@ -29,6 +29,7 @@ import { facetOpts, type RowFilters } from "../components/listFilter";
 import { unitLunsHref } from "./infraLinks";
 import { NetAppPressure } from "../components/NetAppPressure";
 import { objectHref } from "../links";
+import { DellCapacity, PflexState, PmaxAlerts, SloCompliance, SloList } from "../components/Dell";
 
 // Front-end director % busy that is a warning and a problem (server: lim().DirBusyWarn / DirBusyBad defaults).
 const BUSY_WARN = 50, BUSY_BAD = 70;
@@ -285,6 +286,7 @@ export function ArrayPage() {
         <Reasons d={d} go={go} />
       </div>
       <StaleNote types={pm ? ["unisphere"] : pf ? ["powerflex"] : d.Platform === "vast" ? ["vast"] : []} arrays={pm ? [d.Name] : undefined} systems={pf ? [d.Name] : undefined} />
+      {pm && <PmaxAlerts array={d.Name} />}
       <div className="st-kpis ar-kpis">
         <Tile head="Capacity" v={share == null ? "–" : `${Math.round(share * 100)}% used`} tone={worse(shareTone(share), daysTone(d.DaysLeft))}
           sub={d.Total > 0 ? `${bytes(d.Total - d.Used)} free of ${bytes(d.Total)}` : "no pool capacity read"}
@@ -329,6 +331,9 @@ export function ArrayPage() {
           <TabProblems d={d} tab={cur} ld={ld} />
           {cur === "groups" && <UnitsTab d={d} go={go} />}
           {cur === "capacity" && <CapacityTab d={d} ld={ld} />}
+          {cur === "capacity" && (pm || pf) && <DellCapacity array={d.Name} />}
+          {cur === "groups" && pm && <><SloList array={d.Name} /><SloCompliance array={d.Name} /></>}
+          {cur === "frontend" && pf && <PflexState system={d.Name} />}
           {cur === "frontend" && <><PortLoad ld={ld} platform={d.Platform} />{d.Platform !== "ontap" || ld.ports == null ? <FrontEndTab d={d} pick={pickPort} /> : <details className="ar-conn" open={!!pickPort}><summary>Where each LIF logs in to the fabric ({num(d.FEPorts.length)})</summary><FrontEndTab d={d} pick={pickPort} /></details>}</>}
           {cur === "nodes" && <NetAppPressure cluster={d.Name} />}
           {cur === "replication" && <ReplTab d={d} />}
@@ -516,7 +521,7 @@ function CapacityTab({ d, ld }: { d: ArrayPageResp; ld: Load }) {
                 <td className="mono">{d.Platform === "ontap" ? <Link to={objLink("netapp-aggr", { cluster: d.Name, aggr: p.Name })} title={`Open aggregate ${p.Name}: how busy it is, its volumes and who is noisy`}>{p.Name}</Link> : dellPoolHref(d.Platform, p.Array, p.Name) ? <Link to={dellPoolHref(d.Platform, p.Array, p.Name)}>{p.Name}</Link> : p.Name}</td>
                 <td><UsedBar used={p.Used} total={p.Total} /></td>
                 <td className="n">{p.Total > 0 ? bytes(p.Total - p.Used) : "–"}</td>
-                {d.Platform === "powermax" && <td className="n">{p.Subscribed && p.Total ? `${Math.round((p.Subscribed / p.Total) * 100)}%` : "–"}</td>}
+                {d.Platform === "powermax" && <td className="n">{p.Subscribed && p.Total ? `${Math.round((p.Subscribed / p.Total) * 100)}%` : p.Subscribed == null ? "not read" : "–"}</td>}
                 <td className="n">{p.New || p.Stale ? <span className="muted">–</span> : p.GrowthPerDay > 0 ? bytes(p.GrowthPerDay) : <span className="muted">flat</span>}</td>
                 <td className={`n ${daysTone(p.DaysLeft)}`}><Days d={p.DaysLeft} young={p.New || p.Stale} /></td>
                 <td><PoolBusy r={ld.byPool.get(p.Name)} /></td>

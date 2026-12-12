@@ -41,6 +41,15 @@ Page: **Health checks** (`/checks`). API: `GET /api/checks?area=`,
 | hba_mixed_ucs | note | UCS domain whose servers run more than one HBA driver or firmware for the same VIC model ([interop.md](interop.md); "no data" without HBA details) |
 | hba_mixed_cluster | warning | compute cluster whose hosts run more than one HBA driver or firmware for the same HBA model ([multipath.md](multipath.md); "no data" when the kuparashit export has no HBA details) |
 | pflex_unmapped_in_use | warning | PowerFlex volume ESXi uses (datastore, RDM, or hosts see it) that PowerFlex maps to no SDC (needs PowerFlex) |
+| pmax_pg_one_director | warning | PowerMax port group whose ports all sit on one front-end director: a director reboot drops every path of its views (needs masking read; [powermax-alerts.md](powermax-alerts.md)) |
+| pmax_pg_one_fabric | warning | PowerMax port group whose ports all log in to one fabric (needs masking read and the switches) |
+| pmax_ig_clusters | warning | PowerMax initiator group holding WWPNs of hosts in different ESXi clusters |
+| pmax_host_split_igs | warning | one ESXi host whose WWPNs sit in several initiator groups on one array |
+| pmax_sg_several_pgs | note | storage group in several masking views with different port groups |
+| pmax_sg_mixed_srdf | warning | storage group with SRDF groups in different modes (Synchronous and Asynchronous) |
+| pflex_pd_no_fault_sets | note | PowerFlex protection domain with 3+ SDSs and no fault sets |
+| pflex_spare_below_sds | critical | PowerFlex pool whose spare is below the raw capacity of its largest SDS: losing that SDS leaves data with one copy |
+| pflex_mixed_versions | note | PowerFlex system whose SDCs or MDMs run more than one version |
 | source_field_drift | critical | a source's answers dropped or retyped a field SANset reads (read from the collector's sampled answers, not the topology; docs/drift.md) |
 | mds_port_monitor | warning | MDS switch and port type with a critical or warning port-monitor audit finding: no policy, a slow-drain counter missing or ×2 looser, portguard errordisable, slowport-monitor off (read from the config backups; [port-monitor.md](port-monitor.md)) |
 

@@ -20,6 +20,7 @@ import { EverySite, Purpose } from "../components/Purpose";
 import { Select } from "../components/Select";
 import { ExportCSV } from "../components/ExportCSV";
 import { objectHref, poolHref, unitHref } from "../links";
+import { DellCapacity } from "../components/Dell";
 
 const platforms: [string, string][] = [["", "All"], ["powermax", "PowerMax SRPs"], ["ontap", "ONTAP aggregates"], ["powerflex", "PowerFlex pools"], ["vast", "VAST clusters"]];
 const platformName: Record<string, string> = { powermax: "PowerMax", ontap: "ONTAP", powerflex: "PowerFlex", vast: "VAST" };
@@ -276,7 +277,7 @@ function PoolsView() {
                           {cls === "crit" && !p.New && !p.Stale && <Link to={reclaimTo(p)} onClick={(e) => e.stopPropagation()} style={{ fontSize: 12.5, textDecoration: "underline", textUnderlineOffset: 2 }} title={`What could be reclaimed on ${label(p)}`}>Reclaim</Link>}
                         </span>
                       </td>
-                      <td className="n">{p.Subscribed > 0 && p.Total > 0 ? `${Math.round((p.Subscribed / p.Total) * 100)}%` : <span className="muted">n/a</span>}</td>
+                      <td className="n">{p.Subscribed != null && p.Subscribed > 0 && p.Total > 0 ? `${Math.round((p.Subscribed / p.Total) * 100)}%` : <span className="muted" title={p.Subscribed == null ? "Not read for this platform" : undefined}>{p.Subscribed == null ? "not read" : "n/a"}</span>}</td>
                     </tr>
                   );
                 })}
@@ -326,6 +327,7 @@ function PoolsView() {
           </section>
         </div>
       )}
+      {(!platform || platform === "powermax" || platform === "powerflex") && <DellCapacity />}
     </>
   );
 }
