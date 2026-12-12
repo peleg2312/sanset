@@ -10,10 +10,11 @@ import { num } from "../format";
 export type Points = {
   Limits: number[]; Fill: number; Manual: boolean; VCs: string[]; Clusters: string[];
   Name: string[]; VC: number[]; Cluster: number[]; Need: number[]; Max: number[]; Typical: number[]; Flags: number[];
+  Over?: number[]; // busiest one-off day since a level change (no routine runs): "went over" as the tier cards count it
 };
 
-// Tier colours: calm, told apart by hue; idle grey; a ring marks a busiest
-// moment over the tier limit (critical, as a marker only).
+// Tier colours: calm, told apart by hue; idle grey; a ring marks a VM that
+// went over its tier limit on a one-off day (critical, as a marker only).
 const TCOL = ["#4b3a9c", "#2f7f8f", "#c47a1c", "#6b8e23", "#a8507a", "#3b6fb6"];
 const IDLE = "#b9b1a6";
 const CRIT = "#cf3f1c";
@@ -39,10 +40,12 @@ const hash = (s: string) => {
 };
 
 /** tierOf: the lowest tier whose limit x fill covers the need; idle VMs go to tier 1; 0 = above every tier. */
-function tierOf(need: number, idle: boolean, lim: number[], fill: number) {
+// tierOf is the server's (qos_plan.go): the lowest tier that holds the need at
+// fill; above them all, the top tier for proposed limits, none for limits set by hand.
+function tierOf(need: number, idle: boolean, lim: number[], fill: number, manual: boolean) {
   if (idle) return 1;
   for (let i = 0; i < lim.length; i++) if (lim[i] * fill >= need - 1e-9) return i + 1;
-  return 0;
+  return manual ? 0 : lim.length;
 }
 
 export function TierEditor({ pts, fill, onCommit, onReset, range, onRange }: {
@@ -109,16 +112,18 @@ export function TierEditor({ pts, fill, onCommit, onReset, range, onRange }: {
 
   const tiers = useMemo(() => {
     const t = new Int8Array(n);
-    for (let i = 0; i < n; i++) t[i] = tierOf(pts.Need[i], (pts.Flags[i] & 1) === 1, lim, fill);
+    const manual = pts.Manual || lim.length !== pts.Limits.length || lim.some((l, i) => l !== pts.Limits[i]);
+    for (let i = 0; i < n; i++) t[i] = tierOf(pts.Need[i], (pts.Flags[i] & 1) === 1, lim, fill, manual);
     return t;
   }, [pts, n, lim, fill]);
   const counts = useMemo(() => {
     const c = new Array(lim.length + 1).fill(0), over = new Array(lim.length + 1).fill(0);
     let idle = 0;
+    const ov = pts.Over ?? pts.Max;
     for (let i = 0; i < n; i++) {
       c[tiers[i]]++;
       if (pts.Flags[i] & 1) idle++;
-      else if (tiers[i] > 0 && pts.Max[i] > lim[tiers[i] - 1]) over[tiers[i]]++;
+      if (tiers[i] > 0 && ov[i] > lim[tiers[i] - 1]) over[tiers[i]]++;
     }
     return { c, over, idle };
   }, [tiers, n, lim, pts]);
@@ -156,13 +161,14 @@ export function TierEditor({ pts, fill, onCommit, onReset, range, onRange }: {
       g.globalAlpha = 1;
     }
     const r = n > 15000 ? 1.6 : n > 4000 ? 2.2 : 3;
+    const ov = pts.Over ?? pts.Max;
     for (let i = 0; i < n; i++) {
       const t = tiers[i], idle = (pts.Flags[i] & 1) === 1;
       const inR = !range || (pts.Need[i] >= range[0] && pts.Need[i] <= range[1]);
       g.globalAlpha = inR ? 0.85 : 0.15;
       g.fillStyle = idle ? IDLE : t ? TCOL[Math.min(t - 1, 5)] : CRIT;
       g.beginPath(); g.arc(ys.xs[i], ys.y[i], r, 0, 6.2832); g.fill();
-      if (!idle && inR && (t === 0 || pts.Max[i] > lim[t - 1])) {
+      if (inR && (t === 0 ? !idle : ov[i] > lim[t - 1])) {
         g.globalAlpha = 0.55; g.strokeStyle = CRIT; g.lineWidth = 0.8;
         g.beginPath(); g.arc(ys.xs[i], ys.y[i], r + 1.4, 0, 6.2832); g.stroke();
       }
@@ -304,7 +310,7 @@ export function TierEditor({ pts, fill, onCommit, onReset, range, onRange }: {
         ))}
         {counts.c[0] > 0 && <span><i style={{ background: CRIT }} />Above every tier: {num(counts.c[0])}</span>}
         {counts.idle > 0 && <span><i style={{ background: IDLE }} />Almost idle: {num(counts.idle)}</span>}
-        <span><i className="ring" />Busiest moment over its limit</span>
+        <span><i className="ring" />Went over its limit on some day (routine jobs aside)</span>
         {fill < 1 && <span>Dashed: {Math.round(fill * 100)}% of the limit</span>}
         {range && <button type="button" className="more" onClick={() => onRange(null)}>Clear the range {num(range[0])}–{num(range[1])}</button>}
       </div>
