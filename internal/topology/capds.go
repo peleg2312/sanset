@@ -20,6 +20,8 @@ type CapDatastore struct {
 	Alloc             *int64 // written on the array (PowerMax, PowerFlex); nil = not reported
 	// NetApp: the LUN, for its lun_size_used series.
 	SVM, Volume, LUN string
+	// Space: free, uncommitted and VMFS facts as vSphere reports them; nil = not read (vsphere.go).
+	Space *DSSpace
 }
 
 // CapDatastores lists every datastore with its backing device. One query, no cache:
@@ -60,6 +62,9 @@ FROM datastores d JOIN vcenters c ON c.id = d.vc_id LEFT JOIN luns l ON l.naa = 
 		out = append(out, d)
 		return nil
 	})
+	if err == nil {
+		err = s.addDSSpace(ctx, out)
+	}
 	return out, err
 }
 

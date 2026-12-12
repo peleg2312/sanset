@@ -130,6 +130,7 @@ var routeDocList = []routeDoc{
 	{Pat: "GET /api/hosts/{vc}/{name}/target-ports", Sum: "The array target ports a host's paths reach, with their load.", Resp: (*PortPerf)(nil)},
 	{Pat: "GET /api/hosts/{vc}/{name}/paths/io", Sum: "Per-path I/O of one ESXi host, as stored by the last cycle.", Query: "naa range"},
 	{Pat: "GET /api/hosts/{vc}/{name}/paths/live", Sum: "Per-path I/O of one ESXi host, read now from vCenter.", Query: "naa"},
+	{Pat: "GET /api/vsphere/vm-disks", Sum: "A VM's virtual disks: scsiX:Y, thin or thick, RDM mode, sharing (Read false: not read, needs a vCenter source).", Query: "vc vm", Resp: (*vmDisksResp)(nil)},
 	{Pat: "GET /api/impact", Sum: "What breaks if an object goes down (maintenance impact).", Query: "access_offset cluster cvc kind limit redundancy_offset value"},
 	{Pat: "GET /api/impact/pairs", Sum: "Two-failure sweep: pairs of objects whose loss cuts hosts off.", Query: "climit coffset kind limit nohba offset q site sort"},
 	{Pat: "GET /api/incidents", Sum: "Incidents (grouped problems), paged.", Query: "limit offset q since sort state", Resp: (*incidentsResp)(nil)},

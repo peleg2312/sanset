@@ -45,6 +45,14 @@ type CapRow struct {
 	// DaysLeft is (the array is "full" when its first pool is, whatever
 	// space the others have). "" when the array's own sum is sooner.
 	FirstPool string `json:",omitempty"`
+	// Datastores and datastore clusters with vSphere's numbers (capds_vsphere.go):
+	// Used is then capacity - free (UsedBy "vsphere"), ArrayUsed what the array
+	// holds for the LUN, Provisioned what thin disks may grow to, Overcommit
+	// Provisioned / Size. nil = not read.
+	ArrayUsed   *float64 `json:",omitempty"`
+	Provisioned *float64 `json:",omitempty"`
+	Overcommit  *float64 `json:",omitempty"`
+	vs          *dsAgg
 }
 
 type capIndex struct {
@@ -202,6 +210,7 @@ func (s *Server) capIndex(t *topology.Snapshot, win string) (*capIndex, error) {
 					slog.Warn("capacity search: NetApp LUN used space", "err", err)
 				}
 			}
+			capOvercommit.Store(t.VSphereLimitsOf(ctx).OvercommitPct / 100)
 			ix.rows = append(ix.rows, datastoreRows(ds, naUsed)...)
 		}
 		return ix, nil
@@ -312,6 +321,7 @@ func datastoreRows(ds []topology.CapDatastore, naUsed map[string]float64) []CapR
 			r.Used = fp(v)
 		}
 		r.Pct = pct(r.Used, r.Size)
+		vsDatastore(&r, d)
 		out = append(out, r)
 		if d.Cluster == "" {
 			continue
@@ -324,6 +334,7 @@ func datastoreRows(ds []topology.CapDatastore, naUsed map[string]float64) []CapR
 			order = append(order, k)
 		}
 		c.Size += d.Size
+		vsClusterAdd(c, &r)
 		c.Count++
 		c.VMs += d.VMs
 		if r.Used != nil {
@@ -341,6 +352,7 @@ func datastoreRows(ds []topology.CapDatastore, naUsed map[string]float64) []CapR
 	}
 	for _, k := range order {
 		c := cl[k]
+		vsClusterEnd(c)
 		c.Pct = pct(c.Used, c.Size)
 		out = append(out, *c)
 	}
@@ -358,6 +370,8 @@ func capStatus(r *CapRow, status string, warn int) bool {
 		return r.Growth != nil && *r.Growth >= 1<<30
 	case "shrinking":
 		return r.Growth != nil && *r.Growth <= -(1<<30)
+	case "overcommit": // datastores thin overcommitted past the configured line
+		return r.Overcommit != nil && *r.Overcommit > capOvercommit.Load().(float64)
 	}
 	return true
 }
@@ -498,6 +512,8 @@ func sortCapPtr(rows []*CapRow, sort string) {
 			c = fcmp(a.Used, b.Used, desc)
 		case "free":
 			c = fcmp(a.Free, b.Free, desc)
+		case "overcommit":
+			c = fcmp(a.Overcommit, b.Overcommit, desc)
 		case "growth":
 			c = fcmp(a.Growth, b.Growth, desc)
 		case "size":

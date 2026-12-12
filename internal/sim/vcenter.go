@@ -542,6 +542,7 @@ func (f *fakeVC) objects(want map[string][]string) []func() *types.ObjectUpdate 
 	for _, d := range f.ds {
 		id := f.dsID[d.Name]
 		cs := []types.PropertyChange{change("name", d.Name), change("summary.capacity", d.Size), change("summary.freeSpace", d.Size*3/10)}
+		cs = append(cs, change("summary.uncommitted", simUncommitted(d.Name, d.Size))) // thin overcommit (vsphere_facts.go)
 		parent := ref("Folder", "group-s4")
 		if pod := f.pods[d.Cluster]; pod != "" {
 			parent = ref("StoragePod", pod)
@@ -566,7 +567,7 @@ func (f *fakeVC) objects(want map[string][]string) []func() *types.ObjectUpdate 
 			}
 			cs = append(cs, change("summary.type", "VMFS"), change("summary.url", "ds:///vmfs/volumes/"+id+"/"),
 				change("info", &types.VmfsDatastoreInfo{DatastoreInfo: types.DatastoreInfo{Name: d.Name},
-					Vmfs: &types.HostVmfsVolume{HostFileSystemVolume: types.HostFileSystemVolume{Type: "VMFS", Name: d.Name, Capacity: d.Size}, Extent: pe}}))
+					Vmfs: simVmfs(d.Name, &types.HostVmfsVolume{HostFileSystemVolume: types.HostFileSystemVolume{Type: "VMFS", Name: d.Name, Capacity: d.Size}, Extent: pe})}))
 		}
 		enter(ref("Datastore", id), cs)
 	}
@@ -601,6 +602,7 @@ func (f *fakeVC) devices(v *VM) []types.BaseVirtualDevice {
 		out = append(out, &types.ParaVirtualSCSIController{VirtualSCSIController: types.VirtualSCSIController{
 			VirtualController: types.VirtualController{VirtualDevice: types.VirtualDevice{Key: int32(1000 + c)}, BusNumber: int32(c)}}})
 	}
+	simBusSharing(v, out)
 	slot := 0
 	disk := func(backing types.BaseVirtualDeviceBackingInfo, kb int64) {
 		c, u := slot/15, slot%15
@@ -619,16 +621,16 @@ func (f *fakeVC) devices(v *VM) []types.BaseVirtualDevice {
 		r := ref("Datastore", f.dsID[name])
 		return &r
 	}
-	disk(&types.VirtualDiskFlatVer2BackingInfo{VirtualDeviceFileBackingInfo: types.VirtualDeviceFileBackingInfo{FileName: "[" + v.Datastore + "] " + v.Name + "/" + v.Name + ".vmdk",
-		Datastore: dsRef(v.Datastore)}, DiskMode: "persistent"}, 80<<20)
+	disk(simFlat(v.Name, 0, &types.VirtualDiskFlatVer2BackingInfo{VirtualDeviceFileBackingInfo: types.VirtualDeviceFileBackingInfo{FileName: "[" + v.Datastore + "] " + v.Name + "/" + v.Name + ".vmdk",
+		Datastore: dsRef(v.Datastore)}, DiskMode: "persistent"}), 80<<20)
 	for i, d := range v.DataDS {
-		disk(&types.VirtualDiskFlatVer2BackingInfo{VirtualDeviceFileBackingInfo: types.VirtualDeviceFileBackingInfo{FileName: fmt.Sprintf("[%s] %s/%s_%d.vmdk", d, v.Name, v.Name, i+1),
-			Datastore: dsRef(d)}, DiskMode: "persistent"}, 200<<20)
+		disk(simFlat(v.Name, i+1, &types.VirtualDiskFlatVer2BackingInfo{VirtualDeviceFileBackingInfo: types.VirtualDeviceFileBackingInfo{FileName: fmt.Sprintf("[%s] %s/%s_%d.vmdk", d, v.Name, v.Name, i+1),
+			Datastore: dsRef(d)}, DiskMode: "persistent"}), 200<<20)
 	}
 	for i, n := range v.RDMs {
 		disk(&types.VirtualDiskRawDiskMappingVer1BackingInfo{VirtualDeviceFileBackingInfo: types.VirtualDeviceFileBackingInfo{
 			FileName: fmt.Sprintf("[%s] %s/%s_rdm%d.vmdk", v.Datastore, v.Name, v.Name, i+1), Datastore: dsRef(v.Datastore)},
-			LunUuid: lunUUID(n), DeviceName: "/vmfs/devices/disks/" + n, CompatibilityMode: "physicalMode"}, 100<<20)
+			LunUuid: lunUUID(n), DeviceName: "/vmfs/devices/disks/" + n, CompatibilityMode: simRDMMode(v.Name, i)}, 100<<20)
 	}
 	return out
 }

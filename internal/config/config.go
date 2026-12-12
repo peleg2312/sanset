@@ -376,6 +376,8 @@ type Collector struct {
 	// PortMonitor: reference values for the MDS port-monitor policy audit
 	// (docs/port-monitor.md). Empty: Cisco's sample edge and core policies.
 	PortMonitor PortMonitor `yaml:"port_monitor"`
+	// VSphere: thresholds of the datastore space and ESXi config-max checks (vsphere.go).
+	VSphere VSphere `yaml:"vsphere"`
 	// TopologyWarmup: a collector that just took the lease and already has a
 	// topology.db on disk waits this long before its first build, so the
 	// sources refresh its inventory first (the standby's is stale). Default 6m.

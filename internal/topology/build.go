@@ -383,6 +383,8 @@ type Inputs struct {
 	// MinQueueDepth is the device queue depth floor for the mp_queue_depth
 	// check (collector.min_queue_depth; 0 = DefaultMinQueueDepth).
 	MinQueueDepth int
+	// VSphere: thresholds of the datastore and ESXi config-max checks (config vsphere.*, vsphere.go).
+	VSphere VSphereLimits
 	// Configs are the kept daily running-config copies of the switches.
 	Configs []*mds.ConfigHistory
 	// PortMonitor: reference overrides for the port-monitor audit
@@ -514,6 +516,9 @@ func (in Inputs) Key() string {
 		k += "ontap:" + in.ONTAP.Hash() + ";"
 	}
 	k += mds.ConfigsKey(in.Configs)
+	if in.VSphere != (VSphereLimits{}) { // a changed threshold changes the checks: rebuild
+		k += fmt.Sprintf("vsphere:%v;", in.VSphere)
+	}
 	if in.Sites != nil {
 		k += "sites:" + in.Sites.Key() + ">" + in.VCSource + ";"
 	}
@@ -890,6 +895,7 @@ WHERE wwpn NOT IN (SELECT wwpn FROM pmax_ports UNION SELECT wwpn FROM ontap_lifs
 	nvmeSearch(w)
 	w.minQD = in.MinQueueDepth
 	buildVersions(w, exports, in)
+	buildVSphere(w, exports, in.VSphere)
 	buildPortMonitor(w, in.Configs, in.Fabric, in.PortMonitor) // after addSites: twins within a site
 	zoneMask(w)                                                // zoned vs masked per host, array and fabric (zonemask.go), read by its checks
 	runChecks(w, at.UTC().Format(time.RFC3339))

@@ -43,6 +43,10 @@ Page: **Health checks** (`/checks`). API: `GET /api/checks?area=`,
 | pflex_unmapped_in_use | warning | PowerFlex volume ESXi uses (datastore, RDM, or hosts see it) that PowerFlex maps to no SDC (needs PowerFlex) |
 | source_field_drift | critical | a source's answers dropped or retyped a field SANset reads (read from the collector's sampled answers, not the topology; docs/drift.md) |
 | mds_port_monitor | warning | MDS switch and port type with a critical or warning port-monitor audit finding: no policy, a slow-drain counter missing or ×2 looser, portguard errordisable, slowport-monitor off (read from the config backups; [port-monitor.md](port-monitor.md)) |
+| ds_full, ds_filling | critical, warning | datastore used (as vSphere sees it: capacity minus free) at or over 95% / 85% (`collector.vsphere.*`; "not read" without a vCenter source; [vsphere-facts.md](vsphere-facts.md)) |
+| ds_overcommit | warning | thin overcommit: provisioned (capacity − free + uncommitted) over 150% of capacity |
+| esx_config_max_over, esx_config_max_near | critical, warning | ESXi host over / at 85% of its LUN (1,024) or path (4,096) maximum; 8.0 U3 and 9.0 values check on site |
+| ds_vmfs5, ds_unmap_off | warning | VMFS 5 datastore (no automatic UNMAP, gone in vSphere 9); automatic UNMAP priority none |
 
 Two owners is data corruption: neither side knows the other. A Released PV
 counts too (a Delete policy would remove the volume under the other owner).

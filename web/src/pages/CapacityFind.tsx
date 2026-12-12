@@ -27,7 +27,8 @@ const kinds: [CapKind, string, string][] = [
 const kindWord = Object.fromEntries(kinds.map(([k, , w]) => [k, w])) as Record<CapKind, string>;
 const platformName: Record<string, string> = { powermax: "PowerMax", ontap: "NetApp", powerflex: "PowerFlex" };
 const poolWord: Record<string, string> = { powermax: "SRP", ontap: "aggregate", powerflex: "pool" };
-const statuses: [string, string][] = [["", "Any state"], ["soon", "Full soon"], ["full", "90% or more used"], ["growing", "Growing"], ["shrinking", "Shrinking"]];
+const statuses: [string, string][] = [["", "Any state"], ["soon", "Full soon"], ["full", "90% or more used"], ["growing", "Growing"], ["shrinking", "Shrinking"],
+  ["overcommit", "Thin overcommitted (datastores)"]];
 const warns = [30, 60, 90, 180];
 const windows = ["30d", "90d", "180d"];
 
@@ -44,7 +45,7 @@ export function capLink(r: CapRow): string {
     case "pool": return `/capacity${qs({ view: "pools", platform: r.Platform, pool: `${r.Platform}/${r.Array}/${r.Name}` })}`;
     case "group": return r.Platform === "powermax" ? objectHref("sg", { array: r.Array, sg: r.Name }) : `/capacity${qs({ view: "groups", array: r.Array, q: r.Name })}`;
     case "owner": return `/capacity${qs({ view: "groups", owner: r.Name })}`;
-    case "datastore": return r.NAA ? `/luns/${enc(r.NAA)}` : `/capacity${qs({ kind: "datastore", q: r.Name })}`;
+    case "datastore": return objectHref("datastore", { vc: r.VC ?? "", name: r.Name }) || (r.NAA ? `/luns/${enc(r.NAA)}` : `/capacity${qs({ kind: "datastore", q: r.Name })}`);
     case "dscluster": return `/capacity${qs({ kind: "datastore", vc: r.VC ?? "", parent: r.Name })}`;
   }
 }
@@ -61,9 +62,22 @@ function Sub({ r }: { r: CapRow }) {
     case "pool": return <>{platformName[r.Platform] ?? ""} {poolWord[r.Platform] ?? "pool"} on <On r={r} /></>;
     case "group": return r.Platform === "powermax" ? <>Storage group on <On r={r} />{r.Parent ? `, owner ${r.Parent}` : ""}</> : <>PowerFlex pool on <ArrayLink name={r.Array} tab="capacity" /></>;
     case "owner": return <>Owner, {num(r.Count)} group{r.Count === 1 ? "" : "s"}</>;
-    case "datastore": return <>Datastore, {r.VC}{r.Parent ? `, in ${r.Parent}` : ""}{r.Array ? <>, on <On r={r} /></> : null}</>;
-    case "dscluster": return <>Datastore cluster, {r.VC}, {num(r.Count)} datastore{r.Count === 1 ? "" : "s"}{r.Array ? <> on <On r={r} /></> : null}</>;
+    case "datastore": return <>Datastore, {r.VC}{r.Parent ? `, in ${r.Parent}` : ""}{r.Array ? <>, on <On r={r} /></> : null}<DsThin r={r} /></>;
+    case "dscluster": return <>Datastore cluster, {r.VC}, {num(r.Count)} datastore{r.Count === 1 ? "" : "s"}{r.Array ? <> on <On r={r} /></> : null}<DsThin r={r} /></>;
   }
+}
+
+/** A datastore's thin provisioning and what the array holds, when vSphere's numbers are read. */
+function DsThin({ r }: { r: CapRow }) {
+  if (r.UsedBy !== "vsphere") return null;
+  const oc = r.Overcommit != null ? Math.round(r.Overcommit * 100) : null;
+  const dead = r.ArrayUsed != null && r.Used != null ? r.ArrayUsed - r.Used : null;
+  return (
+    <>
+      {oc != null && <>, <span className={oc > 150 ? "warn" : undefined} title={`Provisioned ${bytes(r.Provisioned ?? 0) || "0"}: what its thin disks may grow to`}>{oc}% provisioned</span></>}
+      {r.ArrayUsed != null && <>, <span className={dead != null && dead > Math.max(0.1 * r.Size, 50 * 2 ** 30) ? "warn" : undefined} title="Written on the array for its LUN. Much more than VMFS uses: freed space UNMAP has not given back">array holds {bytes(r.ArrayUsed) || "0"}</span></>}
+    </>
+  );
 }
 
 function Days({ d, warn, trend }: { d: number | null; warn: number; trend?: string }) {
@@ -103,7 +117,7 @@ function columns(warn: number) {
     }),
     c.display({
       id: "used", header: "Used", size: 210, meta: { num: true },
-      cell: (x) => <span title={x.row.original.UsedBy === "array" ? "Written on the array for this datastore's LUN (vSphere free space is not in the export)" : undefined}><UsedBar r={x.row.original} /></span>,
+      cell: (x) => <span title={x.row.original.UsedBy === "array" ? "Written on the array for this datastore's LUN (vSphere free space is not read: needs a vCenter source)" : x.row.original.UsedBy === "vsphere" ? "Used as vSphere sees it: capacity minus free space" : undefined}><UsedBar r={x.row.original} /></span>,
     }),
     c.accessor("Free", { id: "free", header: "Free", size: 90, meta: { num: true }, cell: (x) => (x.getValue() === null ? <span className="muted">–</span> : bytes(x.getValue()!) || "0") }),
     c.accessor("Growth", { id: "growth", header: "30 days", size: 90, meta: { num: true }, cell: (x) => <Growth g={x.getValue()} /> }),
@@ -291,7 +305,7 @@ export function FindView() {
           uniform
         />
         <p className="note" style={{ margin: "6px 0 0", fontSize: 12.5 }}>
-          Pools and arrays: used of usable, trend over {win.replace("d", " days")}. Groups and owners: written of given (PowerMax). Datastores: written on the array for their LUN.
+          Pools and arrays: used of usable, trend over {win.replace("d", " days")}. Groups and owners: written of given (PowerMax). Datastores: used as vSphere sees it where a vCenter source reads it, else written on the array for their LUN.
         </p>
       </section>
     </>

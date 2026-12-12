@@ -317,6 +317,12 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `collector.port_monitor.reference[].falling` | | Falling threshold. |
 | `collector.port_monitor.reference[].event` | | Event level of both thresholds. |
 | `collector.port_monitor.reference[].off` | false | The reference does not monitor this counter. |
+| `collector.vsphere` | | Datastore space and ESXi config-max checks ([docs/vsphere-facts.md](vsphere-facts.md)). Read at each topology build. |
+| `collector.vsphere.ds_warn_pct` | 85 | Datastore used % (as vSphere sees it) that `ds_filling` warns at. |
+| `collector.vsphere.ds_crit_pct` | 95 | Datastore used % that `ds_full` flags as critical. |
+| `collector.vsphere.overcommit_pct` | 150 | Provisioned / capacity % above which `ds_overcommit` flags a thin overcommitted datastore. |
+| `collector.vsphere.esx_max_luns` | 0 | LUNs per ESXi host maximum for every release; 0 = by release (1,024 on 7.0 and 8.0). |
+| `collector.vsphere.esx_max_paths` | 0 | Paths per ESXi host maximum for every release; 0 = by release (4,096 on 7.0 and 8.0). |
 | `collector.fingerprints` | | Workload fingerprints job ([docs/fingerprints.md](fingerprints.md)). |
 | `collector.fingerprints.off` | false | Stop the fingerprints job (no reads, no state). |
 | `collector.fingerprints.kinds` | all | Kinds fingerprinted: `sg`, `pflex`, `ontap`, `vm`, `dev`. |

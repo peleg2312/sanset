@@ -92,6 +92,7 @@ func (v *VM) UnmarshalJSON(b []byte) error {
 	}
 	add(DSFormDisks, disks)
 	all = dedupeKeep(all)
+	v.VDisks = readVDisks(f["vdisks"])
 	if len(all) > 0 {
 		v.Datastore = all[0]
 	}
@@ -218,6 +219,7 @@ func (d *Datastore) UnmarshalJSON(b []byte) error {
 			}
 		}
 	}
+	d.DSFacts = readDSFacts(b, d.SizeUnit)
 	all := append(append([]string{}, raw.NAA...), raw.Extents...)
 	if len(all) > 0 {
 		d.NAA = all[0]

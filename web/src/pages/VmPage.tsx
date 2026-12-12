@@ -9,6 +9,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api, bps, iops, kilo, mbPerSec, num, type MaxKind, splitText, type VMStat, hitLink, qs, type Hit, arrayLabel, arrayLink, bytes, copyText, enc, issueText, latState, ms, platformName, refLink, refName, type HopHealth, type VMDetail, type VolumeHealth, portLink, aluaLine, shortNAA } from "../api";
 import { Failed } from "../components/Status";
 import { PathIOCard } from "../components/PathIO";
+import { VDisks } from "../components/VDisks";
 import { PathObjects, SanPath, devName, diskHealth, disksOf, pathProblems, type Disk, type PathMode, type Problem } from "../components/SanPath";
 import { VmDiskChart } from "../components/VmDiskChart";
 import { LatencyBudget } from "../components/LatencyBudget";
@@ -251,6 +252,7 @@ function VmPageNow() {
             </section>
           )}
           {tab === "disks" && <DiskTable vm={d} tabs={diskHead} disks={disks} selected={selected} hops={hops} onSelect={(n) => setMany({ disk: n, tab: "path", view: "", more: "" })} filter={sp.get("dq") ?? ""} onFilter={(v) => set("dq", v)} />}
+          {tab === "disks" && <VDisks vc={vc} vm={name} />}
           {tab === "changes" && <PathChanges related={`vm:${vc}/${name}`} what="this VM's storage path" />}
           {(tab === "hbas" || tab === "shared" || tab === "issues") && <More d={d} disks={disks} tab={tab} />}
         </div>
