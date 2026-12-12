@@ -1,1 +1,151 @@
 /* UI polish pass (Dec 12): home. Motion = transform/opacity only; prefers-reduced-motion turns it off (styles.css top). */
+/* Entrance animations use fill-mode backwards (not both): a finished animation then lets go of transform, so the
+   hover lift below still works, and nothing re-runs on polling (the nodes stay mounted). */
+
+/* ---------- Status marks (components/Sev.tsx StatusMark): the Sev shapes, a ticked circle, a hollow ring. ---------- */
+.stm { display: inline-flex; flex: none; line-height: 0; }
+.stm svg { display: block; }
+span.stm.crit { color: var(--critical); }
+span.stm.warn { color: #b07a12; }
+span.stm.ok { color: var(--ok); }
+span.stm.none { color: #c9bcae; }
+
+/* ---------- Home card system: one radius, one border, one header row, one count style, one footer link. ---------- */
+.hm-band, .hm-layer, .hm-pn, .pn[aria-labelledby="h-peer"], .pn[aria-labelledby="h-mylists"] { border-radius: 12px; border: 1px solid var(--line-2); }
+.hm-pn > .ph, .pn[aria-labelledby="h-peer"] > .ph, .pn[aria-labelledby="h-mylists"] > .ph { min-height: 46px; padding-top: 8px; padding-bottom: 8px; align-items: center; }
+.hm-pn > .ph h2, .pn[aria-labelledby="h-peer"] > .ph h2, .pn[aria-labelledby="h-mylists"] > .ph h2 { display: flex; align-items: center; font: 600 15px/1.3 Sora, sans-serif; letter-spacing: -0.01em; }
+.hm-first > .ph h2 { font-size: 16px; }
+.hm-slim > .ph { min-height: 44px; }
+/* Counts: one small neutral pill everywhere; a critical count adds a 6 px red dot, the words stay ink. */
+.hm-pn > .ph h2 .count, .pn[aria-labelledby="h-peer"] > .ph h2 .count, .pn[aria-labelledby="h-mylists"] > .ph h2 .count,
+.hm-first .count.crit {
+  display: inline-flex; align-items: center; gap: 5px; margin-left: 8px; padding: 0 7px; min-width: 22px; justify-content: center;
+  border-radius: 999px; background: var(--sand-2); box-shadow: inset 0 0 0 1px var(--line-2); color: var(--ink-2);
+  font: 600 12px/20px Inter, sans-serif; letter-spacing: 0; font-variant-numeric: tabular-nums; vertical-align: 0;
+}
+.hm-pn > .ph h2 .count:empty { display: none; }
+.hm-first .count.crit { background: #fff; box-shadow: inset 0 0 0 1px #eccabd; color: var(--ink); }
+.hm-first .count.crit::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--critical); }
+.hm-first .ph h2 > small.note { margin-left: 8px; font: 500 12.5px Inter, sans-serif; }
+/* Header notes: one line, cut with an ellipsis (the whole note is in the tooltip). */
+.hm-pn > .ph > .note { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; }
+.hm-pn > .ph { flex-wrap: nowrap; }
+.hm-pn > .ph > h2 { flex: none; }
+/* Footer links: same row height, same weight, a quiet chevron that moves on hover. */
+.hm-foot { min-height: 40px; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 18px; padding: 6px 16px; }
+.hm-foot .more, .pn[aria-labelledby="h-peer"] .an-foot .btn { font-size: 13px; }
+.hm-foot .more::after { content: "›"; display: inline-block; margin-left: 2px; color: var(--muted); transition: transform var(--dur-1) var(--ease-out); }
+.hm-foot .more:hover::after { transform: translateX(2px); color: currentColor; }
+/* The band's verdict mark sits on the title's cap height. */
+.hm-band h1 .stm { margin-right: 1px; }
+
+/* ---------- Layer cards: status mark, numbers, hover lift (transform + a fading shadow layer, never box-shadow). ---------- */
+.hm-layer { position: relative; transition: border-color var(--dur-1) var(--ease-out), transform var(--dur-2) var(--ease-out); }
+.hm-layer::after, .hm-arr::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; box-shadow: 0 8px 18px -10px rgba(30, 27, 46, .35); opacity: 0; transition: opacity var(--dur-2) var(--ease-out); }
+.hm-layer:hover, .hm-layer:focus-visible { transform: translateY(-1px); border-color: #cdbfae; }
+.hm-layer:hover::after, .hm-layer:focus-visible::after { opacity: 1; }
+.hm-layer .hm-go { transition: transform var(--dur-1) var(--ease-out); }
+.hm-layer:hover .hm-go { transform: translateX(2px); }
+.hm-layer-h { min-height: 20px; }
+.hm-layer-s { padding-top: 5px; }
+
+/* Entrance, once on mount: the five cards rise in turn, then the two columns, then the next row. */
+.hm-layers > .hm-layer { animation: ss-rise var(--dur-3) var(--ease-out) backwards; }
+.hm-layers > .hm-layer:nth-child(2) { animation-delay: 35ms; }
+.hm-layers > .hm-layer:nth-child(3) { animation-delay: 70ms; }
+.hm-layers > .hm-layer:nth-child(4) { animation-delay: 105ms; }
+.hm-layers > .hm-layer:nth-child(n+5) { animation-delay: 140ms; }
+.hm-top > .hm-main { animation: ss-rise var(--dur-3) var(--ease-out) 150ms backwards; }
+.hm-top > .hm-rail { animation: ss-rise var(--dur-3) var(--ease-out) 185ms backwards; }
+.hm-two { animation: ss-fade-in var(--dur-3) var(--ease-out) 220ms backwards; }
+
+/* ---------- Main column and rail: rows line up, the rail's last list does not stretch into a white hole. ---------- */
+.hm-rail > .pn:last-child:not(.hm-slim) { flex: 1 1 auto; }
+.hm-rail .hm-rows li { padding: 8px 0; }
+.hm-main .hm-pn:not(.hm-first) .hm-rows li { padding: 8px 0; }
+.hm-rows li { min-height: 38px; }
+.hm-rows.hm-dense.hm-short li { min-height: 30px; }
+@media (max-width: 1365px) {
+  /* Narrow rail: the "no normal yet" words go (they stay in the row's tooltip), so names keep their room. */
+  .hm-rail .hm-r .note { display: none; }
+  /* ...and the pool rows' "forecast" link (the pool name and All pools open the same numbers). */
+  .hm-rail .hm-pt > a.note[href^="/capacity"] { display: none; }
+}
+
+/* ---------- Needs you now, all clear: a small sun on the horizon. ---------- */
+.hm-clear { display: flex; align-items: center; gap: 12px; color: var(--ink-2); font-size: 14px; }
+.hm-clear b { color: var(--ink); font-weight: 600; }
+.hm-clear svg { flex: none; overflow: visible; }
+.hm-clear-sun { fill: var(--fabric-b); }
+.hm-clear-ray { fill: none; stroke: var(--fabric-b); stroke-width: 1.8; stroke-linecap: round; opacity: .75; }
+.hm-clear-line { fill: none; stroke: var(--fabric-a); stroke-width: 1.8; stroke-linecap: round; opacity: .6; }
+/* The sun rises a few pixels, once. */
+.hm-clear-sun, .hm-clear-ray { animation: hm-sunrise 480ms var(--ease-out) 120ms backwards; }
+@keyframes hm-sunrise { from { opacity: 0; transform: translateY(5px); } }
+
+/* ---------- Arrays, busiest first: an even grid of three rows, bars grow in once. ---------- */
+.hm-two { align-items: stretch; }
+.hm-two > .hm-pn { min-width: 0; }
+.hm-arrs { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 12px 16px 14px; }
+.hm-arrs > .hm-arr:nth-child(n+10) { display: none; }
+@media (max-width: 1365px) {
+  .hm-arrs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hm-arrs > .hm-arr:nth-child(n+9) { display: none; }
+}
+@media (max-width: 1000px) {
+  .hm-arrs { grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); }
+  .hm-arrs > .hm-arr:nth-child(n+9) { display: flex; }
+}
+.hm-arr { position: relative; transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out), transform var(--dur-2) var(--ease-out); }
+.hm-arr:hover, .hm-arr:focus-visible { transform: translateY(-1px); }
+.hm-arr:hover::after, .hm-arr:focus-visible::after { opacity: 1; }
+/* Bar: full width, scaled from the left (no width animation). */
+.hm-arr-bar > i { width: 100%; transform-origin: left center; border-radius: 0; }
+.hm-intro .hm-arr-bar > i { animation: hm-grow 520ms var(--ease-out) backwards; }
+.hm-intro .hm-arr:nth-child(2) .hm-arr-bar > i { animation-delay: 30ms; }
+.hm-intro .hm-arr:nth-child(3) .hm-arr-bar > i { animation-delay: 60ms; }
+.hm-intro .hm-arr:nth-child(4) .hm-arr-bar > i { animation-delay: 90ms; }
+.hm-intro .hm-arr:nth-child(5) .hm-arr-bar > i { animation-delay: 120ms; }
+.hm-intro .hm-arr:nth-child(n+6) .hm-arr-bar > i { animation-delay: 150ms; }
+@keyframes hm-grow { from { transform: scaleX(0); } }
+/* Changes beside the arrays: the table fills the panel and its footer sits on the panel's bottom line. */
+.hm-two > .hm-pn > .scroll { flex: 1 1 auto; }
+
+/* ---------- Quick answers: quiet links like everywhere else (no underline), a chip for the shortcut key. ---------- */
+.hm-tasks { padding: 0 2px 4px; gap: 4px 16px; }
+.hm-tasks a { font-weight: 500; }
+
+/* ---------- Ask SANset: a warm caret, a quiet typing mark while it looks, the answer fades up once. ---------- */
+.ask-form input { caret-color: var(--fabric-b); transition: border-color var(--dur-1) var(--ease-out); }
+.ask-form input:hover { border-color: #b3a593; }
+.ask-wrap.fresh .ask-form input { box-shadow: 0 1px 2px #1e1b2e0a; }
+.ask-wrap.fresh .ask-form input:focus-visible { box-shadow: 0 0 0 3px rgba(232, 144, 42, .22); }
+.ask-wrap.fresh > * { animation: ss-rise var(--dur-3) var(--ease-out) backwards; }
+.ask-wrap.fresh > :nth-child(2) { animation-delay: 40ms; }
+.ask-wrap.fresh > :nth-child(3) { animation-delay: 80ms; }
+.ask-wrap.fresh > :nth-child(n+4) { animation-delay: 120ms; }
+.ask-q { animation: ss-rise var(--dur-2) var(--ease-out) backwards; }
+.ask-a > :not(.ask-wait) { animation: ss-rise var(--dur-3) var(--ease-out) backwards; }
+.ask-a > :nth-child(2) { animation-delay: 40ms; }
+.ask-a > :nth-child(n+3) { animation-delay: 80ms; }
+.ask-a > p:first-child { font-size: 15.5px; line-height: 1.55; color: var(--ink); }
+.ask-open { padding-top: 6px; border-top: 1px solid var(--line-2); margin-top: 8px !important; }
+/* Three small dots that breathe while Ask works (a live signal; only while waiting). */
+.ask-dots { display: inline-flex; gap: 3px; margin: 0 2px 0 3px; align-self: center; }
+.ask-dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--fabric-b); animation: ask-breathe 1.2s ease-in-out infinite alternate; }
+.ask-dots i:nth-child(2) { animation-delay: .2s; }
+.ask-dots i:nth-child(3) { animation-delay: .4s; }
+@keyframes ask-breathe { from { opacity: .25; transform: translateY(0); } to { opacity: 1; transform: translateY(-2px); } }
+.ask-sugg .ask-chip { transition: background-color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out); }
+.ask-sugg .ask-chip:hover { transform: translateY(-1px); }
+.ask-now { box-shadow: 0 1px 2px #1e1b2e0a; border-color: var(--line-2); }
+
+/* ---------- Investigations: the complaint box reads as a form, the incident list as one-click rows. ---------- */
+.inv .inv-in { font: 14px/1.5 Inter, sans-serif; padding: 10px 12px; border-radius: 10px; caret-color: var(--fabric-b); }
+.inv .inv-in::placeholder { color: #9b90a6; }
+.inv-first > li { border-top-color: var(--line-2); transition: background-color var(--dur-1) var(--ease-out); border-radius: 6px; }
+.inv-first > li:hover { background: var(--sand-2); }
+.inv-first .inv-first-t a b, .inv-first .inv-first-t a { font-weight: 600; }
+.inv-first > li .sv svg { display: block; }
+.inv > .pn { animation: ss-rise var(--dur-3) var(--ease-out) backwards; }
+.inv > .pn + .pn { animation-delay: 40ms; }
