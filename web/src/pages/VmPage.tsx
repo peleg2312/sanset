@@ -20,6 +20,7 @@ import { AsOfButton, TimeMachinePage, useAsOf } from "../components/TimeMachine"
 import { devNoun, dsLabel, homeDisk, isNamespace } from "../vmds";
 import { PathChanges, historyStart, usePathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
+import { DegradedNote } from "../components/Degraded";
 import { PathStrip } from "../components/Answer";
 import { TargetPorts } from "../components/TargetPorts";
 import { PathLatencyBlock } from "../components/PathLatency";
@@ -170,6 +171,7 @@ function VmPageNow() {
       </header>
       <StaleNote types={["aria", "unisphere", "powerflex", "mds"]} arrays={paths.map((p) => p.Array).filter(Boolean)}
         systems={paths.flatMap((p) => (p.PFSystem ? [p.PFSystem] : []))} switches={paths.map((p) => p.Switch).filter(Boolean)} vcs={[vc]} />
+      <DegradedNote d={d.HostDegraded} host={d.Host ? { vc, name: d.Host } : undefined} counts={d.PathCounts} />
 
       <VmAnswer d={d} dg={dg.data} dgPending={dg.isPending} hops={hops} hopsPending={hq.isPending} noAria={noAria}
         vmSt={vmSt} top={critTop ? top : undefined} topLink={topLink} disks={disks} hbas={hbas.size} upHBAs={upHBAs.size} unknownHBAs={unknownHBAs} fabrics={fabrics}

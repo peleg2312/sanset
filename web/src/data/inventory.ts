@@ -93,12 +93,20 @@ export type VMDetail = {
   Datastores?: VMDatastore[] | null;
   /** Per device: its paths and, for NetApp, how many are optimized (ALUA). */
   PathCounts?: PathCount[] | null;
+  /** The VM's host already runs with a path down (see HostDegraded). */
+  HostDegraded?: HostDegraded | null;
 };
 export type VMDatastore = { Name: string; Cluster: string; Home: boolean; SizeBytes: number; NAAs: string[] | null; NotSAN?: string };
 export type HBAHop = { WWPN: string; Fabric: string; Switch: string; Port: string; Zones: number; UCSDomain: string; FISide: string; Profile: string; Model?: string; Driver?: string; Firmware?: string;
   PortState?: string; PortSpeed?: string; FIUplinks?: number; FIUplinksUp?: number; LoginUnknown?: string };
 export type HostDetail = HostRow & { URL: string; WWPNs: string[] | null; Fabric: HBAHop[] | null; VMNames: string[] | null; Issues: Issue[] | null; UsedLUNs: number; SeenLUNs: number; VMList: { Name: string; Datastore: string; DatastoreNAA?: string; RDMs: number; FC?: boolean }[] | null;
-  Arrays?: HostArray[] | null };
+  Arrays?: HostArray[] | null;
+  /** The host already runs with a path down (one fabric, no path, or an HBA down); absent when not, or not known. */
+  Degraded?: HostDegraded | null };
+/** Why a host is already one failure from losing storage (api topology/degraded.go). Line: one plain sentence. */
+export type HostDegraded = { State: "none" | "one" | "degraded"; Line: string; Down?: DownHBA[] | null };
+/** An HBA that carries no path. Switch/Port only when it logs in; UCSDomain/FISide its fabric interconnect. */
+export type DownHBA = { WWPN: string; Fabric: string; Why: string; Switch?: string; Port?: string; UCSDomain?: string; FISide?: string };
 /** An array a host reaches (behind the LUNs it sees): PowerMax serial, NetApp cluster or PowerFlex system. */
 export type HostArray = { Name: string; Platform: "powermax" | "netapp" | "powerflex"; LUNs: number };
 export type DeleteCheck = { Verdict: string; Reason: string; Checked: string[]; Missing: string[]; Hold?: string[] };

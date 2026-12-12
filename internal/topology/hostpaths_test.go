@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/peleg2312/sanset/internal/sources/mds"
@@ -82,6 +83,19 @@ func TestHostPaths(t *testing.T) {
 	}
 	if p := state(oneFab); p.State != PathsOne || p.LoggedIn != 1 || p.Up != 1 || !slices.Equal(p.Fabrics, []string{"A"}) {
 		t.Errorf("fabric B HBA logged out (%s): %+v", oneFab, p)
+	}
+	// The host page says the same in one line, naming the logged-out HBA.
+	for _, r := range []struct{ name, state, want string }{{oneFab, PathsOne, "not logged in"}, {noPath, PathsNone, "not logged in"}, {unzoned, PathsOne, "in no zone"}} {
+		rows, _, _ := s.ListHostsFilter(ctx, HostFilter{Q: r.name}, Page{})
+		for _, h := range rows {
+			if h.Name != r.name {
+				continue
+			}
+			hd, err := s.Host(ctx, h.VC, h.Name)
+			if err != nil || hd.Degraded == nil || hd.Degraded.State != r.state || len(hd.Degraded.Down) == 0 || !strings.Contains(hd.Degraded.Line, r.want) {
+				t.Errorf("%s degraded: %+v %v", r.name, hd.Degraded, err)
+			}
+		}
 	}
 	if p := state(noPath); p.State != PathsNone || p.LoggedIn != 0 || len(p.Fabrics) != 0 {
 		t.Errorf("no HBA logged in (%s): %+v", noPath, p)
