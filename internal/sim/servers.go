@@ -665,6 +665,9 @@ func (e *Estate) unisphereBase(idx int) http.Handler {
 	if h := e.uniHunt2(idx, arrays, mux); h != nil { // faults_unisphere2.go
 		return h
 	}
+	if h := e.uniGaps(idx, arrays, mux); h != nil { // alerts, SRP efficiency (dellgaps.go)
+		return h
+	}
 	return mux
 }
 
@@ -1623,6 +1626,9 @@ func (e *Estate) powerFlexBase(idx int) http.Handler {
 		return h
 	}
 	if h := e.pfExpiring(idx, mux); h != nil {
+		return h
+	}
+	if h := e.pfGaps(idx, mux); h != nil { // MDM cluster, SDS maintenance, disk errors (dellgaps.go)
 		return h
 	}
 	return mux

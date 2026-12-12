@@ -271,6 +271,9 @@ func poolRows(pools []Pool) []CapRow {
 			if *a.Growth > 0 {
 				a.DaysLeft = fp(free / (*a.Growth / 30))
 			}
+			if a.DaysLeft != nil && *a.DaysLeft > maxForecastDays { // nearly flat: not growing (dell_cap.go)
+				a.DaysLeft = nil
+			}
 		}
 		// The array runs out when its first pool does, whatever the sum says.
 		for _, p := range out {

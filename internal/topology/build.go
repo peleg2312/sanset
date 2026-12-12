@@ -938,6 +938,8 @@ WHERE wwpn NOT IN (SELECT wwpn FROM pmax_ports UNION SELECT wwpn FROM ontap_lifs
 	buildVSphere(w, exports, in.VSphere)
 	buildPortMonitor(w, in.Configs, in.Fabric, in.PortMonitor) // after addSites: twins within a site
 	zoneMask(w)                                                // zoned vs masked per host, array and fabric (zonemask.go), read by its checks
+	// SRDF modes, MDM, SDS and disk states for the Dell checks (dell_extras.go).
+	buildDellExtras(w, in)
 	runChecks(w, at.UTC().Format(time.RFC3339))
 
 	st.Issues = w.issues

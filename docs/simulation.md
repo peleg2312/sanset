@@ -599,3 +599,11 @@ Every 20th ESXi cluster (index 3, 23, ...; not a NetApp one) reaches its PowerMa
 are `eui.<nguid>`, two TCP controllers per host on 10.50.x and 10.51.x (the first host's second one inaccessible),
 and Unisphere 10.5 servers give the volume `nguid`. NetApp namespaces get NVMe/FC controllers per HBA and LIF,
 optimized on the namespace's node. The kuparashit export carries them as `NVMe Controllers` (docs/nvme-paths.md).
+
+## Dell gaps: alerts, SRP efficiency, PowerFlex cluster state
+internal/sim/dellgaps.go. Every Unisphere server answers `GET /univmax/restapi/{ver}/system/alert` (with the
+`created_date_milliseconds` and `acknowledged` filters) and `/system/alert/{id}`; server 0 has a critical
+"Director FA-2D offline" alert, written with a serial without leading zeros and a lowercase director, as some
+releases do. SRP answers carry `srp_efficiency` (DRR, overall ratio, effective used) and snapshot keys.
+PowerFlex: the System answer has `mdmCluster` (system 1 `ClusteredDegraded`), system 0 has one SDS in
+maintenance and one device with an `errorState`, and SDSs and SDCs carry versions.

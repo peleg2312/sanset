@@ -4,7 +4,7 @@
 /** Pool used share that is critical: Home lists such a pool whatever its growth (server: poolFullCrit). */
 export const POOL_FULL = 0.95;
 export type Pool = {
-  Platform: string; Array: string; Name: string; Used: number; Total: number; Subscribed: number;
+  Platform: string; Array: string; Name: string; Used: number; Total: number; Subscribed: number | null;
   GrowthPerDay: number; DaysLeft: number | null; DaysLow: number | null; DaysHigh: number | null; History: [number, number][] | null;
   /** Under 7 days of history: no trend yet (not "not growing"). */
   New?: boolean;

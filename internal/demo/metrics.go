@@ -535,6 +535,9 @@ func (m *Metrics) series(name, q string) []gen {
 		}
 		return out
 	}
+	if g, ok := m.dellGapSeries(name, q); ok { // alerts, SRP efficiency, PowerFlex provisioned, SL compliance (dellgaps.go)
+		return g
+	}
 	if g, ok := m.ontapDeepSeries(name, q); ok { // inside the ONTAP node (cases_ontap_deep.go)
 		return g
 	}

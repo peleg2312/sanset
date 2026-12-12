@@ -92,6 +92,9 @@ type HealthCategory struct {
 	Name   string
 	Score  int
 	Issues int
+	// NotRead: nothing of this category is read for the object (components
+	// of an array whose alerts SANset cannot read): not a clean 100.
+	NotRead bool `json:",omitempty"`
 }
 
 // HealthScore is one object's score.
@@ -231,6 +234,7 @@ type healthInputs struct {
 	fab      *FabricHealth
 	fresh    *freshnessResp
 	notes    map[string][]string // kind -> what could not be read
+	dell     *dellHealthIn       // PowerMax alerts, PowerFlex MDM/SDS/disk states (dell_alerts.go)
 }
 
 type healthSet struct {
@@ -711,6 +715,8 @@ func buildHealth(in healthInputs) *healthSet {
 		}
 	}
 
+	dellDeductions(in, add) // PowerMax alerts, PowerFlex MDM, SDS maintenance, disk errors (dell_alerts.go)
+
 	// Stale data and unread inputs: uncertain, never lower.
 	stale := map[string]string{} // type/name -> note
 	var aria []string            // notes for every host
@@ -770,6 +776,7 @@ func buildHealth(in healthInputs) *healthSet {
 		}
 		sort.SliceStable(o.Deductions, func(i, j int) bool { return o.Deductions[i].Points > o.Deductions[j].Points })
 		o.Score, o.Categories, o.Color, o.Worst = scoreObject(o.Deductions)
+		dellNotRead(in, o)
 		o.Issues = len(o.Deductions)
 		o.Top = topIssue(o.Deductions, o.Worst)
 		set.all = append(set.all, o)
@@ -875,6 +882,7 @@ func (s *Server) loadHealth(ctx context.Context, t *topology.Snapshot) (*healthS
 			note("fabric ports", err, hkSwitch, hkHost)
 		},
 	}
+	loads = append(loads, func() { in.dell = s.loadDellHealth(ctx, t) })
 	if s.Metrics == nil {
 		for _, k := range healthKinds {
 			in.notes[k.Kind] = append(in.notes[k.Kind], "metrics store not configured: only the topology's findings count")

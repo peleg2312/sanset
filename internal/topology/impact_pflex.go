@@ -269,6 +269,11 @@ JOIN pflex_sds d ON d.source = sp.source AND d.sds_id = sp.sds_id WHERE sp.sourc
 		if pdState != "" && !strings.EqualFold(pdState, "Active") {
 			reason(PFCheckFirst, "%s: protection domain state is %s, not Active.", label, pdState)
 		}
+		// MDM cluster degraded and SDSs in maintenance (dell_extras.go; not read = nothing said).
+		maint, mdmBad := s.pfDellImpact(ctx, d.source)
+		if mdmBad != "" {
+			reason(PFCheckFirst, "%s: MDM cluster is %s now. Fix it before taking anything else down.", label, mdmBad)
+		}
 		// Every SDS of the domain.
 		downNames := map[string]bool{}
 		for _, n := range d.d.SDSDown {
@@ -306,6 +311,9 @@ WHERE source = ?1 AND (pd_id = ?2 OR (COALESCE(pd_id,'') = '' AND EXISTS (SELECT
 				d.down[unit(x)] = true
 			} else if x.down() {
 				d.d.AlreadyDown = append(d.d.AlreadyDown, x.name)
+				d.down[unit(x)] = true
+			} else if maint[x.id] != "" {
+				d.d.AlreadyDown = append(d.d.AlreadyDown, x.name+" (in maintenance)")
 				d.down[unit(x)] = true
 			}
 		}
