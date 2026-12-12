@@ -180,6 +180,9 @@ const (
 	// system, sds (new name), like (an SDS to copy the protection domain
 	// and fault set from): an SDS is added.
 	InvSDSAdded = "sds-added"
+	// host, vc, optional system: the host's PowerFlex client (SDC) reads
+	// Disconnected from the MDM (pflex_sdcs.state).
+	InvSDCDown = "sdc-down"
 )
 
 // InvKinds lists the inventory overlay kinds.

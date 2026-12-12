@@ -445,6 +445,20 @@ func refinePathDead(d *Diagnosis, v *Verdict, find func(k, label string, states 
 		v.Title = fmt.Sprintf("Paths are dying under this VM: %d paths in the last hour", n)
 		v.Detail = fmt.Sprintf("The host logged %d paths going dead (%s). Each time, I/O waits for the timeout and fails over; the remaining paths carry all the load.", n, strings.Join(paths, ", "))
 	}
+	// Every dead path on one HBA, and no zoning change: that HBA lost its
+	// fabric (not logged in, a vHBA after an FI reboot, a dead link), so the
+	// host runs on the other fabric alone.
+	hbas := map[string]bool{}
+	for _, p := range paths {
+		hbas[strings.SplitN(p, ":", 2)[0]] = true
+	}
+	if len(hbas) == 1 && len(paths) > 1 && (d.hf == nil || len(d.hf.zones) == 0) {
+		hba := strings.SplitN(paths[0], ":", 2)[0]
+		v.Next = []string{
+			fmt.Sprintf("Until %s's paths are back the host has one fabric left: do not reboot, upgrade or rezone the other fabric (its FI, switch or array ports); Maintenance impact lists who would lose every path.", hba),
+			fmt.Sprintf("Check %s is logged in to the switch (host page, HBA logins). A UCS vHBA that stayed down after an FI reboot or firmware change: reset the vHBA or reboot the blade; then rescan the host's storage in vCenter and check every path is active.", hba),
+		}
+	}
 	if d.hf == nil || len(d.hf.zones) == 0 {
 		return
 	}

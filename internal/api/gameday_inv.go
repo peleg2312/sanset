@@ -369,6 +369,20 @@ func (b *invBuild) rule(r gameday.InvRule) error {
 		sh.setWhere(c, "state", lit("Disconnected"))
 		sh.setWhere(c, "mdm_conn", lit("Disconnected"))
 		return nil
+	case gameday.InvSDCDown:
+		if err := need(a, "host"); err != nil {
+			return err
+		}
+		h, err := b.hostID(a["host"], a["vc"])
+		if err != nil {
+			return err
+		}
+		sh, err := b.table("pflex_sdcs")
+		if err != nil {
+			return err
+		}
+		sh.setWhere("host_id = "+lit(h)+" AND ("+lit(a["system"])+" = '' OR system = "+lit(a["system"])+")", "state", lit("Disconnected"))
+		return nil
 	case gameday.InvSDSAdded:
 		if err := need(a, "system", "sds"); err != nil {
 			return err

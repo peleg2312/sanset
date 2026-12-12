@@ -131,6 +131,21 @@ simulated only), The ceiling (pmax-io-limit, simulated only), After the failure
 (pf-rebuild, simulated only). A scenario's `Sim` rules set numbers in each query's own
 unit; the 4-week normals are never touched, so the problem shows as off normal.
 
+Round 4 (`internal/gameday/catalogue_round4.go`, appended last by `clues.go`'s init so earlier case numbers do not
+move; research/gameday-cases.md C1, C2, C4, C5, C6, C8): Out of touch (pf-sdc-disconnected: the host's SDC
+Disconnected, inventory kind `sdc-down`; rebalance herring), Moving house (pmax-xcopy: VAAI XCOPY 850 MB/s on the VM's
+group; FE queue herring 8 minutes later), Gone dark (na-ems-space: `wafl.vol.full` then `LUN.offline` EMS events,
+PDL and dead-path lines as herring), Carrying two (na-takeover: the partner `{{na_partner}}` taken over in
+`node_labels`/`node_new_status`, dead paths as herring), Two arrays, one write (pmax-rdf-director: SRDF/S write time
+9 ms and SRDF directors 91/86% busy; write pending herring), Halfway there (path-dead-events: after an FI firmware
+change the host's vHBA on it stays dead; the readiness question "can we reboot the other FI?"). All simulated only,
+NoRoot. Engine additions for them (add-only): game var `na_partner` (the LUN node's HA partner, from `node_labels`),
+inventory kind `sdc-down` {host, vc, system?}, overlay reads of `ems_events` (by message only) and of SRDF state and
+RDF write time (by array and group) see the added series, and `pf-sdc-disconnected` explains `host-wide`,
+`host-peer-outlier`, `host-davg` and `pf-rebalance` (diagnose_rank.go).
+A path-dead verdict whose dead paths are all on one HBA, with no zoning change, now says what to do: keep the other
+fabric up (no reboot, upgrade or rezone) and get that HBA logged in again (`refinePathDead`).
+
 Tests: `TestGameDaySimulated` plays every simulated scenario on a healthy VM of the demo
 estate and checks the practice view names the cause while the normal view stays healthy
 and POST is refused; `TestCatalogue` checks every command uses only values SANset reads

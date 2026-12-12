@@ -522,6 +522,12 @@ func labelsAsked(q string, want map[string]string, metric string) bool {
 		if metric == "sanset_powerflex_sds_state" && k == "state" {
 			continue // the SDS state reads list every state: the state label is what they look up
 		}
+		if (metric == "sanset_powermax_srdf_state" || metric == "sanset_powermax_rdfs_response_time") && (k == "rdf_group" || k == "mode") {
+			continue // replication reads select by array and group: the RDF group and its mode are what they look up
+		}
+		if metric == "ems_events" && k != "message" {
+			continue // the EMS read selects by event name only and lists every object's events
+		}
 		if strings.HasPrefix(metric, "disk_") && k == "disk" {
 			continue // per-disk reads select by cluster and aggregate, and list every disk
 		}

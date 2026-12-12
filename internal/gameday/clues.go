@@ -188,6 +188,7 @@ var clues = map[string][]Clue{
 }
 
 func init() {
+	appendRound4() // last: after every catalogue_*.go file's init, so earlier case numbers do not move
 	for i := range catalogue {
 		if c, ok := clues[catalogue[i].ID]; ok {
 			catalogue[i].Clues = c

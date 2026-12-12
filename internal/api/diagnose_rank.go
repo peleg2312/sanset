@@ -187,6 +187,7 @@ var caseDeps = []struct {
 	{[]string{"na-aggr-full"}, []string{"na-back-to-back-cp", "na-cp-*", "na-aggr", "na-disks-busy", "na-suspend", "na-disk"}, "with little free space each consistency point reads before it writes and runs long"},
 	{[]string{"pmax-srp-full"}, []string{"pmax-write-pending", "pmax-wp-limit", "pmax-sg-write-pending", "pmax-pool"}, "writes wait for the array to allocate space, so they pile up in cache"},
 	{[]string{"pf-sdc-disconnected"}, []string{"pf-sds-network", "pf-pool-load", "host-queue", "host-kavg"}, "I/O sent on a stale map fails and is retried"},
+	{[]string{"pf-sdc-disconnected"}, []string{"host-wide", "host-peer-outlier", "host-davg", "pf-rebalance"}, "the host's client is the one cut off, so every VM of that host waits on retries while the pool's own work goes on"},
 	// OpenShift PVs (diagnose_ocp.go): a node with paths gone, no multipath or fenced explains its wait.
 	{[]string{"ocp-path-lost", "ocp-no-multipath", "ocp-node-fenced"}, []string{"ocp-node-over-device"}, "the node's I/O to the PV runs on fewer paths, or none"},
 	// PowerFlex settings and maintenance (diagnose_pflex_risk.go).

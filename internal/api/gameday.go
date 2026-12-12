@@ -220,6 +220,7 @@ var gameVarLabels = map[string]string{
 	"pmax_sg_iops": "Storage group IOPS, usual (7-day median)", "pf_pool_wiops": "PowerFlex pool write IOPS, usual (7-day median)", "vm_iops": "VM IOPS, usual (7-day median)",
 	"pmax_dir_1": "PowerMax front-end director on the VM's paths", "pmax_dir_2": "Second front-end director on the VM's paths",
 	"nxos": "NX-OS release (switch)", "zoneset": "Active zoneset", "ontap": "ONTAP release (cluster)", "esxi": "ESXi build (host)",
+	"na_partner": "HA partner of the owning node",
 }
 
 // gameVars reads every value SANset knows for the VM's path.
@@ -391,6 +392,18 @@ func (s *Server) gameVars(ctx context.Context, t *topology.Snapshot, d *topology
 			for k := range m {
 				if v["ontap"] == "" || k < v["ontap"] {
 					v["ontap"] = k
+				}
+			}
+		}
+		cancel()
+	}
+	// The HA partner of the LUN's node (na_partner), for a takeover game.
+	if c, n := v["na_cluster"], v["na_node"]; c != "" && n != "" && s.Metrics != nil {
+		qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		if m, err := s.instant(qctx, `max by (cluster, node, ha_partner, state) (last_over_time(node_labels{cluster="`+c+`",node="`+n+`"}[3h]))`, func(l map[string]string) string { return l["ha_partner"] }); err == nil {
+			for k := range m {
+				if k != "" && (v["na_partner"] == "" || k < v["na_partner"]) {
+					v["na_partner"] = k
 				}
 			}
 		}
