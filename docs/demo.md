@@ -83,6 +83,9 @@ yesterday and ARP learning; Harvest's `ems_events` in the fake metrics and in th
 ESXi multipathing (`internal/demo/multipath.go`, docs/multipath.md): every host's PowerMax and NetApp LUNs carry
 records (Round Robin, the vendor SATP, 4 paths, queue depth 64) and every HBA its driver and firmware; six hosts
 without slow VMs each break one multipath check, and the `host-psp-not-rr` case's host is on MRU.
+A host sees at most 800 LUNs (`esxDemoLUNs` in `estate.go`), under the ESXi near-maximum line (85% of 1,024
+LUNs): once a database cluster's hosts reach it, its next VMs get no RDMs (they were 2,600 LUNs a host, so every
+database host showed `esx_config_max_over`).
 
 What if (`internal/demo/whatif.go`): presets on the What if page: move SG_ORA_RAC to the emptiest array
 (front-end overload on the target), place a new SQL workload, the VDI boot storm doubled (docs/whatif.md).
@@ -206,5 +209,6 @@ Planted by internal/demo/dellgaps.go (sansim: internal/sim/dellgaps.go answers t
 - A Diamond storage group over its line: array page, Storage groups tab, "Service levels now"; 30-day
   compliance under 95%, also in the monthly report.
 - DRR, effective used and snapshot space per SRP (Capacity tab, Capacity page).
-- PowerFlex: the first system has `sds-03` in maintenance and a disk with `MediumError`; every fourth
-  system's MDM cluster is `ClusteredDegraded` (Storage servers tab, health, impact).
+- PowerFlex: the first system has a disk with `MediumError`; the second (`pflex-dc2`, the one whose MDM
+  cluster is `ClusteredDegraded`, as is every fourth system's) has `sds-03` in maintenance (Storage servers tab,
+  health, impact). Not on the first: its one protection domain must stay able to lose one SDS (plan checks).

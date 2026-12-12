@@ -242,6 +242,11 @@ type SRPInfo struct {
 	Subscribed          float64
 }
 
+// esxDemoLUNs: the most LUNs a demo host sees, under the ESXi near-maximum
+// line (85% of 1,024 LUNs, of 4,096 paths at 4 paths a LUN), so only planted
+// cases show esx_config_max_over/near.
+const esxDemoLUNs = 800
+
 type workload struct {
 	cluster, vmPrefix, dsPrefix, sg string
 	vmFmt                           string // printf with one int
@@ -683,6 +688,12 @@ func Build(sc Scale) *Estate {
 					setName := vmName
 					if last := min(i+share, n) - 1; last > i {
 						setName = vmName + "-" + strings.TrimPrefix(fmt.Sprintf(w.vmFmt, vmCount[w.vmPrefix]+last-i), w.vmPrefix)
+					}
+					// A host sees at most esxDemoLUNs LUNs (under 85% of the ESXi
+					// maximum of 1,024): past it the cluster's next VMs get no
+					// RDMs, as a site would put them on another cluster.
+					if len(ex.ESX[hosts[0]].LUNs)+k > esxDemoLUNs {
+						k = 0
 					}
 					for j := 0; j < k; j++ {
 						size, rname := int64(100+h32(vmName+fmt.Sprint(j))%900)<<30, fmt.Sprintf("%s_rdm%02d", setName, j+1)

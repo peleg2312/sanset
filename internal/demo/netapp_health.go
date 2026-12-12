@@ -195,8 +195,8 @@ func (m *Metrics) naHealthSeries(q string, start, end float64, step time.Duratio
 			}
 		}
 		return out, true
-	case strings.Contains(q, "health_ha_alerts"):
-		return out, true // no takeover blocked
+	// health_ha_alerts: not here. The takeover case's node left running
+	// cannot be taken over (arraysSeries, cases_arrays.go answers it).
 	case strings.Contains(q, "headroom_cpu_current_utilization") && strings.Contains(q, "/ max by (node)"):
 		// The takeover read: each node's CPU headroom used over 7 days.
 		c := ""

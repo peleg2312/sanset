@@ -34,6 +34,16 @@ CREATE TABLE IF NOT EXISTS fcaliases (site TEXT NOT NULL, fabric TEXT NOT NULL, 
 CREATE TABLE IF NOT EXISTS fcalias_db_read (site TEXT NOT NULL, fabric TEXT NOT NULL, src TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS zonesmart_rows (check_id TEXT NOT NULL, object TEXT NOT NULL, detail TEXT NOT NULL, refs TEXT NOT NULL)`
 
+// zoneSmartTables creates the tables one statement at a time: a prepared
+// statement runs only its first statement on the browser (sqlitejs) driver.
+func zoneSmartTables(w *writer) {
+	for _, q := range strings.Split(zoneSmartSchema, ";") {
+		if q = strings.TrimSpace(q); q != "" {
+			w.exec(q)
+		}
+	}
+}
+
 // zoneSmart gathers roles and fcalias names while the zones are built.
 type zoneSmart struct {
 	roles     map[int64]map[string]string   // zone -> wwpn -> role
@@ -93,7 +103,7 @@ func (s *zoneSmart) zone(id int64, z mds.Zone, members []string) {
 }
 
 func (s *zoneSmart) write(w *writer) {
-	w.exec(zoneSmartSchema)
+	zoneSmartTables(w)
 	for id, m := range s.roles {
 		if !s.rolesRead[id] {
 			continue
@@ -117,7 +127,7 @@ func (s *zoneSmart) write(w *writer) {
 // buildZoneSmart stores smart zoning per VSAN and the fcalias database, and
 // runs the smart-zoning and fcalias checks into zonesmart_rows.
 func buildZoneSmart(w *writer, fabric []*mds.Inventory, configs []*mds.ConfigHistory) {
-	w.exec(zoneSmartSchema)
+	zoneSmartTables(w)
 	if w.err != nil {
 		return
 	}
