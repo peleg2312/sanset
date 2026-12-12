@@ -11,10 +11,13 @@ export type PageInfo = { path: string; label: string; icon: string; purpose: str
 // above the page (components/Layout.tsx HubTabs). Each page keeps its own URL, so old links still work.
 export type Hub = { label: string; icon: string; purpose: string; groups?: string[] };
 export const hubs: Record<string, Hub> = {
-  perf: { label: "Performance", icon: "heat", purpose: "Latency by hour, health scores, noisy neighbours, replication and ransomware signals." },
+  perf: { label: "Why slow", icon: "heat", purpose: "Where latency comes from: heatmap, health scores, what crept worse, noisy neighbours, array ports, workload changes." },
   fabric: { label: "Fabric", icon: "fabric", purpose: "Both fabrics: problem ports, congestion, optics, SAN flows, switch health and configs.", groups: ["Health", "Inventory", "Traffic"] },
-  changes: { label: "What changed", icon: "history", purpose: "Changes, events, rollouts and vendor advisories, by time." },
-  plan: { label: "Plan a change", icon: "change", purpose: "Before you change something: what it touches, what if, and what loses its path." },
+  risks: { label: "Risks", icon: "checks", purpose: "What could bite you: setup mistakes, replication, ransomware, two-failure gaps, interop and advisories." },
+  changes: { label: "What changed", icon: "history", purpose: "Changes, events, rollouts and definition changes, by time." },
+  plan: { label: "Plan a change", icon: "change", purpose: "Before you change something: check it, what if, what stops, and migrations." },
+  alerts: { label: "Alerts", icon: "alerts", purpose: "Write alerts in plain words and tune the thresholds your team keeps snoozing." },
+  settings: { label: "Settings", icon: "settings", purpose: "Sources, owners, thresholds, the metrics database, and the API reference." },
   capacity: { label: "Capacity", icon: "capacity", purpose: "How full each pool is, when it runs out, and what you can take back." },
 };
 export type Section = { title: string; pages: PageInfo[] };
@@ -28,6 +31,7 @@ export const sections: Section[] = [
       { path: "/investigations", label: "Investigations", icon: "investigate", purpose: "Paste a complaint or pick an incident: SANset gathers the evidence and tests each possible cause.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
       { path: "/ask", label: "Ask SANset", icon: "ask", purpose: "Ask a question in plain words and get an answer from SANset's data.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
       { path: "/report", label: "Daily report", icon: "report", purpose: "One printable page for the morning: slow storage, new findings, changes.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
+      { path: "/wall", label: "Wall screen", icon: "health", purpose: "One full-screen page for the NOC wall: open problems and incidents, large type, updates on its own." },
     ],
   },
   {
@@ -48,11 +52,8 @@ export const sections: Section[] = [
       { path: "/decay", hub: "perf", label: "Slowly getting worse", icon: "health", purpose: "What crept worse over 5 weeks: latency, busy ports, pool growth, errors and lost paths, against its own past.", needs: ["PowerMax", "PowerFlex", "NetApp", "MDS", "Aria"] },
       { path: "/neighbours", hub: "perf", label: "Noisy neighbours", icon: "neighbours", purpose: "Who is using too much of a shared port or pool, and who suffers.", needs: ["PowerMax", "PowerFlex", "NetApp", "MDS"] },
       { path: "/array-ports", hub: "perf", label: "Array ports", icon: "neighbours", purpose: "How busy every NetApp FC port and LIF and every PowerMax front-end port and director is, now and hour by hour.", needs: ["PowerMax", "NetApp"] },
-      { path: "/replication", hub: "perf", label: "Replication", icon: "replication", purpose: "Is SRDF and SnapMirror in sync, are snapshots piling up, and what has no copy at all?", needs: ["PowerMax", "NetApp"] },
-      { path: "/ransomware", hub: "perf", label: "Ransomware signals", icon: "ransomware", purpose: "Groups whose data suddenly stopped compressing, and NetApp ransomware protection.", needs: ["PowerMax", "NetApp"] },
       { path: "/workload", hub: "perf", label: "Workload changes", icon: "heat", purpose: "Objects whose I/O pattern changed against their own normal, what changed, and which look alike.", needs: ["PowerMax", "PowerFlex", "NetApp", "VMware"] },
       { path: "/fabric", hub: "fabric", tab: "Health", label: "Fabrics and zones", icon: "fabric", purpose: "Switches, ports and zones in fabric A and B, and what is wrong with them.", needs: ["MDS", "UCS"] },
-      { path: "/checks", label: "Setup checks", icon: "checks", purpose: "Setup mistakes in hosts, zoning, VMware, multipathing and UCS. Acknowledge, assign or snooze.", needs: ["VMware", "MDS", "UCS", "PowerMax"] },
       { path: "/congestion", hub: "fabric", tab: "Health", label: "Congestion", icon: "congestion", purpose: "Ports that wait for credits: which device is slow and who it hurts.", needs: ["MDS"] },
       { path: "/top-ports", hub: "fabric", tab: "Traffic", label: "Top ports", icon: "congestion", purpose: "Busiest and most troubled ports: hosts, storage ports and ISLs, last hour or day.", needs: ["MDS"] },
       { path: "/port-normals", hub: "fabric", tab: "Traffic", label: "Ports off normal", icon: "congestion", purpose: "Switch and array ports far from their own normal for this hour of the week: traffic, errors and waits.", needs: ["MDS"] },
@@ -66,6 +67,12 @@ export const sections: Section[] = [
       { path: "/optics", hub: "fabric", tab: "Health", label: "Optics", icon: "optics", purpose: "Light levels on every switch optic: find a dirty fibre or failing SFP.", needs: ["MDS"] },
       { path: "/switch-health", hub: "fabric", tab: "Health", label: "Switch health", icon: "switchhealth", purpose: "CPU, memory, crashes and locks on each MDS switch.", needs: ["MDS"] },
       { path: "/switch-config", hub: "fabric", tab: "Inventory", label: "Switch configs", icon: "switchconfig", purpose: "Daily config backup of each MDS switch: what changed, and where switches differ that should match.", needs: ["MDS"] },
+      { path: "/checks", hub: "risks", label: "Setup checks", icon: "checks", purpose: "Setup mistakes in hosts, zoning, VMware, multipathing and UCS. Acknowledge, assign or snooze.", needs: ["VMware", "MDS", "UCS", "PowerMax"] },
+      { path: "/replication", hub: "risks", label: "Replication", icon: "replication", purpose: "Is SRDF and SnapMirror in sync, are snapshots piling up, and what has no copy at all?", needs: ["PowerMax", "NetApp"] },
+      { path: "/ransomware", hub: "risks", label: "Ransomware signals", icon: "ransomware", purpose: "Groups whose data suddenly stopped compressing, and NetApp ransomware protection.", needs: ["PowerMax", "NetApp"] },
+      { path: "/failure-pairs", hub: "risks", label: "Two failures", icon: "impact", purpose: "Which two parts failing together cut VMs off their storage, and which clusters are one failure from an outage.", needs: ["VMware", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS"] },
+      { path: "/interop", hub: "risks", label: "Interop", icon: "interop", purpose: "Is each host's HBA driver, firmware, ESXi build and UCS release on the vendors' lists for the arrays and switches it uses? And where do they differ inside a cluster?", needs: ["VMware", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS"] },
+      { path: "/advisories", hub: "risks", label: "Advisories", icon: "advisories", purpose: "Vendor advisories, known bugs and end-of-support dates that hit the versions you run.", needs: ["VMware", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS"] },
       { path: "/capacity", hub: "capacity", label: "Capacity", icon: "capacity", purpose: "How full each pool is, when it runs out, and pools that grew suddenly.", needs: ["PowerMax", "PowerFlex", "NetApp"] },
       { path: "/reclaim", hub: "capacity", label: "Reclaim and risks", icon: "reclaim", purpose: "Storage nobody uses that you can take back, and risky leftovers.", needs: ["VMware", "PowerMax", "PowerFlex", "NetApp", "OpenShift"] },
     ],
@@ -79,10 +86,7 @@ export const sections: Section[] = [
       { path: "/defchanges", hub: "changes", label: "Definition changes", icon: "rollouts", purpose: "Steps at a source upgrade that come from a new way of computing the number, not the workload. Baselines ignore them.", needs: ["PowerMax", "PowerFlex", "NetApp", "MDS"] },
       { path: "/change", hub: "plan", label: "Check a change", icon: "change", purpose: "Before a change: what it touches and the quietest window. After: what changed.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
       { path: "/whatif", hub: "plan", label: "What if", icon: "whatif", purpose: "Before you move, clone or grow a workload, see what it does to pools, ports and ISLs.", needs: ["PowerMax", "PowerFlex", "NetApp", "MDS"] },
-      { path: "/advisories", hub: "changes", label: "Advisories", icon: "advisories", purpose: "Vendor advisories, known bugs and end-of-support dates that hit the versions you run.", needs: ["VMware", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS"] },
-      { path: "/interop", hub: "changes", label: "Interop", icon: "interop", purpose: "Is each host's HBA driver, firmware, ESXi build and UCS release on the vendors' lists for the arrays and switches it uses? And where do they differ inside a cluster?", needs: ["VMware", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS"] },
       { path: "/impact", hub: "plan", label: "Maintenance impact", icon: "impact", purpose: "What stops if a switch, FI, port, array, host or SDS goes down.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS", "OpenShift"] },
-      { path: "/failure-pairs", hub: "plan", label: "Two failures", icon: "impact", purpose: "Which two parts failing together cut VMs off their storage, and which clusters are one failure from an outage.", needs: ["VMware", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS"] },
       { path: "/migrations", hub: "plan", label: "Migrations", icon: "arrays", purpose: "Moving off old arrays: which VMs and OpenShift volumes moved, which are left, and which got slower after the move.", needs: ["VMware", "PowerMax", "PowerFlex", "NetApp"] },
       { path: "/gameday", label: "Game days", icon: "gameday", purpose: "Practise storage problems: simulated (only you see them) or for real on test gear with filled-in commands. Find the cause, score points." },
     ],
@@ -90,12 +94,11 @@ export const sections: Section[] = [
   {
     title: "System",
     pages: [
-      { path: "/alerts", label: "Alert drafts", icon: "alerts", purpose: "Write an alert in plain words, see how often it would have fired in 30 days, copy it to Grafana." },
-      { path: "/tuner", label: "Tune rules", icon: "alerts", purpose: "Thresholds your team keeps snoozing: a backtested new value that still catches every confirmed incident." },
       { path: "/sources", label: "Sources", icon: "sources", purpose: "Is every vCenter, array and switch sending fresh data, and what certificates end soon?" },
-      { path: "/wall", label: "Wall screen", icon: "health", purpose: "One full-screen page for the NOC wall: open problems and incidents, large type, updates on its own." },
-      { path: "/api-docs", label: "API reference", icon: "report", purpose: "Every API route with its parameters and answer, for scripts and Grafana." },
-      { path: "/settings", label: "Settings", icon: "settings", purpose: "Sources, owners, thresholds and the metrics database." },
+      { path: "/alerts", hub: "alerts", label: "Alert drafts", icon: "alerts", purpose: "Write an alert in plain words, see how often it would have fired in 30 days, copy it to Grafana." },
+      { path: "/tuner", hub: "alerts", label: "Tune rules", icon: "alerts", purpose: "Thresholds your team keeps snoozing: a backtested new value that still catches every confirmed incident." },
+      { path: "/settings", hub: "settings", label: "Settings", icon: "settings", purpose: "Sources, owners, thresholds and the metrics database." },
+      { path: "/api-docs", hub: "settings", label: "API reference", icon: "report", purpose: "Every API route with its parameters and answer, for scripts and Grafana." },
     ],
   },
 ];
