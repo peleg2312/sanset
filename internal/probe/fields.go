@@ -179,6 +179,8 @@ var baseFields = []Field{
 	f(config.TypePowerFlex, "Volume/instances", docPF, "storagePoolId"),
 	f(config.TypePowerFlex, "Volume/instances", docPF, "volumeType"),
 	f(config.TypePowerFlex, "Volume/instances", docPF, "mappedSdcInfo.sdcId"),
+	f(config.TypePowerFlex, "Volume/instances", docPF+" (QoS, unverified)", "mappedSdcInfo.limitIops"),
+	f(config.TypePowerFlex, "Volume/instances", docPF+" (QoS, unverified)", "mappedSdcInfo.limitBwInMbps", "mappedSdcInfo.bandwidthLimitInKbps"),
 	f(config.TypePowerFlex, "Volume/instances", "reclaim (5.x: genType EC, no VTree)", "vtreeId", "genType"),
 	f(config.TypePowerFlex, "Sdc", docPF, "sdcIp"),
 	f(config.TypePowerFlex, "Sdc", docPF, "sdcGuid"),

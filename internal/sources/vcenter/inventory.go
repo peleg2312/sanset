@@ -59,6 +59,8 @@ type Disk struct {
 	RDM       string // the device of a raw device mapping (naa...), "" otherwise
 	LunUUID   string
 	CapKB     int64
+	IOPSLimit int64  // StorageIOAllocation.Limit; 0 = unlimited (vCenter sends -1 or nothing)
+	Shares    string // StorageIOAllocation.Shares.Level: low, normal, high, custom; "" if not sent
 }
 
 // VM is one virtual machine.
@@ -521,9 +523,27 @@ func (vm *VM) setDevices(devs []types.BaseVirtualDevice) {
 			x.LunUUID = r.LunUuid
 			x.RDM = deviceOf(r.DeviceName)
 		}
+		x.IOPSLimit, x.Shares = ioAllocation(disk.StorageIOAllocation)
 		vm.Disks = append(vm.Disks, x)
 	}
 	sort.Slice(vm.Disks, func(i, j int) bool { return vm.Disks[i].Key < vm.Disks[j].Key })
+}
+
+// ioAllocation is a disk's IOPS limit (0 = unlimited: vCenter sends -1 or
+// leaves it out) and its shares level.
+func ioAllocation(a *types.StorageIOAllocationInfo) (int64, string) {
+	if a == nil {
+		return 0, ""
+	}
+	var lim int64
+	if a.Limit != nil && *a.Limit > 0 {
+		lim = *a.Limit
+	}
+	var sh string
+	if a.Shares != nil {
+		sh = string(a.Shares.Level)
+	}
+	return lim, sh
 }
 
 // deviceOf is the device name of "/vmfs/devices/disks/naa.6000..." (or a vml id).

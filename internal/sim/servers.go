@@ -1462,6 +1462,7 @@ func (e *Estate) powerFlexBase(idx int) http.Handler {
 			if n%10 != 0 && v.ancestor == "" { // every tenth volume is mapped to nothing
 				maps = []any{map[string]any{"sdcId": fmt.Sprintf("sdc%04x%08x", idx, n%40), "sdcIp": fmt.Sprintf("10.2.%d.%d", idx, n%40+1)}}
 				maps = append(maps, e.pfESXiMaps(idx, n, "")...)
+				e.pfAddLimit(idx, n, maps)
 			}
 			m := map[string]any{"id": v.id, "name": v.name, "sizeInKb": 104857600, "storagePoolId": pool, "volumeType": "ThinProvisioned",
 				"vtreeId": "77" + v.id[2:], "mappedSdcInfo": maps}
@@ -1590,6 +1591,9 @@ func (e *Estate) powerFlexBase(idx int) http.Handler {
 					n := int64(1000 + 4000*noise(id+p, now/60))
 					if s.Type == "Volume" && unmapped[id] {
 						n = 0
+					}
+					if lim, hot := e.PFQoSHot(idx, id); hot && s.Type == "Volume" && (p == "userDataReadBwc" || p == "userDataWriteBwc") {
+						n = int64(pfQoSHotIOPS(lim) * 5) // numSeconds 5
 					}
 					w := int64(8 + 400*noise(id, 0))
 					if reb && strings.Contains(p, "Latency") {

@@ -599,6 +599,7 @@ func (col *Collector) stateSamples(inv *Inventory, vc string, now time.Time) []m
 		metrics.NewSample("sanset_vcenter_datastores", float64(len(inv.DS)), now, il, vl),
 		metrics.NewSample("sanset_vcenter_inventory_age_seconds", now.Sub(inv.FullAt).Seconds(), now, il, vl),
 	}
+	out = append(out, diskLimitSamples(inv, vc, inst, now)...)
 	for _, h := range inv.Hosts {
 		if !h.storageRead || h.Name == "" {
 			continue
@@ -650,6 +651,33 @@ func (col *Collector) stateSamples(inv *Inventory, vc string, now time.Time) []m
 		}
 	}
 	return out
+}
+
+// diskLimitSamples: the IOPS limit of each limited virtual disk
+// (StorageIOAllocation.Limit > 0) and the count per vCenter. The count is
+// sent even when 0, so "read, no limits" differs from "not read".
+func diskLimitSamples(inv *Inventory, vc, inst string, now time.Time) []metrics.Sample {
+	var out []metrics.Sample
+	n := 0
+	for _, v := range inv.VMs {
+		if v.Template || v.Name == "" {
+			continue
+		}
+		for _, d := range v.Disks {
+			if d.IOPSLimit <= 0 || d.Instance == "" {
+				continue
+			}
+			n++
+			ds := ""
+			if x := inv.DS[d.Datastore]; x != nil {
+				ds = x.Name
+			}
+			out = append(out, metrics.NewSample("sanset_vm_disk_iops_limit", float64(d.IOPSLimit), now,
+				metrics.L("vc", vc), metrics.L("vm", v.Name), metrics.L("disk", d.Instance), metrics.L("datastore", ds),
+				metrics.L("naa", d.RDM), metrics.L("moid", v.MOID), metrics.L("instance", inst)))
+		}
+	}
+	return append(out, metrics.NewSample("sanset_vm_disk_iops_limits", float64(n), now, metrics.L("vc", vc), metrics.L("instance", inst)))
 }
 
 // vmSamples turns one VM's 20-s samples into 5-minute averages and peaks.
