@@ -32,7 +32,7 @@ func TestDemoPflexLimits(t *testing.T) {
 	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
 	want := map[string]bool{} // VM name -> near limit
 	for _, cv := range e.PFCaseVols {
-		if n, ok := map[string]bool{"SP_VOLUME": true, "SP_DISK": false}[cv.Pool]; ok {
+		if n, ok := map[string]bool{"pf-volume": true, "pf-disk": false}[cv.Case]; ok {
 			want[strings.TrimPrefix(cv.Name, "vol_")] = n
 		}
 	}
