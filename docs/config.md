@@ -160,6 +160,15 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `api.ai.insecure_skip_verify` | false | Lab only. |
 | `api.ai.off` | false | Every model call off; SANset gives its own answers ([docs/ai-guardrails.md](ai-guardrails.md)). |
 | `api.ai.disabled_features` | | Single features off: `ask`, `ask_tables`, `change_plan`, `alert_drafts`, `incident_titles`. |
+| `api.ai.tokens_per_day` | 0 | Model tokens each API pod may spend in a site day, every feature; 0 = no cap ([docs/ai-duty.md](ai-duty.md)). |
+| `api.ai.denied_tools` | | Tools the model may not call: groups `configs`, `brain`, `live`, `metrics`, `people`, `logs`, or tool names. |
+| `api.ai.background` | | AI on duty: work the model does with nobody asking ([docs/ai-duty.md](ai-duty.md)). |
+| `api.ai.background.off` | false | No background model calls (auto investigations, incident titles). |
+| `api.ai.background.model` | | Model for background calls on the same gateway; empty = `api.ai.model`. |
+| `api.ai.background.tokens_per_day` | 400000 | Background tokens a site day; -1 = no cap. |
+| `api.ai.background.investigate` | crit | New incidents at this severity get an investigation within minutes: `crit`, `warn`, `off`. |
+| `api.ai.background.per_hour` | 3 | Auto investigations an hour. |
+| `api.ai.background.hours` | | `HH:MM-HH:MM` site time when background calls may run; empty = always. |
 | `api.events` | off | Syslog events in VictoriaLogs ([docs/events.md](events.md)). |
 | `api.events.url` | **chart** with `victorialogs.enabled` | e.g. `http://sanset-vlogs:9428`. Empty: events off. |
 | `api.events.max_lines` | 20000 | Lines one read brings back. |
