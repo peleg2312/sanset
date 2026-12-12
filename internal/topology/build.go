@@ -335,6 +335,15 @@ func Build(ctx context.Context, path string, exports []*kuparashit.Export, in In
 		_ = os.Remove(tmp)
 		return st, err
 	}
+	// Any later failure (disk full while syncing or writing the checksum)
+	// removes the temp file too: its name is unique per build, so each
+	// failed try left a full-size file on the disk that was already full.
+	built := false
+	defer func() {
+		if !built {
+			_ = os.Remove(tmp)
+		}
+	}()
 	if err := syncFile(tmp); err != nil {
 		return st, err
 	}
@@ -345,14 +354,25 @@ func Build(ctx context.Context, path string, exports []*kuparashit.Export, in In
 	// The checksum file and the db change together under swapMu, so a
 	// download (OpenSnapshot) never pairs one build's file with another's sum.
 	swapMu.Lock()
+	oldSum, oldErr := os.ReadFile(path + ".sha256")
 	err = writeAtomic(path+".sha256", []byte(sum+"  "+filepath.Base(path)+"\n"))
 	if err == nil {
 		err = os.Rename(tmp, path)
+		if err != nil {
+			// The old db stays: put its checksum back, or replicas would
+			// refuse every download (old file, new sum) until the next build.
+			if oldErr == nil {
+				_ = writeAtomic(path+".sha256", oldSum)
+			} else {
+				_ = os.Remove(path + ".sha256")
+			}
+		}
 	}
 	swapMu.Unlock()
 	if err != nil {
 		return st, err
 	}
+	built = true // renamed: nothing left to remove
 	if err := syncDir(filepath.Dir(path)); err != nil {
 		return st, err
 	}

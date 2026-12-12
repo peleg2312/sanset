@@ -343,6 +343,15 @@ type Series struct {
 	Points [][2]float64
 }
 
+type noCacheKey struct{}
+
+// WithNoCache makes every query under ctx skip VictoriaMetrics' answer cache
+// (nocache=1), whichever client or route answers it: a chart asks again
+// this way when its cached answer came back short.
+func WithNoCache(ctx context.Context) context.Context {
+	return context.WithValue(ctx, noCacheKey{}, true)
+}
+
 // DefaultQueryTimeout bounds a query whose context has no deadline.
 const DefaultQueryTimeout = 30 * time.Second
 
@@ -449,7 +458,7 @@ func (c *VMClient) queryRange(ctx context.Context, q string, start, end time.Tim
 		// VictoriaMetrics and Prometheus ignore the parameter.
 		"deny_partial_response": {"1"},
 	}
-	if c.NoCache {
+	if c.NoCache || ctx.Value(noCacheKey{}) != nil {
 		v.Set("nocache", "1")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.URL+c.Replica.Prefix()+"/api/v1/query_range", strings.NewReader(v.Encode()))

@@ -2,7 +2,7 @@ import { useSite } from "../site";
 import { ErrText } from "../components/ErrText";
 import "./fabric.css";
 import "./fabricmap.css";
-import { Fragment, useMemo } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, enc, num, type FabricMapResp, type MapFILink, type MapLink, type MapSwitch } from "../api";
@@ -56,6 +56,10 @@ function groups(d: FabricMapResp, siteOrder: string[]): Group[] {
 
 /** One site and fabric: switches on a circle, ISLs as lines. */
 function GroupMap({ g, sel, pick, utilShown }: { g: Group; sel: string; pick: (k: string) => void; utilShown: boolean }) {
+  // Hovering or focusing a switch dims the links and switches it does not touch.
+  const [hov, setHov] = useState("");
+  // A switch with ISLs opens on its ISLs tab; one without opens on its ports.
+  const swHref = (n: string) => `/fabric/${enc(n)}${g.links.some((l) => l.A === n || l.B === n) ? "?tab=isls" : ""}`;
   const nav = useNavigate();
   const W = 560, H = g.switches.length > 4 ? 380 : g.switches.length > 2 ? 280 : 200, R = Math.min(W, H) / 2 - 62, cx = W / 2, cy = H / 2;
   const pos = new Map<string, [number, number]>();
@@ -79,7 +83,7 @@ function GroupMap({ g, sel, pick, utilShown }: { g: Group; sel: string; pick: (k
   for (const l of g.links) { const p = [l.A, l.B].sort().join("|"); pairN.set(p, (pairN.get(p) ?? 0) + 1); }
   const fabCls = g.fabric === "B" ? "fm-b" : "fm-a";
   return (
-    <svg className={`fm-svg ${fabCls}`} viewBox={`0 ${vy} ${W} ${vh}`} role="img" aria-label={`Fabric ${g.fabric}${g.site ? ` at ${g.site}` : ""}: ${g.switches.length} switches, ${g.links.length} ISLs`}>
+    <svg className={`fm-svg ${fabCls}${hov ? " fm-hov" : ""}`} viewBox={`0 ${vy} ${W} ${vh}`} role="img" aria-label={`Fabric ${g.fabric}${g.site ? ` at ${g.site}` : ""}: ${g.switches.length} switches, ${g.links.length} ISLs`}>
       {g.links.map((l) => {
         const a = pos.get(l.A), b = pos.get(l.B);
         if (!a || !b) return null;
@@ -95,11 +99,11 @@ function GroupMap({ g, sel, pick, utilShown }: { g: Group; sel: string; pick: (k
         const k = linkKey(l);
         const title = `${l.A} ${l.APort} ↔ ${l.B} ${l.BPort}${l.Speed ? ` · ${l.Speed}` : ""}${l.Members ? ` · ${l.MembersUp} of ${l.Members} members up` : ""}${utilShown ? ` · busy ${pct(l.Util)}` : ""}${l.Why ? ` · ${l.Why}` : ""}`;
         return (
-          <g key={k} className={`fm-link lv-${l.Level}${sel === k ? " on" : ""}`} onClick={() => pick(sel === k ? "" : k)} tabIndex={0} role="button" aria-label={title}
+          <g key={k} className={`fm-link lv-${l.Level}${sel === k ? " on" : ""}${hov && (l.A === hov || l.B === hov) ? " near" : ""}`} onClick={() => pick(sel === k ? "" : k)} tabIndex={0} role="button" aria-label={title}
             onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(sel === k ? "" : k); } }}>
             <title>{title}</title>
             <path d={`M${a[0]},${a[1]} Q${qx},${qy} ${b[0]},${b[1]}`} className="fm-hit" />
-            <path d={`M${a[0]},${a[1]} Q${qx},${qy} ${b[0]},${b[1]}`} className="fm-line" style={{ strokeWidth: w }} />
+            <path d={`M${a[0]},${a[1]} Q${qx},${qy} ${b[0]},${b[1]}`} className="fm-line" style={{ strokeWidth: w }} pathLength={l.Level === "down" ? undefined : 1} />
             {(utilShown || l.Level !== "ok") && (
               <g transform={`translate(${lx},${ly})`} className="fm-tag">
                 <rect x={-26} y={-10} width={52} height={20} rx={10} />
@@ -113,9 +117,10 @@ function GroupMap({ g, sel, pick, utilShown }: { g: Group; sel: string; pick: (k
         const [x, y] = pos.get(s.Name)!;
         const bad = hwFaults(s);
         return (
-          <g key={s.Name} className="fm-node" transform={`translate(${x},${y})`} onClick={() => nav(`/fabric/${enc(s.Name)}?tab=isls`)} tabIndex={0} role="link"
+          <g key={s.Name} className={`fm-node${hov && (hov === s.Name || g.links.some((l) => (l.A === hov && l.B === s.Name) || (l.B === hov && l.A === s.Name))) ? " near" : ""}`} transform={`translate(${x},${y})`}
+            onMouseEnter={() => setHov(s.Name)} onMouseLeave={() => setHov("")} onFocus={() => setHov(s.Name)} onBlur={() => setHov("")} onClick={() => nav(swHref(s.Name))} tabIndex={0} role="link"
             aria-label={`${s.Name}: ${s.Model || "model unknown"}, ${s.Hosts} host HBAs, ${s.Storage} array ports${bad ? `, ${bad} hardware faults` : ""}`}
-            onKeyDown={(e) => { if (e.key === "Enter") nav(`/fabric/${enc(s.Name)}?tab=isls`); }}>
+            onKeyDown={(e) => { if (e.key === "Enter") nav(swHref(s.Name)); }}>
             <title>{`${s.Name}${s.Hostname && s.Hostname !== s.Name ? ` (${s.Hostname})` : ""} · ${s.Model || "model not read"} · NX-OS ${s.Version || "?"} · ${num(s.PortsUp)} of ${num(s.Ports)} ports up`}</title>
             <rect x={-80} y={-30} width={160} height={60} rx={10} className={bad ? "bad" : undefined} />
             <text y={-10} textAnchor="middle" className="fm-name">{s.Name}</text>

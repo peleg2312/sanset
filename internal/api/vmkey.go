@@ -88,9 +88,14 @@ func (s *Server) vmKeySet(t *topology.Snapshot) map[string]bool {
 
 func newVMIndex(keys []topology.VMKey) vmIndex {
 	n := make(vmIndex, len(keys))
+	many := map[string]bool{} // names seen in two vCenters: "" stays, a third must not revive them
 	for _, k := range keys {
+		if many[k.Name] {
+			continue
+		}
 		if have, ok := n[k.Name]; ok && have != k.VC {
 			n[k.Name] = ""
+			many[k.Name] = true
 		} else {
 			n[k.Name] = k.VC
 		}

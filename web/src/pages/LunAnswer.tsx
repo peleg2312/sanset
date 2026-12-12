@@ -3,6 +3,7 @@ import { Answer, type Check, type Stop, type Tone } from "../components/Answer";
 import { Term } from "../components/Term";
 import { arrayLink, num } from "../api";
 import { plainSpeed, teamName } from "../plain";
+import { detective } from "../practice";
 
 // The LUN (and datastore) page's plain-language answer and simple path, for people who are not storage experts.
 
@@ -60,6 +61,10 @@ export function LunAnswer({ f, onWhy }: { f: LunFacts; onWhy: string }) {
     { k: "remove", label: "Can I remove it", tone: f.remove.tone === "ok" ? "ok" : f.remove.tone === "warn" ? "warn" : "none", text: f.remove.title, to: "#h-del", open: "Why" },
   ];
   if (f.pending) return <Answer tone="pending" headline={`Checking ${f.what}…`} checks={checks} />;
+  // Detective game: the numbers stay in the checks, but no cause, team or fix is named (as on the VM page).
+  if (detective() && (f.cause || [f.store?.st, f.vms?.st, f.fabric?.st].includes("crit"))) {
+    return <Answer tone="crit" headline={`Something on ${f.what}'s path is off: find it.`} lines={[{ label: "Detective game", body: "SANset keeps its answer to itself. Read the layers below and decide." }]} checks={checks} />;
+  }
   const lines: { label: string; body: ReactNode }[] = [];
   let t: Tone;
   let headline: string;

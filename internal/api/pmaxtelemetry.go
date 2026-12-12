@@ -39,9 +39,12 @@ type telemetryResp struct {
 	Receiver *bool  `json:",omitempty"` // the collector's receiver runs (nil: collector not asked)
 	Listen   string `json:",omitempty"`
 	Counts   map[string]int
-	Rows     []TelemetryRow
-	Help     string
-	Error    string `json:",omitempty"`
+	// Off: telemetry is not in use (every array's setting is poll and no
+	// receiver runs): the Sources page hides the table (docs/powermax-telemetry.md).
+	Off   bool `json:",omitempty"`
+	Rows  []TelemetryRow
+	Help  string
+	Error string `json:",omitempty"`
 }
 
 const telemetryHelp = "PowerMaxOS 10.5 arrays can stream their performance numbers with OpenTelemetry. Choose per Unisphere server (and per array) in Settings > Sources: poll (Unisphere REST, the default), telemetry (the array's stream; Unisphere again when it stops for two intervals) or auto (the stream where a 10.5 array sends one). Arrays below 10.5 always poll. The storage team points the array at the collector's receiver; SANset changes nothing on the array."
@@ -118,10 +121,12 @@ func (s *Server) loadTelemetry(ctx context.Context) telemetryResp {
 	if len(errs) > 0 {
 		out.Error = errs[0]
 	}
+	polled := map[string]bool{} // instance/array with inventory read from Unisphere
 	for k := range arrays {
 		p := parts(k)
 		if _, ok := srcs[p[0]]; ok {
 			row(p[0], p[1])
+			polled[p[0]+"/"+p[1]] = true
 		}
 	}
 	for k, v := range via {
@@ -168,7 +173,16 @@ func (s *Server) loadTelemetry(ctx context.Context) telemetryResp {
 		}
 		cancel()
 	}
+	out.Off = out.Receiver == nil || !*out.Receiver
 	for _, r := range rows {
+		if r.Mode != config.PerfPoll {
+			out.Off = false
+		}
+		if r.Via == "" && r.Mode == config.PerfPoll && polled[r.Instance+"/"+r.Array] && (out.Receiver == nil || !*out.Receiver) {
+			// Poll mode without a receiver writes no perf-source series
+			// (telcycle.go: nothing to say): the array is polled, not unread.
+			r.Via = "poll"
+		}
 		r.Note = telemetryNote(*r)
 		out.Counts[cmpOr(r.Via, "unread")]++
 		out.Rows = append(out.Rows, *r)

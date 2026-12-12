@@ -135,12 +135,12 @@ export function ChangeList({ rows, compact = false, dim = false }: { rows: Chang
   return (
     <table className="st-tbl fixed chg-tbl" style={{ opacity: dim ? 0.5 : 1, transition: "opacity .18s" }}>
       <colgroup>
-        <col style={{ width: 64 }} />
+        <col style={{ width: 84 }} />
         {!compact && <col style={{ width: 200 }} />}
         <col style={{ width: 128 }} />
         <col />
       </colgroup>
-      <thead><tr><th>When</th>{!compact && <th>What</th>}<th>Change</th><th>Detail</th></tr></thead>
+      <thead><tr><th className="chg-when">When</th>{!compact && <th>What</th>}<th>Change</th><th>Detail</th></tr></thead>
       <tbody>
         {rows.map((c) => {
           const day = new Date(c.At).toDateString();
@@ -153,10 +153,10 @@ export function ChangeList({ rows, compact = false, dim = false }: { rows: Chang
           const parts = c.Kind === "config" ? null : linked(text, c);
           return [
             head ? (
-              <tr key={`d${c.ID}`} className="chg-day"><td colSpan={compact ? 3 : 4}>{fmtDayHeading(c.At)}</td></tr>
+              <tr key={`d${c.ID}`} className="chg-day"><td className="chg-when" colSpan={compact ? 3 : 4}>{fmtDayHeading(c.At)}</td></tr>
             ) : null,
-            <tr key={c.ID}>
-              <td title={`Seen between ${when(c.Since)} and ${when(c.At)} (two topology builds)`}>{when(c.At, false)}</td>
+            <tr key={c.ID} className={`chg-row t-${tone(c)}`}>
+              <td className="chg-when" title={`Seen between ${when(c.Since)} and ${when(c.At)} (two topology builds)`}>{when(c.At, false)}</td>
               {!compact && <td title={what !== kindName[c.Kind] ? kindName[c.Kind] : undefined}>{what}</td>}
               <td><span className={`tag ${tone(c)}`}>{lunWords(c.Action)}</span></td>
               <td className="chg-det" title={c.Detail}>

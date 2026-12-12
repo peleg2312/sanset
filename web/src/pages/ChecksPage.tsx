@@ -16,6 +16,7 @@ import { when } from "../components/ChangeList";
 import { Purpose } from "../components/Purpose";
 import { ArrayLink } from "../components/ArrayLink";
 import { objectHref } from "../links";
+import { EmptyIcon } from "../components/PagedTable";
 
 const areas: [string, string][] = [["hosts", "Hosts and HBAs"], ["zoning", "Zoning"], ["vmware", "VMware"], ["multipath", "ESXi multipathing"], ["ucs", "UCS"], ["storage", "Storage and OpenShift"], ["fabric", "Switches"], ["sources", "Source answers"]];
 const PAGE = 25;
@@ -82,7 +83,7 @@ export function ChecksPage() {
         <Select size="sm" label="Sort by" prefix="Sort" value={sort} onChange={(v) => set({ sort: v })}
           options={[{ value: "", label: "Severity" }, { value: "-open", label: "Most findings" }, { value: "-newest", label: "Newest finding" }, { value: "title", label: "Name" }]} />
       </ListFilters>
-      {shownChecks === 0 && <section className="pn"><div className="empty">No check matches these filters.</div></section>}
+      {shownChecks === 0 && <section className="pn"><div className="empty empty-row"><EmptyIcon /><span>No check matches these filters.</span></div></section>}
       {areas.map(([area, label]) => {
         const all = checks.filter((c) => c.Area === area && keep(c));
         if (!all.length) return null;

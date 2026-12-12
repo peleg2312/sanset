@@ -339,3 +339,21 @@ func TestInsideNode(t *testing.T) {
 		t.Errorf("%d series, want 16: %v", n, got)
 	}
 }
+
+// A next link that points at a page already read must not be followed again
+// (a looping answer would cost 10000 calls on the cluster).
+func TestPagesStopOnRepeatedNext(t *testing.T) {
+	var calls atomic.Int32
+	c := fixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"records":[{"name":"a"}],"num_records":1,"_links":{"next":{"href":"/api/storage/volumes?start.name=a&max_records=1"}}}`))
+	})
+	recs, _, err := pages[volRec](context.Background(), c, "/api/storage/volumes?max_records=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := calls.Load(); n > 3 || len(recs) > 3 {
+		t.Errorf("%d calls, %d records: followed a repeating next link", n, len(recs))
+	}
+}

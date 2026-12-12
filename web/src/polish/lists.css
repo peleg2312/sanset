@@ -1,0 +1,134 @@
+/* UI polish pass (Dec 12): lists. Motion = transform/opacity only; prefers-reduced-motion turns it off (styles.css top). */
+/* Lists, tables, filters and forms: one header style, calm hover, SVG sort arrows, compact filter bars. */
+
+/* ---------- Tables ---------- */
+th button { transition: color var(--dur-1) var(--ease-out); }
+
+/* Sort arrow: an SVG that turns over (transform) when the direction flips; faint until hover on unsorted columns. */
+svg.sortmark { flex: none; width: 10px; height: 10px; opacity: .45; color: currentColor;
+  transition: transform var(--dur-2) var(--ease-out), opacity var(--dur-1) var(--ease-out); }
+svg.sortmark.up { transform: rotate(180deg); }
+th button:hover svg.sortmark, th button:focus-visible svg.sortmark, svg.sortmark.on { opacity: 1; }
+.pt-box th button:not(.on) svg.sortmark { opacity: 0; }
+.pt-box th button:not(.on):hover svg.sortmark, .pt-box th button:not(.on):focus-visible svg.sortmark { opacity: .55; }
+
+/* Sticky header of the paged lists: the strong ink rule becomes a hairline, and a soft shadow fades in
+   once rows pass under it (data-scrolled, set by PagedTable on scroll). Opacity only. */
+.pt-box thead th { box-shadow: inset 0 -1px 0 var(--line); }
+.pt-box thead th::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 6px; pointer-events: none;
+  background: linear-gradient(rgba(30,27,46,.09), rgba(30,27,46,0)); opacity: 0; transition: opacity var(--dur-2) var(--ease-out); }
+.pt-box[data-scrolled] thead th::after { opacity: 1; }
+
+/* Row hover: a light tint and a thin sunset marker on the row's left edge (no layout change). */
+tbody tr:hover { background: #fbf7f2; }
+.pt-box tbody tr:not(.pt-sk):hover > td:first-child { box-shadow: inset 2px 0 0 var(--fabric-b); }
+/* A selected / open / current row keeps an ink marker. */
+tbody tr[aria-selected="true"] > td:first-child, tbody tr[aria-current="true"] > td:first-child,
+tbody tr.on > td:first-child, tbody tr.sel > td:first-child { box-shadow: inset 2px 0 0 var(--ink); }
+tbody tr[aria-selected="true"], tbody tr[aria-current="true"] { background: var(--sand-2); }
+.pt-sk:hover, .pt-more:hover { background: transparent; }
+
+/* Numbers line up: tabular figures in every number cell. */
+td.n, th.n, td .n, .num { font-variant-numeric: tabular-nums; }
+
+/* ---------- Empty, loading, error lines ---------- */
+.empty-ic { flex: none; color: var(--muted); opacity: .8; }
+.pt-empty { display: flex; align-items: center; gap: 12px; padding: 18px 12px; color: var(--ink-2); max-width: none; }
+.pt-empty > span { max-width: 78ch; }
+.pt-empty .linkish { color: var(--ink); }
+.pt-empty, .pt-count .pt-upd { animation: ss-fade-in var(--dur-2) var(--ease-out) both; }
+
+/* ---------- Buttons and fields ---------- */
+.btn { transition: border-color var(--dur-1), box-shadow var(--dur-1), background-color var(--dur-1), transform 90ms var(--ease-out); }
+.btn:active:not(:disabled) { transform: scale(.98); }
+.ss-sel, .ss-chip, .seg button, .tog { transition: border-color var(--dur-1), background-color var(--dur-1), color var(--dur-1), box-shadow var(--dur-1), transform 90ms var(--ease-out); }
+.ss-sel:active:not(:disabled), .ss-chip:active:not(:disabled), .tog:active { transform: scale(.98); }
+/* Checkboxes and radios in the ink of the app. */
+input[type="checkbox"], input[type="radio"] { accent-color: var(--ink); cursor: pointer; }
+input[type="checkbox"]:disabled, input[type="radio"]:disabled { cursor: default; }
+input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+/* ---------- Select ---------- */
+.ss-chev { transition: transform var(--dur-2) var(--ease-out); }
+.ss-pop { animation: lists-pop var(--dur-1) var(--ease-out) both; transform-origin: top center; }
+.ss-pop.up { transform-origin: bottom center; }
+@keyframes lists-pop { from { opacity: 0; transform: scale(.98); } to { opacity: 1; transform: none; } }
+.ss-pop li[role="option"] { transition: background-color 80ms; }
+.ss-pop li .ss-n, .ss-pop li small { font-variant-numeric: tabular-nums; }
+
+/* ---------- Chips ---------- */
+.ss-chip .ss-n { font-variant-numeric: tabular-nums; color: var(--muted); }
+.ss-chip[aria-pressed="true"] { padding-right: 8px; }
+.ss-chip .ss-x { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-left: -1px; border-radius: 50%;
+  background: rgba(255,255,255,.16); font-size: 13px; line-height: 1; animation: lists-x var(--dur-1) var(--ease-out) both; }
+.ss-chip[aria-pressed="true"]:hover .ss-x { background: rgba(255,255,255,.3); }
+@keyframes lists-x { from { opacity: 0; transform: scale(.6); } to { opacity: 1; transform: none; } }
+
+/* ---------- More filters (ListFilters.tsx MoreFilters) ---------- */
+.mf { position: relative; display: inline-flex; }
+.mf-btn { gap: 6px; }
+.mf-ic { flex: none; color: var(--ink-2); }
+.mf-n { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
+  background: var(--ink); color: #fff; font: 600 11.5px Inter, sans-serif; font-variant-numeric: tabular-nums; }
+.mf-pop { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; display: flex; flex-direction: column; align-items: stretch; gap: 8px;
+  min-width: 240px; padding: 10px; background: #fff; border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(30,27,46,.14), 0 2px 6px rgba(30,27,46,.06);
+  animation: lists-pop var(--dur-1) var(--ease-out) both; transform-origin: top right; }
+.mf-pop > .ss-sel { width: 100%; justify-content: flex-start; }
+.mf-pop > .ss-sel .ss-chev { margin-left: auto; }
+.st-bar .mf.st-push { margin-left: auto; }
+/* The LUN bar keeps one row at 1180 px: the search box gives way first. */
+/* One row while no extra "remove" pills are on (one-row, set by the page). */
+@media (min-width: 1101px) { .lul-bar.one-row, .vml-filters.one-row { flex-wrap: nowrap; } }
+.lul-bar > *, .vml-filters > * { flex-shrink: 0; }
+.lul-bar > .st-q, .vml-filters > .inp { flex: 1 1 200px; min-width: 120px; }
+.lul-bar .seg button, .vml-filters .seg button, .mf-btn { white-space: nowrap; }
+.vml-filters .vml-more { margin-left: auto; }
+.mf-pop > .tog { justify-content: center; }
+
+/* ---------- Team views popover ---------- */
+.tv-pop { animation: lists-pop var(--dur-1) var(--ease-out) both; transform-origin: top right; }
+
+/* ---------- Filter bars ---------- */
+.ss-bar .ss-clear, .st-bar > .linkish { color: var(--ink-2); font-weight: 600; }
+.ss-bar .ss-clear:hover, .st-bar > .linkish:hover { color: var(--fabric-b-ink); }
+
+/* ---------- Settings ---------- */
+@media (min-width: 1100px) {
+  .set-nav button { position: relative; border-left: 0; padding-left: 12px; transition: background-color var(--dur-1), color var(--dur-1); }
+  .set-nav button::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--fabric-b);
+    opacity: 0; transform: scaleY(.4); transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out); }
+  .set-nav button[aria-current="page"] { box-shadow: 0 1px 2px #1e1b2e0f; }
+  .set-nav button[aria-current="page"]::before { opacity: 1; transform: none; }
+}
+.set-f { gap: 4px; }
+.set-f small { line-height: 1.35; }
+
+/* ---------- Sources ---------- */
+/* Alert rows: the text takes the row, Details sits at its right (no extra line). */
+.src-alert-row { flex-wrap: nowrap; align-items: flex-start; }
+.src-alert-row > span { flex: 1 1 auto; min-width: 0; line-height: 1.5; }
+.src-alert-row > .btn { flex: none; margin-top: -1px; }
+/* A failing or late source in the table: ink words, a small red marker. */
+.linkish.src-bad { color: var(--ink); }
+.linkish.src-bad::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--critical); vertical-align: 2px; }
+.linkish.src-bad:hover { color: var(--fabric-b-ink); }
+
+/* ---------- Calm callouts on my pages ---------- */
+.set-why { background: #fff; border: 1px solid var(--line-2); border-left: 3px solid var(--warning); border-radius: 0 8px 8px 0; }
+.up-steps li.failed .up-detail { color: var(--ink); }
+.tm-banner { background: #fff; border-color: var(--line-2); }
+
+/* ---------- Tune rules ---------- */
+.tu-intro .pb > p, .tu-rule .pb > p { margin: 0; }
+.tu-intro .pb > p + p { margin-top: 6px; }
+.tu-rule .pb > p.note + p { margin-top: 4px; font-size: 14px; line-height: 1.5; color: var(--ink); }
+.nv-q { width: 240px; max-width: 100%; }
+.empty-row { display: flex; align-items: center; gap: 12px; color: var(--ink-2); }
+.empty-row .linkish { color: var(--ink); }
+
+/* ---------- API reference ---------- */
+/* Methods as small outlined pills, ink words; writing methods get a fabric-A edge instead of purple text. */
+.ad-m { display: inline-block; min-width: 50px; padding: 1px 6px; border: 1px solid var(--line); border-radius: 5px; text-align: center; color: var(--ink-2); background: #fff; }
+.ad-m.ad-post, .ad-m.ad-put, .ad-m.ad-patch { color: var(--ink); border-color: #c9bfe6; box-shadow: inset 2px 0 0 var(--fabric-a); }
+.ad-m.ad-delete { color: var(--ink); border-color: #ecc0b2; box-shadow: inset 2px 0 0 var(--critical); }

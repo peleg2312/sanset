@@ -39,11 +39,11 @@ func TestExportTarget(t *testing.T) {
 		LUNs: []LUN{{Key: "k1", Canonical: "naa.60000970000197600123533030303141"}, {Key: "k2", Canonical: "naa.60000970000197600123533030303142"}},
 		MP: []MPLun{
 			{LUNKey: "k1", Paths: []Path{
-				{State: "active", Adapter: "key-vim.host.FibreChannelHba-vmhba2", TargetWWPN: "50:00:09:73:00:30:00:01", Target: 0},
-				{State: "dead", Adapter: "key-vim.host.FibreChannelHba-vmhba2", TargetWWPN: "50:00:09:73:00:30:00:02", Target: 1}}},
+				{PathEnds: &PathEnds{State: "active", Adapter: "key-vim.host.FibreChannelHba-vmhba2", TargetWWPN: "50:00:09:73:00:30:00:01", Target: 0}},
+				{PathEnds: &PathEnds{State: "dead", Adapter: "key-vim.host.FibreChannelHba-vmhba2", TargetWWPN: "50:00:09:73:00:30:00:02", Target: 1}}}},
 			{LUNKey: "k2", Paths: []Path{
-				{State: "active", Adapter: "key-vim.host.FibreChannelHba-vmhba2", TargetWWPN: "50:00:09:73:00:30:00:02", Target: 1},
-				{State: "active", Adapter: "key-vim.host.FibreChannelHba-vmhba2", TargetWWPN: "50:00:09:73:00:30:00:03", Target: -1}}},
+				{PathEnds: &PathEnds{State: "active", Adapter: "key-vim.host.FibreChannelHba-vmhba2", TargetWWPN: "50:00:09:73:00:30:00:02", Target: 1}},
+				{PathEnds: &PathEnds{State: "active", Adapter: "key-vim.host.FibreChannelHba-vmhba2", TargetWWPN: "50:00:09:73:00:30:00:03", Target: -1}}}},
 		}}
 	inv := &Inventory{Hosts: map[string]*Host{"host-1": h}, VMs: map[string]*VM{}, DS: map[string]*Datastore{}}
 	b, err := Export(inv, "vc01", "", "")

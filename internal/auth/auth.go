@@ -497,6 +497,11 @@ func (l *LDAP) member(c conn, lg login, group string) (*ldap.Entry, error) {
 	res, err := c.Search(ldap.NewSearchRequest(l.cfg.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2, 10, false,
 		fmt.Sprintf("(&(objectClass=user)%s(memberOf:%s:=%s))", lg.filter, nestedMember, ldap.EscapeFilter(group)),
 		[]string{"displayName", "sAMAccountName"}, nil))
+	if ldap.IsErrorWithCode(err, ldap.LDAPResultSizeLimitExceeded) {
+		// 3 or more accounts share this name (duplicate UPNs): ambiguous,
+		// refused like 2 matches below, not reported as a directory error.
+		return nil, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("auth: membership search: %w", err)
 	}

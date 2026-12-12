@@ -1082,7 +1082,7 @@ export function PathObjects({ paths, selected }: { paths: PathRow[]; selected?: 
     if (p.UCSDomain) add(2, `${p.UCSDomain} FI-${p.FISide}`, fiLink(p.UCSDomain, p.FISide));
     if (p.Switch) add(3, `${p.Switch} ${p.SwitchPort}`, portLink(p.Switch, p.SwitchPort));
     for (const t of p.Targets ?? []) {
-      if (t.Zone && p.Fabric) add(4, t.Zone, objLink("mds-zone", { fabric: p.Fabric, vsan: p.VSAN ? String(p.VSAN) : undefined, name: t.Zone }));
+      if (t.Zone && p.Fabric) add(4, t.Zone, objLink("mds-zone", { fabric: p.Fabric, fsite: p.FabricSite || undefined, vsan: p.VSAN ? String(p.VSAN) : undefined, name: t.Zone }));
       if (t.Switch) add(3, `${t.Switch} ${t.SwitchPort}`, portLink(t.Switch, t.SwitchPort));
       if (t.FEPort && t.Array) {
         add(5, t.FEPort, pmaxPortHref(t.Array, t.FEPort));

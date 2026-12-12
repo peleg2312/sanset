@@ -107,8 +107,11 @@ func objPVC(ctx context.Context, s *Server, t *topology.Snapshot, q url.Values, 
 					Q: "max(namespace_avg_read_latency" + nsSel + ") / 1000"})
 		}
 	case r.VAST != nil && r.VAST.Cluster != "":
-		p.Facts = append(p.Facts, ObjFact{Label: "VAST cluster", Value: r.VAST.Cluster, Href: arrayHrefOf(r.VAST.Cluster)},
-			ObjFact{Label: "VAST " + r.VAST.Kind, Value: orBlank(r.VAST.Volume, r.VAST.Path)})
+		vf := ObjFact{Label: "VAST " + r.VAST.Kind, Value: orBlank(r.VAST.Volume, r.VAST.Path)}
+		if r.VAST.Kind == "block" && r.VAST.Volume != "" {
+			vf.Href = objHref("vast-volume", "cluster", r.VAST.Cluster, "volume", r.VAST.Volume)
+		}
+		p.Facts = append(p.Facts, ObjFact{Label: "VAST cluster", Value: r.VAST.Cluster, Href: objHref("vast-cluster", "cluster", r.VAST.Cluster)}, vf)
 	}
 	// How full it is (kubelet's numbers through Thanos, every 15 minutes).
 	pl := fmt.Sprintf("{instance=%q,namespace=%q,pvc=%q}", r.Cluster, r.Namespace, strings.TrimPrefix(r.Claim, r.Namespace+"/"))

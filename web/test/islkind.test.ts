@@ -9,7 +9,7 @@ test("port kinds", () => {
   assert.equal(isISL({ Port: "port-channel1", Mode: "F", Logins: [{}] }), false, "F port-channel to a UCS FI");
   assert.equal(isISL({ Port: "port-channel2", Mode: "TF", Logins: [] }), false, "TF port-channel with no login yet");
   assert.equal(isISL({ Port: "port-channel3", Mode: "", Logins: [{}, {}] }), false, "logins behind it: an FI");
-  assert.equal(isISL({ Port: "san-port-channel4", Mode: "" }), true, "no mode, no logins: as before");
+  assert.equal(isISL({ Port: "san-port-channel4", Mode: "" }), false, "no mode, no logins: not shown as an ISL (no E/TE evidence)");
   assert.equal(isISL({ Port: "fc1/5", Mode: "F", Logins: [{}] }), false);
 });
 
@@ -22,7 +22,7 @@ test("port-channel rows", () => {
   assert.equal(pcIsISL({ Name: "port-channel1", Members: [{ Port: "fc1/1" }] }, ports), false);
   assert.equal(pcIsISL({ Name: "port-channel9", Members: [{ Port: "fc1/1" }, { Port: "fc1/2" }] }, ports), false, "F members: to an FI");
   assert.equal(pcIsISL({ Name: "port-channel8", Members: [{ Port: "fc2/1" }] }, ports), true);
-  assert.equal(pcIsISL({ Name: "port-channel7", Members: null }, ports), true, "nothing known");
+  assert.equal(pcIsISL({ Name: "port-channel7", Members: null }, ports), false, "nothing known: not an ISL");
 });
 
 test("portKind: same rules as topology.PortKind", async () => {
@@ -35,7 +35,7 @@ test("portKind: same rules as topology.PortKind", async () => {
     [{ Port: "port-channel1", Mode: "F", State: "up", Logins: [{ Host: "esx1" }, { Host: "esx2" }] }, "fi"],
     [{ Port: "port-channel2", Mode: "", State: "up" }, "other", ["F", "F"]],
     [{ Port: "port-channel3", Mode: "", State: "up" }, "isl", ["TE", "--"]],
-    [{ Port: "san-port-channel 4", Mode: "--", State: "up" }, "isl"],
+    [{ Port: "san-port-channel 4", Mode: "--", State: "up" }, "other"],
     [{ Port: "fc1/5", Mode: "F", State: "up", Logins: [{ FI: "dom1/A" }] }, "fi"],
     [{ Port: "fc1/6", Mode: "NP", State: "up", Logins: [{ Host: "esx3" }] }, "core"],
     [{ Port: "fc1/7", Mode: "TNP", State: "trunking" }, "core"],

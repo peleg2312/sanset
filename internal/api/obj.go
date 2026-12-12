@@ -648,10 +648,12 @@ func objVerdictFrom(p *ObjPage) ObjVerdict {
 		v.Title = "Normal: nothing on it is near a limit or far from its usual."
 	default:
 		v.Tone = v.Lines[0].Tone
+		// One full stop: a line may already end in one (the SLO line).
+		text := strings.TrimSuffix(lowerFirst(v.Lines[0].Text), ".") + "."
 		if v.Tone == "crit" {
-			v.Title = "Not normal: " + lowerFirst(v.Lines[0].Text) + "."
+			v.Title = "Not normal: " + text
 		} else {
-			v.Title = "Worth a look: " + lowerFirst(v.Lines[0].Text) + "."
+			v.Title = "Worth a look: " + text
 		}
 	}
 	if len(v.Lines) > 6 {

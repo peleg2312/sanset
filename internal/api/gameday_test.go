@@ -138,6 +138,8 @@ func TestGameDaySimulated(t *testing.T) {
 			if sc.ID == "busy-neighbour" {
 				busyNeighbourVolumes(t, h, srv, sc, view, full)
 			}
+			pmaxGroupPage(t, h, sc, view, full)
+			lunLatencyChart(t, h, sc, view, full)
 			// The player's view names no answer (the network tab shows it all).
 			if view.Run.Scenario == sc.ID || !strings.HasPrefix(view.Run.Scenario, "case-") || view.Run.NAA != "" || len(view.Run.Vars) > 3 {
 				t.Errorf("%s: the player's run shows scenario %q, naa %q, vars %v", sc.ID, view.Run.Scenario, view.Run.NAA, view.Run.Vars)
@@ -193,6 +195,44 @@ func TestGameDaySimulated(t *testing.T) {
 				t.Errorf("POST in practice view: %d, want 403", rec.Code)
 			}
 		})
+	}
+}
+
+// pmaxGroupPage: a host I/O limit game's storage group page shows the key
+// clue, "Time over its host I/O limit", and the group's write response time
+// as the VM page's storage group step does (max(...) of one group).
+func pmaxGroupPage(t *testing.T, h http.Handler, sc gameday.Scenario, view gameView, full map[string]string) {
+	t.Helper()
+	want := map[string][2]float64{"the-ceiling": {88, 9}, "pm-greedy-device": {62, 10}}[sc.ID]
+	if want[0] == 0 {
+		return
+	}
+	var p ObjPage
+	if c := getH(t, h, "/api/obj/pmax-sg?array="+url.QueryEscape(full["pmax_array"])+"&sg="+url.QueryEscape(full["pmax_sg"]), map[string]string{practiceHeader: view.Run.ID}, &p); c != 200 {
+		t.Fatalf("%s: storage group page: %d", sc.ID, c)
+	}
+	if m := metricOf(p.Metrics, "over"); m == nil || m.Now == nil || *m.Now < want[0]-0.5 {
+		t.Errorf("%s: Time over its host I/O limit %+v, want %.0f%% (not nodata)", sc.ID, m, want[0])
+	}
+	if m := metricOf(p.Metrics, "wrt"); m == nil || m.Now == nil || *m.Now < want[1]-0.5 {
+		t.Errorf("%s: storage group write response time %+v, want %.0f ms", sc.ID, m, want[1])
+	}
+}
+
+// lunLatencyChart: the LUN's latency chart (max(...) of one LUN) reads the
+// game's LUN latency, as the diagnosis does.
+func lunLatencyChart(t *testing.T, h http.Handler, sc gameday.Scenario, view gameView, full map[string]string) {
+	t.Helper()
+	if sc.ID != "quiet-throttle" {
+		return
+	}
+	var resp struct{ Series map[string][]Series }
+	if c := getH(t, h, "/api/luns/"+full["naa"]+"/latency", map[string]string{practiceHeader: view.Run.ID}, &resp); c != 200 {
+		t.Fatalf("%s: LUN latency: %d", sc.ID, c)
+	}
+	w := resp.Series["write"]
+	if len(w) == 0 || len(w[0].Points) == 0 || w[0].Points[len(w[0].Points)-1][1] < 20 {
+		t.Errorf("%s: LUN latency chart write %+v, want the game's 21 ms", sc.ID, w)
 	}
 }
 

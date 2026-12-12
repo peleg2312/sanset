@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Rebuilds the guide's screenshots and slide deck, and optionally zips the guide.
+# Rebuilds the guide's screenshots, the offline guide page (from web/src/guide/content.ts) and the slide deck,
+# and optionally zips the guide.
 #   docs/guide/build/build.sh [BASE_URL] [ZIP_OUT]
 # BASE_URL: a running SANset with the demo estate (default http://127.0.0.1:8081; see docs/demo.md:
 #   bin/sanset-demo -out DIR, then DEMO_PW=x bin/sanset api -config DIR/config.yaml).
@@ -10,6 +11,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 guide="$(dirname "$here")"
 base="${1:-http://127.0.0.1:8081}"
 NODE_PATH="$(npm root -g)" node "$here/shots.cjs" "$base" "$guide/shots"
+node "$here/standalone.cjs" "$guide/index.html"
 python3 "$here/crops.py"
 NODE_PATH="${DECK_MODULES:?set DECK_MODULES to a node_modules with pptxgenjs, react, react-dom, react-icons, sharp}" \
   node "$here/deck.cjs" "$guide/sanset-overview.pptx"

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -36,6 +37,8 @@ func TestIdleRun(t *testing.T) {
 		{"I/O 31 days ago is idle", alFp(0), append(zeros(30), [2]float64{day(31), 120}), ioIdle, 31},
 		{"below the floor counts as none", alFp(0.4), [][2]float64{{day(1), 0.5}, {day(2), 0.2}}, ioShort, 3},
 		{"short history", alFp(0), zeros(5), ioShort, 6}, // a point covers the day before it
+		{"metric stopped 10 days ago is not idle", nil, zeros(40)[9:], ioNoData, 0},
+		{"NaN now and no points", alFp(math.NaN()), nil, ioNoData, 0},
 		{"gap stops the count", alFp(0), append(zeros(3), zeros(40)[10:]...), ioShort, 4},
 	}
 	for _, c := range cases {

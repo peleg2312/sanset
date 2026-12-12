@@ -166,13 +166,31 @@ func (c *Client) GetVersion(ctx context.Context) (Version, error) {
 // Arrays returns the configured arrays, or every array the server knows.
 func (c *Client) Arrays(ctx context.Context, apiVersion string) ([]string, error) {
 	if len(c.src.Unisphere.Arrays) > 0 {
-		return c.src.Unisphere.Arrays, nil
+		return c.configuredArrays(), nil
 	}
 	var out struct {
 		SymmetrixID []json.RawMessage `json:"symmetrixId"`
 	}
 	err := c.http.GetJSON(ctx, "/univmax/restapi/"+apiVersion+"/sloprovisioning/symmetrix", &out)
 	return arrayIDs(out.SymmetrixID), err
+}
+
+// configuredArrays are the arrays named in the config, in the same form the
+// server's own list gives them: trimmed, a serial written without its leading
+// zeros ("197900123") given back its 12 digits, so a hand-typed list keys
+// every metric and topology row the way the other sources do.
+func (c *Client) configuredArrays() []string {
+	out := make([]string, 0, len(c.src.Unisphere.Arrays))
+	for _, a := range c.src.Unisphere.Arrays {
+		if a = strings.TrimSpace(a); a == "" {
+			continue
+		}
+		if len(a) < 12 && strings.Trim(a, "0123456789") == "" {
+			a = strings.Repeat("0", 12-len(a)) + a
+		}
+		out = append(out, a)
+	}
+	return out
 }
 
 // arrayIDs reads the array list: "000197900049", or a number (197900049,

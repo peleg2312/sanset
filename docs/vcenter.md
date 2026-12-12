@@ -147,17 +147,17 @@ sansim's meter counting every call, budget 5 calls/s per vCenter, all 14 at once
 |---|---|---|
 | | Before (2026-12-10 morning) | Now |
 |---|---|---|
-| Steady 5-minute cycle, calls per vCenter | 45–167 (2 `WaitForUpdatesEx` + 43–165 `QueryPerf`) | 8 (2 `WaitForUpdatesEx` + 6 `QueryPerf`, one at a time; see "Least load on vCenter" below) |
-| Calls per minute, steady | 9–33 | 1.6 |
-| First cycle, calls per vCenter | 69–193 | 29–30 (1 `RetrieveServiceContent`, 1 `Login`, 1 view, 2 collectors, 2 filters, 13–14 `WaitForUpdatesEx`, 1 `RetrievePropertiesEx`, 2 `QueryOptions`, 6 `QueryPerf`) |
+| Steady 5-minute cycle, calls per vCenter | 45–167 (2 `WaitForUpdatesEx` + 43–165 `QueryPerf`) | 14–15 (2 `WaitForUpdatesEx` + 11–12 `QueryPerf`, 250 a call, one at a time, + 1 `QueryEvents`; 13–14 with `vcenter.events: false`; see "Least load on vCenter" below) |
+| Calls per minute, steady | 9–33 | 2.8–3.0 |
+| First cycle, calls per vCenter | 69–193 | 35–37 (1 `RetrieveServiceContent`, 1 `Login`, 1 view, 2 collectors, 2 filters, 13–14 `WaitForUpdatesEx`, 1 `RetrievePropertiesEx`, 2 `QueryOptions`, 11–12 `QueryPerf`, 1 `QueryEvents`) |
 | Answer bytes, steady cycle per vCenter | 14–17 MB | 2.7–3.3 MB (gzip) |
 | Answer bytes, first cycle per vCenter | 295–358 MB | 11–14 MB (gzip) |
 | Request bytes, steady cycle per vCenter | ~3 MB | ~3 MB (the metric ids of every entity; vCenter is not known to take gzip requests) |
-| All 14 at once, steady / first | 34 s / 91–114 s | 13 s / 81–93 s, one call at a time per vCenter (the first read is CPU on the test machine: 14 fakes building and compressing 4 GB of multipath XML) |
+| All 14 at once, steady / first | 34 s / 91–114 s | 19 s / 81–117 s, one call at a time per vCenter (the first read is CPU on the test machine: 14 fakes building and compressing 4 GB of multipath XML) |
 | Logins after the first | 0 | 0 |
 
 Samples are identical before and after (587,740 per cycle at site scale with today's counters). The number of `QueryPerf` calls is now
-about `entities / 500` (VMs and hosts together): 6 for a 2,700-VM vCenter, asked one at a time, whatever `vpxd.stats.maxQueryMetrics`
+about `entities / 250` (VMs and hosts together): 12 for a 2,700-VM vCenter, asked one at a time, whatever `vpxd.stats.maxQueryMetrics`
 is set to. In the collector the 14 vCenters start 5 s apart (45 s, 50 s ... 110 s after the boundary), so they never
 start in the same second. vCenter reads real-time data from the hosts' own memory, so the cost on vCenter is small;
 SANset never asks for historical intervals.
@@ -173,9 +173,17 @@ The goal is the least struggle for vCenter and its API, not the fewest calls. Wh
   `QueryAvailablePerfMetric`).
 - **Real time only.** Interval 20 s, from the end of the last stored 5 minutes to now (15 samples). vCenter reads
   these from the hosts' memory; SANset never asks historical intervals, so the vCenter database is never queried.
-- **One call at a time, moderate size.** At most one SANset QueryPerf in vCenter at any moment, of up to 500 VMs
-  and hosts (about 3 MB before gzip). vpxd builds each answer whole in memory, so smaller answers asked in turn keep
-  its peak memory and threads low. 1,000 a call (3 calls) was tried and left: twice the answer for two calls saved.
+- **One call at a time, moderate size.** At most one SANset QueryPerf in vCenter at any moment, of up to 250 VMs
+  and hosts and 4,000 metric ids (about 1.5 MB before gzip). vpxd builds each answer whole in memory, so smaller
+  answers asked in turn keep its peak memory and threads low. 250 follows VMware's guide for large-scale performance
+  retrieval (moderate batches, neither one entity per call nor one giant call) and stays under the 256 real-time
+  entities a call that Telegraf's vSphere input uses as the vCenter 6.5+ limit, so no vCenter version refuses a batch
+  for its size. 500 (8 calls) and 1,000 (5 calls) a call were tried and left: fewer calls, but bigger answers held
+  in vpxd memory. Steady cycle: 2 `WaitForUpdatesEx` + 12 `QueryPerf`, max 1 at once.
+- **Ways looked at and not taken (2026-12-12).** vStats REST (`/api/stats`): Technology Preview, and it needs
+  acquisition specs created in vCenter, a write. Historical intervals (5 min rollups): read from the vCenter database,
+  the expensive path. Asking ESXi hosts directly: SANset reads ESX through vCenter only. A faster poll than 20 s:
+  real-time refresh is 20 s, so it would only repeat data.
 - **Backs off by itself.** A call slower than 10 s halves the batch from the next cycle; a failed or 60 s call is
   split and asked again (at most 8 a cycle, never on login or network errors); a busy answer slows the whole source
   (docs/source-load.md).
@@ -234,6 +242,29 @@ source starts (Aria's object count drops); it settles by itself.
 
 Series: about 20 per powered-on VM (plus 4 per extra disk) and ~40 per host. A site read only by vCenter has ~0.9M
 VM series instead of Aria's ~0.5M; `per_disk: false` saves the per-disk ones.
+
+## vCenter 7, 8 and 9 (2026-12-12)
+
+Gilad's vCenters are mostly 7.0 and 8.0, moving to 9.0. The collector needs no setting per version:
+
+- **API version.** SANset reads `AboutInfo.apiVersion` before signing in and speaks that version (6.7.3, 7.0.3.0,
+  8.0.3.0, 9.0.0.0), capped at the newest the built-in govmomi knows (9.1.0.0 today). A newer vCenter (9.2+) is
+  asked in 9.1, which it still answers, so it never sends object types the decoder cannot read.
+- **Same calls on all.** `WaitForUpdatesEx`, `RetrievePropertiesEx`, `QueryPerf` (real-time, 20 s) and the property
+  paths SANset reads are the same in 7, 8 and 9 (SOAP / vim25 is still the full API in 9.0). Only `nvmeTopology`
+  (NVMe-oF controllers) is asked on 7.0+, never on 6.7.
+- **Counters by name.** Counter ids are read from `PerformanceManager.perfCounter` on each vCenter and matched by
+  name (`disk.totalReadLatency.average` ...), never hard-coded, so ids that differ between versions do not matter.
+- **Load advice is the same.** Real-time data comes from the hosts' memory on all three; 250 entities a call, one at a
+  time, no historical intervals.
+- **Sign-in.** Username and password through the session manager (SSO / LDAP or AD-over-LDAP identity source).
+  9.0 removed Integrated Windows Authentication (direct AD join); SANset never used it. Use a read-only role user.
+- **TLS.** 8.0 U3 and 9.0 have TLS profiles (`COMPATIBLE`, `NIST_2024`: TLS 1.2 with AES-GCM ECDHE suites, or 1.3).
+  SANset offers TLS 1.2 and 1.3 with those suites by default; `tls_legacy` only for old gear.
+- **Not used:** the VI/JSON API (8.0 U1+). It runs the same vpxd work as SOAP and 7.0 lacks it; SOAP with gzip
+  answers works on all three.
+- **Tested:** the fake vCenters answer as 8.0.3, 7.0.3, 6.7.0 and 9.0.0 in turn (full-scale test covers all four);
+  `TestSpeakVersion` checks the version cap.
 
 ## Simulator
 

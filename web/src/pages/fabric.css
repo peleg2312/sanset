@@ -44,9 +44,9 @@
 /* Cells shrink to fit the card (17 px at most), so a 48-port module never scrolls sideways at laptop width. */
 .fz-pmrow { display: grid; grid-template-columns: 34px repeat(48, minmax(9px, 17px)); gap: 2px; margin-bottom: 2px; align-items: center; }
 .fz-pmrow > span:first-child { font-size: 11.5px; color: var(--muted); }
-.fz .pc { width: 17px; height: 17px; font-size: 9px; border-radius: 3px; color: #8d8499; background: #efeaf1; transition: transform .12s, box-shadow .12s; position: relative; }
-.fz button.pc { all: unset; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 100%; max-width: 17px; height: auto; aspect-ratio: 1; font-size: 9px; border-radius: 3px; color: var(--ink-2); background: #efeaf1; cursor: pointer; transition: transform .12s, box-shadow .12s; position: relative; }
-.fz .pc:hover, .fz button.pc:focus-visible { transform: scale(1.35); z-index: 2; box-shadow: 0 2px 6px rgba(30,27,46,.25); }
+.fz .pc { width: 17px; height: 17px; font-size: 9px; border-radius: 3px; color: #8d8499; background: #efeaf1; transition: transform .14s cubic-bezier(.2,.7,.2,1); position: relative; }
+.fz button.pc { all: unset; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 100%; max-width: 17px; height: auto; aspect-ratio: 1; font-size: 9px; border-radius: 3px; color: var(--ink-2); background: #efeaf1; cursor: pointer; transition: transform .14s cubic-bezier(.2,.7,.2,1); position: relative; }
+.fz .pc:hover, .fz button.pc:focus-visible { transform: scale(1.3); z-index: 2; box-shadow: 0 0 0 1.5px var(--ink); }
 .fz button.pc:focus-visible { outline: 2px solid #e4572e; }
 .fz .pc.busy { background: #f5dfb7; color: var(--ink-2); }
 .fz .pc.drain { background: #e8a25c; color: var(--ink); }
@@ -116,8 +116,8 @@
 .fz-expl { margin: 0; padding: 10px 14px 12px 30px; display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; color: var(--ink-2); }
 
 /* Heatmap. */
-.fz-heat .hc { height: 22px; transition: transform .12s, box-shadow .12s, filter .12s; position: relative; }
-.fz-heat .hc:hover { transform: scale(1.18); z-index: 2; box-shadow: 0 2px 8px rgba(30,27,46,.25); }
+.fz-heat .hc { height: 22px; position: relative; }
+.fz-heat .hc:hover { z-index: 2; outline: 1.5px solid var(--ink); outline-offset: 1px; }
 .fz-heat .hc.on { outline: 2px solid var(--ink); outline-offset: 1px; z-index: 3; animation: fz-pick .22s ease-out; }
 @keyframes fz-pick { from { transform: scale(1.35); } to { transform: none; } }
 .fz-heat .hy { font-size: 12.5px; transition: color .12s; }
@@ -661,3 +661,8 @@ details.imp-caveat p { margin: 4px 0 0; }
 .fz-swrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .fz-swrow > small { font-size: 12px; color: var(--muted); }
 .fz-card .fz-facts-line { margin-top: auto; padding-top: 6px; border-top: 1px solid var(--line-2); }
+/* Heatmap footer: count left, hint muted, one "Show 5 more" on the right. */
+.hx-foot { display: flex; align-items: center; gap: 14px; padding: 10px 14px; border-top: 1px solid var(--line-2); font-size: 13px; }
+.hx-foot-n { color: var(--ink); white-space: nowrap; }
+.hx-foot-hint { color: var(--muted); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hx-foot .btn { flex: none; }

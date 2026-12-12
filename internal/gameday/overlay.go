@@ -154,15 +154,22 @@ func aggCovers(q string, labels map[string]string) (covers, single bool) {
 	eq := true
 	for _, m := range reMatcher.FindAllStringSubmatch(q, -1) {
 		k := m[1]
+		if _, svm := labels["svm"]; k == "vserver" && svm {
+			k = "svm" // Harvest's older name for the SVM label
+		}
 		v, ok := labels[k]
-		if k == "__name__" || !ok && (k == "instance" || k == "job") {
+		// instance and job say where a series came from; the SVM is implied
+		// by the cluster and volume a rule without one names
+		if k == "__name__" || !ok && (k == "instance" || k == "job" || k == "svm" || k == "vserver") {
 			continue
 		}
-		if !ok || !(matcher{op: m[2], val: unquoteProm(m[3])}).match(v) {
+		val := unquoteProm(m[3])
+		if !ok || !(matcher{op: m[2], val: val}).match(v) {
 			return false, false
 		}
 		seen[k] = true
-		eq = eq && m[2] == "="
+		// one value asked with =~ (id=~"SG_CL-003") is the same as =
+		eq = eq && (m[2] == "=" || m[2] == "=~" && literalRE(val))
 	}
 	if len(seen) == 0 || len(labels)-len(seen) > 1 {
 		return false, false
@@ -175,6 +182,12 @@ func aggCovers(q string, labels map[string]string) (covers, single bool) {
 		}
 	}
 	return true, eq
+}
+
+// literalRE: a regex matcher's value that matches one string only (no
+// metacharacters other than escaped ones: "SG_CL-003", "v1\.0").
+func literalRE(v string) bool {
+	return regexp.QuoteMeta(strings.ReplaceAll(v, `\`, "")) == v || regexp.QuoteMeta(v) == v
 }
 
 // memberKeys are the labels that name one member of a parent (a pool's
@@ -363,13 +376,45 @@ func counterScale(q, metric string, since time.Duration) float64 {
 	if d > 15*time.Minute {
 		in = min(d, max(since, 15*time.Minute))
 	}
+	var s float64
 	switch {
 	case strings.HasSuffix(head, "irate("), strings.HasSuffix(head, "rate("):
-		return in.Seconds() / d.Seconds() / 900
+		s = in.Seconds() / d.Seconds() / 900
 	case strings.HasSuffix(head, "increase("):
-		return in.Seconds() / 900
+		s = in.Seconds() / 900
+	default:
+		return 1
 	}
-	return 1
+	// A sum of steps over a longer window, sum_over_time((increase(m[15m])
+	// ...)[W:15m]) (the top ports over 1h or 24h): it holds one step per
+	// 15 minutes the rule has run in W, like increase(m[W]) does.
+	if sub := sumSubquery(head, rest[c+1:]); sub > 0 {
+		s *= min(sub, max(since, 15*time.Minute)).Seconds() / 900
+	}
+	return s
+}
+
+// sumSubquery: the window W when the counter's read sits inside
+// sum_over_time(...[W:step]) (head is the query before the metric, tail
+// after its own range), or 0.
+func sumSubquery(head, tail string) time.Duration {
+	f := strings.LastIndex(head, "_over_time(")
+	if f < 3 || head[f-3:f] != "sum" {
+		return 0
+	}
+	o, c := strings.Index(tail, "["), strings.Index(tail, "]")
+	if o < 0 || c < o {
+		return 0
+	}
+	win, _, ok := strings.Cut(tail[o+1:c], ":")
+	if !ok {
+		return 0
+	}
+	d, err := parseWindow(win)
+	if err != nil {
+		return 0
+	}
+	return d
 }
 
 // parseWindow reads a PromQL duration: Go's units plus d, w and y.

@@ -349,3 +349,6 @@ tr.src-picked > td { box-shadow: inset 0 -2px 0 var(--fabric-a); }
 .br-counts a:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 .br-counts b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .br-todo { background: #fff; border: 1px solid var(--line-2); }
+/* Balanced top row (Dec 12): the main column holds Needs you now and Inventory risks, sized by their content. */
+.hm-main { contain: none; min-height: 0; gap: 16px; }
+.hm-main > .pn { max-height: none; }

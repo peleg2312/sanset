@@ -84,7 +84,7 @@ func EveryFrom(ctx context.Context, name string, interval, offset time.Duration,
 	if now {
 		cctx, cancel := context.WithTimeout(ctx, deadline)
 		t0 := time.Now()
-		err := job(cctx, wallNow())
+		err := Recover(job)(cctx, wallNow())
 		cancel()
 		record(err, time.Since(t0).Round(time.Millisecond))
 	}
@@ -239,7 +239,9 @@ func (b *Breaker) Record(now time.Time, err error) {
 	if b.cur == 0 {
 		b.cur = b.Cooldown
 	} else {
-		b.cur = min(b.cur*2, b.MaxCooldown)
+		// A cooldown that starts above MaxCooldown (an hourly job: its
+		// cooldown is its interval) never shrinks on the next failure.
+		b.cur = min(b.cur*2, max(b.MaxCooldown, b.Cooldown))
 	}
 	b.openUntil = now.Add(b.cur)
 	if b.OnChange != nil {

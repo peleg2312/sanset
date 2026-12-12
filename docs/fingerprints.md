@@ -10,7 +10,7 @@ already stores, so there are no extra source calls.
   Job: `fingerprints` in `internal/collector/fingerprints.go`.
 - API: `GET /api/fingerprints?kind=&site=&q=&type=&offset=&limit=` (ranked list, types) and
   `GET /api/fingerprints/{kind}/{system}/{id}` (fingerprint, baseline, contributions, change points,
-  looks-alike). MCP tool `workload_changes`. UI: Performance > Workload changes (`/workload`).
+  looks-alike). MCP tool `workload_changes`. UI: Why slow > Workload changes (`/workload`).
 - Config: `collector.fingerprints` (docs/config.md).
 
 ## Objects and data

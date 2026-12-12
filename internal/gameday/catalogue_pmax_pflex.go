@@ -32,6 +32,12 @@ var pmaxPflexCauses = []Choice{
 	{"pf-disk", "One slow disk in the PowerFlex pool"},
 }
 
+// added: the rule's series is put in when the source has none.
+func added(r Rule) Rule {
+	r.Add = true
+	return r
+}
+
 // PowerMax rules on the player's storage group, on one device and on the array.
 func pmGroup(metric string, v float64) Rule {
 	return Rule{Metric: "sanset_powermax_storage_group_" + metric, Labels: map[string]string{"array": "{{pmax_array}}", "id": "{{pmax_sg}}"}, Value: v}
@@ -105,7 +111,7 @@ func pmCeiling(x float64) []Rule {
 		{Metric: "sanset_powermax_storage_group_host_mbs", Labels: g, Factor: x},
 		{Metric: "sanset_powermax_storage_group_mb_read", Labels: g, Factor: x},
 		{Metric: "sanset_powermax_storage_group_mb_written", Labels: g, Factor: x},
-		pmGroup("host_io_limit_percent_time_exceeded", 88),
+		added(pmGroup("host_io_limit_percent_time_exceeded", 88)), // Unisphere sends no series for a group without a limit
 		pmGroup("write_response_time", 9),
 		pmGroup("read_response_time", 6),
 	}, of("vm_iops", vmFlatIOPS(x*0.6, x*0.4, 16)))
@@ -148,7 +154,7 @@ var pmaxPflexGames = []Scenario{
 				sgOf("host_ios", 1.245), sgOf("host_reads", 0.62), sgOf("host_writes", 0.625),
 				// MB/s up by the device's (16 KB a write or read)
 				{Metric: "sanset_powermax_storage_group_host_mbs", Labels: map[string]string{"array": "{{pmax_array}}", "id": "{{pmax_sg}}"}, Value: 0.5 * 16 / 1024, Of: "pmax_sg_iops", Plus: true},
-				pmGroup("host_io_limit_percent_time_exceeded", 62),
+				added(pmGroup("host_io_limit_percent_time_exceeded", 62)), // no series for a group without a limit
 				pmGroup("write_response_time", 10),
 				pmGroup("read_response_time", 7),
 				from(port("sanset_mds_port_crc_errors_total", "{{other_switch}}", "{{other_port}}", 5), -2*time.Hour),

@@ -287,7 +287,11 @@ type itlAcc struct {
 
 // ITLState is what the collector keeps between ITL reads of one switch.
 type ITLState struct {
-	prev     map[string]ITLStat
+	// prev: the last totals per ITL, without the ITL's strings (the key
+	// has them): ~125k ITLs on the switches read port by port at full
+	// scale, 350 bytes each as whole ITLStats.
+	prev     map[string]itlPrev
+	ports    map[string]string    // one copy of each port name
 	prevAt   map[string]time.Time // per port: when its rows were last read
 	paths    map[PathKey]*itlAcc
 	itls     map[string]*itlAcc
@@ -319,8 +323,39 @@ type itlRow struct {
 	d itlDelta
 }
 
+// itlPrev is what diffITL needs of the last read of an ITL, and its port.
+type itlPrev struct {
+	port                                     string
+	readIOs, writeIOs, readTimed, writeTimed float64
+	readECT, writeECT, readDAL, writeDAL     float64
+	readBytes, writeBytes, aborts, failures  float64
+	hostDelay, arrayDl, writeSeqs            float64
+}
+
+func prevOf(s ITLStat, port string) itlPrev {
+	return itlPrev{port: port, readIOs: s.ReadIOs, writeIOs: s.WriteIOs, readTimed: s.ReadTimed, writeTimed: s.WriteTimed,
+		readECT: s.ReadECTUs, writeECT: s.WriteECTUs, readDAL: s.ReadDALUs, writeDAL: s.WriteDALUs,
+		readBytes: s.ReadBytes, writeBytes: s.WriteBytes, aborts: s.Aborts, failures: s.Failures,
+		hostDelay: s.HostDelayUs, arrayDl: s.ArrayDlUs, writeSeqs: s.WriteSeqs}
+}
+
+// stat is the totals as an ITLStat (counters only) for diffITL.
+func (p itlPrev) stat() ITLStat {
+	return ITLStat{Port: p.port, ReadIOs: p.readIOs, WriteIOs: p.writeIOs, ReadTimed: p.readTimed, WriteTimed: p.writeTimed,
+		ReadECTUs: p.readECT, WriteECTUs: p.writeECT, ReadDALUs: p.readDAL, WriteDALUs: p.writeDAL,
+		ReadBytes: p.readBytes, WriteBytes: p.writeBytes, Aborts: p.aborts, Failures: p.failures,
+		HostDelayUs: p.hostDelay, ArrayDlUs: p.arrayDl, WriteSeqs: p.writeSeqs}
+}
+
+// rankable: the row can be picked by PickITLs (it has timed I/O at
+// itlMinIOPS or more). Only these, and the ITLs already kept, are kept in
+// the round: an idle ITL can never be picked.
+func (d itlDelta) rankable() bool {
+	return d.ECTMs() != nil && d.Secs > 0 && d.IOs/d.Secs >= itlMinIOPS
+}
+
 func newITLState() *ITLState {
-	return &ITLState{prev: map[string]ITLStat{}, prevAt: map[string]time.Time{}, paths: map[PathKey]*itlAcc{}, itls: map[string]*itlAcc{},
+	return &ITLState{prev: map[string]itlPrev{}, ports: map[string]string{}, prevAt: map[string]time.Time{}, paths: map[PathKey]*itlAcc{}, itls: map[string]*itlAcc{},
 		itlRow: map[string]ITLStat{}, keep: map[string]time.Time{}, rung: map[string]int{}, rungAt: map[string]time.Time{}}
 }
 
@@ -608,8 +643,13 @@ func (col *Collector) foldITL(rows []ITLStat, at time.Time, port string) []metri
 		seen[k] = true
 		p := pathOf(r)
 		active[p] += r.Active
-		prev, ok := st.prev[k]
-		st.prev[k] = r
+		pn, ok := st.ports[r.Port]
+		if !ok {
+			pn = r.Port
+			st.ports[pn] = pn
+		}
+		pv, ok := st.prev[k]
+		st.prev[k] = prevOf(r, pn)
 		if !ok {
 			// First sight: no difference yet (the totals may cover days).
 			// The path still gets a sample, so it is listed.
@@ -626,8 +666,10 @@ func (col *Collector) foldITL(rows []ITLStat, at time.Time, port string) []metri
 			pAt = st.prevAt[""]
 		}
 		secs := at.Sub(pAt).Seconds()
-		d := diffITL(prev, r, secs)
-		st.round = append(st.round, itlRow{r, d})
+		d := diffITL(pv.stat(), r, secs)
+		if _, kept := st.keep[k]; kept || d.rankable() {
+			st.round = append(st.round, itlRow{r, d})
+		}
 		a := st.paths[p]
 		if a == nil {
 			a = &itlAcc{}
@@ -647,7 +689,7 @@ func (col *Collector) foldITL(rows []ITLStat, at time.Time, port string) []metri
 	}
 	// ITLs gone from a read of the same scope are forgotten.
 	for k, r := range st.prev {
-		if !seen[k] && (port == "" || r.Port == port) && rows != nil {
+		if !seen[k] && (port == "" || r.port == port) && rows != nil {
 			delete(st.prev, k)
 		}
 	}
@@ -698,15 +740,19 @@ func (col *Collector) finishITLRound(now time.Time) []metrics.Sample {
 		}
 	}
 	var out []metrics.Sample
-	byKey := make(map[string]itlRow, len(st.round))
-	for _, r := range st.round {
-		byKey[r.s.Key()] = r
+	byKey := make(map[string]int, len(st.keep))
+	for i := range st.round {
+		k := st.round[i].s.Key()
+		if _, ok := st.keep[k]; ok {
+			byKey[k] = i
+		}
 	}
 	for k := range st.keep {
-		r, ok := byKey[k]
+		i, ok := byKey[k]
 		if !ok {
 			continue
 		}
+		r := &st.round[i]
 		acc := st.itls[k]
 		if acc == nil {
 			// Picked now: its first difference starts its counter.
@@ -737,15 +783,15 @@ func PickITLs(rows []itlRow, top int) []string {
 		ect float64
 	}
 	var c []cand
-	groups := map[string][]itlRow{}
-	for _, r := range rows {
-		e := r.d.ECTMs()
-		if e == nil || r.d.Secs <= 0 || r.d.IOs/r.d.Secs < itlMinIOPS {
+	groups := map[string][]int{} // indexes into rows (not copies: a round holds ~100k rows)
+	for i := range rows {
+		r := &rows[i]
+		if !r.d.rankable() {
 			continue
 		}
-		c = append(c, cand{r.s.Key(), *e})
+		c = append(c, cand{r.s.Key(), *r.d.ECTMs()})
 		g := r.s.Proto + "|" + r.s.Side + "|" + strconv.Itoa(r.s.VSAN) + "|" + r.s.Initiator + "|" + r.s.LUN
-		groups[g] = append(groups[g], r)
+		groups[g] = append(groups[g], i)
 	}
 	sort.Slice(c, func(i, j int) bool { return c[i].ect > c[j].ect || c[i].ect == c[j].ect && c[i].k < c[j].k })
 	var out []string
@@ -768,15 +814,15 @@ func PickITLs(rows []itlRow, top int) []string {
 			continue
 		}
 		ects := make([]float64, len(rs))
-		for i, r := range rs {
-			ects[i] = *r.d.ECTMs()
+		for i, j := range rs {
+			ects[i] = *rows[j].d.ECTMs()
 		}
 		for i := range rs {
 			others := append(append([]float64(nil), ects[:i]...), ects[i+1:]...)
 			med := median(others)
 			if Imbalanced(ects[i], med) {
-				for _, s := range rs {
-					if k := s.s.Key(); !seen[k] && len(out) < 2*top {
+				for _, j := range rs {
+					if k := rows[j].s.Key(); !seen[k] && len(out) < 2*top {
 						seen[k] = true
 						out = append(out, k)
 					}

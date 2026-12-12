@@ -108,6 +108,8 @@ export type PortErrTrend = {
 };
 export type OpticsForecastResp = {
   Optics: OpticTrend[]; Errors: PortErrTrend[]; Fitted: number; Notes: string[] | null; At: string;
+  /** Why there are no rows yet (too little history to fit); HistoryDays: the longest history found. */
+  Note?: string; ErrorsNote?: string; HistoryDays: number;
   Settings: { days: number; min_days: number; min_drop_db: number; horizon_days: number; error_growth: number; min_errors: number };
 };
 

@@ -83,3 +83,37 @@ func TestPerfSourceIn(t *testing.T) {
 		t.Errorf("validate: %v", err)
 	}
 }
+
+// Every Unisphere set to poll and no receiver: the collector writes no
+// perf-source series (telcycle.go), so every array read "not read yet".
+// Telemetry is off: the answer says so (the page hides the table) and the
+// arrays that were read are "poll", not unread.
+func TestTelemetryOffInPollMode(t *testing.T) {
+	e := demo.Build(demo.Full)
+	var srcs []config.Source
+	for _, n := range []string{"unis01", "unis02", "unis03", "unis04", "unis05"} {
+		srcs = append(srcs, config.Source{Name: n, Type: config.TypeUnisphere})
+	}
+	srv := &Server{Metrics: &VMClient{Direct: &demo.Metrics{E: e}}, Sources: srcs}
+	r := srv.loadTelemetry(context.Background())
+	if len(r.Rows) == 0 {
+		t.Fatal("no rows: the demo reads arrays")
+	}
+	if !r.Off {
+		t.Errorf("telemetry not off: %+v", r.Counts)
+	}
+	if r.Counts["unread"] != 0 {
+		t.Errorf("%d arrays not read yet in poll mode: %v", r.Counts["unread"], r.Counts)
+	}
+	for _, x := range r.Rows {
+		if x.Mode == "poll" && x.Via == "" {
+			t.Errorf("row %+v", x)
+		}
+	}
+	// One server on telemetry: the table is in use.
+	srcs[1].Unisphere.PerfSource = "telemetry"
+	srv = &Server{Metrics: &VMClient{Direct: &demo.Metrics{E: e}}, Sources: srcs}
+	if r := srv.loadTelemetry(context.Background()); r.Off && len(r.Rows) > 0 {
+		t.Error("off with a telemetry server")
+	}
+}

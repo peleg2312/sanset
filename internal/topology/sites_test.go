@@ -183,9 +183,15 @@ func TestSiteFabricZonesRead(t *testing.T) {
 			if !r.ZonesRead || len(r.Targets) != 1 {
 				t.Errorf("maof/A hop %+v: want zones read and one target", r)
 			}
+			if r.FabricSite != "maof" { // zone links carry it (fsite): each site has its own fabric A
+				t.Errorf("maof/A hop FabricSite %q, want maof", r.FabricSite)
+			}
 		case hba2:
 			if r.Switch != "mds-b1" || r.ZonesRead {
 				t.Errorf("fn/B hop %+v: zones of fn's fabric B were not read", r)
+			}
+			if r.FabricSite != "fn" {
+				t.Errorf("fn/B hop FabricSite %q, want fn", r.FabricSite)
 			}
 		}
 	}

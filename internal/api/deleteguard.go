@@ -90,7 +90,14 @@ func (s *Server) ontapLUNs(ctx context.Context, serials []string) (map[string]na
 			lab[l["serial_hex"]+"\x00"+naKeyStr(l["cluster"], l["svm"], l["volume"], l["lun"])] = true
 		}
 		var vols []string
+		// Two clusters can hold a LUN with one serial (a SnapMirror or SVM-DR
+		// copy keeps it): go in key order so the one kept is the same every time.
+		keys := make([]string, 0, len(lab))
 		for k := range lab {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
 			sr, key, _ := strings.Cut(k, "\x00")
 			p := strings.SplitN(key, "/", 4)
 			if len(p) != 4 {

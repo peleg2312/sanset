@@ -22,6 +22,13 @@ import (
 // minutes apart inside one 5-minute bucket, and returns the second cycle.
 func directCycle(t *testing.T, e *Estate, idx int, t0 time.Time) (ontaprest.Result, *ontaprest.Client) {
 	t.Helper()
+	_, r, c := directCycles(t, e, idx, t0)
+	return r, c
+}
+
+// directCycles is directCycle that also returns the first cycle.
+func directCycles(t *testing.T, e *Estate, idx int, t0 time.Time) (ontaprest.Result, ontaprest.Result, *ontaprest.Client) {
+	t.Helper()
 	clock := t0
 	old := ontapRestNow
 	ontapRestNow = func() time.Time { return clock }
@@ -43,7 +50,8 @@ func directCycle(t *testing.T, e *Estate, idx int, t0 time.Time) (ontaprest.Resu
 	c.SetClock(func() time.Time { return clock })
 	col := ontaprest.NewCollector(c)
 	ctx := context.Background()
-	if _, err := col.Cycle(ctx, clock); err != nil {
+	r0, err := col.Cycle(ctx, clock)
+	if err != nil {
 		t.Fatalf("first cycle: %v", err)
 	}
 	clock = t0.Add(2 * time.Minute)
@@ -51,7 +59,34 @@ func directCycle(t *testing.T, e *Estate, idx int, t0 time.Time) (ontaprest.Resu
 	if err != nil {
 		t.Fatalf("second cycle: %v", err)
 	}
-	return r, c
+	return r0, r, c
+}
+
+// TestONTAPRestClaimsPerfOnlyWithRates: the first cycle only sets the
+// counter base, so its marker must not claim perf (that would hide Harvest's
+// numbers for a cycle after every start or failover); the second, with
+// rates, claims it.
+func TestONTAPRestClaimsPerfOnlyWithRates(t *testing.T) {
+	r0, r1, _ := directCycles(t, New(Small, 1), 0, time.Date(2026, 12, 10, 10, 5, 30, 0, time.UTC))
+	kinds := func(r ontaprest.Result) string {
+		for _, s := range r.State {
+			if s.Name != "sanset_ontap_direct_info" {
+				continue
+			}
+			for _, l := range s.Labels {
+				if l.Name == "kinds" {
+					return l.Value
+				}
+			}
+		}
+		return "<no marker>"
+	}
+	if k := kinds(r0); strings.Contains(k, "perf") || !strings.Contains(k, "inventory") {
+		t.Errorf("first cycle (no rates, %d samples) claims %q", len(r0.Samples), k)
+	}
+	if k := kinds(r1); !strings.Contains(k, "perf") || len(r1.Samples) == 0 {
+		t.Errorf("second cycle (%d samples) claims %q, want perf", len(r1.Samples), k)
+	}
 }
 
 // looseLIF: compare fcp_lif_* by SVM and LIF only. The Harvest fake's

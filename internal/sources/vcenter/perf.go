@@ -22,7 +22,7 @@ import (
 // Real-time performance (interval 20 s): vCenter keeps about an hour of it
 // and reads it from the hosts on request. Only the counters below, only for
 // powered-on VMs and connected hosts, in big batches (VMs and hosts
-// together, up to 500 entities and 8,000 metric ids a call), one call at a
+// together, up to 250 entities and 4,000 metric ids a call), one call at a
 // time. vpxd.stats.maxQueryMetrics limits queries vCenter answers from its
 // database (historical intervals), not real-time ones; it is still read, and
 // a batch vCenter refuses for its size drops the batch size to it at once
@@ -111,14 +111,15 @@ const unlimitedCap = 1024
 
 // RealtimeMaxMetrics is SANset's own cap of metric ids per real-time
 // QueryPerf (an "*" instance counts once), and RealtimeMaxEntities its cap
-// of VMs and hosts per call: about 500 VMs (10 ids each) or 200 hosts a
-// call, answers of 2-4 MB before gzip (about 0.3 MB on the wire). Gilad
-// 2026-12-12: the least struggle for vCenter, not the fewest calls. vpxd
-// builds each answer whole in memory and fans the query out to the hosts,
-// so a moderate batch, asked one at a time (queryShape: 1 at once), keeps
-// its peak memory and threads low; the total work is the same either way.
-// 1,000 a call (3 calls) was tried and left: twice the answer per request
-// for two round trips saved. A vCenter that
+// of VMs and hosts per call: about 250 VMs (10 ids each) or 100 hosts a
+// call, answers of 1-2 MB before gzip. Gilad 2026-12-12: the least struggle
+// for vCenter, not the fewest calls. VMware's own guide for large-scale
+// retrieval says neither one entity per call nor one giant call; telegraf's
+// vSphere input asks 256 real-time objects a call, one call at a time, and
+// notes 256 as vCenter 6.5+'s real-time object limit. So 250, one at a time
+// (queryShape): vpxd never builds two answers at once, each stays small,
+// and no vCenter refuses it for its size. 500 and 1,000 a call were tried
+// the same day and left (fewer calls, bigger answers, above that limit). A vCenter that
 // does not like big calls gets smaller ones on its own (runBatches): a call
 // slower than SlowQuery halves the batch from the next cycle on; a call
 // that fails or takes longer than QueryTimeout is split in two and asked
@@ -127,8 +128,8 @@ const unlimitedCap = 1024
 // database queries; telegraf's vSphere input also leaves real-time queries
 // out of it); should one refuse anyway, the batch size drops to that limit.
 const (
-	RealtimeMaxMetrics  = 8000
-	RealtimeMaxEntities = 500
+	RealtimeMaxMetrics  = 4000
+	RealtimeMaxEntities = 250
 )
 
 // QueryTimeout bounds one real-time QueryPerf of several entities: past it
@@ -229,6 +230,7 @@ func retrieveOne(ctx context.Context, v *vim25.Client, ref types.ManagedObjectRe
 type series struct {
 	ts []time.Time
 	v  []float64 // NaN where vCenter had none
+	iv float64   // sample interval vCenter answered, seconds (0: not given, 20 assumed)
 }
 
 // entityData is one entity's answer: counter id + instance -> series.
@@ -327,10 +329,11 @@ func queryPerf(ctx context.Context, v *vim25.Client, batch []querySpec, start ti
 			continue
 		}
 		ts := parseSampleInfo(csv.SampleInfoCSV)
+		iv := sampleInterval(csv.SampleInfoCSV)
 		d := entityData{}
 		for _, s := range csv.Value {
 			vals := strings.Split(s.Value, ",")
-			sr := &series{}
+			sr := &series{iv: iv}
 			for i, x := range vals {
 				if i >= len(ts) {
 					break
@@ -347,6 +350,28 @@ func queryPerf(ctx context.Context, v *vim25.Client, batch []querySpec, start ti
 		out[csv.Entity.Value] = d
 	}
 	return out, nil
+}
+
+// sampleInterval is the first field of the sample info: the interval in
+// seconds vCenter answered (0 when it is not a number).
+func sampleInterval(s string) float64 {
+	f, _, _ := strings.Cut(s, ",")
+	n, err := strconv.ParseFloat(strings.TrimSpace(f), 64)
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n
+}
+
+// readyPct is CPU ready (a summation in ms over the sample interval) as a
+// percent of the VM's vCPU time; the interval is the one vCenter answered
+// (20 s real-time, 300 s on some builds), not an assumed one.
+func (s *series) readyPct(t time.Time, cpus float64) float64 {
+	iv := 20.0
+	if s != nil && s.iv > 0 {
+		iv = s.iv
+	}
+	return s.at(t) / (iv * 1000 * cpus) * 100
 }
 
 // parseSampleInfo reads "20,2026-12-10T10:00:20Z,20,2026-12-10T10:00:40Z".

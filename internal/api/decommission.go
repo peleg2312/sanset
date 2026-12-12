@@ -479,8 +479,25 @@ func ioWorse(x, y devIO) bool {
 // or over floor; numbers that start (or stop) less than days ago are "short",
 // never idle. Pure, for tests.
 func idleRun(recent *float64, pts [][2]float64, now time.Time, days int, floor float64) devIO {
+	if recent != nil && math.IsNaN(*recent) {
+		recent = nil
+	}
 	if recent == nil && len(pts) == 0 {
 		return devIO{State: ioNoData}
+	}
+	// No sample in the last day and the newest daily point is older than a
+	// day and a half: the metric stopped (collector or source down), zeros
+	// before that prove nothing about today.
+	if recent == nil {
+		newest := math.Inf(-1)
+		for _, p := range pts {
+			if !math.IsNaN(p[1]) {
+				newest = math.Max(newest, p[0])
+			}
+		}
+		if newest < float64(now.Unix())-1.5*86400 {
+			return devIO{State: ioNoData}
+		}
 	}
 	if recent != nil && *recent >= floor {
 		return devIO{State: ioBusy, Peak: *recent}

@@ -121,3 +121,29 @@ func TestNANodeChecks(t *testing.T) {
 		t.Errorf("slow disk: %+v", cs)
 	}
 }
+
+// TestFewDevicesPowerMaxOnly: SAN Analytics' "in the array" time on a
+// NetApp-only VM must not become pmax-few-devices ("storage group looks
+// normal… check Unisphere"); on a PowerMax VM it still does.
+func TestFewDevicesPowerMaxOnly(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	flows := DiagHop{Key: "flows", Items: []DiagItem{{Name: "HBA to 0e", Sub: "seen on mds-a1 fc1/3", Checks: []Check{{Label: "Completion time (ECT)", Unit: "ms", Now: f(7), State: "bad"}, {Label: "Of which in the array (DAL)", Unit: "ms", Now: f(6), State: "bad"}, {Label: "Between host and array", Unit: "ms", Now: f(1), State: "ok"}}}}}
+	lun := DiagHop{Key: "na-lun", Items: []DiagItem{{Name: "lun1", Checks: []Check{{Label: "Write latency", Unit: "ms", Now: f(0.5), State: "ok"}}}}}
+	d := &Diagnosis{VM: DiagVM{WriteNow: f(7), WriteNormal: f(1), Slow: true}, Hops: []DiagHop{lun, flows}}
+	v := diagVerdict(d)
+	for _, c := range d.cands {
+		if c.code == "pmax-few-devices" {
+			t.Fatalf("NetApp-only VM got pmax-few-devices (verdict %s)", v.Case)
+		}
+	}
+	group := DiagHop{Key: "group", Items: []DiagItem{{Name: "sg1", Checks: []Check{{Label: "Write response", Unit: "ms", Now: f(0.5), State: "ok"}, {Label: "IOPS", State: "ok"}}}}}
+	d = &Diagnosis{VM: DiagVM{WriteNow: f(7), WriteNormal: f(1), Slow: true}, Hops: []DiagHop{group, flows}}
+	diagVerdict(d)
+	found := false
+	for _, c := range d.cands {
+		found = found || c.code == "pmax-few-devices"
+	}
+	if !found {
+		t.Error("PowerMax VM lost pmax-few-devices")
+	}
+}

@@ -30,6 +30,11 @@ type Collector struct {
 	modeAt  map[string]time.Time
 	ems     emsState
 	dc      string
+	// ratesAt: when the last cycle delivered rates (zero until a second
+	// read cooks against the first). perf is claimed in the marker only
+	// from then on, so Harvest's numbers are not hidden while this reader
+	// only sets its counter base (every start and failover).
+	ratesAt time.Time
 	// PerfPath says how the numbers were read last cycle, per table (probe).
 	PerfPath map[string]string
 	// Via is the sanset_source value written (ViaDirect, or ViaAIQUM for a
@@ -167,10 +172,10 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 		r.Samples = append(r.Samples, s...)
 	}
-	inv.Kinds = KindsFull
-	if !src.ONTAP.EMSOn() {
-		inv.Kinds = KindsNoEvent
+	if len(in.vals) > 0 {
+		col.ratesAt = now
 	}
+	inv.Kinds = col.kinds(src.ONTAP.EMSOn(), now)
 	r.State = inventorySamples(inv, col.dc, src.Name, src.ONTAP.Prefer, at)
 	if src.ONTAP.EMSOn() && ctx.Err() == nil {
 		if err := col.c.readEMS(ctx, &col.ems, now); err != nil && !errors.Is(err, errNotHere) {
@@ -192,6 +197,25 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		markDirect(inv.Cluster, now)
 	}
 	return col.finish(r, t0, c0, errors.Join(errs...))
+}
+
+// ratesHold: how long perf stays claimed after the last cycle with rates
+// (a table switching its way of reading misses one cycle of rates; the
+// marker's own lookback is 15 minutes).
+const ratesHold = 15 * time.Minute
+
+// kinds is the marker's kinds: perf only while this reader delivers rates.
+func (col *Collector) kinds(ems bool, now time.Time) string {
+	perf := !col.ratesAt.IsZero() && now.Sub(col.ratesAt) <= ratesHold
+	switch {
+	case perf && ems:
+		return KindsFull
+	case perf:
+		return KindsNoEvent
+	case ems:
+		return KindsNoPerf
+	}
+	return KindsNoPerfEvent
 }
 
 func (col *Collector) finish(r Result, t0 time.Time, c0 httpx.Stats, err error) (Result, error) {

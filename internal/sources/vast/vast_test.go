@@ -87,6 +87,19 @@ func TestEveryRelease(t *testing.T) {
 			if col.How[ObjVolume] != want.volHow {
 				t.Errorf("volumes read by %q, want %q", col.How[ObjVolume], want.volHow)
 			}
+			// Every release reads all it can give: 4.x has no per-view or
+			// per-volume ad hoc query, so its expected count leaves those out
+			// (vast-02 read "late, 16%" every cycle).
+			if r.Pull.Progress < 0.999 {
+				t.Errorf("progress %.2f (objects %d), want 1: how %v", r.Pull.Progress, r.Pull.Objects, col.How)
+			}
+			if k == 1 { // more volumes than topn gives (site: thousands over 100): still complete
+				col.TopN = 3
+				r2, err := col.Cycle(context.Background(), now.Add(5*time.Minute))
+				if err != nil || r2.Pull.Progress < 0.999 || r2.Pull.Objects == 0 {
+					t.Errorf("4.x with top 3: progress %.2f objects %d err %v", r2.Pull.Progress, r2.Pull.Objects, err)
+				}
+			}
 			byName := map[string][]float64{}
 			for _, s := range r.Samples {
 				byName[s.Name] = append(byName[s.Name], s.Value)
@@ -209,5 +222,65 @@ func TestDecodePage(t *testing.T) {
 	items, next, _, _ = decodePage(json.RawMessage(`[{"id":1},{"id":2}]`))
 	if next || len(items) != 2 {
 		t.Fatal(items)
+	}
+}
+
+// An analytics answer with no prop_list: the columns are the metrics asked.
+func TestParseMonitorWithoutPropList(t *testing.T) {
+	asked := []string{"ProtoMetrics,proto_name=ProtoCommon,rd_iops", "ProtoMetrics,proto_name=ProtoCommon,rd_latency"}
+	for name, raw := range map[string]string{
+		"with object id": `{"data":[["2026-12-12T10:05:00Z","7",120,350]]}`,
+		"no object id":   `{"data":[["2026-12-12T10:05:00Z",120,350]]}`,
+		"with prop_list": `{"prop_list":["timestamp","object_id","` + asked[0] + `","` + asked[1] + `"],"data":[["2026-12-12T10:05:00Z","7",120,350]]}`,
+	} {
+		pts, _, err := parseMonitor([]byte(raw), asked...)
+		if err != nil || len(pts) != 1 {
+			t.Fatalf("%s: %v %v", name, pts, err)
+		}
+		p := pts[0]
+		if p.Values[asked[0]] != 120 || p.Values[asked[1]] != 350 {
+			t.Errorf("%s: values %v", name, p.Values)
+		}
+		if name != "no object id" && p.Object != "7" {
+			t.Errorf("%s: object %q", name, p.Object)
+		}
+	}
+}
+
+// A VMS downgraded from /api/v7 to /api/v6 under a running client: the first
+// 404 finds the new root once; a path that is simply missing does not loop.
+func TestRootFoundAgainAfter404(t *testing.T) {
+	var root atomic.Value
+	root.Store("/api/v7")
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		p := r.URL.Path
+		cur := root.Load().(string)
+		if !strings.HasPrefix(p, cur+"/") || strings.HasSuffix(p, "/nothere/") {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`[{"id":1}]`))
+	}))
+	defer srv.Close()
+	c, _ := New(source(t, srv.URL, true), nil)
+	var raw json.RawMessage
+	if err := c.get(context.Background(), "/views/", &raw); err != nil || c.Base() != "/api/v7" {
+		t.Fatal(err, c.Base())
+	}
+	root.Store("/api/v6")
+	if err := c.get(context.Background(), "/views/", &raw); err != nil || c.Base() != "/api/v6" {
+		t.Fatal(err, c.Base())
+	}
+	n := calls.Load()
+	for i := 0; i < 3; i++ {
+		if err := c.get(context.Background(), "/nothere/", &raw); err == nil {
+			t.Fatal("want 404")
+		}
+	}
+	if d := calls.Load() - n; d != 3 {
+		t.Errorf("%d calls for 3 missing paths, want 3 (no rediscovery within the hour)", d)
 	}
 }

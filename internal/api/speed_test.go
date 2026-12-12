@@ -71,11 +71,11 @@ var speedCodes = map[string]struct {
 }{
 	"GET /api/system/upgrade/check":      {[]int{404}, "404 while upgrades from the UI are off (api.upgrade.enabled)"},
 	"GET /readyz":                        {[]int{503}, "503 until the first warm pass ended (a remote api may still be warming)"},
-	"GET /api/fingerprints":              {[]int{503}, "503 until the collector's first fingerprint run (its 15-minute job; a full-scale estate just started may not have run it)"},
 	"GET /api/me":                        {[]int{401}, "401 without a session when sign-in is on"},
 	"GET /api/gameday/runs/{id}/check":   {[]int{403}, "403 while the player's simulated game runs (SANset's answer shows at the end)"},
 	"GET /api/ai/activity":               {[]int{403}, "403 when the signed-in smoke user is not a SANset admin (full-scale run over HTTP)"},
 	"GET /api/luns/{naa}/device-latency": {[]int{404}, "404 when the picked LUN is not a PowerMax device Unisphere reports per device"},
+	"GET /api/fingerprints":              {[]int{503}, "503 until the first fingerprint run, within an hour of the collector's start (fresh full-scale estate)"},
 }
 
 // speedFills are the URLs for routes that need path or query parameters,

@@ -275,6 +275,8 @@ export function FabricList() {
     <div className="fz">
       <div className="fz-head">
         <div><h1>Fabrics and zones<small title={parts.length ? `ports: ${parts.join(" · ")}` : "CRC and TxWait over the last hour, load over the last 15 minutes"}>{!mds ? mdsNote.slice(0, -1).replace(/^No/, "no") : allParts.length || (setup?.Known && setup.N > 0) ? "things to look at below" : "switches, ports and optics all normal"}</small></h1><Purpose /></div>
+        {/* On the title row, so it does not take a row of its own under the chips. */}
+        {count("drain") + count("busy") > 0 && <div className="fz-acts"><Link className="btn sm" to="/congestion">See congestion</Link></div>}
         {/* Calm header (Dec 12, Gilad "doesn't look good"): a clean title, then one row of small status chips. */}
         {mds && (allParts.length > 0 || (setup?.Known && setup.N > 0)) && (
           <ul className="fz-sum" aria-label="What to look at">
@@ -282,7 +284,6 @@ export function FabricList() {
             {setup?.Known && setup.N > 0 && <li><Link to={setup.Link ?? "/checks"} title={[setup.What, ...(setup.Parts ?? []).map((x) => x.Label)].join("\n")}><span className="fz-sdot crit" aria-hidden="true" />{setup.Label}</Link></li>}
           </ul>
         )}
-        {count("drain") + count("busy") > 0 && <div className="fz-acts"><Link className="btn sm" to="/congestion">See congestion</Link></div>}
       </div>
       <StaleNote types={["mds"]} />
       {!h.Metrics && <div className="note">No metrics store: port load and errors are unknown. Logins and zones still show.</div>}
@@ -513,7 +514,7 @@ function PortTable({ sw, ports, health, logs, unread }: { unread?: boolean; sw: 
   const padBottom = items.length ? v.getTotalSize() - items[items.length - 1].end : 0;
   return (
     <div ref={box} className="scroll" style={{ maxHeight: 640 }} tabIndex={0} aria-label="Ports table">
-      <table className="fixed" style={{ minWidth: 900 }}>
+      <table className="fixed fz-ports" style={{ minWidth: 900 }}>
         <colgroup><col style={{ width: "8%" }} /><col style={{ width: "17%" }} /><col style={{ width: "9%" }} /><col style={{ width: "6%" }} /><col /><col style={{ width: "8%" }} /></colgroup>
         <thead><tr><th>Port</th><th>State</th><th>Speed</th><th className="n">VSAN</th><th>Logged in</th><th /></tr></thead>
         <tbody>
@@ -813,6 +814,8 @@ export function SwitchPage() {
   const isISLLink = islLinkTester(ports, d.PortChannels ?? []);
   const islPCList = (d.PortChannels ?? []).filter((pc) => pcIsISL(pc, ports, isISLLink));
   const isls = ports.filter(isISLLink);
+  // A switch with no ISL (Gilad's MDS link only to FIs, hosts and arrays) shows no ISLs tab, unless a link opened it.
+  const swTabs = isls.length || islPCList.length || cur === "isls" ? switchTabs : switchTabs.filter(([k]) => k !== "isls");
   const islN = isls.filter((p) => !isUp(p.State) || bad(health.get(p.Port))).length + spreading.length;
   const slowFlows = fsw?.Available ? fq.data?.Off ?? 0 : 0;
   // ISL peers from show topology (fabric map); before they are read, the far end is known only when the fabric has one other switch.
@@ -885,8 +888,8 @@ export function SwitchPage() {
 
       <section className="pn fz-sw" aria-label="About this switch">
         <div className="ph tabbed">
-          <div className="tabs" role="tablist" aria-label="About this switch" onKeyDown={tabKeys(switchTabs.map(([k]) => k), cur, go)}>
-            {switchTabs.map(([k, label]) => (
+          <div className="tabs" role="tablist" aria-label="About this switch" onKeyDown={tabKeys(swTabs.map(([k]) => k), cur, go)}>
+            {swTabs.map(([k, label]) => (
               <button key={k} id={`sw-tab-${k}`} role="tab" type="button" aria-selected={cur === k} aria-controls="sw-panel" tabIndex={cur === k ? 0 : -1} onClick={() => go(k)}>
                 {label}{counts[k] ? <small className={k === "log" ? "note" : "warn"}>{num(counts[k])}</small> : null}
               </button>

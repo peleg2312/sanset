@@ -152,7 +152,7 @@ func tmPath(ctx context.Context, t *topology.Snapshot, kind, key string, at time
 	slices.Sort(list)
 	v.ThenRefs = list
 	atS := at.UTC().Format(time.RFC3339)
-	before, err := t.Changes(ctx, topology.ChangeQuery{Refs: list, From: at.Add(-24 * time.Hour).UTC().Format(time.RFC3339), To: atS}, topology.Page{Limit: 50})
+	before, err := t.Changes(ctx, topology.ChangeQuery{Refs: list, From: at.Add(-24 * time.Hour).UTC().Format(time.RFC3339), To: atS, PathOnly: true}, topology.Page{Limit: 50})
 	if err != nil {
 		return nil, err
 	}
@@ -160,7 +160,7 @@ func tmPath(ctx context.Context, t *topology.Snapshot, kind, key string, at time
 	if out.ChangesBefore == nil {
 		out.ChangesBefore = []topology.Change{}
 	}
-	after, err := t.Changes(ctx, topology.ChangeQuery{Refs: list, From: at.Add(time.Second).UTC().Format(time.RFC3339)}, topology.Page{Limit: 1})
+	after, err := t.Changes(ctx, topology.ChangeQuery{Refs: list, From: at.Add(time.Second).UTC().Format(time.RFC3339), PathOnly: true}, topology.Page{Limit: 1})
 	if err != nil {
 		return nil, err
 	}

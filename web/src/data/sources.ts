@@ -29,11 +29,15 @@ export type SourceAge = {
   Stale: boolean; Covers: string[] | null; Note: string; Reason?: string; Failing?: boolean;
   /** Aria only: vCenters whose own numbers are old while this Aria answers (vCenter -> age in seconds). */
   LateVCs?: Record<string, number>;
+  /** Aria only: vCenters it reports whose VM numbers come from a vcenter source now (not in Covers). */
+  ByVCenter?: string[];
 };
 export type Freshness = {
   Now: number; StaleCount: number; Sources: SourceAge[]; Arrays: Record<string, string>; PowerFlex: Record<string, string>; Aria?: Record<string, string>; Error: string;
   /** PowerMax arrays whose numbers come from their own stream, fresh (array -> seconds since the last push): never stale because their Unisphere is late. */
   Streams?: Record<string, number>;
+  /** vCenter -> the vcenter source that feeds its VM numbers now (such a vCenter is not in Aria). */
+  VCenter?: Record<string, string>;
 };
 /** One expected field of a source (docs/field-checks.md). Status: found | empty | missing | not checked. */
 export type FieldCheck = { Field: string; Call?: string; Doc?: string; Status: string; Used?: string; Alt?: boolean; Pages?: string[]; Main?: string[] };
@@ -51,4 +55,6 @@ export type TelemetryRow = {
   /** How the last cycle read it: telemetry, poll, fallback, waiting; "" = not read yet. */
   Via: string; Age?: number; Ucode?: string; Note?: string; Unmapped?: string[];
 };
-export type TelemetryState = { Receiver?: boolean; Listen?: string; Counts: Record<string, number>; Rows: TelemetryRow[]; Help: string; Error?: string };
+export type TelemetryState = { Receiver?: boolean; Listen?: string; Counts: Record<string, number>; Rows: TelemetryRow[]; Help: string; Error?: string;
+  /** Telemetry not in use (every array set to poll, no receiver): the table is hidden. */
+  Off?: boolean };

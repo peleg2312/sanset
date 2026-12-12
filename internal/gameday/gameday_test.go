@@ -38,6 +38,11 @@ func TestCatalogue(t *testing.T) {
 		if !slices.ContainsFunc(Causes, func(c Choice) bool { return c.Value == s.Cause }) {
 			t.Errorf("%s: cause %s not in Causes", s.ID, s.Cause)
 		}
+		for _, c := range s.Accept { // a close answer the player can pick, in words
+			if i := slices.IndexFunc(Causes, func(x Choice) bool { return x.Value == c }); i < 0 || Causes[i].Label == "" || Causes[i].Label == c {
+				t.Errorf("%s: accepted cause %s not in Causes with a label", s.ID, c)
+			}
+		}
 		for _, c := range append([]string{s.Cause}, s.Accept...) {
 			if !strings.Contains(string(doc), "`"+c+"`") {
 				t.Errorf("%s: %s is not a diagnosis code", s.ID, c)

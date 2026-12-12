@@ -505,7 +505,7 @@ func windowChanges(ctx context.Context, t *topology.Snapshot, refs []string, fro
 	if len(refs) == 0 {
 		return nil, 0, nil
 	}
-	pg, err := t.Changes(ctx, topology.ChangeQuery{Refs: refs, From: from.UTC().Format(time.RFC3339), To: to.UTC().Format(time.RFC3339)},
+	pg, err := t.Changes(ctx, topology.ChangeQuery{Refs: refs, From: from.UTC().Format(time.RFC3339), To: to.UTC().Format(time.RFC3339), PathOnly: true},
 		topology.Page{Limit: limit})
 	if err != nil {
 		return nil, 0, err

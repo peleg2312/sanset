@@ -135,6 +135,6 @@ func initiatorsTable(key, title string, infos map[string]*initInfo) (ObjTable, i
 func zonesWith(ctx context.Context, t *topology.Snapshot, wwpn string) []map[string]any {
 	rows, _ := t.Rows(ctx, `SELECT z.id, z.fabric, COALESCE(z.vsan,0) AS vsan, COALESCE(z.zoneset,'') AS zoneset, z.name, z.site,
   (SELECT count(*) FROM zone_members m2 WHERE m2.zone_id = z.id) AS members
-  FROM zone_members m JOIN zones z ON z.id = m.zone_id WHERE m.wwpn = ? ORDER BY z.fabric, z.name`, strings.ToLower(wwpn))
+  FROM zone_members m JOIN zones z ON z.id = m.zone_id WHERE m.wwpn = ? ORDER BY z.fabric, z.name, z.site`, strings.ToLower(wwpn))
 	return rows
 }

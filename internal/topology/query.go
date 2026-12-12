@@ -231,7 +231,10 @@ func (s *Snapshot) ListVMs(ctx context.Context, f VMFilter, p Page) ([]VMRow, in
 	if err := s.db.QueryRowContext(ctx, "SELECT count(*) "+cfrom+w, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	ob := orderBy(p.Sort, vmOrder, "v.name")
+	// The same VM name lives in several vCenters: without the vCenter as the
+	// last key, rows that tie can swap between two pages (OFFSET paging) and the
+	// list shows one twice and misses the other. v.id (the rowid) ends it: a joined column such as c.name here would stop SQLite reading the name indexes in order (every matching VM sorted per page, 20x slower).
+	ob := orderBy(p.Sort, vmOrder, "v.name") + ", v.id"
 	q := `SELECT c.name, v.name, COALESCE(h.cluster,''), COALESCE(h.name,''), COALESCE(d.name,''), COALESCE(d.naa,''),
   v.rdm_count, v.path_count,
   (SELECT count(*) FROM vm_paths p WHERE p.vm_id = v.id AND p.host_sees_lun = 0), COALESCE(v.fabrics, 0), c.site ` +
@@ -481,7 +484,7 @@ func (s *Snapshot) ListHostsFilter(ctx context.Context, f HostFilter, p Page) ([
 	}
 	ob := orderBy(p.Sort, map[string]string{"name": "h.name", "cluster": "h.cluster, h.name", "vc": "c.name, h.name",
 		"fi": "4, h.name", "hbas": "5, h.name", "luns": "h.lun_count, h.name", "vms": "7, h.name", "site": "c.site, h.name",
-		"paths": pathRank + ", h.name"}, "h.name")
+		"paths": pathRank + ", h.name"}, "h.name") + ", h.id" // host names repeat across vCenters: a total order keeps pages apart (h.id is the rowid: the name indexes still stream the page)
 	rows, err := s.db.QueryContext(ctx, s.pathsCTE(ctx)+`SELECT c.name, h.name, COALESCE(h.cluster,''), COALESCE(h.fi,''),
   COALESCE(ps.n, 0), h.lun_count, (SELECT count(*) FROM vms v WHERE v.host_id = h.id), c.site,
   COALESCE(ps.st, 'unknown'), COALESCE(ps.li, 0), COALESCE(ps.up, 0),

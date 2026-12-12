@@ -71,6 +71,9 @@ spec:
             {{- with .maxSeries }}
             - -search.maxSeries={{ . | int64 }}
             {{- end }}
+            {{- with .cacheTimestampOffset }}
+            - -search.cacheTimestampOffset={{ . }}
+            {{- end }}
             {{- end }}
             {{- with $v.minFreeDiskSpace }}
             - -storage.minFreeDiskSpaceBytes={{ . }}

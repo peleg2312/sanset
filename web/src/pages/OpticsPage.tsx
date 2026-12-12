@@ -117,7 +117,7 @@ function GettingWorse({ match, open, toggle }: { match: (p: { Switch: string; Fa
           <span className="note">a steady trend over the last {cfg.days} days that reaches the optic's own level within {cfg.horizon_days} days</span></div>
         {d.Notes?.length ? <p className="note warn">Some history is missing: <ErrText list={d.Notes} /></p> : null}
         {!opt.length ? (
-          <p className="note op-fc-none">{d.Fitted ? `No optic is heading for its limits (${num(d.Fitted)} with enough history).` : `Not enough history yet: an optic needs ${cfg.min_days} days of readings.`}</p>
+          <p className="note op-fc-none">{d.Fitted ? `No optic is heading for its limits (${num(d.Fitted)} with enough history).` : d.Note ?? `Not enough history yet: an optic needs ${cfg.min_days} days of readings.`}</p>
         ) : (
           <div className="scroll">
             <table className="fixed cg-tbl op-fc">
@@ -149,6 +149,7 @@ function GettingWorse({ match, open, toggle }: { match: (p: { Switch: string; Fa
             </table>
           </div>
         )}
+        {d.ErrorsNote && <p className="note op-fc-none">{d.ErrorsNote}</p>}
         {opt.length > 12 && (
           <div className="fz-pager">
             <span>{num(shown.length)} of {num(opt.length)}</span>

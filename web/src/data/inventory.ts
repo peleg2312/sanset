@@ -20,6 +20,8 @@ export type Platform = "powermax" | "powerflex" | "netapp" | "vast" | "";
 export type PathRow = {
   VM: string; VC: string; Host: string; Cluster: string; FI: string; WWPN: string; NAA: string; Via: string; LUNKind: string; HostSeesLUN: boolean;
   Fabric: string; Switch: string; SwitchPort: string; VSAN: number; Targets: Target[] | null; ZonesRead: boolean; UCSDomain: string; FISide: string;
+  /** The site of Switch ("" without sites): each site has its own fabrics A and B, so zone links carry it (fsite). */
+  FabricSite?: string;
   FIPortChannel?: string; FIUplinks?: string[]; SwitchPCMembers?: string[];
   /** How FIUplinks was found: "ucs" (FI pinning), "logins" (matched by fabric login), "only" (the FI's only port-channel). */
   FIPinnedBy?: "ucs" | "logins" | "only" | "";

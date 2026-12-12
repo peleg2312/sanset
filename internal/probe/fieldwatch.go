@@ -50,7 +50,11 @@ type FieldWatch struct {
 	cur     *Checker
 	seen    map[string]bool // call keys observed this cycle
 	cut     map[string]bool // call keys with an answer cut short this cycle
-	now     time.Time
+	// text: MDS commands answered as printed text this cycle (cli_show_ascii,
+	// the collector's fallback for releases that refuse or reshape the JSON).
+	// Their fields are read from the text: found, not missing.
+	text map[string]bool
+	now  time.Time
 }
 
 // NewFieldWatch watches src; dir == "" keeps the state in memory.
@@ -100,7 +104,7 @@ func (w *FieldWatch) Begin(now time.Time) bool {
 	}
 	w.running, w.now = true, now
 	w.cur = NewChecker(w.fields)
-	w.seen, w.cut = map[string]bool{}, map[string]bool{}
+	w.seen, w.cut, w.text = map[string]bool{}, map[string]bool{}, map[string]bool{}
 	return true
 }
 
@@ -149,9 +153,18 @@ func (w *FieldWatch) Observe(r httpx.Response) {
 		for _, out := range nxapiOutputs(tree) {
 			m, _ := out.(map[string]any)
 			cmd, _ := m["input"].(string)
-			if fmt.Sprint(m["code"]) == "200" {
-				add("mds:"+cmdWords(cmd), m["body"])
+			if fmt.Sprint(m["code"]) != "200" {
+				continue
 			}
+			if txt, ok := m["body"].(string); ok {
+				// The printed form (cli_show_ascii): no JSON keys to check,
+				// the collector's text parser read the fields from it.
+				if key := "mds:" + cmdWords(cmd); strings.TrimSpace(txt) != "" && (w.seen[key] || w.due(key)) {
+					w.seen[key], w.text[key] = true, true
+				}
+				continue
+			}
+			add("mds:"+cmdWords(cmd), m["body"])
 		}
 	case w.Source == config.TypeUCS && kind == KindXML:
 		add("ucs:"+ucsKey(tree), tree)
@@ -176,7 +189,7 @@ func (w *FieldWatch) End(ok bool) []FieldState {
 		}
 		_ = w.save()
 	}
-	w.cur, w.seen, w.cut = nil, nil, nil
+	w.cur, w.seen, w.cut, w.text = nil, nil, nil, nil
 	return w.states()
 }
 
@@ -205,6 +218,9 @@ func (w *FieldWatch) fold(ok bool) {
 	res := w.cur.resultsFor(func(f Field, key string) bool { return w.seen[key] && fieldCall(f, key) })
 	for i, r := range res {
 		f := w.fields[i]
+		if r.Status != Found && w.textRead(f) {
+			r.Status = Found // supplied by the printed text (older NX-OS releases)
+		}
 		if r.Status == NotAsked {
 			continue
 		}
@@ -225,6 +241,16 @@ func (w *FieldWatch) fold(ok bool) {
 		}
 		w.state[r.Field] = st
 	}
+}
+
+// textRead: f's command was answered as printed text this cycle.
+func (w *FieldWatch) textRead(f Field) bool {
+	for k := range w.text {
+		if fieldCall(f, k) {
+			return true
+		}
+	}
+	return false
 }
 
 func (w *FieldWatch) anyCut(f Field) bool {
