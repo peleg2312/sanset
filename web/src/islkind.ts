@@ -66,5 +66,5 @@ export function pcIsISL<P extends Port>(pc: PC, ports: P[], is: (p: P) => boolea
   const row = ports.find((p) => p.Port === pc.Name);
   if (row) return is(row);
   const ms = (pc.Members ?? []).map((m) => ports.find((p) => p.Port === m.Port)).filter((x): x is P => !!x);
-  return ms.length ? ms.some((m) => islMode(m.Mode)) : true;
+  return ms.length ? ms.some((m) => islMode(m.Mode)) : false;
 }
