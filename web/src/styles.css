@@ -1071,3 +1071,14 @@ details.ar-nodes[open] > summary { margin-bottom: 10px; }
 .tp-busy.warn { background: #fbefd6; color: #7a5000; }
 .tp-table tr.crit td:first-child { box-shadow: inset 3px 0 0 var(--critical); }
 .tp-table tr.warn td:first-child { box-shadow: inset 3px 0 0 #c98a1a; }
+
+/* No underlines at rest (Gilad, Dec 12: "fix the weird underline in every place"). A link shows its underline only
+   under the mouse or keyboard focus. Links inside sentences take the link colour so they still read as links;
+   names and counts in tables, cards and chips stay ink (their row or chip already says "click me"). */
+a, .linkish, button.link, .link, .more, a.arl, .tp-mds { text-decoration: none !important; }
+main a:not(.btn):not(.tag):not([role="tab"]):hover, main a:not(.btn):not(.tag):not([role="tab"]):focus-visible,
+main .linkish:hover, main .linkish:focus-visible, main button.link:hover, main button.link:focus-visible,
+main .more:hover, main .more:focus-visible { text-decoration: underline !important; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+.term, .hm-term { text-decoration: none !important; cursor: help; }
+.term:hover, .hm-term:hover { text-decoration: underline dotted #9a92a6 !important; text-underline-offset: 3px; }
+main p a:not(.btn), main dd a:not(.btn), main .br-todo a, main .note a:not(.btn), main .linkish, main button.link, main .ans-tech a { color: var(--fabric-a); }

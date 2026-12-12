@@ -674,11 +674,12 @@ export function Home() {
       <div className="hm-top">
         <div className="hm-main">
           <Problems rows={rows} pending={op.counts.isPending} label={cn.open_problems} noMetrics={est.error} inc={incs} muted={muted} canTriage={tri.data?.can_edit ?? false} noLat={noLat} />
+          {/* Balanced columns (Dec 12, Gilad: dead space under a short Needs you now): Inventory risks sits under it. */}
+          {riskPane(6)}
         </div>
         <div className="hm-rail">
           {slowPane(4)}
           {spacePane(3)}
-          {riskPane(6)}
         </div>
       </div>
       {/* A side with nothing to show folds to one line and the other takes the whole row. */}
