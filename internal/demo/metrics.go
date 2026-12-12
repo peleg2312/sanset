@@ -689,6 +689,11 @@ func (m *Metrics) series(name, q string) []gen {
 		return vm(func(v VMInfo, t float64) float64 {
 			return (0.3+1.5*frac(v.Name+"c"))*wobble(v.Name+"c", t) + v.Ready*m.ramp(t)
 		})
+	case "sanset_vm_cpu_usage_pct":
+		// Percent of the VM's vCPUs; a VM waiting for CPU (Ready) is also a busy one.
+		return vm(func(v VMInfo, t float64) float64 {
+			return min(100, (6+45*frac(v.Name+"u"))*wobble(v.Name+"u", t)+2.5*v.Ready*m.ramp(t))
+		})
 	default:
 		return m.platformSeries(name, q)
 	case "sanset_mds_port_utilization_ratio", "sanset_mds_port_crc_errors_total", "sanset_mds_port_up", "sanset_mds_port_txwait_total",

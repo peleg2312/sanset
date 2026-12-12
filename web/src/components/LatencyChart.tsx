@@ -13,7 +13,7 @@ export type ChartLine = [string, string, string, number, number[] | undefined];
 export type ChartExtra = { key: string; label: string; stroke: string; dash?: number[]; points: [number, number][] };
 /** A shaded band between two lines: upper metric, lower metric, fill. */
 export type ChartBand = [string, string, string];
-export type ChartUnit = "ms" | "IO/s" | "KB/s";
+export type ChartUnit = "ms" | "IO/s" | "KB/s" | "%";
 
 // The VM's. Aria gives 5-minute averages; where this Aria keeps them, the worst
 // 20 s sample of each 5 minutes too (docs/sources.md, "Peaks"): a thin dashed line
@@ -50,6 +50,12 @@ export const vmKbpsMax5Lines: ChartLine[] = [
   ["sanset_vm_write_kbps_max5", `Write, ${MAX5}`, "rgba(207,63,28,.6)", 1, [1, 3]],
   ["sanset_vm_read_kbps_max5", `Read, ${MAX5}`, "rgba(75,58,156,.6)", 1, [1, 3]],
 ];
+// The CPU view: how busy the VM's vCPUs are and how long they waited for a physical CPU (ready), from Aria or
+// the vcenter source, whichever feeds this VM (never both).
+export const vmCpuLines: ChartLine[] = [
+  ["sanset_vm_cpu_usage_pct", `CPU used, ${AVG}`, "#4b3a9c", 1.5, undefined],
+  ["sanset_vm_cpu_ready_pct", `CPU ready (waiting for a physical CPU), ${AVG}`, "#cf3f1c", 1.5, undefined],
+];
 export const vmBands: ChartBand[] = [
   ["sanset_vm_write_latency_peak_ms", "sanset_vm_write_latency_ms", "rgba(207,63,28,.06)"],
   ["sanset_vm_read_latency_peak_ms", "sanset_vm_read_latency_ms", "rgba(75,58,156,.035)"],
@@ -66,6 +72,7 @@ const fmtUnit: Record<ChartUnit, (v: number) => string> = {
   ms: (v) => ms(v),
   "IO/s": (v) => `${iopsShort(v)} IO/s`,
   "KB/s": (v) => (v >= 1024 ? `${(v / 1024).toFixed(1)} MB/s` : `${Math.round(v)} KB/s`),
+  "%": (v) => `${v < 10 ? v.toFixed(1) : Math.round(v)} %`,
 };
 const HEIGHT = 190;
 const NORMAL_STROKE = "rgba(30,27,46,.55)";
@@ -286,7 +293,7 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
           { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: 30,
             values: (_u: uPlot, splits: number[]) => splits.map((t) => (multiDay ? (new Date(t * 1000).getHours() === 0 ? dayMon(t) : hhmm(t)) : hhmm(t))).map((l, i, a) => (i > 0 && l === a[i - 1] ? "" : l)) }, // a few minutes of data: no repeated "23:15"
           { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: unit === "ms" ? 40 : 48, label: unit === "KB/s" ? "KB/s" : unit, labelSize: 14, labelFont: AXIS_FONT,
-            values: unit === "ms" ? undefined : (_u: uPlot, splits: number[]) => splits.map((v) => iopsShort(v)) },
+            values: unit === "ms" ? undefined : (_u: uPlot, splits: number[]) => splits.map((v) => (unit === "%" ? `${Math.round(v * 10) / 10}` : iopsShort(v))) },
         ],
         hooks: { setCursor: [(u) => setHover(u.cursor.idx ?? null)] },
         plugins: [zone, plugin, norm, defPlug],
@@ -357,7 +364,7 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
       </ul>
       {below}
       {q.data.NormalError && <p className="note muted" title={q.data.NormalError}>Normal band not readable just now; the lines are drawn without it.</p>}
-      <div ref={el} className="lat-plot" role="img" aria-label={`Latency of ${name}, last ${rangeText[range] ?? range}`} onMouseLeave={() => setHover(null)} />
+      <div ref={el} className="lat-plot" role="img" aria-label={`${unit === "%" ? "CPU" : unit === "ms" ? "Latency" : unit === "IO/s" ? "IOPS" : "Throughput"} of ${name}, last ${rangeText[range] ?? range}`} onMouseLeave={() => setHover(null)} />
       <DefMarkNote marks={defMarks.filter((m) => { const t = Date.parse(m.At) / 1000; return d != null && d[0].length > 0 && t >= (d[0][0] as number) && t <= (d[0][d[0].length - 1] as number); })} />
       {shown.length > 0 && (
         <p className="note chg-marks">

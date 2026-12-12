@@ -69,10 +69,10 @@ const (
 var (
 	vmDiskCounters = []string{cDiskRL, cDiskWL, cDiskRI, cDiskWI, cDiskRK, cDiskWK, cDiskROIO, cDiskWOIO}
 	vmCounters     = []string{cCPUReady, cCPUUsage, cMemActive, cMemCons, cMemBall, cMemSwap}
-	// vmCycleCounters: the VM counters the 5-minute cycle stores (CPU ready
-	// feeds the slow-VM causes). CPU usage and memory are read only by the
-	// live view (vmCounters): nothing in SANset charts them over time.
-	vmCycleCounters = []string{cCPUReady}
+	// vmCycleCounters: the VM counters the 5-minute cycle stores: CPU ready
+	// feeds the slow-VM causes, CPU usage the VM page's CPU chart (both on it).
+	// Memory is read only by the live view (vmCounters).
+	vmCycleCounters = []string{cCPUReady, cCPUUsage}
 	// hbaCounters: what the API and the slow-VM causes read per vmhba.
 	// outstandingIOs is not used anywhere, so it is not asked.
 	hbaCounters  = []string{cHBARL, cHBAWL, cHBARI, cHBAWI, cHBARK, cHBAWK, cHBAQueue}

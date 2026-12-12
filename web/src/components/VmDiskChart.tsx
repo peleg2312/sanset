@@ -2,17 +2,18 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { type ArrayDisk, type Change } from "../api";
 import { arrayViewQ, latencyQ } from "../queries";
-import { LatencyChart, vmBands, vmIopsLines, vmIopsMax5Lines, vmKbpsLines, vmKbpsMax5Lines, vmLines, type ChartExtra, type ChartLine, type ChartUnit } from "./LatencyChart";
+import { LatencyChart, vmBands, vmIopsLines, vmCpuLines, vmIopsMax5Lines, vmKbpsLines, vmKbpsMax5Lines, vmLines, type ChartExtra, type ChartLine, type ChartUnit } from "./LatencyChart";
 
 // The VM page's disk chart: latency, IOPS or throughput as Aria gives them (5-minute averages), the worst
 // 20 s of each 5 minutes where this Aria keeps it, and on request the VM's devices as the arrays measure
 // them, every minute for NetApp (docs/diagnosis.md, "Inside the 5 minutes").
 
-type View = "lat" | "iops" | "kbps";
+type View = "lat" | "iops" | "kbps" | "cpu";
 const views: [View, string, ChartLine[], ChartUnit][] = [
   ["lat", "Latency", vmLines, "ms"],
   ["iops", "IOPS", vmIopsLines, "IO/s"],
   ["kbps", "Throughput", vmKbpsLines, "KB/s"],
+  ["cpu", "CPU", vmCpuLines, "%"],
 ];
 // One colour per device, apart from the VM's own red and purple.
 const diskColors = ["#2f7d6d", "#8a5a00", "#3a7bd5", "#a0458f"];
@@ -48,18 +49,20 @@ export function VmDiskChart({ vc, name, range, marks, normal, slowAt }: {
   // The max next to the average: Aria's peak (worst 20 s of each 5 min) where it keeps one, else for IOPS and
   // throughput the highest 5-min average in each step (sent when a step holds several 5-min samples).
   const peakHas = viewLines.some(([m]) => m.includes("peak") && lq.data?.Series[m]?.length);
-  const max5 = !peakHas && view !== "lat" ? (view === "iops" ? vmIopsMax5Lines : vmKbpsMax5Lines) : null;
+  const max5 = !peakHas && (view === "iops" || view === "kbps") ? (view === "iops" ? vmIopsMax5Lines : vmKbpsMax5Lines) : null;
   const max5Has = !!max5?.some(([m]) => lq.data?.Series[m]?.length);
   const lines = useMemo(() => (max5Has && max5 ? [...viewLines.filter(([m]) => !m.includes("peak")), ...max5] : viewLines), [viewLines, max5, max5Has]);
   const disks = aq.data?.Disks ?? [];
   const on = useMemo(() => picked ?? new Set(disks.slice(0, 1).map((d) => d.NAA)), [disks, picked]);
   const extra = useMemo(() => (arrayOn && view === "lat" ? overlay(disks, on) : undefined), [arrayOn, view, disks, on]);
   const avgHas = lines.some(([m]) => !m.includes("peak") && lq.data?.Series[m]?.length);
-  const noPeaks = lq.data && !peakHas && avgHas;
+  const noPeaks = lq.data && !peakHas && avgHas && view !== "cpu";
   const toggle = (naa: string) => setPicked(() => { const n = new Set(on); if (n.has(naa)) n.delete(naa); else n.add(naa); return n; });
 
   const below = (
     <>
+      {view === "cpu" && avgHas && <p className="note muted vdc-note">CPU ready is the share of time the VM had work but waited for a physical CPU on its host.
+        Over about 5% it slows everything the VM does, its disks too, while the storage looks fine.</p>}
       {noPeaks && <p className="note muted vdc-note">{max5Has
         ? "This Aria keeps no peak values here: the dotted line is the highest 5-min average in each step, not the worst moment inside 5 minutes."
         : `This Aria keeps no peak values${view === "lat" ? "" : " here"}; showing 5-min averages${view === "lat" ? "" : " (a longer range adds the highest 5-min average in each step)"}.`}</p>}
@@ -94,7 +97,8 @@ export function VmDiskChart({ vc, name, range, marks, normal, slowAt }: {
         )}
       </div>
       <LatencyChart vc={vc} name={name} range={range} marks={view === "lat" ? marks : undefined} normal={view === "lat" ? normal : null}
-        slowAt={view === "lat" ? slowAt : null} lines={lines} unit={unit} bands={vmBands} extra={extra} below={below} />
+        slowAt={view === "lat" ? slowAt : null} lines={lines} unit={unit} bands={vmBands} extra={extra} below={below}
+        empty={view === "cpu" ? "No CPU numbers from Aria or vCenter for this VM" : undefined} />
     </>
   );
 }
