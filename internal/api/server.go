@@ -476,6 +476,9 @@ func (s *Server) latency(w http.ResponseWriter, r *http.Request) {
 	step := max(rng/300, 5*time.Minute).Truncate(time.Minute)
 	names := []string{"sanset_vm_write_latency_ms", "sanset_vm_read_latency_ms", "sanset_vm_write_latency_peak_ms", "sanset_vm_write_iops", "sanset_vm_read_iops"}
 	names = append(names, vmPeakSeries...) // peaks (worst 20 s of each 5 min) and throughput, arrayview.go
+	// The CPU view: usage and the wait for a physical CPU (ready), from Aria or
+	// the vcenter source, whichever feeds this VM (collector/vcenter.go vcCover).
+	names = append(names, "sanset_vm_cpu_usage_pct", "sanset_vm_cpu_ready_pct")
 	// the highest 5-min average per step, arrayview.go
 	names = vmChartNames(names, step)
 	res := make([][]Series, len(names))

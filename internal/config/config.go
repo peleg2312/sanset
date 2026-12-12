@@ -765,6 +765,8 @@ var DefaultAriaStatKeys = []string{
 	// Host-side checks of "why is it slow": the VM's queued I/O and its wait for CPU.
 	"virtualDisk|vDiskOIO",
 	"cpu|readyPct",
+	// The VM page's CPU chart (usage next to ready).
+	"cpu|usage_average",
 }
 
 var DefaultMDSCounterCommands = []string{"show interface", "show interface counters detailed"}

@@ -192,7 +192,9 @@ func (e *Estate) ariaBase(idx int) http.Handler {
 				var data []float64
 				for t := time.UnixMilli(q.Begin).Truncate(step).Add(step); !t.After(time.UnixMilli(q.End)) && !t.After(last); t = t.Add(step) {
 					base := 0.6 + 2*noise(id+k, t.Unix())
-					if hot[id] && k != "cpu|readyPct" { // slow storage, not a CPU wait
+					if k == "cpu|usage_average" { // percent of the VM's vCPUs
+						base = 4 + 30*noise(id+"cpu", 0) + 20*noise(id+k, t.Unix())
+					} else if hot[id] && k != "cpu|readyPct" { // slow storage, not a CPU wait
 						base *= 12
 					}
 					if strings.Contains(k, "peak") {

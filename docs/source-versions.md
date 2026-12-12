@@ -56,6 +56,7 @@ Kubernetes API docs, and the sources of dell/csi-powermax, dell/csi-powerflex an
 - **No `virtualDisk|readLatency_peak` / `writeLatency_peak` key is documented.** Peak latency keys exist only
   under `datastore` (`maxTotalLatency_latest`, `totalLatency_max`) and `disk` (`maxTotalLatency_latest`).
 - `cpu|readyPct`: percent.
+- `cpu|usage_average`: percent of the VM's configured vCPUs (the VM page's CPU chart, `sanset_vm_cpu_usage_pct`).
 
 ### VCF Operations 9 differences
 - Same token endpoint and body; sliding 6 h. Auth scheme not named in the doc page. Spec lives under
