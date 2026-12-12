@@ -1,6 +1,10 @@
 package sim
 
-import "fmt"
+import (
+	"fmt"
+	"strconv"
+	"sync"
+)
 
 // Host and fabric depth of the slow-VM diagnosis (api diagnose_hostfab.go).
 // Served normal everywhere: every host LUN's queue depth
@@ -69,4 +73,109 @@ func (e *Estate) flowWeight(h *Host) float64 {
 		return 30
 	}
 	return 1
+}
+
+// Fabric path causes (api diagnose_fabpath.go), one fault mode each:
+//   - fab-timeout-drops: timeout discards (about 120 an hour) on the second
+//     FI uplink port of the first switch, with no TxWait;
+//   - fab-path-aborts: FabPathAbortsHost's first fabric A path has aborted
+//     and failed I/Os (about 1 in 10,000), its other paths none;
+//   - fab-write-host-delay: on FabWriteDelayHost's fabric A paths the host
+//     takes 4.5 ms to send write data after XFER_RDY (the write completion
+//     time 5 ms longer), the array's own wait normal.
+const (
+	FaultFabTimeoutDrops   = "fab-timeout-drops"
+	FaultFabPathAborts     = "fab-path-aborts"
+	FaultFabWriteHostDelay = "fab-write-host-delay"
+)
+
+func init() {
+	FaultModes = append(FaultModes, FaultFabTimeoutDrops, FaultFabPathAborts, FaultFabWriteHostDelay)
+}
+
+// fabPathHosts are the hosts the path faults plant on: from the 13th host on,
+// the first two whose fabric A HBA logs in on a switch with SAN Analytics,
+// whose storage group is not hot, and that are not the degraded path's host.
+func (e *Estate) fabPathHosts() [2]string {
+	if v, ok := fabPathHostsOf.Load(e); ok {
+		return v.([2]string)
+	}
+	var out [2]string
+	at := e.logins()
+	half := max(e.Scale.Switches/2, 1)
+	n := 0
+	for i := 12; i < len(e.Hosts) && n < 2; i++ {
+		h := e.Hosts[i]
+		if e.HotSGs[h.Array]["SG_"+h.Cluster] || h.Name == e.DegradedPathHost() {
+			continue
+		}
+		if p, ok := at[h.HBA[0]]; ok && p.sw%half < AnalyticsSwitches && p.sw < half {
+			out[n] = h.Name
+			n++
+		}
+	}
+	fabPathHostsOf.Store(e, out)
+	return out
+}
+
+var fabPathHostsOf sync.Map // *Estate -> [2]host name
+
+// FabPathAbortsHost and FabWriteDelayHost name the planted hosts.
+func (e *Estate) FabPathAbortsHost() string { return e.fabPathHosts()[0] }
+func (e *Estate) FabWriteDelayHost() string { return e.fabPathHosts()[1] }
+
+// fabPathFlow marks a new flow of host h in fabric f under the path faults.
+func (e *Estate) fabPathFlow(fl *simFlow, h *Host, f int, second bool) {
+	if f != 0 {
+		return
+	}
+	if !second && e.Fault(FaultFabPathAborts) && h.Name == e.FabPathAbortsHost() {
+		fl.aborts = true
+	}
+	if e.Fault(FaultFabWriteHostDelay) && h.Name == e.FabWriteDelayHost() {
+		fl.wdelay = true
+	}
+}
+
+// fabPathRow changes an analytics row of a marked flow: aborts and failures
+// against its I/O count, the write data delay and the longer write time.
+func fabPathRow(row map[string]any, f simFlow) {
+	n := func(k string) float64 {
+		s, _ := row[k].(string)
+		v, _ := strconv.ParseFloat(s, 64)
+		return v
+	}
+	if f.aborts {
+		r, w := n("total_read_io_count"), n("total_write_io_count")
+		row["read_io_aborts"], row["write_io_aborts"] = fmt.Sprint(int64(r*1e-4)), fmt.Sprint(int64(w*1e-4))
+		row["read_io_failures"] = fmt.Sprint(int64(r * 2e-5))
+	}
+	if f.wdelay {
+		row["total_write_io_host_delay_time"] = fmt.Sprint(int64(n("total_write_io_sequences_count") * 4.5 * 1000))
+		row["total_write_io_time"] = fmt.Sprint(int64(n("total_write_io_time") + n("total_time_metric_based_write_io_count")*5*1000))
+	}
+}
+
+// fabTimeoutDrops sets timeout discards on the planted FI uplink port.
+func (e *Estate) fabTimeoutDrops(row any, sw int, port swPort, now int64) {
+	if !e.Fault(FaultFabTimeoutDrops) || sw != 0 || port.fi == 0 || port.virt {
+		return
+	}
+	k := 0
+	want := ""
+	for _, p := range e.switchPorts(0) {
+		if p.fi > 0 && !p.virt {
+			if k == 1 {
+				want = p.name
+				break
+			}
+			k++
+		}
+	}
+	if port.name != want {
+		return
+	}
+	if tot, _ := dig(row, "TABLE_total", "ROW_total").(map[string]any); tot != nil {
+		tot["timeout_discards"] = fmt.Sprint(now / 30) // 120 an hour
+	}
 }

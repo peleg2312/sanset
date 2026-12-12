@@ -65,6 +65,8 @@ instead of write.
 | Switch ports, host side, added | MDS `sanset_mds_port_rxwait_total` | RxWait 1 / 10 % (the switch holding receive credits back from the FI), shown only where the release reports it |
 | FI or host-side port-channel members | MDS `sanset_mds_port_utilization_ratio` of the members (topology `port_channel_members`, or `SwitchPCMembers` of the path) | busiest member against the median of the others: warn at 50 % and 3x, bad at 70 % and 3x |
 | SAN Analytics flows, added | the cached flow set (flows page) | on each of the VM's flows, the other host with the most IOPS to the same array port and its share: bad at 50 % and 5x this host's, when the flow loses time between host and array or the array-side port is at 70 % |
+| Switch ports, timeout discards | MDS `sanset_mds_port_timeout_discards_total` (already stored) | timeout discards in the last hour (sum of plausible 15-minute steps): warn 1, bad 50; the note names the FI or array port on the link |
+| SAN Analytics flows, per path | MDS `sanset_mds_path_errors_total`, `_timed_ios_total`, `_ect_us_total{op="write"}`, `_write_host_delay_us_total`, `_write_array_delay_us_total`, `_write_seqs_total` (ITL rows summed per path, already stored), filtered to the VM's switches and its flows' initiator and target FCIDs, 30-minute rates | aborted or failed I/Os per 15 minutes on each flow's path: warn 1, bad 5; write data wait on the host side per write sequence: bad at 1 ms and 50 % of the write completion time when above the array's wait (NX-OS 9.2(2)+, 64G analytics; no row where the switch does not fill it); the array's wait to ask for data, shown |
 
 **I/O size and read share.** The PowerMax group, NetApp LUN and PowerFlex volume steps also show the average
 I/O size and the share of reads, from numbers already pulled (no new calls): `HostMBs / HostIOs` and
@@ -147,6 +149,9 @@ normal array puts it in the fabric or the host.
 | `fi-pc-imbalance` | One member of the FI's SAN port-channel (its MDS end) carries most of the load: frames hashed to it wait in the FI | busiest member bad (70 % and 3x the others' median), after the other FI and switch-port causes |
 | `fab-rxwait-host` | The switch port toward the FI holds receive credits back (RxWait): congestion elsewhere in the switch backs up toward the host | RxWait warn or bad on a host-side port with no TxWait cause named |
 | `fab-noisy-neighbour` | Another host drives most of the I/O on the array port this VM uses; the VM's frames queue behind it | flows: the busiest other host bad (50 % of the port's IOPS, 5x this host's) and the flow losing time or the array-side port busy |
+| `fab-timeout-drops` | The switch drops frames on a port of the VM's path after waiting past the drop timeout (500 ms congestion-drop, or no-credit-drop): each one is a SCSI timeout and a retry on the host; on the FI uplink the FI or its hosts are the slow drain, on the array side the array port | timeout discards on a host-side or array-side port: warn at 1 in the last hour, bad at 50; a side effect of slow drain, credit loss or over-utilisation on the path |
+| `fab-path-aborts` | I/Os on one host-to-array path end in an abort (ABTS) or a failed exchange: the host waits out the SCSI timeout and retries | SAN Analytics path errors (aborts + failures) bad at 5 per 15 minutes on one of the VM's flows (30-minute rate); the note says whether the VM's other paths are clean; a side effect of CRC, credit loss, timeout drops, slow drain or FI port errors |
+| `fab-write-host-delay` | Writes wait on the host side: after the array asks for data (XFER_RDY) the host, its HBA or FI takes long to send it, not the array | SAN Analytics write host delay per write sequence at least 1 ms and 50 % of the write completion time, and above the array's own wait; VM slow on writes |
 | `fab-between` | Time lost between host and array that no port shows: on the ISLs where the path crosses one; with host and array on the same switch (no ISLs, every port-channel to an FI), on the FI uplinks or inside the FI | flows: ECT minus DAL bad |
 | `pmax-few-devices` | A few devices slow while the group average is normal | flows: DAL bad, no group slow; PowerMax LUNs only (a storage group on the path) |
 | `host-psp-not-rr` | The host sends a PowerMax or NetApp LUN's I/O down one path (MRU or FIXED, not Round Robin) ([multipath.md](multipath.md)) | the VM slow, array and fabric fine, a LUN's path policy bad (kuparashit multipath records) |
@@ -241,6 +246,10 @@ fallback when nothing else decides.
    | `pmax-be-director`, `pmax-compression` | write pending, WP limit, group WP, pool | slow destage piles writes up in cache |
    | `pmax-rdf-director`, `pmax-srdf-sync`, `pmax-srdfa-pacing` | write pending, WP limit, group WP | writes wait in cache for the remote array |
    | `fab-noisy-neighbour` | `port-*`, `pmax-fe-port`, `fab-slow-drain-array`, `fab-overload` | another host fills the array port |
+   | `fab-slow-drain-*`, `fab-credit-loss`, `fab-overload` | `fab-timeout-drops` | frames that wait too long for credits are dropped |
+   | `fab-crc`, `fab-credit-loss`, `fab-timeout-drops`, `fab-slow-drain-*`, `fab-overload`, `fi-port-errors` | `fab-path-aborts` | dropped or corrupt frames end in aborted I/Os |
+   | `fab-slow-drain-host`, `fab-rxwait-host`, `host-hba-one`, `fi-uplink-busy`, `fi-pc-imbalance`, `fi-uplink-down` | `fab-write-host-delay` | a congested or slow host side sends write data late |
+   | `fab-timeout-drops`, `fab-path-aborts`, `fab-write-host-delay` | `host-queue`, `host-kavg`, `host-lun-one`, `port-one-of-n` | I/O retried or waiting in the fabric fills the host's queues |
    | `na-slow-disk`, `na-disks-busy`, `na-ems-disk`, `na-ems-aggregate` | back-to-back CP, deferred back-to-back, CP time, `na-suspend`, `na-disk`, `na-aggr`, `na-nvlog` | slow disks make CPs late |
    | `na-snapmirror-transfer`, `na-neighbour` | `na-cpu-*`, disks busy, aggregate, node, `na-data`, `na-disk`, every CP finding | the transfer or neighbour loads CPU and disks |
    | `na-lun-load` | node, `na-cpu-*`, aggregate, disks busy, NVLog-full CPs | the LUN's own extra I/O |
@@ -366,6 +375,15 @@ signal), and SnapVX copy cost (Unisphere has no performance number for it: the s
 - MDS fabric: TxWait counts 2.5 µs at zero transmit credits (slow drain), RxWait
   shows congestion spreading, fast flash arrays can over-utilise links
   ([Cisco](https://www.cisco.com/c/en/us/td/docs/dcn/whitepapers/identifying-san-congestion-victims-with-cisco-mds-rxwait-counter.html)).
+  Timeout discards are frames dropped after the congestion-drop (500 ms) or no-credit-drop timeout; Cisco's edge
+  sample alerts at 50 ([Cisco white paper](https://cisco.com/c/en/us/td/docs/dcn/whitepapers/monitoring-and-alerting-in-san-fabric-with-mds9000-and-ndfc.html)).
+  SAN Analytics counts aborts and failures per ITL
+  ([flow metrics](https://www.cisco.com/c/en/us/td/docs/switches/datacenter/mds9000/sw/8_x/config/san_analytics/cisco-mds9000-san-analytics-telemetry-streaming-config-guide-8x/flow-metrics-appendix.html),
+  [fnic aborts FAQ](https://www.cisco.com/c/en/us/support/docs/storage-networking/fiber-channel/214516-faq-fnic-aborts.html)),
+  and on 9.2(2)+ splits a write into the array's wait to ask for data and the host's wait to send it: high ECT with
+  normal DAL and a high host delay is not the array
+  ([Cisco blog](https://blogs.cisco.com/datacenter/cisco-mds-64g-san-analytics-architecture-evolution),
+  [BRKDCN-3645](https://www.ciscolive.com/c/dam/r/ciscolive/global-event/docs/2023/pdf/BRKDCN-3645.pdf)).
 - ESXi: DAVG (device), KAVG and QAVG (queued in the kernel), queue depth
   ([Broadcom KB 1008205](https://knowledge.broadcom.com/external/article?legacyId=1008205)).
 
@@ -496,6 +514,9 @@ renamed `app-<code>` (for example `app-na-throttle`, `app-pf-rebuild`,
 | app-host-lun-one | `host-lun-one`: an RDM at 40 ms DAVG, its datastore 1-3 ms |
 | app-fab-rxwait-host | `fab-rxwait-host`: RxWait 12 % on the host's fabric A switch port |
 | app-fab-noisy-neighbour | `fab-noisy-neighbour`: another host at twice the IOPS of every other flow on the array port together; the VM's flows lose 5 ms |
+| app-fab-timeout-drops | `fab-timeout-drops`: 60 timeout discards an hour on the host's fabric A switch port (toward its FI), no TxWait |
+| app-fab-path-aborts | `fab-path-aborts`: 18 aborted I/Os per 15 minutes on its fabric A HBA's first path, its other paths clean |
+| app-fab-write-host-delay | `fab-write-host-delay`: on one fabric A path the host takes 4.5 ms to send write data after XFER_RDY; the path loses 5 ms outside the array |
 | app-&lt;code&gt; | every other code in the table above |
 | app-combo-xcopy-feq | cause `pmax-xcopy`; side effect `pmax-fe-queue` (FE director queues fill 8 min after the copies start) |
 | app-combo-drives | cause `pmax-drives`; side effects `pmax-be-director` (+6 min), `pmax-write-pending` (+10 min) |
