@@ -89,7 +89,7 @@ func (o *OnDemand) serveLiveVM(w http.ResponseWriter, r *http.Request, now float
 		if p == nil {
 			return nil
 		}
-		f := 1 + 0.25*math.Sin(t/37+frac(key)*6)
+		f := 0.8 + 0.2*math.Sin(t/240+frac(key)*6) + 0.4*frac(fmt.Sprint(key, "n", int64(t/20)))
 		if frac(fmt.Sprint(key, int64(t/20))) > 0.93 {
 			f *= spike
 		}
@@ -102,7 +102,11 @@ func (o *OnDemand) serveLiveVM(w http.ResponseWriter, r *http.Request, now float
 	for i := 0; i < min(v.RDMs, 3); i++ {
 		disks = append(disks, vcenter.LiveDisk{Disk: fmt.Sprintf("scsi1:%d", i), RDM: fmt.Sprintf("rdm-%s-%02d", v.Name, i+1)})
 	}
-	for t := end - 280; t <= end; t += 20 {
+	win := 300.0
+	if q.Get("window") == "1h" {
+		win = 3600
+	}
+	for t := end - win + 20; t <= end; t += 20 {
 		ts := time.Unix(int64(t), 0).UTC()
 		for i := range disks {
 			k := v.Name + disks[i].Disk
