@@ -44,8 +44,9 @@ func queued(n float64) Rule {
 var vmConfGames = []Scenario{
 	{
 		ID: "forgotten-snapshot", Title: "The forgotten snapshot", Level: "easy", Platforms: []string{}, Minutes: 10,
-		Story: "\"{{vm}} has been sluggish for days and gets worse. The storage team says the array is fine.\"",
-		Cause: "host-vm-snapshot", Accept: []string{"host-guest"}, Where: "host",
+		NoRoot: "the snapshot chain is on the game VM itself; the cause and fix name it.",
+		Story:  "\"{{vm}} has been sluggish for days and gets worse. The storage team says the array is fine.\"",
+		Cause:  "host-vm-snapshot", Accept: []string{"host-guest"}, Where: "host",
 		Fix:     "Ask the backup owner, then delete or consolidate the VM's snapshots at a quiet hour.",
 		Explain: "A backup job took a snapshot of the VM and never removed it, and later runs added more. The VM now writes to a chain of delta files: every write lands in a growing sparse file and reads may walk the chain, so its latency rises in ESXi while the array answers fast.",
 		Hints: []string{
@@ -66,8 +67,9 @@ var vmConfGames = []Scenario{
 	},
 	{
 		ID: "memory-on-disk", Title: "Memory on disk", Level: "medium", Platforms: []string{}, Minutes: 15,
-		Story: "\"{{vm}} freezes for seconds at a time and the guest shows high disk latency. Nothing changed in the application.\"",
-		Cause: "host-vm-swap", Accept: []string{"host-guest"}, Where: "host",
+		NoRoot: "the swapping is the game VM's own; the cause and fix name the host memory setting.",
+		Story:  "\"{{vm}} freezes for seconds at a time and the guest shows high disk latency. Nothing changed in the application.\"",
+		Cause:  "host-vm-swap", Accept: []string{"host-guest"}, Where: "host",
 		Fix:     "Remove the VM's memory limit, or vMotion it to a host with free memory.",
 		Explain: "Someone put a memory limit on the VM below what it uses (or its host ran short of RAM). ESXi swapped part of the VM's memory to its swap file on the datastore and now reads it back from disk: the guest stalls on its own memory, which it sees as slow disks. The array and the fabric answer fast.",
 		Hints: []string{
@@ -89,8 +91,9 @@ var vmConfGames = []Scenario{
 	},
 	{
 		ID: "no-room-ds", Title: "No room left", Level: "easy", Platforms: []string{}, Minutes: 10,
-		Story: "\"{{vm}} hangs now and then for a few seconds, worse every day.\"",
-		Cause: "host-ds-full", Accept: []string{"host-guest"}, Where: "host",
+		NoRoot: "the full datastore is the game VM's own, which the VM configuration step names; the cause and fix name it.",
+		Story:  "\"{{vm}} hangs now and then for a few seconds, worse every day.\"",
+		Cause:  "host-ds-full", Accept: []string{"host-guest"}, Where: "host",
 		Fix:     "Free space on the datastore: delete old snapshots, Storage vMotion VMs away, or grow the LUN and the VMFS.",
 		Explain: "The VM's datastore is 98% full. Thin disks and snapshot deltas grow on every write to new blocks; each time there is no room, ESXi pauses the VM until the space is found. The array's pool has room: only the VMFS is full.",
 		Hints: []string{

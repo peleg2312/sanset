@@ -312,8 +312,9 @@ var fabricHostGames = []Scenario{
 	},
 	{
 		ID: "dropped-at-the-door", Title: "Dropped at the door", Level: "medium", Platforms: []string{"fc", "ucs"}, Minutes: 20,
-		Story: "\"{{vm}} freezes for a few seconds now and then, for about an hour. On average it is only a little slower; the array team sees nothing.\"",
-		Cause: "fab-timeout-drops", Accept: []string{"fab-slow-drain-host", "fab-credit-loss", "fab-path-aborts"}, Where: "switch", AcceptWhere: []string{"host"},
+		NoRoot: "the drops are on the switch link toward the game host's own FI, which the fabric step names; the cause and fix name the link.",
+		Story:  "\"{{vm}} freezes for a few seconds now and then, for about an hour. On average it is only a little slower; the array team sees nothing.\"",
+		Cause:  "fab-timeout-drops", Accept: []string{"fab-slow-drain-host", "fab-credit-loss", "fab-path-aborts"}, Where: "switch", AcceptWhere: []string{"host"},
 		Fix: "Find what behind that FI uplink takes its frames too slowly (the slow-drain host or VM) and fix it; then consider a lower edge congestion-drop timeout, no-credit-drop or DIRL on the switch.",
 		Explain: "The switch port toward the host's fabric interconnect could not send some frames within the drop timeout (500 ms by default) and threw them away. " +
 			"Each dropped frame is a SCSI command or data that never arrives: the host waits out its timeout and retries, so a few I/Os take seconds while the 5-minute averages rise only a little. " +

@@ -33,8 +33,9 @@ func eventsClue(look, means string) Clue {
 var esxLogGames = []Scenario{
 	{
 		ID: "timed-out", Title: "Timed out", Level: "medium", Platforms: []string{"fc"}, Minutes: 15,
-		Story: "\"{{vm}} freezes for a few seconds now and then. The app log says its disk I/O was retried.\"",
-		Cause: "host-scsi-aborts", Where: "array", AcceptWhere: []string{"host"},
+		NoRoot: "the aborts land on the game VM's own device and host, which the ESXi log step names; the question is which layer drops the I/O, which the cause and fix answer.",
+		Story:  "\"{{vm}} freezes for a few seconds now and then. The app log says its disk I/O was retried.\"",
+		Cause:  "host-scsi-aborts", Where: "array", AcceptWhere: []string{"host"},
 		Fix:     "Open a case with the array team for that one LUN (its naa and array serial): only it times out, through every path.",
 		Explain: "ESXi gives up on commands to the LUN after their timeout and aborts them (H:0x5). Only this LUN on the host aborts, through both HBAs, so it is the LUN or the array behind it, not the host's HBA. The 5-minute averages hide the frozen seconds.",
 		Hints: []string{
@@ -57,8 +58,9 @@ var esxLogGames = []Scenario{
 	},
 	{
 		ID: "no-room", Title: "No room", Level: "hard", Platforms: []string{"fc"}, Minutes: 20,
-		Story: "\"{{vm}} has been hanging on writes for about an hour. Reads still work. Nothing changed on our side.\"",
-		Cause: "host-thinprov-space", Where: "backend", AcceptWhere: []string{"array"},
+		NoRoot: "the out-of-space sense codes come from the game VM's own LUN; the cause (the thin pool behind it is full) and the fix name where to act.",
+		Story:  "\"{{vm}} has been hanging on writes for about an hour. Reads still work. Nothing changed on our side.\"",
+		Cause:  "host-thinprov-space", Where: "backend", AcceptWhere: []string{"array"},
 		Fix:     "Free or add space in the array pool behind the LUN (expire old snapshots, run UNMAP, grow the pool); then retry the stuck jobs.",
 		Explain: "The LUN is thin. Its pool on the array ran out of space, so every write that needs a new block is refused (sense 0x7 0x27 0x7, space allocation failed) and retried; reads of written blocks still work. The datastore itself still shows free space: the shortage is on the array.",
 		Hints: []string{
@@ -86,8 +88,9 @@ var esxLogGames = []Scenario{
 	},
 	{
 		ID: "heartbeat", Title: "Skipped heartbeats", Level: "hard", Platforms: []string{"fc"}, Minutes: 20,
-		Story: "\"Every half hour or so {{vm}} stops for a few seconds, then carries on. The network team says every link is up.\"",
-		Cause: "host-vmfs-heartbeat", Where: "array", AcceptWhere: []string{"host"},
+		NoRoot: "the heartbeat failures are on the game VM's own datastore, which the ESXi log step names; the cause and fix name the setting and the layer.",
+		Story:  "\"Every half hour or so {{vm}} stops for a few seconds, then carries on. The network team says every link is up.\"",
+		Cause:  "host-vmfs-heartbeat", Where: "array", AcceptWhere: []string{"host"},
 		Fix:     "Ask the array vendor about ATS heartbeat miscompares; where they approve, turn off ATS for the VMFS heartbeat on every host of the datastore (VMFS3.UseATSForHBOnVMFS5 = 0).",
 		Explain: "ESXi writes a heartbeat to the datastore with ATS. The array answered it with a miscompare, so the host thought it lost the volume, dropped it and got it back a few seconds later. No path died: it is the heartbeat I/O, not the fabric.",
 		Hints: []string{
@@ -115,8 +118,9 @@ var esxLogGames = []Scenario{
 	},
 	{
 		ID: "taken", Title: "Taken", Level: "medium", Platforms: []string{"fc"}, Minutes: 15,
-		Story: "\"{{vm}} hangs, and so does anything else on its LUN, since someone added a new server to the cluster.\"",
-		Cause: "host-reservation-conflict", Where: "host",
+		NoRoot: "the reservation conflicts are on the game VM's own device, which the ESXi log step names; the cause and fix say who holds the reservation.",
+		Story:  "\"{{vm}} hangs, and so does anything else on its LUN, since someone added a new server to the cluster.\"",
+		Cause:  "host-reservation-conflict", Where: "host",
 		Fix:     "Find the host that holds the SCSI reservation on the LUN and release it (fix its multipathing or ATS setting); check the array supports ATS for VMFS locking.",
 		Explain: "Another host holds a SCSI reservation on the LUN, so the array answers this host with RESERVATION CONFLICT (D:0x18) and it retries until the reservation is released. The array and fabric are healthy; the problem is between the hosts that share the LUN.",
 		Hints: []string{

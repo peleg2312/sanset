@@ -30,8 +30,9 @@ var stateCauses = []Choice{
 var stateGames = []Scenario{
 	{
 		ID: "na-full-house", Title: "Full house", Level: "medium", Platforms: []string{"netapp"}, Minutes: 20,
-		Story: "\"Saving anything on {{vm}} has been slow for about an hour. Opening files is fine. Nobody added load, we checked.\"",
-		Cause: "na-aggr-full", Accept: []string{"na-suspend", "na-cp-time"}, Where: "backend",
+		NoRoot: "the full aggregate is the one under the game VM's own LUN, which the NetApp step names; the cause and fix name it.",
+		Story:  "\"Saving anything on {{vm}} has been slow for about an hour. Opening files is fine. Nobody added load, we checked.\"",
+		Cause:  "na-aggr-full", Accept: []string{"na-suspend", "na-cp-time"}, Where: "backend",
 		Fix: "Free space on the aggregate until it is under 85% (move a volume to another aggregate, delete old snapshots, or add disks), and keep autosize from filling it again.",
 		Explain: "The aggregate under {{vm}}'s volume ({{na_aggr}}) is 94% full. With so little free space WAFL has to hunt for free blocks: each consistency point reads before it writes and runs long, so writes wait in WAFL suspends. " +
 			"The disks and the CPU are not busier than usual; the missing free space is what makes each write slower.",
@@ -57,8 +58,9 @@ var stateGames = []Scenario{
 	},
 	{
 		ID: "pm-last-track", Title: "The last free track", Level: "medium", Platforms: []string{"pmax"}, Minutes: 20,
-		Story: "\"Writes on {{vm}} have been slow for about an hour; reads are fine. The storage team says nothing is busy.\"",
-		Cause: "pmax-srp-full", Accept: []string{"pmax-write-pending"}, Where: "backend",
+		NoRoot: "the full SRP is the one under the game VM's own storage group, which the PowerMax step names; the cause and fix name it.",
+		Story:  "\"Writes on {{vm}} have been slow for about an hour; reads are fine. The storage team says nothing is busy.\"",
+		Cause:  "pmax-srp-full", Accept: []string{"pmax-write-pending"}, Where: "backend",
 		Fix: "Free space in the SRP until it is under 90%: expire old snapshots, delete devices no host uses, run UNMAP on the datastores; stop new clones and migrations until then.",
 		Explain: "The array's storage resource pool (SRP) is 96% full. Past 95% PowerMax stops allocating space ahead of the writes: each write to a track that is not allocated yet waits while the array finds space. " +
 			"Nothing is busier than usual, and reads of data already written need no new space, so only writes slow down.",

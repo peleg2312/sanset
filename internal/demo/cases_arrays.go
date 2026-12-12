@@ -48,7 +48,7 @@ func (p *picker) arraysCases(pf *powerflex.Inventory, sdc map[string]string, gro
 	// PowerFlex: a host of its own (its SDC is the fault), a pool and volume of its own.
 	if v := p.pick("pf-sdc-disconnected", "PowerFlex SDC on the VM's host cut off from the MDM", "host", false); v != nil {
 		const code = "pf-sdc-disconnected"
-		pool := PFPool{System: pfSystem, Name: "SP_SDC_DISCONNECTED", IOPS: 20000 + 30000*frac(code)}
+		pool := PFPool{System: pfSystem, Name: "SP_EDGE", IOPS: 20000 + 30000*frac(code)}
 		e.PFPools = append(e.PFPools, pool)
 		pid := fmt.Sprintf("%016x", h32(pool.Name))
 		pf.Pools = append(pf.Pools, powerflex.Pool{ID: pid, Name: pool.Name})
