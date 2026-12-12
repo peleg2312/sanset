@@ -693,6 +693,8 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 			ect.State, dal.State, dal.Note = "bad", "bad", "most of the time is spent in the array"
 		case "fabric":
 			ect.State, gap.State, gap.Note = "bad", "bad", "time is lost between the host and the array"
+		case "unsplit": // slow, but the switch gives no DAL: say slow, blame neither side
+			ect.State, ect.Note = "warn", "slow, and the switch gives no DAL to say where"
 		case "normal":
 			ect.State = "ok"
 		}

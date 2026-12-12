@@ -74,3 +74,25 @@ func TestPortSpeedMBps(t *testing.T) {
 		}
 	}
 }
+
+// The ports that go down have no stored rate (their metric is missing): the
+// moved load is unknown, not zero, so a quiet survivor is not "ok".
+func TestSurvivorRowsLostLoadUnknown(t *testing.T) {
+	p := func(sw, port string) topology.SurvivorPort {
+		return topology.SurvivorPort{Switch: sw, Port: port, Speed: "32G", State: "up"}
+	}
+	g := topology.SurvivorGroup{Lost: "dom FI-B", Survivor: "dom FI-A uplinks",
+		LostPorts: []topology.SurvivorPort{p("b", "fc1/1")}, KeepPorts: []topology.SurvivorPort{p("a", "fc1/1")}}
+	tx := map[string]float64{"a/fc1/1": 0.1e9}
+	h := map[string]map[float64]float64{"a/fc1/1": {3600: 0.1e9}}
+	sv := survivorRows([]topology.SurvivorGroup{g}, nil, tx, nil, nil, h, 70, 90)
+	r := sv.Rows[0]
+	if r.State != "nodata" || r.AfterPct != nil || r.MovedMBps != nil || r.NowPct == nil {
+		t.Fatalf("lost load unknown: %+v", r)
+	}
+	// Known (quiet) lost ports: still ok.
+	tx["b/fc1/1"] = 0.1e9
+	if r := survivorRows([]topology.SurvivorGroup{g}, nil, tx, nil, nil, h, 70, 90).Rows[0]; r.State != "ok" || r.AfterPct == nil {
+		t.Fatalf("lost load known: %+v", r)
+	}
+}

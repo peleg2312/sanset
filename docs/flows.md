@@ -38,7 +38,9 @@ cluster and VM count through the topology's FLOGI table.
 - Off normal: ECT >= 5 ms and >= 2x normal (or no normal yet).
 - Verdict: **array** when DAL (time to first data) is at least 60% of ECT, the
   array answers slowly; **fabric** otherwise (time lost between switch and host:
-  congestion, slow drain, credits).
+  congestion, slow drain, credits). **unsplit** ("Slow, no DAL") when the switch
+  exports no DAL (older NX-OS): the flow is slow but nothing says where, so
+  neither side is blamed. It counts in "slow now" and has its own Show filter.
 - Expanding a row asks the switch for that initiator's LUNs (ITL) on demand,
   through the collector's per-source queue, coalesced and cached 30 s.
 
