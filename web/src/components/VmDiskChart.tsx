@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { type ArrayDisk, type Change } from "../api";
 import { arrayViewQ, latencyQ } from "../queries";
+import { chartWindow } from "./RangePicker";
 import { LatencyChart, vmBands, vmIopsLines, vmCpuLines, vmIopsMax5Lines, vmKbpsLines, vmKbpsMax5Lines, vmLines, type ChartExtra, type ChartLine, type ChartUnit } from "./LatencyChart";
 
 // The VM page's disk chart: latency, IOPS or throughput as Aria gives them (5-minute averages), the worst
@@ -98,7 +99,7 @@ export function VmDiskChart({ vc, name, range, marks, normal, slowAt }: {
       </div>
       <LatencyChart vc={vc} name={name} range={range} marks={view === "lat" ? marks : undefined} normal={view === "lat" ? normal : null}
         slowAt={view === "lat" ? slowAt : null} lines={lines} unit={unit} bands={vmBands} extra={extra} below={below}
-        empty={view === "cpu" ? "No CPU numbers from Aria or vCenter for this VM" : undefined} />
+        empty={view === "cpu" ? "No CPU numbers from Aria or vCenter for this VM" : undefined} win={chartWindow(range)} />
     </>
   );
 }

@@ -941,7 +941,7 @@ func diagVerdict(d *Diagnosis) Verdict {
 		pmaxDeepBack(d, resp, arraySlow, find, set) // back-end directors, compression, drives: before the pool
 		if it, c := find("pool", "Pool response", "bad"); it != nil {
 			set("pool", "pmax-pool", fmt.Sprintf("The array's back end is slow: pool response time %s", msText(c.Now)),
-				fmt.Sprintf("The whole pool on %s is slower than its normal (%s), so every group on it suffers.", it.Sub, msText(c.Normal)),
+				poolSlowText(it.Sub, c.Normal),
 				"Check the array in Unisphere: drive or engine faults, rebuilds, write pending near its limit, compression or replication load.")
 		}
 		pmaxDeepWrite(d, resp, arraySlow, find, set) // write-pending limit hits, group write pending, SRDF directors
@@ -959,7 +959,7 @@ func diagVerdict(d *Diagnosis) Verdict {
 				set("vm", "host-over-group", fmt.Sprintf("Most of the delay is before the array (%s); storage group %s is slow too (%s)", msText(g.Now), it.Name, msText(c.Now)),
 					fmt.Sprintf("The VM sees %s and its storage group answers in %s%s, so about %s is added in the guest, the ESXi queue or the fabric. Fixing the group alone would leave most of the delay.", msText(vmNow), msText(c.Now), againstNorm(c.Normal), msText(g.Now)),
 					"Check the VM and its ESXi host first: the guest's own queue, CPU ready, the host's HBAs and queues.",
-					"Tell the storage team the storage group name too: it is slower than its normal.")
+					"Tell the storage team the storage group name too: "+slowerThanNormal(c.Normal)+".")
 			} else {
 				title := fmt.Sprintf("Storage group %s is slow, and nothing else on the path is", it.Name)
 				if fe, _ := hopBad(d, "fe"); fe != nil {
@@ -1581,6 +1581,24 @@ func msText(v *float64) string {
 		return fmt.Sprintf("%.1f ms", *v)
 	}
 	return fmt.Sprintf("%.0f ms", *v)
+}
+
+// slowerThanNormal is "it is slower than its normal", or "it is slow too"
+// when there is no 4-week normal yet: no comparison is claimed then.
+func slowerThanNormal(norm *float64) string {
+	if norm == nil {
+		return "it is slow too"
+	}
+	return "it is slower than its normal"
+}
+
+// poolSlowText is the PowerMax pool verdict's detail, against its normal
+// only when it has one.
+func poolSlowText(pool string, norm *float64) string {
+	if norm == nil {
+		return fmt.Sprintf("The whole pool on %s is slow (no 4-week normal yet), so every group on it suffers.", pool)
+	}
+	return fmt.Sprintf("The whole pool on %s is slower than its normal (%s), so every group on it suffers.", pool, msText(norm))
 }
 
 // againstNorm is " against 1.2 ms normally", or " (no 4-week normal yet)":

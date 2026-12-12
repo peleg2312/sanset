@@ -123,7 +123,7 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
       const v = await postJSON<GameView>("/api/gameday/runs", { scenario, level: lv, mode, vm, naa, fabric, vars: typed, player: forOther ? player.trim() : "", blind });
       void qc.invalidateQueries({ queryKey: ["gameday"] });
       if (v.run.mode === "sim" && !v.is_master) {
-        setPractice({ id: v.run.id, title: v.title, vm: v.run.vm, vc: v.run.vc });
+        setPractice({ id: v.run.id, title: v.title, vm: v.run.vm, vc: v.run.vc, blind: v.run.blind });
         void qc.resetQueries(); // every page re-reads through the practice view
         nav(`/gameday?run=${enc(v.run.id)}`);
       }
@@ -357,7 +357,7 @@ function Play({ id, home }: { id: string; home: GameHome }) {
     }
   };
   const playView = () => {
-    setPractice({ id: r.id, title: v.title, vm: r.vm, vc: r.vc });
+    setPractice({ id: r.id, title: v.title, vm: r.vm, vc: r.vc, blind: r.blind });
     void qc.resetQueries();
   };
   const secs = Math.max(0, ((over ? Date.parse(r.end!) : Date.now()) - Date.parse(r.start)) / 1000);

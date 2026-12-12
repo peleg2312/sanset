@@ -447,6 +447,23 @@ func (s *Server) snapCached(key string, load func(ctx context.Context, t *topolo
 	})
 }
 
+// stepEnd is the last point of a range query ending at t: t rounded up to a
+// whole number of steps since the Unix epoch. That is the grid
+// VictoriaMetrics aligns a cached range query to, and the last point's
+// window (end-step, end] still holds t: truncating dropped up to a whole
+// step of the newest data (5 h on 30 days).
+func stepEnd(t time.Time, step time.Duration) time.Time {
+	s := int64(step / time.Second)
+	if s <= 0 {
+		return t
+	}
+	u := t.Unix()
+	if r := u % s; r != 0 {
+		u += s - r
+	}
+	return time.Unix(u, 0)
+}
+
 // rangeParam reads a chart's range=: a Go duration ("6h", "168h") or whole
 // days ("7d", "30d", as links and bookmarks write them). Anything else, or
 // outside (0, 31 days], is 6 h.
@@ -470,8 +487,10 @@ func (s *Server) latency(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rng := rangeParam(r.URL.Query().Get("range"))
-	end := time.Now()
 	step := max(rng/300, 5*time.Minute).Truncate(time.Minute)
+	// Points on the samples' 5-minute times (Aria's sample time), the newest
+	// one included: time.Now() put them up to 5 minutes off the samples.
+	end := stepEnd(time.Now().Truncate(5*time.Minute), step)
 	names := []string{"sanset_vm_write_latency_ms", "sanset_vm_read_latency_ms", "sanset_vm_write_latency_peak_ms", "sanset_vm_write_iops", "sanset_vm_read_iops"}
 	names = append(names, vmPeakSeries...) // peaks (worst 20 s of each 5 min) and throughput, arrayview.go
 	// The CPU view: usage and the wait for a physical CPU (ready), from Aria or
