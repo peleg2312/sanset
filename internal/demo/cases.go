@@ -206,9 +206,10 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 	if v := p.pick("fab-crc", "Bit errors (bad optic or cable) on the host's switch port", "host", false); v != nil {
 		if pt := hostPort(v); pt != nil {
 			pt.CRC, pt.RxDBm = 420, -11.6 // the optic's Rx is under its warning level
-			// Retries after dropped frames: its flows lose a steady 9 ms in the
-			// fabric (not left to the per-flow draw of the busy-port flows).
-			p.flowHot[p.fcid[p.hbas(v)[0]]] = [2]float64{0, 9}
+			// Retries after dropped frames: its flows lose a steady 12 ms in the
+			// fabric (not left to the per-flow draw of the busy-port flows). Half the
+			// VM's flows, so its path share is about 6 ms of its ~8 ms.
+			p.flowHot[p.fcid[p.hbas(v)[0]]] = [2]float64{0, 12}
 		}
 		hostSlow(v, 6)
 	}
