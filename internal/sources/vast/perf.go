@@ -181,13 +181,13 @@ func (c *Client) AdHoc(ctx context.Context, objType string, props, ids []string,
 	if err != nil {
 		return nil, nil, err
 	}
-	return parseMonitor(raw)
+	return parseMonitor(raw, props...)
 }
 
 // parseMonitor reads {data: [[timestamp, object_id, v1, v2 ...]], prop_list,
 // object_ids}. prop_list may or may not name the timestamp and object id
 // columns; both forms are read.
-func parseMonitor(raw json.RawMessage) ([]Point, map[string]propUnit, error) {
+func parseMonitor(raw json.RawMessage, asked ...string) ([]Point, map[string]propUnit, error) {
 	var md struct {
 		Data     [][]json.RawMessage `json:"data"`
 		PropList []string            `json:"prop_list"`
@@ -197,6 +197,14 @@ func parseMonitor(raw json.RawMessage) ([]Point, map[string]propUnit, error) {
 	}
 	props := md.PropList
 	off := 2 // values start after timestamp and object id
+	if len(props) == 0 && len(asked) > 0 && len(md.Data) > 0 {
+		// An answer without prop_list: the columns are the metrics asked, after
+		// the timestamp (and the object id, when a row has one more column).
+		props = asked
+		if n := len(md.Data[0]) - len(asked); n == 1 || n == 2 {
+			off = n
+		}
+	}
 	if len(props) >= 2 && strings.EqualFold(props[0], "timestamp") {
 		props, off = props[1:], 1
 		if strings.EqualFold(props[0], "object_id") || strings.EqualFold(props[0], "object") {

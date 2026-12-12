@@ -118,7 +118,9 @@ func namespacesFrom(ss, sizes []metrics.Series) []Namespace {
 				continue
 			}
 			l := lunPathLabels(s.Labels)
-			size[l["cluster"]+"\x00"+strings.ToLower(l["uuid"])] = v
+			if l["uuid"] != "" { // no uuid: no key shared with every uuid-less namespace
+				size[l["cluster"]+"\x00"+strings.ToLower(l["uuid"])] = v
+			}
 			size[l["cluster"]+"\x00\x00"+l["svm"]+"\x00"+l["volume"]+"\x00"+l["lun"]] = v
 		}
 	}
@@ -148,7 +150,9 @@ func namespacesFrom(ss, sizes []metrics.Series) []Namespace {
 			continue
 		}
 		seen[key] = true
-		n.SizeBytes = size[n.Cluster+"\x00"+n.UUID]
+		if n.UUID != "" {
+			n.SizeBytes = size[n.Cluster+"\x00"+n.UUID]
+		}
 		if n.SizeBytes == 0 {
 			n.SizeBytes = size[n.Cluster+"\x00\x00"+n.SVM+"\x00"+n.Volume+"\x00"+n.Name]
 		}
