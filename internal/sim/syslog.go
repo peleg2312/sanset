@@ -37,6 +37,7 @@ func (e *Estate) Syslog() *events.Sample {
 		se.FIs = append(se.FIs, fmt.Sprintf("ucs-%02d", i+1))
 	}
 	se.PowerFlex = []string{"pflex-01"}
+	se.Plants = e.esxLogSamplePlants() // ESXi log faults (faults_esxlog.go)
 	return &events.Sample{E: se}
 }
 

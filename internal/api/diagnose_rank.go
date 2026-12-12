@@ -148,6 +148,12 @@ var caseDeps = []struct {
 	{[]string{"fab-slow-drain-host", "fab-rxwait-host", "host-hba-one", "fi-uplink-busy", "fi-pc-imbalance", "fi-uplink-down"}, []string{"fab-write-host-delay"}, "a congested or slow host side sends write data late"},
 	{[]string{"fab-timeout-drops", "fab-path-aborts", "fab-write-host-delay"}, []string{"host-queue", "host-kavg", "host-lun-one", "port-one-of-n"}, "I/O retried or waiting in the fabric fills the host's queues"},
 	{[]string{"@fabric", "host-psp-not-rr"}, []string{"host-wide", "host-peer-outlier"}, "every VM behind that path waits, so the host stands out from its peers"},
+	// ESXi log, host side (diagnose_esxlog.go): a full thin pool, a held
+	// reservation or a failing heartbeat make commands wait and time out.
+	{[]string{"host-thinprov-space", "host-reservation-conflict", "host-vmfs-heartbeat"}, []string{"host-scsi-aborts", "host-queue", "host-kavg", "host-wide", "host-peer-outlier", "host-lun-one", "host-davg"},
+		"commands the array refuses or does not answer are retried and time out in the host"},
+	{[]string{"path-dead-events", "host-queue-full", "@array", "@fabric"}, []string{"host-scsi-aborts"}, "commands time out while paths fail or the array answers slowly, and ESXi aborts them"},
+	{[]string{"host-scsi-aborts"}, []string{"host-queue", "host-kavg", "host-wide", "host-peer-outlier", "host-lun-one", "host-davg"}, "aborted commands wait for their timeout and are retried, so the host's queues fill"},
 	// Array state (diagnose_arrays.go): a takeover, a full aggregate or SRP,
 	// an SDC cut off from the MDM explain what the busy-ness rules see.
 	{[]string{"na-takeover"}, []string{"na-node", "na-cpu-*", "na-back-to-back-cp", "na-cp-*", "na-suspend", "na-nvlog", "na-data", "na-frontend", "na-fcp-port", "na-indirect", "na-disks-busy", "na-aggr", "path-dead-events", "port-one-of-n"},
@@ -191,6 +197,11 @@ var candLabels = map[string][]string{
 	"na-cpu-protocol": {"Busiest CPU domain"}, "na-cpu-raid": {"Busiest CPU domain"}, "na-disks-busy": {"Aggregate disk busy"},
 	"na-cp-nvlog-full": {"CPs started by a full NVLog", "Time in consistency points"}, "na-cp-deferred-b2b": {"Deferred back-to-back"},
 	"na-cp-time": {"Time in consistency points"},
+
+	// ESXi log (diagnose_events.go, diagnose_esxlog.go)
+	"path-dead-events": {"Paths dead", "All paths down"}, "host-scsi-aborts": {"Commands aborted"},
+	"host-thinprov-space": {"Array thin pool"}, "host-vmfs-heartbeat": {"VMFS heartbeat"},
+	"host-reservation-conflict": {"Reservation conflicts"},
 	// Array state (diagnose_arrays.go)
 	"na-takeover": {"Nodes' work it carries"}, "na-aggr-full": {"Aggregate space used"},
 	"pmax-srp-full": {"SRP space used"}, "pf-sdc-disconnected": {"Volumes behind a disconnected SDC"},

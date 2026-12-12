@@ -53,6 +53,11 @@ const (
 	KPortDown    = "port-down"    // other interface down (admin down, error disabled)
 	KSDCDisconn  = "sdc-disconnect"
 	KFIPortError = "fi-port"
+	// ESXi, added for the host-side causes (internal/api/diagnose_esxlog.go).
+	KAbort        = "scsi-abort"           // H:0x5 abort, H:0x8 reset, "state in doubt", "Power-on Reset", cancelled from device layer
+	KThinProv     = "thinprov"             // thin pool soft threshold (sense 0x6 0x38 0x7, thinprov.atquota) or out of space (0x7 0x27 0x7)
+	KVMFSHB       = "vmfs-heartbeat"       // VMFS heartbeat timed out, ATS miscompare (sense 0xe 0x1d 0x0), access restored
+	KResvConflict = "reservation-conflict" // D:0x18 RESERVATION CONFLICT
 )
 
 // Kinds lists every event kind in display order, with a short label.
@@ -72,6 +77,10 @@ var Kinds = []struct{ Kind, Label, Src string }{
 	{KPortDown, "Port down", SrcMDS},
 	{KFIPortError, "FI port event", SrcUCS},
 	{KSDCDisconn, "SDC disconnect", SrcPowerFlex},
+	{KAbort, "SCSI aborts and resets", SrcESXi},
+	{KThinProv, "Thin pool space", SrcESXi},
+	{KVMFSHB, "VMFS heartbeat", SrcESXi},
+	{KResvConflict, "Reservation conflict", SrcESXi},
 }
 
 // KindLabel is the short label of a kind.
@@ -163,6 +172,11 @@ func Parse(l Line) (Event, bool) {
 			return e, false
 		}
 		st := reStatus.FindStringSubmatch(m)
+		sn := ""
+		if s := reSense.FindStringSubmatch(m); s != nil {
+			sn = s[1]
+		}
+		xk, xc := esxiExtraKind(low, st, strings.ToLower(sn))
 		switch {
 		case st != nil && (st[2] == "0x28" || st[2] == "0x8") || strings.Contains(m, "QUEUE FULL") || strings.Contains(m, "TASK SET FULL"):
 			// 0x28 TASK SET FULL; 0x8 BUSY is the same back-pressure.
@@ -180,13 +194,23 @@ func Parse(l Line) (Event, bool) {
 			e.Kind = KRedundancy
 		case e.Path != "" && (strings.Contains(low, "to dead") || strings.Contains(low, "state dead") || strings.Contains(low, "pathstate.dead") || strings.Contains(low, "marked as dead") || strings.Contains(low, "is down")):
 			e.Kind = KPathDead
+		case xk != "":
+			e.Kind, e.Code = xk, xc
+			if xk == KVMFSHB {
+				if v := reHBVol.FindStringSubmatch(m); v != nil {
+					e.Datastore = v[1] + v[2] + v[3] + v[4]
+				}
+			}
 		case st != nil && (st[1] != "0x0" || st[2] != "0x0") || reSense.MatchString(m):
 			e.Kind = KSense
 		default:
 			return e, false
 		}
 		if st != nil {
-			e.Code = "H:" + st[1] + " D:" + st[2] + " P:" + st[3]
+			if e.Code != "" { // a kind's own words first (thin out of space, ATS miscompare)
+				e.Code += " "
+			}
+			e.Code += "H:" + st[1] + " D:" + st[2] + " P:" + st[3]
 		}
 		if s := reSense.FindStringSubmatch(m); s != nil && !strings.HasPrefix(s[1], "0x0 0x0 0x0") {
 			if e.Code != "" {

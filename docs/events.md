@@ -79,8 +79,18 @@ A VictoriaLogs that does not answer is tried again once a minute, not per page.
 |---|---|
 | `path-dead-events` | a path to the VM's device went dead or redundancy was lost in the last hour, or APD/PDL/lost access in 24 h |
 | `host-queue-full` | 10 or more QUEUE FULL / BUSY for one of the VM's devices on its host in the last hour |
+| `host-thinprov-space` | the array's thin pool behind one of the VM's devices out of space (sense `0x7 0x27 0x7`) in 24 h; soft threshold (`0x6 0x38 0x7`, `thinprov.atquota`) is a warning |
+| `host-reservation-conflict` | 10 or more `D:0x18` in the last hour on one of the VM's devices, not a raw device shared by 2+ VMs |
+| `host-vmfs-heartbeat` | 3 or more VMFS heartbeat failures (ATS miscompare, HB timed out, lost access with no dead path near) in 24 h on the VM's datastore, one in the last hour |
+| `host-scsi-aborts` | 5 or more aborts or resets (`H:0x5`, `H:0x8`, state in doubt, Power-on Reset) in the last hour on one of the VM's devices |
 
 Both come after the array and fabric causes and before "the host or the guest".
+The four host-side ones (internal/api/diagnose_esxlog.go) widened the Events filter with "state in doubt",
+"Power-on Reset", "Cancelled from device layer", `D:0x18`, "reservation conflict", "thinprov", "space allocation
+failed", "ATS Miscompare", "HB at offset", `vmfs.heartbeat` and "restored access to volume": lines that carry no
+`Failed: H:` or sense data. They are new event kinds (`scsi-abort`, `thinprov`, `vmfs-heartbeat`,
+`reservation-conflict`); `H:0x5`/`H:0x8` lines used to be "other failed commands". A heartbeat line that names
+only the volume's UUID cannot be placed on a datastore and is not counted for a VM.
 
 ## New log patterns
 
