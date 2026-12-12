@@ -131,3 +131,27 @@ func TestVMSamples(t *testing.T) {
 		}
 	}
 }
+
+// CPU ready is a percent of the interval vCenter answered, not of 20 s.
+func TestReadyPctUsesAnsweredInterval(t *testing.T) {
+	t0 := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name string
+		info string
+		sum  float64
+		cpus float64
+		want float64
+	}{
+		{"20 s", "20,2026-12-12T10:00:00Z", 2000, 2, 5},
+		{"300 s", "300,2026-12-12T10:00:00Z", 30000, 2, 5},
+		{"no interval field", "x,2026-12-12T10:00:00Z", 2000, 2, 5},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := &series{ts: []time.Time{t0}, v: []float64{tt.sum}, iv: sampleInterval(tt.info)}
+			if got := s.readyPct(t0, tt.cpus); math.Abs(got-tt.want) > 1e-9 {
+				t.Errorf("got %v want %v", got, tt.want)
+			}
+		})
+	}
+}

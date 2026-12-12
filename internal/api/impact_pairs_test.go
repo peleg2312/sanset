@@ -176,3 +176,18 @@ func TestDemoFailurePairs(t *testing.T) {
 		t.Errorf("failure_pairs tool: %v %v %.300s", err, isErr, txt)
 	}
 }
+
+// Merging a pair seen at two sites must not write into the cached sweep's
+// sample lists (spare capacity shared with the sweep, read by other requests).
+func TestPairsPageMergeKeepsSweep(t *testing.T) {
+	a := make([]topology.PairVM, 1, 5)
+	a[0] = topology.PairVM{Name: "vm-a"}
+	b := []topology.PairVM{{Name: "vm-b"}}
+	A, B := topology.PairElem{Kind: "switch", Value: "x"}, topology.PairElem{Kind: "switch", Value: "y"}
+	sw := &topology.PairSweep{Pairs: []topology.FailurePair{
+		{A: A, B: B, Site: "s1", VMs: 1, SampleVMs: a}, {A: A, B: B, Site: "s2", VMs: 1, SampleVMs: b}}}
+	pairsPage(sw, "", nil, false, "", "", 0, 50, 0, 20)
+	if got := a[:2][1].Name; got != "" {
+		t.Fatalf("merge wrote into the sweep's backing array: %q", got)
+	}
+}

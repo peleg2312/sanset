@@ -174,3 +174,26 @@ func TestManyRows(t *testing.T) {
 		t.Errorf("100k rows took %v", d)
 	}
 }
+
+// Every Go integer type is a number cell (a uint or int16 count used to fall
+// through to text, which Excel left-aligns and cannot sum or sort as numbers).
+func TestRowIntegerTypes(t *testing.T) {
+	var buf bytes.Buffer
+	w := NewWriter(&buf)
+	s, _ := w.Sheet("N", []Col{{Name: "n"}})
+	s.Row(uint(7), uint8(8), uint16(9), uint32(10), uint64(11), int8(-1), int16(-2), int32(-3), int64(-4), 5)
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	zr, _ := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	for _, f := range zr.File {
+		if f.Name != "xl/worksheets/sheet1.xml" {
+			continue
+		}
+		rc, _ := f.Open()
+		b, _ := io.ReadAll(rc)
+		if strings.Contains(string(b)[strings.Index(string(b), `<row r="2"`):], "inlineStr") {
+			t.Errorf("an integer was written as text: %s", b)
+		}
+	}
+}

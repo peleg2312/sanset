@@ -434,7 +434,7 @@ func (c *Client) pagePath(cur, next string) (string, error) {
 		return "", err
 	}
 	u := from.ResolveReference(ref)
-	if !strings.EqualFold(u.Host, base.Host) || u.Scheme != base.Scheme {
+	if !strings.EqualFold(hostPort(u), hostPort(base)) || u.Scheme != base.Scheme {
 		return "", fmt.Errorf("link %q leaves %s", next, base.Host)
 	}
 	root := strings.TrimRight(base.Path, "/")
@@ -446,6 +446,20 @@ func (c *Client) pagePath(cur, next string) (string, error) {
 		p += "?" + u.RawQuery
 	}
 	return p, nil
+}
+
+// hostPort is a URL's host and port, with the scheme's default port filled
+// in: a next link behind a proxy may spell ":443" where the source URL does
+// not, and that is the same server.
+func hostPort(u *url.URL) string {
+	port := u.Port()
+	if port == "" {
+		port = "80"
+		if strings.EqualFold(u.Scheme, "https") {
+			port = "443"
+		}
+	}
+	return strings.ToLower(u.Hostname()) + ":" + port
 }
 
 // Collector runs the hourly fetch and keeps the folder up to date.

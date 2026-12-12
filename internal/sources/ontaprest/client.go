@@ -296,7 +296,14 @@ func pages[T any](ctx context.Context, c *Client, first string) ([]T, time.Time,
 	var out []T
 	var at time.Time
 	next := first
+	seen := map[string]bool{}
 	for n := 0; next != "" && n < 10000; n++ {
+		// A next link already read (a proxy or a bug that answers the same
+		// page again): stop, not 10000 identical calls on the cluster.
+		if seen[next] {
+			break
+		}
+		seen[next] = true
 		var p page[T]
 		if err := c.http.GetJSON(ctx, c.gw(next), &p); err != nil {
 			return nil, at, err
