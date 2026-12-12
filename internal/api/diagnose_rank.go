@@ -154,7 +154,7 @@ var candLabels = map[string][]string{
 	"pmax-srdf-sync": {"SRDF/S"}, "pmax-srdfa-pacing": {"SRDF/A write pacing"}, "pmax-xcopy": {"VAAI XCOPY"},
 	"pmax-read-miss": {"Read cache hits"}, "pmax-hot-device": {"Slowest device"}, "pmax-group-load": {"IOPS"},
 	"pmax-group": {"Write response", "Read response"}, "host-over-group": {"VM minus array"}, "host-guest": {"VM minus array"},
-	"host-queue": {"Outstanding I/O"}, "host-cpu": {"CPU ready"}, "host-wide": {"Other VMs on this host"},
+	"host-queue": {"Outstanding I/O"}, "vm-iops-limit": {"Virtual disk IOPS limit"}, "host-cpu": {"CPU ready"}, "host-wide": {"Other VMs on this host"},
 	"host-peer-outlier": {"This host against other hosts"}, "host-psp-not-rr": {"Path policy"},
 	"host-kavg": {"KAVG", "QAVG"}, "host-davg": {"DAVG"}, "host-lun-qdepth": {"Device queue depth"},
 	"host-lun-one": {"Against the VM's other LUNs"}, "host-hba-one": {"Latency through this HBA"},

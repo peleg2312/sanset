@@ -48,11 +48,72 @@ type FabricMapResp struct {
 	Switches  []topology.MapSwitch
 	Links     []MapLinkLive
 	Unmatched []topology.MapISL
-	Metrics   bool // load numbers present
-	UtilWarn  float64
-	UtilBad   float64
-	Errors    []string `json:",omitempty"`
-	At        time.Time
+	// FILinks: each UCS FI's uplinks into the MDS (UX audit F137): at this
+	// site, with no ISLs, the fabric is FIs port-channelled to the switches.
+	FILinks  []MapFILink
+	Metrics  bool // load numbers present
+	UtilWarn float64
+	UtilBad  float64
+	Errors   []string `json:",omitempty"`
+	At       time.Time
+}
+
+// MapFILink is one FI's uplinks landing on one MDS port (its F port-channel,
+// or one physical port per uplink when there is none).
+type MapFILink struct {
+	FI, Site, Fabric string // FI: "domain/A"
+	Switch, Port     string
+	Speed            string
+	Links, LinksUp   int     // the FI's uplinks in it, and those up
+	RxBps, TxBps     float64 // average of the last 15 minutes (a port-channel's: its members' sum)
+	Util, UtilPeak   float64
+	CRC, TxWaitPct   float64
+	Level, Why       string
+}
+
+// fiLinkRows reads where each FI's uplinks log in, once per snapshot.
+func (s *Server) fiLinkRows(t *topology.Snapshot) ([]MapFILink, error) {
+	v, err := s.pageCache.get(t, "fabricmap-filinks", func() (any, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if !t.HasTable(ctx, "ucs_uplinks") {
+			return []MapFILink{}, nil
+		}
+		rows, err := t.Rows(ctx, `SELECT u.domain AS domain, u.fi AS fi, l.switch AS switch, l.port AS port, count(*) AS n,
+  COALESCE((SELECT speed FROM switch_ports p WHERE p.switch = l.switch AND p.port = l.port), '') AS speed
+FROM ucs_uplinks u JOIN fabric_logins l ON lower(l.wwpn) = lower(u.wwpn) WHERE u.wwpn IS NOT NULL AND u.wwpn != ''
+GROUP BY u.domain, u.fi, l.switch, l.port ORDER BY u.domain, u.fi, l.switch, l.port`)
+		if err != nil {
+			return nil, err
+		}
+		tot, err := t.Rows(ctx, `SELECT domain, fi, count(*) AS n, sum(CASE WHEN lower(COALESCE(state,'')) = 'up' THEN 1 ELSE 0 END) AS up FROM ucs_uplinks GROUP BY domain, fi`)
+		if err != nil {
+			return nil, err
+		}
+		all := map[string][2]int{}
+		for _, r := range tot {
+			all[rowStr(r, "domain")+"/"+rowStr(r, "fi")] = [2]int{int(rowInt(r, "n")), int(rowInt(r, "up"))}
+		}
+		ports := map[string]int{}
+		for _, r := range rows {
+			ports[rowStr(r, "domain")+"/"+rowStr(r, "fi")]++
+		}
+		out := make([]MapFILink, 0, len(rows))
+		for _, r := range rows {
+			fi := rowStr(r, "domain") + "/" + rowStr(r, "fi")
+			n := int(rowInt(r, "n"))
+			x := MapFILink{FI: fi, Switch: rowStr(r, "switch"), Port: rowStr(r, "port"), Speed: rowStr(r, "speed"), Links: n, LinksUp: n}
+			if ports[fi] == 1 { // all its uplinks in one channel: the down ones (no login) count too
+				x.Links, x.LinksUp = max(n, all[fi][0]), all[fi][1]
+			}
+			out = append(out, x)
+		}
+		return out, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return v.([]MapFILink), nil
 }
 
 type islLive struct {
@@ -151,6 +212,29 @@ func (s *Server) fabricMap(w http.ResponseWriter, r *http.Request, t *topology.S
 		if site == "" || siteOf[u.Switch] == site {
 			out.Unmatched = append(out.Unmatched, u)
 		}
+	}
+	fls, err := s.fiLinkRows(t)
+	if err != nil {
+		out.Errors = append(out.Errors, "FI uplinks: "+err.Error())
+	}
+	out.FILinks = []MapFILink{}
+	for _, x := range fls {
+		if site != "" && siteOf[x.Switch] != site {
+			continue
+		}
+		x.Site, x.Fabric = siteOf[x.Switch], fabOf[x.Switch]
+		k := x.Switch + "/" + x.Port
+		if live != nil {
+			x.RxBps, x.TxBps, x.Util = live.rx[k], live.tx[k], live.util[k]
+			x.UtilPeak = max(live.peak[k], x.Util)
+			x.CRC = live.crc[k]
+			x.TxWaitPct = live.txwait[k] * txWaitTick / 3600 * 100
+		}
+		x.Level, x.Why = linkLevel(MapLinkLive{MapLink: topology.MapLink{State: "up", Members: x.Links, MembersUp: x.LinksUp}, Util: x.Util, CRC: x.CRC, TxWaitPct: x.TxWaitPct}, uw, ub)
+		if x.LinksUp == 0 {
+			x.Level, x.Why = "down", "every uplink down"
+		}
+		out.FILinks = append(out.FILinks, x)
 	}
 	return out, nil
 }

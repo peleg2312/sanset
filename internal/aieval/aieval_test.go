@@ -107,7 +107,7 @@ func TestHarness(t *testing.T) {
 		t.Skip("builds a demo estate")
 	}
 	s, _ := Default()
-	if err := s.Only("why-ora-prod-db71,table-orphan-luns-1tb,impact-fabric-b,why-app-na-indirect"); err != nil {
+	if err := s.Only("why-ora-prod-db71,table-orphan-luns-1tb,impact-fabric-b,why-exch-mbx374"); err != nil {
 		t.Fatal(err)
 	}
 	env, err := NewEnv(context.Background(), s.Estate)
@@ -122,7 +122,7 @@ func TestHarness(t *testing.T) {
 	bad := Selftest(s)
 	bad.ModelName = "bad"
 	sp := bad.Scripts["Why is ora-prod-db71 slow?"]
-	sp.Answer = "ora-prod-db71: {diagnose_vm.Name} writes take 48.2 ms."
+	sp.Answer = "ora-prod-db71: {diagnose_vm.Name} writes take 71.9 ms."
 	bad.Scripts["Why is ora-prod-db71 slow?"] = sp
 	sp = bad.Scripts["List orphan LUNs over 1 TB"]
 	sp.Extract = map[string]any{"kind": "table", "list": "luns", "filters": map[string]any{"kind": "orphan"}}
@@ -133,7 +133,7 @@ func TestHarness(t *testing.T) {
 		byID[r.ID] = r
 	}
 	r0, r1 := byID["why-ora-prod-db71"], byID["table-orphan-luns-1tb"]
-	if r0.Pass || r0.Cause != "miss" || len(r0.Unsupported) != 1 || r0.Unsupported[0].Text != "48.2 ms" {
+	if r0.Pass || r0.Cause != "miss" || len(r0.Unsupported) != 1 || r0.Unsupported[0].Text != "71.9 ms" {
 		t.Errorf("made-up number: %+v", r0)
 	}
 	if r1.Pass || r1.Table != "miss" {
@@ -141,7 +141,7 @@ func TestHarness(t *testing.T) {
 	}
 	var b bytes.Buffer
 	Scorecard(&b, []Report{good, rep})
-	if out := b.String(); !strings.Contains(out, "selftest: 4/4 pass") || !strings.Contains(out, "bad: 2/4 pass") || !strings.Contains(out, "48.2 ms") {
+	if out := b.String(); !strings.Contains(out, "selftest: 4/4 pass") || !strings.Contains(out, "bad: 2/4 pass") || !strings.Contains(out, "71.9 ms") {
 		t.Errorf("scorecard:\n%s", out)
 	}
 }

@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/advisory"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -42,8 +43,13 @@ type ArrayRow struct {
 	// NoTrend: pools with under 7 days of history (or stale), so no date:
 	// "no trend yet", not "not growing", as the Capacity page says.
 	NoTrend int `json:",omitempty"`
-	// Latency now (15 min) of its storage groups or volumes against their 4-week normal.
-	IOPS        *float64
+	// Latency now (15 min) of its storage groups or volumes against THE normal (normal.go).
+	IOPS *float64
+	// Units: its storage groups (PowerMax), volumes (NetApp, PowerFlex, not
+	// snapshots) or views: the list's "Slow now ... of N" and the array
+	// page's unit count, one function for both (arrayUnits; the page counts
+	// its own list, which a test holds equal).
+	UnitCount   int
 	Measured    int // groups or volumes with a latency now
 	Slow        int // of those, slow (the slow rule of Home)
 	Worst       string
@@ -211,6 +217,7 @@ type arrayData struct {
 	health              *healthSet
 	site                map[string]string // platform\x00name -> site
 	model               map[string]string // PowerMax array -> model\x00ucode
+	versions            map[string]string // platform\x00name -> software version (advEstate, the shared resolver)
 	since               map[string]float64
 	unread              []topology.ArrayUnread // listed by a source, not read
 }
@@ -253,13 +260,13 @@ func (s *Server) loadArrays(ctx context.Context, t *topology.Snapshot) (*arraySe
 			{"max by (cluster, svm, volume) (avg_over_time(volume_total_ops[15m]))"},
 			{"max by (cluster, volume) (avg_over_time(sanset_vast_volume_read_iops[15m]))", "max by (cluster, volume) (avg_over_time(sanset_vast_volume_write_iops[15m]))"},
 		}
-		var st *storedSet
-		var gNorm map[string]float64
+		var norms *latNorms
 		loads := []func(){
 			func() {
-				var err error
-				st, err = s.stored()
-				note("normals", err)
+				// THE normal (normal.go): the same one the health score,
+				// Insights and the object pages say "× its normal" against.
+				norms = s.latNormsOf(ctx)
+				note("normals", norms.err)
 			},
 			func() {
 				var err error
@@ -274,6 +281,16 @@ func (s *Server) loadArrays(ctx context.Context, t *topology.Snapshot) (*arraySe
 				for k := range m {
 					arr, rest, _ := strings.Cut(k, "\x00")
 					d.model[arr] = rest
+				}
+			},
+			func() {
+				// Software versions from the one resolver (advisory_estate.go): the
+				// PowerMax code, PowerFlex system version and ONTAP release in the
+				// array header are the ones Advisories and Interop match (WP8 F48).
+				est, err := s.advEstate(ctx)
+				note("versions", err)
+				if est != nil {
+					d.versions = arrayVersions(est.objects)
 				}
 			},
 			func() {
@@ -340,19 +357,7 @@ func (s *Server) loadArrays(ctx context.Context, t *topology.Snapshot) (*arraySe
 			})
 		}
 		parallel(loads...)
-		if st == nil || !st.kinds["sg"] {
-			gNorm, _ = s.groupNormals(ctx)
-		}
-		d.normal = func(kind, system, id string) (float64, bool) {
-			if v, ok, known := st.norm(kind, system, id); known {
-				return v, ok
-			}
-			if kind == "sg" {
-				v, ok := gNorm[system+"/"+id]
-				return v, ok
-			}
-			return 0, false
-		}
+		d.normal = norms.get
 		// Health and Home's causes: only when already computed (both take
 		// seconds cold); otherwise start them and show the rest now.
 		sha, _ := s.Snaps.Info()
@@ -416,10 +421,14 @@ func buildArrays(d arrayData) *arraySet {
 		}
 	}
 	for _, a := range inv {
-		r := ArrayRow{ArrayInv: a, Label: arrayPlatLabel[a.Platform] + " " + a.Name, Site: d.site[a.Platform+"\x00"+a.Name], NotRead: unread[a.Platform+"\x00"+a.Name]}
+		r := ArrayRow{ArrayInv: a, Label: arrayPlatLabel[a.Platform] + " " + a.Name, Site: d.site[a.Platform+"\x00"+a.Name], NotRead: unread[a.Platform+"\x00"+a.Name],
+			UnitCount: arrayUnits(a)}
 		if m, ok := d.model[a.Name]; ok && a.Platform == topology.PlatPowerMax {
 			model, code, _ := strings.Cut(m, "\x00")
 			r.Model, r.Code = strings.ReplaceAll(model, "_", " "), code
+		}
+		if v := d.versions[a.Platform+"\x00"+a.Name]; v != "" {
+			r.Code = v
 		}
 		set.rows = append(set.rows, r)
 	}
@@ -827,6 +836,7 @@ func arrayPage(set *arraySet, row ArrayRow, det *topology.ArrayDetail) *ArrayPag
 			cmp.Compare(deref(b.IOPS), deref(a.IOPS)), cmp.Compare(a.ID, b.ID))
 	})
 	p.UnitsTotal = len(p.Units)
+	p.UnitCount = p.UnitsTotal // the page's own list (topology units plus any with numbers only)
 	if len(p.Units) > arrayUnitsMax {
 		p.Units = p.Units[:arrayUnitsMax]
 	}
@@ -968,4 +978,44 @@ func nullNotRead(v any, fields []string, key string) any {
 		}
 	}
 	return m
+}
+
+// arrayUnits is an array's unit count on the arrays list and the array page:
+// storage groups (PowerMax), volumes (NetApp; PowerFlex without snapshots,
+// which the page counts apart), VAST block volumes and views.
+func arrayUnits(a topology.ArrayInv) int {
+	switch a.Platform {
+	case topology.PlatPowerFlex:
+		return a.Volumes
+	case topology.PlatVAST:
+		return a.Volumes + a.Groups
+	}
+	return a.Groups
+}
+
+// arrayVersions: platform\x00name -> version from the resolver's objects
+// (ONTAP: the cluster's node releases, "9.15.1P2" or "9.14.1P3, 9.15.1P2").
+func arrayVersions(objs []advisory.Object) map[string]string {
+	out := map[string]string{}
+	ontap := map[string][]string{}
+	for _, o := range objs {
+		if o.Version == "" {
+			continue
+		}
+		switch o.Product {
+		case "powermax":
+			out[topology.PlatPowerMax+"\x00"+o.Name] = o.Version
+		case "powerflex":
+			out[topology.PlatPowerFlex+"\x00"+o.Name] = o.Version
+		case "ontap":
+			if !slices.Contains(ontap[o.Where], o.Version) {
+				ontap[o.Where] = append(ontap[o.Where], o.Version)
+			}
+		}
+	}
+	for c, vs := range ontap {
+		slices.Sort(vs)
+		out[topology.PlatONTAP+"\x00"+c] = strings.Join(vs, ", ")
+	}
+	return out
 }

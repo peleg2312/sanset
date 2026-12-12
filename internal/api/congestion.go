@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -80,7 +81,23 @@ func (s *Server) congestion(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
-	writeJSON(w, congestionView(v, r.URL.Query().Get("switch")))
+	out := congestionView(v, r.URL.Query().Get("switch"))
+	if s.gameBlind {
+		out = blindCongestion(out)
+	}
+	writeJSON(w, out)
+}
+
+// blindCongestion: in a detective game day the port's numbers stay, the
+// cause ("slow drain", "over-utilization") and its sentence go. A copy: the
+// cached answer is shared.
+func blindCongestion(v *congestionResp) *congestionResp {
+	c := *v
+	c.Ports = slices.Clone(v.Ports)
+	for i := range c.Ports {
+		c.Ports[i].Cause, c.Ports[i].Text = "", ""
+	}
+	return &c
 }
 
 // congestionView keeps one switch's ports and counts them (the switch page's

@@ -473,6 +473,9 @@ type VHBA struct {
 	// pinned this vHBA to, from its virtual circuit (dcxVc). "" when the
 	// source does not report circuits (Central often does not).
 	Pinned string `json:"pinned,omitempty"`
+	// HostIf: the VIC interface carrying this vHBA ("adaptor-1/host-fc-1"),
+	// which names the VIC's own counters (adaptorVnicStats); "" when unread.
+	HostIf string `json:"host_if,omitempty"`
 }
 
 // Uplink is one FC uplink port of an FI.
@@ -512,6 +515,12 @@ type Inventory struct {
 	// Circuits: true when the source reported vHBA virtual circuits
 	// (dcxVc), so Pinned is read, not missing.
 	Circuits bool `json:"circuits,omitempty"`
+	// ServerLinks and HostPorts: the blade side of the paths (IOM fabric
+	// ports to FI server ports, IOM host ports to blades; serverports.go).
+	// Not part of Hash: a link state change needs no topology rebuild.
+	ServerLinks     []IOMLink     `json:"server_links,omitempty"`
+	HostPorts       []IOMHostPort `json:"iom_host_ports,omitempty"`
+	ServerPortsRead bool          `json:"server_ports_read,omitempty"`
 	// Stale: UCS Central says it cannot see this domain now (lost
 	// visibility, unregistered, suspended, connection lost; extpolClient).
 	// The inventory is the last good read, kept as is, never shrunk or
@@ -532,6 +541,7 @@ type Inventory struct {
 func (inv *Inventory) Hash() string {
 	c := *inv
 	c.Collected = time.Time{}
+	c.ServerLinks, c.HostPorts, c.ServerPortsRead = nil, nil, false
 	b, _ := json.Marshal(c)
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
@@ -822,6 +832,8 @@ func (c *Client) readManager(ctx context.Context, s *Session, now time.Time) (*I
 	setPortChannels(ctx, s, doms, none)
 	readSanPCs(ctx, s, doms, none)
 	readCircuits(ctx, s, doms, none)
+	c.readServerPorts(ctx, s, doms, none)
+	c.readHostIfs(ctx, s, inv)
 	return inv, nil
 }
 
@@ -988,6 +1000,12 @@ func keepUnread(inv, p *Inventory) (kept []string) {
 		inv.PortChannels = append([]PortChannel(nil), p.PortChannels...)
 		kept = append(kept, "SAN port-channels")
 	}
+	if inv.unread[partServerPorts] && p.ServerPortsRead {
+		inv.ServerLinks = append([]IOMLink(nil), p.ServerLinks...)
+		inv.HostPorts = append([]IOMHostPort(nil), p.HostPorts...)
+		inv.ServerPortsRead = true
+		kept = append(kept, "server ports")
+	}
 	if inv.unread[partCircuits] && p.Circuits {
 		inv.Circuits = true
 		prev := map[string]string{}
@@ -1120,6 +1138,9 @@ func (c *Client) readCentral(ctx context.Context, s *Session, now time.Time) ([]
 		if sm := centralServer.FindStringSubmatch(m.get("dn")); sm != nil {
 			v.Server = sm[1]
 		}
+		if hm := hostFcDn.FindStringSubmatch(m.get("dn")); hm != nil {
+			v.HostIf = hm[2]
+		}
 		if w == "" {
 			if v.Profile == "" {
 				sk.add(skipBadWWPN, m.get("wwn"))
@@ -1161,6 +1182,7 @@ func (c *Client) readCentral(ctx context.Context, s *Session, now time.Time) ([]
 	setPortChannels(ctx, s, doms, sysKey)
 	readSanPCs(ctx, s, doms, sysKey)
 	readCircuits(ctx, s, doms, sysKey)
+	c.readServerPorts(ctx, s, doms, sysKey)
 	out := make([]*Inventory, 0, len(doms))
 	for _, inv := range doms {
 		out = append(out, inv)
@@ -1296,6 +1318,11 @@ type Collector struct {
 	// when it did not.
 	live    Live
 	statsOK bool
+	// links: the last server-port, IOM and VIC counters; linksOK: the
+	// source answered them at the last hourly read (asked every 5 minutes
+	// only then).
+	links   []LinkStats
+	linksOK bool
 }
 
 // guardRead keeps the last good inventory of a domain that came back with
@@ -1465,11 +1492,31 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 				lv.Stats = col.live.Stats
 			}
 			col.live = lv
+			if col.c.src.UCS.ServerPortsOn() && ctx.Err() == nil && (col.linksOK || needInv) {
+				links, ok := readLinkStats(ctx, s, col.invs, col.c.domainOf(col.invs), now)
+				if needInv {
+					col.linksOK = ok
+				}
+				if ok {
+					col.links = links
+				}
+			}
 		}
 	}
 	if col.invs != nil {
 		r.State = append(r.State, liveSamples(col.c.src.Name, col.live, now)...)
 		r.State = append(r.State, inventorySamples(col.c.src.Name, col.invs, now)...)
+		if col.c.src.UCS.ServerPortsOn() {
+			r.State = append(r.State, serverPortSamples(col.c.src.Name, col.invs, now)...)
+			if col.linksOK {
+				r.State = append(r.State, linkSamples(col.c.src.Name, col.links)...)
+			}
+			avail := 0.0
+			if col.linksOK {
+				avail = 1
+			}
+			r.State = append(r.State, metrics.NewSample("sanset_ucs_server_stats_available", avail, now, metrics.L("instance", col.c.src.Name), metrics.L("source", col.c.src.Name)))
+		}
 	}
 	for _, inv := range col.invs {
 		for _, fi := range []string{"A", "B"} {
@@ -1553,8 +1600,17 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 	if c.src.UCS.Mode == config.UCSManager {
 		steps = "login, lsServer, vnicFc, fcPIo, fabricFcSanPcEp, fabricFcSanPc, dcxVc, fcStats, fcErrStats, faultInst, logout"
 	}
+	if c.src.UCS.ServerPortsOn() {
+		extra := "etherSwitchIntFIo, etherServerIntFIo, etherErrStats, etherTxStats, adaptorVnicStats"
+		if c.src.UCS.Mode == config.UCSManager {
+			extra = "etherSwitchIntFIo, etherServerIntFIo, adaptorHostFcIf, etherErrStats, etherTxStats, adaptorVnicStats"
+		}
+		steps = strings.Replace(steps, ", logout", ", "+extra+", logout", 1)
+	}
 	var invs []*Inventory
 	var lv Live
+	var links []LinkStats
+	linksOK := false
 	err := rec.Step(steps, func() (n int, err error) {
 		s, err := c.Login(ctx)
 		if err != nil {
@@ -1566,6 +1622,9 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 			return 0, err
 		}
 		lv = readLive(ctx, s, c.domainOf(invs), true, now)
+		if c.src.UCS.ServerPortsOn() {
+			links, linksOK = readLinkStats(ctx, s, invs, c.domainOf(invs), now)
+		}
 		for _, inv := range invs {
 			n += len(inv.VHBAs)
 		}
@@ -1624,6 +1683,11 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 			rec.R.Note("port counters (fcStats, fcErrStats)", fmt.Sprintf("available: %d FI ports", len(lv.Stats)))
 		} else {
 			rec.R.Note("port counters (fcStats, fcErrStats)", "NOT available from this source (UCS Central 2.0+ keeps no statistics); FI uplink load and errors come from the MDS port at the other end")
+		}
+		if c.src.UCS.ServerPortsOn() {
+			probeServerPorts(rec.R, invs, links, linksOK)
+		} else {
+			rec.R.Note("server ports, IOMs, VIC (ucs.server_ports)", "off for this source")
 		}
 		if lv.FaultsRead {
 			rec.R.Note("open faults on FI FC ports (faultInst)", strconv.Itoa(len(lv.Faults)))

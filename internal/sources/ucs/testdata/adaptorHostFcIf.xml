@@ -1,0 +1,4 @@
+<configResolveClass cookie="c1" response="yes" classId="adaptorHostFcIf"><outConfigs>
+<adaptorHostFcIf dn="sys/chassis-1/blade-1/adaptor-1/host-fc-1" id="1" wwn="20:00:00:25:B5:AA:00:01" switchId="A" operState="operable"/>
+<adaptorHostFcIf dn="sys/chassis-1/blade-1/adaptor-1/host-fc-2" id="2" wwn="20:00:00:25:B5:AA:00:03" switchId="B" operState="operable"/>
+</outConfigs></configResolveClass>

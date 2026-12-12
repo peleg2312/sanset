@@ -90,7 +90,9 @@
   },
   "de00000000000003": {
    "avgReadLatencyInMicrosec": 250,
-   "avgWriteLatencyInMicrosec": 400
+   "avgWriteLatencyInMicrosec": 400,
+   "rebalanceReadBwc": {"numSeconds": 5, "numOccured": 0, "totalWeightInKb": 0},
+   "rebalanceWriteBwc": {"numSeconds": 5, "numOccured": 2560, "totalWeightInKb": 1310720}
   }
  },
  "VTree": {

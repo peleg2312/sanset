@@ -825,9 +825,31 @@ func slowSection(in *reportIn) ReportSection {
 			}
 			sec.Tables = append(sec.Tables, tb)
 		}
-		if len(in.peaks.VMs) > 0 {
-			tb := ReportTable{Title: "Worst VMs " + span, Cols: []string{"VM", "vCenter · host", "Worst 15 min", "Normal"}, Total: len(in.peaks.VMs), Link: "/vms?sort=-lat"}
-			for _, v := range in.peaks.VMs[:min(reportTop, len(in.peaks.VMs))] {
+		// Today, the VMs in "Slowest VMs now" above are left out of the day's
+		// table: it showed the same five rows twice (WP8 F18).
+		nowShown := map[string]bool{}
+		if in.day.Today && in.est != nil {
+			for _, v := range in.est.Slow[:min(reportTop, len(in.est.Slow))] {
+				nowShown[v.VC+"/"+v.Name] = true
+			}
+		}
+		var dayVMs []slowPeak
+		for _, v := range in.peaks.VMs {
+			vc, name := splitVMKey(v.Key)
+			if info, ok := in.peaks.VMInfo[v.Key]; ok && info.VC != "" {
+				vc, name = info.VC, cmp.Or(info.Name, name)
+			}
+			if !nowShown[vc+"/"+name] {
+				dayVMs = append(dayVMs, v)
+			}
+		}
+		if len(dayVMs) > 0 {
+			title := "Worst VMs " + span
+			if len(nowShown) > 0 {
+				title += " (not in the table above)"
+			}
+			tb := ReportTable{Title: title, Cols: []string{"VM", "vCenter · host", "Worst 15 min", "Normal"}, Total: len(dayVMs), Link: "/vms?sort=-lat"}
+			for _, v := range dayVMs[:min(reportTop, len(dayVMs))] {
 				info, ok := in.peaks.VMInfo[v.Key]
 				link := ""
 				if ok {
@@ -922,7 +944,16 @@ func causesTable(e *Estate) (ReportTable, bool) {
 		if c.Kind == "fabric" {
 			objs = fmt.Sprintf("%d ports", c.Objects)
 		}
-		tb.Rows = append(tb.Rows, []string{what, msp(c.Now), objs, fmt.Sprint(c.VMsOn)})
+		now := msp(c.Now)
+		if c.Now == nil {
+			switch c.Kind { // say why there is no number (WP8 F18)
+			case "fi":
+				now = "– (an FI has no latency metric)"
+			case "fabric":
+				now = "– (a switch port has no latency metric)"
+			}
+		}
+		tb.Rows = append(tb.Rows, []string{what, now, objs, fmt.Sprint(c.VMsOn)})
 		tb.Links = append(tb.Links, causePage(c))
 	}
 	return tb, tb.Total > 0
@@ -1010,9 +1041,17 @@ func fabricSection(in *reportIn) ReportSection {
 	if in.optics == nil {
 		notes = append(notes, "Optics: "+errText(in.optErr)+".")
 	} else {
+		// One optics count (WP8 F18): the Optics table below, Home's "optics
+		// to look at" and the Fabric hub all count bad + weak + dropping.
 		weak := float64(in.optics.Bad + in.optics.Weak)
-		sec.Counts = append(sec.Counts, ReportCount{Label: "Weak or failing optics", N: weak, Level: level(weak, "crit"), head: true},
-			ReportCount{Label: "Optics dropping", N: float64(in.optics.Dropping), Level: level(float64(in.optics.Dropping), "warn")})
+		look := weak + float64(in.optics.Dropping)
+		lvl := level(look, "warn")
+		if weak > 0 {
+			lvl = "crit"
+		}
+		sec.Counts = append(sec.Counts, ReportCount{Label: "Optics to look at", N: look, Level: lvl, head: true},
+			ReportCount{Label: "Weak or failing optics", N: weak, Level: "info"},
+			ReportCount{Label: "Optics dropping", N: float64(in.optics.Dropping), Level: "info"})
 		tb := ReportTable{Title: "Optics", Cols: []string{"Port", "Attached", "State", "Rx", "To warning"}, Link: "/optics"}
 		for _, p := range in.optics.Ports {
 			if p.State == "ok" {
@@ -1223,10 +1262,12 @@ func capacitySection(in *reportIn) ReportSection {
 		if p.DaysLeft == nil {
 			continue
 		}
-		switch {
-		case *p.DaysLeft < runwayCrit:
+		// Cumulative buckets (WP8 F6): a pool full within 30 days is also
+		// full within 90 days, so "within 30" <= "within 90" always.
+		if *p.DaysLeft < runwayCrit {
 			crit++
-		case *p.DaysLeft < runwayWarn:
+		}
+		if *p.DaysLeft < runwayWarn {
 			warn++
 		}
 		soon = append(soon, p)
@@ -1545,6 +1586,7 @@ var reportNeeds = []struct {
 	{"Links spreading", func(p Present) bool { return p.MDS }},
 	{"Weak or failing optics", func(p Present) bool { return p.MDS }},
 	{"Optics dropping", func(p Present) bool { return p.MDS }},
+	{"Optics to look at", func(p Present) bool { return p.MDS }},
 	{"Switch health", func(p Present) bool { return p.MDS }},
 	{"Ports down", func(p Present) bool { return p.MDS }},
 }

@@ -1,6 +1,7 @@
 package demo
 
 import (
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -10,13 +11,16 @@ import (
 // Rollouts for the Rollouts page (docs/rollouts.md): every object carries
 // a version, and two rollouts are under way.
 //
-//   - NX-OS 9.3(9) -> 9.4(2) on 6 of 12 switches, two a day (6, 4 and 2 days
-//     ago): healthy, no fault rate is up.
+//   - NX-OS 9.3(9) -> 9.4(2) on 6 of the 8 switches on 9.3(9), two a day (6, 4
+//     and 2 days ago): healthy, no fault rate is up. The other four
+//     (mds-*-05/06) are still on 8.4(2c): the Advisories page's end-of-support
+//     row and the slow-drain page's "no DIRL" switches.
 //   - ESXi 8.0U3b -> 8.0U3c on the hosts of cluster WEB-PROD, a third at a
 //     time (4 days, 2 days and 26 hours ago): bad. After its upgrade a host's
 //     HBA links flap about three times as often as on the other hosts.
 const (
 	nxosOld, nxosNew = "9.3(9)", "9.4(2)"
+	nxosLegacy       = "8.4(2c)" // mds-*-05 and -06: not in the rollout
 	esxOld, esxNew   = "8.0U3b", "8.0U3c"
 	hbaDriver        = "lpfc 14.2.0.10"
 	arrayCode        = "10.1.0.2"
@@ -36,7 +40,7 @@ var nxosWaves = []struct {
 	// have nothing to do with the upgrade.
 	{6 * 24 * time.Hour, []string{"mds-a-02", "mds-b-04"}},
 	{4 * 24 * time.Hour, []string{"mds-a-04", "mds-b-02"}},
-	{2 * 24 * time.Hour, []string{"mds-a-03", "mds-b-05"}},
+	{2 * 24 * time.Hour, []string{"mds-a-03", "mds-b-03"}},
 }
 
 // esxWaves: the bad build reached a third of the cluster's hosts each time.
@@ -69,10 +73,7 @@ func (e *Estate) versions(portOf map[string]int) {
 		}
 	}
 	for _, f := range e.Inputs.Fabric {
-		f.Version = nxosOld
-		if upgraded[f.Switch] {
-			f.Version = nxosNew
-		}
+		f.Version = NXOSVersion(f.Switch)
 	}
 	for _, x := range e.Exports {
 		for n, h := range x.ESX {
@@ -94,18 +95,48 @@ func (e *Estate) versions(portOf map[string]int) {
 			h := x.ESX[r[1]]
 			h.Build = esxNew
 			x.ESX[r[1]] = h
+			if e.hostBad == nil {
+				e.hostBad = map[string]float64{}
+			}
+			e.hostBad[r[0]+"/"+r[1]] = esxWaves[wave[i]].Seconds()
 			for _, w := range h.PWWNs {
-				if p, ok := portOf[w]; ok {
+				if p, ok := portOf[w]; ok && !strings.HasPrefix(e.Ports[p].Port, "port-channel") {
 					e.Ports[p].BadSince = esxWaves[wave[i]].Seconds()
 				}
 			}
 		}
 	}
+	// The array's ucode as Unisphere's array details give it: the same
+	// value sanset_powermax_array_info carries (ArrayVersion), so the
+	// Advisories, Interop and Rollouts pages name one version per array.
+	idx := map[string]int{}
+	for i, a := range e.Arrays {
+		idx[a] = i
+	}
 	for _, inv := range e.Inputs.PowerMax {
 		for a := range inv.Arrays {
-			inv.Arrays[a].Ucode = arrayCode
+			if i, ok := idx[inv.Arrays[a].Array]; ok {
+				_, inv.Arrays[a].Ucode = ArrayVersion(i)
+			} else if inv.Arrays[a].Ucode == "" {
+				inv.Arrays[a].Ucode = arrayCode
+			}
 		}
 	}
+}
+
+// NXOSVersion is a demo switch's NX-OS release now: what show version says,
+// both in the topology (Switch inventory, Rollouts) and in
+// sanset_source_info (Advisories, Interop, Sources). One value per switch.
+func NXOSVersion(sw string) string {
+	if strings.HasSuffix(sw, "-05") || strings.HasSuffix(sw, "-06") {
+		return nxosLegacy
+	}
+	for _, w := range nxosWaves {
+		if slices.Contains(w.Switches, sw) {
+			return nxosNew
+		}
+	}
+	return nxosOld
 }
 
 // undoVersions puts back the versions of the waves that happened after ago.
@@ -138,9 +169,12 @@ func (e *Estate) undoVersions(ago time.Duration) {
 }
 
 // rolloutFlaps is a host port's up/down changes in the hour ending at t:
-// 2 (one flap) or 0, more often after its host got the bad build.
+// 2 (one flap) or 0, more often after its host got the bad build. A UCS
+// host has no switch port of its own (NPV: its vHBAs log in on the FI's
+// port-channel, which does not flap with one host): its flaps show in
+// ESXi's active path count instead (hostFlaps).
 func (m *Metrics) rolloutFlaps(p PortInfo, t float64) float64 {
-	if !p.HostPort || t < 0 {
+	if !p.HostPort || t < 0 || strings.HasPrefix(p.Port, "port-channel") {
 		return 0
 	}
 	rate := flapBase
@@ -158,4 +192,20 @@ func (m *Metrics) rolloutFlaps(p PortInfo, t float64) float64 {
 // take seconds in the browser.
 func rolloutQuery(q string) bool {
 	return strings.Contains(q, "max_over_time(sanset_vm_write_latency_ms[1h])) >")
+}
+
+// hostFlaps is a host's active-path changes (Aria) in the hour ending at t:
+// 2 (a link down and back) or 0, more often after it got the bad build.
+func (m *Metrics) hostFlaps(vc, host string, t float64) float64 {
+	if t < 0 {
+		return 0
+	}
+	rate := flapBase
+	if bad := m.E.hostBad[vc+"/"+host]; bad > 0 && t >= m.now()-bad+3600 {
+		rate = flapBad
+	}
+	if frac(vc+"/"+host+"#"+strconv.FormatInt(int64(st(t)/3600), 10)) < rate {
+		return 2
+	}
+	return 0
 }

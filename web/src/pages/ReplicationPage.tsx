@@ -260,7 +260,8 @@ function Protection({ system, text }: { system: string; text: string }) {
               <tr key={it.Platform + it.System + it.Object}>
                 <td style={{ whiteSpace: "nowrap" }}>{it.Platform === "powermax" || it.Platform === "netapp" ? <ArrayLink name={it.System} title={it.System} /> : it.System}</td>
                 <td>{it.Platform === "powermax" && unitHref(it.Platform, it.System, it.Object) ? <Link to={unitHref(it.Platform, it.System, it.Object)}>{it.Object}</Link> : <span title={it.Backing}>{it.Object}</span>}
-                  {it.Devices ? <span className="note"> {num(it.Devices)} LUN{it.Devices === 1 ? "" : "s"}</span> : null}</td>
+                  {it.Devices ? <span className="note"> {num(it.Devices)} LUN{it.Devices === 1 ? "" : "s"}</span> : null}
+                  {it.PVs ? <span className="note" title="OpenShift PVs on it: counted with it, once"> · OpenShift {it.Claims}{it.PVs > 3 ? ` +${num(it.PVs - 3)} more` : ""}</span> : null}</td>
                 <td className="r">{it.Bytes ? bytes(it.Bytes) : "–"}</td>
                 <td title={it.OwnerBy === "name" ? "from an owner rule" : "who uses it"}>{it.Owner}</td>
                 <td className="note">{it.Backing ? `${it.Backing}: ` : ""}{it.Why}</td>

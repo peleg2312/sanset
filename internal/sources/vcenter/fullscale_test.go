@@ -94,13 +94,13 @@ func TestFullScale(t *testing.T) {
 			t.Errorf("%s: %d logins in the steady cycle (one session, reused)", r.Source, r.Logins)
 		}
 	}
-	// docs/vcenter.md: 13-14 calls per vCenter per steady 5-minute cycle
+	// docs/vcenter.md: 14-15 calls per vCenter per steady 5-minute cycle
 	// (2 WaitForUpdatesEx + 11-12 QueryPerf of up to 250 entities, one at a
-	// time), about 35 on the first.
-	if maxSteady > 16 {
-		t.Errorf("busiest vCenter: %d calls in a steady cycle, budget 16", maxSteady)
+	// time, + 1 QueryEvents; 13-14 with vcenter.events off), 35-37 on the first.
+	if maxSteady > 17 {
+		t.Errorf("busiest vCenter: %d calls in a steady cycle, budget 17", maxSteady)
 	}
-	if maxFirst > 40 {
-		t.Errorf("busiest vCenter: %d calls in the first cycle, budget 40", maxFirst)
+	if maxFirst > 41 {
+		t.Errorf("busiest vCenter: %d calls in the first cycle, budget 41", maxFirst)
 	}
 }

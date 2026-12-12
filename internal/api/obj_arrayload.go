@@ -32,6 +32,9 @@ type loadPort struct {
 	busy, mbs, iops, peak          float64
 	hasBusy, hasMBs, hasIOPS       bool
 	hours                          map[float64]float64
+	// lifs: a NetApp FC port's LIFs, nested under its row (UX audit F68:
+	// a busy port was listed twice, once as the port and once as its LIF).
+	lifs []*loadPort
 }
 
 func busyTone(v, warn, bad float64) string {
@@ -149,10 +152,14 @@ func objArrayLoad(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 		}
 		return m
 	}
+	// One row per NetApp FC port, its LIFs nested under it: the port's MB/s and IOPS are its LIFs' sum.
+	naPorts := map[string]*loadPort{}
 	for k, v := range naUtil {
 		x := strings.Split(k, "\x00")
-		ports = append(ports, &loadPort{array: x[0], kind: "NetApp FC port", name: x[1] + " " + x[2], owner: x[1], href: naNodeHref(x[0], x[1]),
-			busy: v, hasBusy: true, hours: naHours[k], peak: peakOf(naHours[k])})
+		lp := &loadPort{array: x[0], kind: "NetApp FC port", name: x[1] + " " + x[2], owner: x[1], href: naNodeHref(x[0], x[1]),
+			busy: v, hasBusy: true, hours: naHours[k], peak: peakOf(naHours[k])}
+		naPorts[k] = lp
+		ports = append(ports, lp)
 	}
 	for k, v := range naLIFIO {
 		x := strings.Split(k, "\x00")
@@ -164,11 +171,24 @@ func objArrayLoad(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 		if w, ok := naLIFW[k]; ok {
 			lp.mbs, lp.hasMBs = lp.mbs+w/1048576, true
 		}
-		if u, ok := naUtil[x[0]+"\x00"+x[3]+"\x00"+x[4]]; ok {
-			lp.busy, lp.hasBusy = u, true
-			lp.peak = peakOf(naHours[x[0]+"\x00"+x[3]+"\x00"+x[4]])
+		pk := x[0] + "\x00" + x[3] + "\x00" + x[4]
+		port := naPorts[pk]
+		if port == nil {
+			// A LIF whose port has no busy number: the port row still holds it.
+			port = &loadPort{array: x[0], kind: "NetApp FC port", name: strings.TrimSpace(x[3] + " " + x[4]), owner: x[3], href: naNodeHref(x[0], x[3])}
+			naPorts[pk] = port
+			ports = append(ports, port)
 		}
-		ports = append(ports, lp)
+		port.lifs = append(port.lifs, lp)
+		if lp.hasIOPS {
+			port.iops, port.hasIOPS = port.iops+lp.iops, true
+		}
+		if lp.hasMBs {
+			port.mbs, port.hasMBs = port.mbs+lp.mbs, true
+		}
+	}
+	for _, np := range naPorts {
+		sort.Slice(np.lifs, func(i, j int) bool { return np.lifs[i].iops > np.lifs[j].iops })
 	}
 	for k, v := range pmBusy {
 		x := strings.Split(k, "\x00")
@@ -211,7 +231,7 @@ func objArrayLoad(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 	})
 
 	pt := ObjTable{Key: "ports", Title: "Front-end ports, busiest first", Tab: "ports", Open: true, Total: len(ports),
-		Note: "% busy now is the 15-minute average; peak is the highest 5-minute sample of the last 24 hours. A NetApp LIF shows the busy of the FC port it sits on. A director's MB/s and IOPS are the sum of its ports'; the totals row adds the ports only.",
+		Note: "% busy now is the 15-minute average; peak is the highest 5-minute sample of the last 24 hours. A NetApp FC port's MB/s and IOPS are the sum of its LIFs, listed under it. A director's MB/s and IOPS are the sum of its ports'; the totals row adds the ports only.",
 		Cols: []ObjCol{{Key: "port", Label: "Port"}, {Key: "kind", Label: "What"}, {Key: "on", Label: "On"},
 			{Key: "busy", Label: "% busy now", Unit: "%"}, {Key: "peak", Label: "Peak (24 h)", Unit: "%", Title: "The highest 5-minute sample of the last 24 hours"},
 			{Key: "mbs", Label: "MB/s", Unit: "MB/s"}, {Key: "iops", Label: "IOPS", Unit: "iops"}}}
@@ -239,7 +259,7 @@ func objArrayLoad(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 			if bc.Tone == "crit" {
 				row.Tone = "crit"
 			}
-			if bc.Tone != "" && lp.kind != "NetApp FC LIF" {
+			if bc.Tone != "" {
 				hot++
 				if hot <= 8 {
 					p.Problems = append(p.Problems, ObjLine{Tone: bc.Tone, Text: fmt.Sprintf("%s %s%s is %.0f%% busy", lp.kind, lp.name, onArray(array, lp.array), lp.busy), Href: lp.href, LinkText: "Open it"})
@@ -259,6 +279,21 @@ func objArrayLoad(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 			ic = cNum(lp.iops)
 		}
 		row.Cells = append(row.Cells, bc, pc, mc, ic)
+		for _, l := range lp.lifs {
+			sub := ObjRow{}
+			if array == "" {
+				sub.Cells = append(sub.Cells, ObjCell{})
+			}
+			lm, li := ObjCell{}, ObjCell{}
+			if l.hasMBs {
+				lm = cNum(l.mbs)
+			}
+			if l.hasIOPS {
+				li = cNum(l.iops)
+			}
+			sub.Cells = append(sub.Cells, cLink(l.name, l.href), cText("FC LIF on it"), cText(strings.SplitN(l.name, "/", 2)[0]), ObjCell{}, ObjCell{}, lm, li)
+			row.Sub = append(row.Sub, sub)
+		}
 		pt.Rows = append(pt.Rows, row)
 	}
 	loadPortTotals(&pt, ports)
@@ -302,18 +337,57 @@ func objArrayLoad(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 				{Key: "lat", Label: "Worst latency", Unit: "ms"}, {Key: "rebuild", Label: "Rebuild", Unit: "MB/s"}, {Key: "why", Label: "Why it is marked"}}})
 	}
 	p.Tables = append(p.Tables, pt)
-	switch {
-	case len(ports) == 0 && len(pools) == 0:
-		p.Verdict = ObjVerdict{Tone: "unknown", Title: "No port or pool numbers from the sources yet"}
-	case hot > 0:
-		p.Verdict = ObjVerdict{Tone: "warn", Title: fmt.Sprintf("%d front-end ports busy", hot)}
-		if hot > 3 {
-			p.Verdict.Tone = "crit"
-		}
-	default:
-		p.Verdict = ObjVerdict{Tone: "ok", Title: "No front-end port is busy"}
-	}
+	p.Verdict = loadVerdict(p, len(ports), hot, pools)
+	// Every number here is a fixed window (15-minute average, peak of the
+	// last 24 hours), whatever range is picked: the page says so and the UI
+	// hides the range picker (UX audit F68).
+	p.Range = "fixed"
+	p.Notes = append(p.Notes, "Numbers on this page: % busy now and pool load are 15-minute averages; peaks and the heatmap are the last 24 hours. The page has no time range to pick.")
 	return p, nil
+}
+
+// loadVerdict is the array-load page's answer: its busy front-end ports and
+// its pools past a limit (UX audit F68: the pools table marked two
+// aggregates past their optimal point while the verdict spoke of ports
+// only). Pool lines go to the problems, linked to the pool.
+func loadVerdict(p *ObjPage, nPorts, hot int, pools []ObjRow) ObjVerdict {
+	var hotPools, critPools int
+	for _, r := range pools {
+		if len(r.Cells) == 0 {
+			continue
+		}
+		why := r.Cells[len(r.Cells)-1]
+		if why.Tone != "crit" && why.Tone != "warn" {
+			continue
+		}
+		hotPools++
+		if why.Tone == "crit" {
+			critPools++
+		}
+		if hotPools <= 8 {
+			p.Problems = append(p.Problems, ObjLine{Tone: why.Tone, Text: fmt.Sprintf("Pool %s: %s", r.Cells[0].Text, why.Text), Href: r.Cells[0].Href, LinkText: "Open it"})
+		}
+	}
+	var parts []string
+	if hotPools > 0 {
+		parts = append(parts, fmt.Sprintf("%s past a limit", nWord(hotPools, "pool")))
+	}
+	if hot > 0 {
+		parts = append(parts, fmt.Sprintf("%s busy", nWord(hot, "front-end port")))
+	}
+	switch {
+	case nPorts == 0 && len(pools) == 0:
+		return ObjVerdict{Tone: "unknown", Title: "No port or pool numbers from the sources yet"}
+	case len(parts) > 0:
+		v := ObjVerdict{Tone: "warn", Title: capFirst(joinAnd(parts))}
+		if hot > 3 || critPools > 0 {
+			v.Tone = "crit"
+		}
+		return v
+	case len(pools) > 0:
+		return ObjVerdict{Tone: "ok", Title: "No pool past a limit and no front-end port busy"}
+	}
+	return ObjVerdict{Tone: "ok", Title: "No front-end port is busy"}
 }
 
 func onArray(page, array string) string {
@@ -347,7 +421,8 @@ func (s *Server) loadPools(ctx context.Context, t *topology.Snapshot, array stri
 			},
 			func() { disk = s.instantBy(ctx, "max by (aggr) (avg_over_time(aggr_disk_busy"+nsel+"[15m]))", "aggr") },
 			func() {
-				vlat = s.instantBy(ctx, "max by (volume) (avg_over_time(volume_avg_latency"+nsel+"[15m])) / 1000", "volume")
+				// Write latency of its volumes' LUNs, as the note says and the array page lists them (UX audit F59).
+				vlat = s.instantBy(ctx, naWorstWriteQ(nsel, "15m"), "volume")
 			},
 		)
 		for a, v := range head {

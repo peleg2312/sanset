@@ -21,21 +21,18 @@ func ArrayVersion(i int) (model, ucode string) {
 }
 
 // SourceVersion is what sanset_source_info says for a source: MDS per
-// switch (four still on NX-OS 8.4), PowerFlex per system.
+// switch (four still on NX-OS 8.4, six upgraded to 9.4(2)), PowerFlex per system.
 func SourceVersion(typ, name string) string {
 	switch typ {
 	case "mds":
-		if strings.HasSuffix(name, "-05") || strings.HasSuffix(name, "-06") {
-			return "8.4(2c)"
-		}
-		return "9.3(2)"
+		return NXOSVersion(name) // the topology's version too (rollouts.go)
 	case "powerflex":
 		if name == "pflex-dc1" {
 			return "4.5.2.100"
 		}
 		return "4.6.0.200"
 	}
-	return map[string]string{"aria": "8.18.2", "unisphere": "10.1.0.6", "ucs": "2.0(1q)", "kuparashit": "1.4", "openshift": "4.16", "vcenter": "8.0.3"}[typ]
+	return map[string]string{"aria": "8.18.2", "unisphere": "10.5.0.2", "ucs": "2.0(1q)", "kuparashit": "1.4", "openshift": "4.16", "vcenter": "8.0.3"}[typ]
 }
 
 // ontapVersion: Harvest's node_labels version, by cluster.

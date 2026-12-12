@@ -282,6 +282,12 @@ var baseFields = []Field{
 	f(config.TypeUCS, "fcPIo", docUCS, "fcPIo.operState"),
 	f(config.TypeUCS, "fcPIo", docUCS+" (disabled ports are no uplink)", "fcPIo.adminState"),
 	f(config.TypeUCS, "fcPIo", docUCS+" (storage ports are no uplink)", "fcPIo.ifRole"),
+	f(config.TypeUCS, "etherSwitchIntFIo", docUCS+" (server ports: IOM fabric port to FI server port)", "etherSwitchIntFIo.peerDn"),
+	f(config.TypeUCS, "etherSwitchIntFIo", docUCS+" (server ports)", "etherSwitchIntFIo.operState"),
+	f(config.TypeUCS, "etherServerIntFIo", docUCS+" (IOM host port to blade)", "etherServerIntFIo.peerDn"),
+	f(config.TypeUCS, "etherErrStats", docUCS+" (server-port counters; Central 2.0+: none)", "etherErrStats.fcs"),
+	f(config.TypeUCS, "etherTxStats", docUCS+" (server-port load; Central 2.0+: none)", "etherTxStats.totalBytes"),
+	f(config.TypeUCS, "adaptorVnicStats", docUCS+" (VIC vHBA counters; Central 2.0+: none)", "adaptorVnicStats.errorsRx"),
 
 	// OpenShift.
 	f(config.TypeOCP, "version", docOCP, "gitVersion"),
