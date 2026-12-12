@@ -5,7 +5,6 @@ import { bytes, fmtDateTime, num } from "../format";
 import { enc } from "../data/client";
 import { arrayLabel } from "../data/perf";
 import { dellCapQ, pflexStateQ, pmaxAlertsQ, sloComplianceQ, sloQ, type DellPool, type PmaxAlertsResp, type SLORow } from "../data/dell";
-import { arrayLabel } from "../data/perf";
 import { SortTh } from "./SortTh";
 import { Chips } from "./Chips";
 import { FilterInput } from "./FilterInput";
