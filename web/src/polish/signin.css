@@ -2,54 +2,106 @@
 /* Sign-in and wait screen (components/Auth.tsx): a dusk scene behind one card. Every element's resting style is its
    final look; keyframes only say where it starts, so with reduced motion (animation: none) the scene is complete. */
 .signin { position: relative; min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 32px 20px 17vh; overflow: hidden; background: var(--sand); }
-.dusk { position: absolute; inset: 0; z-index: 0; pointer-events: none; animation: signin-fade 360ms var(--ease-out, ease-out) 250ms both; }
+.dusk { position: absolute; inset: 0; z-index: 0; pointer-events: none; animation: signin-fade 300ms var(--ease-out, ease-out) both; }
 .dusk-scene { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .dusk-sky-1 { stop-color: #f8f3ec; }
 .dusk-sky-2 { stop-color: #f8ecdf; }
 .dusk-sky-3 { stop-color: #f6d5ba; }
 .dusk-sky-4 { stop-color: #f1bd97; }
+.dusk-warm-1 { stop-color: #f6c9a4; stop-opacity: 0; }
+.dusk-warm-2 { stop-color: #ec9a6c; stop-opacity: .45; }
 .dusk-sun-1 { stop-color: #f7b13c; }
 .dusk-sun-2 { stop-color: #e4572e; }
-.dusk-glow { fill: #f5a524; opacity: .13; }
+.dusk-halo-1 { stop-color: #f7a640; stop-opacity: .38; }
+.dusk-halo-2 { stop-color: #f7a640; stop-opacity: 0; }
+.dusk-glow { fill: #f5a524; opacity: .16; }
+.dusk-rays rect { fill: #f7b13c; opacity: .22; }
+.dusk-hill-far { fill: #e9b99a; opacity: .55; }
+.dusk-hill-near { fill: #dfa184; opacity: .5; }
 .dusk-ground { fill: #efe3d4; }
 .dusk-h1 { fill: #e4572e; }
-.dusk-h2 { fill: #9c2f6b; opacity: .55; }
-.dusk-h3 { fill: #5b3f9c; opacity: .45; }
+.dusk-h2 { fill: #f08a3c; opacity: .6; }
+.dusk-h3 { fill: #9c2f6b; opacity: .45; }
+.dusk-h4 { fill: #5b3f9c; opacity: .4; }
 .dusk-stars { display: none; }
 .dusk-paths path { stroke-width: 1.6; stroke-linecap: round; stroke-dasharray: 1; stroke-dashoffset: 0; }
-.dusk-a { stroke: #4b3a9c; opacity: .5; }
-.dusk-b { stroke: #e8902a; opacity: .75; }
-.dusk-na { fill: #4b3a9c; opacity: .7; }
+.dusk-a { stroke: #4b3a9c; opacity: .45; }
+.dusk-b { stroke: #e8902a; opacity: .7; }
+/* A pulse = a short bright dash that runs once from the edge to the sun and is gone (dashoffset ends past the path). */
+.dusk-pulses path { stroke-width: 2.6; stroke-linecap: round; stroke-dasharray: .08 1.2; stroke-dashoffset: -1.1; opacity: 0; }
+.dusk-pa { stroke: #6f5ed6; }
+.dusk-pb { stroke: #ffb347; }
+.dusk-na { fill: #4b3a9c; }
 .dusk-nb { fill: #e8902a; }
-.dusk-nodes circle { stroke: #fff6ea; stroke-width: 1.5; }
-/* The sun rises once (slowly), then the A and B paths draw in towards it and their ends light up. */
-.dusk-sunrise { animation: signin-sun 2400ms cubic-bezier(.2, .7, .2, 1) 250ms both; }
-.dusk-paths path { animation: signin-draw 1500ms cubic-bezier(.4, 0, .2, 1) 700ms both; }
-.dusk-paths path:nth-child(2) { animation-delay: 820ms; }
-.dusk-paths path:nth-child(3) { animation-delay: 760ms; }
-.dusk-paths path:nth-child(4) { animation-delay: 880ms; }
-.dusk-nodes { animation: signin-fade 300ms ease-out 2200ms both; }
+.dusk-dot { stroke: #fff6ea; stroke-width: 1.5; }
+.dusk-ring { fill: none; stroke-width: 1.5; opacity: 0; }
+.dusk-na .dusk-ring { stroke: #4b3a9c; }
+.dusk-nb .dusk-ring { stroke: #e8902a; }
+.dusk-sunrise, .dusk-rays rect, .dusk-halo, .dusk-hill, .dusk-water rect, .dusk-dot, .dusk-ring { transform-box: fill-box; transform-origin: center; }
+.dusk-sunrise, .dusk-halo { transform-origin: 50% 100%; }
+.dusk-hill, .dusk-rays rect { transform-origin: 50% 100%; }
+
+/* One pass, about 2.5 s: sky warms and hills rise, sun comes up (rays open, halo swells), water reflection spreads from
+   the middle, the A/B paths draw in, one pulse of light runs along each, the ends light up with a ripple. */
+.dusk-warm { animation: signin-fade 1800ms ease-out 100ms both; }
+.dusk-hill-far { animation: signin-hill 1100ms cubic-bezier(.2, .7, .2, 1) 150ms both; }
+.dusk-hill-near { animation: signin-hill 1100ms cubic-bezier(.2, .7, .2, 1) 280ms both; }
+.dusk-sunrise { animation: signin-sun 1600ms cubic-bezier(.16, .8, .24, 1) 200ms both; }
+.dusk-halo { animation: signin-halo 1900ms cubic-bezier(.2, .7, .2, 1) 300ms both; }
+.dusk-rays rect { animation: signin-ray 900ms cubic-bezier(.2, .7, .2, 1) 900ms both; }
+.dusk-rays g:nth-child(2) rect, .dusk-rays g:nth-child(5) rect { animation-delay: 980ms; }
+.dusk-rays g:nth-child(3) rect, .dusk-rays g:nth-child(4) rect { animation-delay: 1060ms; }
+.dusk-water rect { animation: signin-spread 900ms cubic-bezier(.2, .7, .2, 1) 700ms both; }
+.dusk-water rect:nth-child(2) { animation-delay: 820ms; }
+.dusk-water rect:nth-child(3) { animation-delay: 900ms; }
+.dusk-water rect:nth-child(4) { animation-delay: 980ms; }
+.dusk-paths path { animation: signin-draw 1100ms cubic-bezier(.4, 0, .2, 1) 600ms both; }
+.dusk-paths path:nth-child(3n+2) { animation-delay: 680ms; }
+.dusk-paths path:nth-child(3n) { animation-delay: 760ms; }
+.dusk-pulses path { animation: signin-pulse 1100ms cubic-bezier(.45, 0, .3, 1) 1350ms both; }
+.dusk-pulses path:nth-child(3n+2) { animation-delay: 1450ms; }
+.dusk-pulses path:nth-child(3n) { animation-delay: 1550ms; }
+.dusk-dot { animation: signin-pop 380ms cubic-bezier(.3, 1.6, .5, 1) 2250ms both; }
+.dusk-ring { animation: signin-ripple 900ms ease-out 2300ms both; }
+.dusk-na:nth-child(2) .dusk-dot, .dusk-nb:nth-child(5) .dusk-dot { animation-delay: 2350ms; }
+.dusk-na:nth-child(3) .dusk-dot, .dusk-nb:nth-child(6) .dusk-dot { animation-delay: 2450ms; }
+.dusk-na:nth-child(2) .dusk-ring, .dusk-nb:nth-child(5) .dusk-ring { animation-delay: 2400ms; }
+.dusk-na:nth-child(3) .dusk-ring, .dusk-nb:nth-child(6) .dusk-ring { animation-delay: 2500ms; }
 @keyframes signin-fade { from { opacity: 0; } }
-@keyframes signin-sun { from { opacity: 0; transform: translateY(80px); } }
+@keyframes signin-sun { from { opacity: 0; transform: translateY(150px) scale(.9); } 40% { opacity: 1; } }
+@keyframes signin-halo { from { opacity: 0; transform: scale(.55); } }
+@keyframes signin-ray { from { opacity: 0; transform: scaleY(.2); } }
+@keyframes signin-hill { from { opacity: 0; transform: translateY(26px); } }
+@keyframes signin-spread { from { opacity: 0; transform: scaleX(.05); } }
 @keyframes signin-draw { from { stroke-dashoffset: 1; } }
+@keyframes signin-pulse { 0% { stroke-dashoffset: .08; opacity: 0; } 12% { opacity: 1; } 85% { opacity: 1; } 100% { stroke-dashoffset: -1.1; opacity: 0; } }
+@keyframes signin-pop { from { opacity: 0; transform: scale(0); } }
+@keyframes signin-ripple { 0% { opacity: .8; transform: scale(.35); } 100% { opacity: 0; transform: scale(1.8); } }
 
 [data-theme="dark"] .signin { background: #16141f; }
 [data-theme="dark"] .dusk-sky-1 { stop-color: #16141f; }
 [data-theme="dark"] .dusk-sky-2 { stop-color: #1c1929; }
 [data-theme="dark"] .dusk-sky-3 { stop-color: #36223c; }
 [data-theme="dark"] .dusk-sky-4 { stop-color: #5e2a38; }
-[data-theme="dark"] .dusk-glow { fill: #e4572e; opacity: .12; }
+[data-theme="dark"] .dusk-warm-2 { stop-color: #7a2f3a; stop-opacity: .5; }
+[data-theme="dark"] .dusk-halo-1 { stop-color: #e4572e; stop-opacity: .3; }
+[data-theme="dark"] .dusk-glow { fill: #e4572e; opacity: .14; }
+[data-theme="dark"] .dusk-rays rect { fill: #e8902a; opacity: .12; }
+[data-theme="dark"] .dusk-hill-far { fill: #2a1d33; opacity: .9; }
+[data-theme="dark"] .dusk-hill-near { fill: #1d1626; opacity: .95; }
 [data-theme="dark"] .dusk-ground { fill: #121019; }
-[data-theme="dark"] .dusk-stars { display: inline; fill: #ece8f3; opacity: .55; }
+[data-theme="dark"] .dusk-stars { display: inline; fill: #ece8f3; opacity: .55; animation: signin-fade 1200ms ease-out 600ms both; }
 [data-theme="dark"] .dusk-a { stroke: #ada0f2; opacity: .5; }
+[data-theme="dark"] .dusk-pa { stroke: #cfc6ff; }
 [data-theme="dark"] .dusk-na { fill: #ada0f2; }
+[data-theme="dark"] .dusk-na .dusk-ring { stroke: #ada0f2; }
 [data-theme="dark"] .dusk-b { opacity: .9; }
-[data-theme="dark"] .dusk-nodes circle { stroke: #16141f; }
-[data-theme="dark"] .dusk-h2 { opacity: .7; }
-[data-theme="dark"] .dusk-h3 { fill: #8d80c4; opacity: .5; }
+[data-theme="dark"] .dusk-dot { stroke: #16141f; }
+[data-theme="dark"] .dusk-h3 { opacity: .7; }
+[data-theme="dark"] .dusk-h4 { fill: #8d80c4; opacity: .5; }
 
 /* The card. */
-.signin-card { position: relative; z-index: 1; width: min(384px, 100%); background: #fff; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; box-shadow: 0 1px 2px rgba(30, 27, 46, .06), 0 22px 48px -18px rgba(30, 27, 46, .28); animation: ss-rise 320ms var(--ease-out, ease-out) 80ms both; }
+.signin-card { position: relative; z-index: 1; width: min(384px, 100%); background: #fff; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; box-shadow: 0 1px 2px rgba(30, 27, 46, .06), 0 22px 48px -18px rgba(30, 27, 46, .28); animation: signin-card 520ms cubic-bezier(.2, .8, .2, 1) 120ms both; }
 /* Before the first API answer: a fast answer comes first, so no card flashes on every page load. */
 .signin-card.signin-wait { animation: signin-fade 220ms ease-out 600ms both; }
 .signin-brand { position: relative; display: flex; align-items: center; gap: 10px; padding: 15px 24px 17px; font: 700 21px Sora, Inter, sans-serif; color: #fff;
@@ -167,3 +219,8 @@
 [data-theme="dark"] .nf-art .sun, [data-theme="dark"] .pb-art .sun { fill: #f5a524; }
 [data-theme="dark"] .nf-art .hl, [data-theme="dark"] .pb-art .hl { fill: #e4572e; }
 [data-theme="dark"] .nf-art .pb { stroke: #e8902a; }
+
+/* The card floats up as the sun rises; the sunset stripe under the brand sweeps in once; the logo's sun rises in it. */
+@keyframes signin-card { from { opacity: 0; transform: translateY(18px) scale(.985); } }
+.signin-brand::after { transform-origin: left center; animation: signin-spread-l 700ms cubic-bezier(.2, .7, .2, 1) 450ms both; }
+@keyframes signin-spread-l { from { transform: scaleX(0); } }

@@ -90,8 +90,14 @@ export function AuthGate({ children }: { children: ReactNode }) {
   return <MeCtx.Provider value={me.data}>{children}</MeCtx.Provider>;
 }
 
-/** The sign-in background: dusk sky, a sun on the horizon, fabric A and B paths drawn in once. Decoration only. */
+/** The sign-in background, played once in about 2.5 s: the dusk sky warms, hills rise, the sun comes up with its
+ *  reflection on the water, fabric A and B paths draw in towards it and one pulse of light runs along each to the
+ *  sun, where the ends light up with a ripple. Decoration only; transform, opacity and stroke-dashoffset only, nothing
+ *  repeats, so Chrome composites it cheaply; reduced motion shows the finished scene. */
 function Dusk() {
+  const a = ["M-10 520 C 250 520 390 690 572 758", "M-10 610 C 220 610 380 720 604 764", "M-10 700 C 180 700 360 750 630 768"];
+  const b = ["M1450 500 C 1190 500 1050 690 868 758", "M1450 600 C 1220 600 1060 720 836 764", "M1450 690 C 1260 690 1080 750 810 768"];
+  const ends = [[572, 758], [604, 764], [630, 768], [868, 758], [836, 764], [810, 768]];
   return (
     <div className="dusk" aria-hidden="true">
       <svg className="dusk-scene" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMax slice" focusable="false">
@@ -102,40 +108,63 @@ function Dusk() {
             <stop className="dusk-sky-3" offset=".85" />
             <stop className="dusk-sky-4" offset="1" />
           </linearGradient>
+          <linearGradient id="dusk-warm" x1="0" y1="0" x2="0" y2="1">
+            <stop className="dusk-warm-1" offset=".35" />
+            <stop className="dusk-warm-2" offset="1" />
+          </linearGradient>
           <linearGradient id="dusk-sun" x1="0" y1="0" x2="0" y2="1">
             <stop className="dusk-sun-1" offset="0" />
             <stop className="dusk-sun-2" offset="1" />
           </linearGradient>
+          <radialGradient id="dusk-halo">
+            <stop className="dusk-halo-1" offset="0" />
+            <stop className="dusk-halo-2" offset="1" />
+          </radialGradient>
           <clipPath id="dusk-above">
             <rect width="1440" height="770" />
           </clipPath>
         </defs>
         <rect width="1440" height="770" fill="url(#dusk-sky)" />
+        <rect className="dusk-warm" width="1440" height="770" fill="url(#dusk-warm)" />
         <g className="dusk-stars">
           <circle cx="180" cy="120" r="1.2" /><circle cx="420" cy="70" r="1" /><circle cx="610" cy="160" r="1.4" />
           <circle cx="930" cy="90" r="1" /><circle cx="1160" cy="150" r="1.3" /><circle cx="1310" cy="60" r="1" />
           <circle cx="80" cy="300" r="1" /><circle cx="1380" cy="330" r="1.2" />
         </g>
         <g clipPath="url(#dusk-above)">
+          <circle className="dusk-halo" cx="720" cy="770" r="420" fill="url(#dusk-halo)" />
           <g className="dusk-sunrise">
-            <circle className="dusk-glow" cx="720" cy="770" r="300" />
-            <circle className="dusk-glow" cx="720" cy="770" r="230" />
+            <g className="dusk-rays">
+              {[-62, -38, -14, 14, 38, 62].map((r) => <g key={r} transform={`rotate(${r} 720 770)`}><rect x="717" y="400" width="6" height="200" rx="3" /></g>)}
+            </g>
+            <circle className="dusk-glow" cx="720" cy="770" r="240" />
             <circle cx="720" cy="770" r="165" fill="url(#dusk-sun)" />
           </g>
+          <path className="dusk-hill dusk-hill-far" d="M0 770 L0 712 C 160 680 300 700 430 724 C 520 740 600 748 660 770 Z M1440 770 L1440 704 C 1290 676 1150 694 1010 722 C 920 740 840 750 780 770 Z" />
+          <path className="dusk-hill dusk-hill-near" d="M0 770 L0 742 C 140 726 260 736 380 752 C 450 760 500 766 540 770 Z M1440 770 L1440 738 C 1300 722 1180 734 1060 750 C 990 760 940 766 900 770 Z" />
         </g>
         <rect className="dusk-ground" x="0" y="770" width="1440" height="130" />
-        <rect className="dusk-h1" x="0" y="769" width="1440" height="3" />
-        <rect className="dusk-h2" x="200" y="786" width="1040" height="3" rx="1.5" />
-        <rect className="dusk-h3" x="420" y="803" width="600" height="3" rx="1.5" />
+        <g className="dusk-water">
+          <rect className="dusk-h1" x="0" y="769" width="1440" height="3" />
+          <rect className="dusk-h2" x="470" y="784" width="500" height="4" rx="2" />
+          <rect className="dusk-h3" x="560" y="799" width="320" height="3" rx="1.5" />
+          <rect className="dusk-h4" x="640" y="812" width="160" height="3" rx="1.5" />
+        </g>
         <g className="dusk-paths" fill="none">
-          <path className="dusk-a" pathLength="1" d="M-10 560 C 260 560 380 700 560 760" />
-          <path className="dusk-a" pathLength="1" d="M-10 650 C 200 650 360 730 600 766" />
-          <path className="dusk-b" pathLength="1" d="M1450 540 C 1180 540 1060 700 880 760" />
-          <path className="dusk-b" pathLength="1" d="M1450 640 C 1240 640 1080 730 840 766" />
+          {a.map((d) => <path key={d} className="dusk-a" pathLength="1" d={d} />)}
+          {b.map((d) => <path key={d} className="dusk-b" pathLength="1" d={d} />)}
+        </g>
+        <g className="dusk-pulses" fill="none">
+          {a.map((d) => <path key={d} className="dusk-pa" pathLength="1" d={d} />)}
+          {b.map((d) => <path key={d} className="dusk-pb" pathLength="1" d={d} />)}
         </g>
         <g className="dusk-nodes">
-          <circle className="dusk-na" cx="560" cy="760" r="3.5" /><circle className="dusk-na" cx="600" cy="766" r="3.5" />
-          <circle className="dusk-nb" cx="880" cy="760" r="3.5" /><circle className="dusk-nb" cx="840" cy="766" r="3.5" />
+          {ends.map(([x, y], i) => (
+            <g key={i} className={i < 3 ? "dusk-na" : "dusk-nb"}>
+              <circle className="dusk-ring" cx={x} cy={y} r="10" />
+              <circle className="dusk-dot" cx={x} cy={y} r="3.5" />
+            </g>
+          ))}
         </g>
       </svg>
     </div>
