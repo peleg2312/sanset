@@ -26,6 +26,12 @@ CREATE TABLE IF NOT EXISTS pflex_sds_more (source TEXT NOT NULL, sds_id TEXT NOT
   PRIMARY KEY (source, sds_id)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS pflex_dev_state (source TEXT NOT NULL, dev_id TEXT NOT NULL, name TEXT NOT NULL, sds_id TEXT NOT NULL, pool_id TEXT NOT NULL,
   error_state TEXT NOT NULL, state TEXT NOT NULL, PRIMARY KEY (source, dev_id)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS pflex_pool_more (source TEXT NOT NULL, pool_id TEXT NOT NULL, rebuild_on INTEGER, rebalance_on INTEGER,
+  rebuild_policy TEXT NOT NULL, rebalance_policy TEXT NOT NULL, cap_high INTEGER, cap_crit INTEGER, cap_state TEXT NOT NULL, used_pct REAL,
+  PRIMARY KEY (source, pool_id)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS pflex_sds_mtype (source TEXT NOT NULL, sds_id TEXT NOT NULL, mtype TEXT NOT NULL, PRIMARY KEY (source, sds_id)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS pmax_metro (array TEXT NOT NULL, sg TEXT NOT NULL, rdf_group INTEGER NOT NULL, remote_array TEXT NOT NULL,
+  state TEXT NOT NULL, risk TEXT NOT NULL, PRIMARY KEY (array, sg, rdf_group)) WITHOUT ROWID;
 `
 
 // buildDellExtras fills the tables above. Call before runChecks.
@@ -42,6 +48,9 @@ func buildDellExtras(w *writer, in Inputs) {
 			}
 			for _, r := range a.RDF {
 				w.exec("INSERT OR IGNORE INTO pmax_sg_rdf(array,sg,rdf_group,mode) VALUES(?,?,?,?)", a.Array, r.SG, r.Group, r.Mode)
+			}
+			for _, m := range a.Metro { // SRDF/Metro bias and witness (checks pmax_metro_*)
+				w.exec("INSERT OR IGNORE INTO pmax_metro(array,sg,rdf_group,remote_array,state,risk) VALUES(?,?,?,?,?,?)", a.Array, m.SG, m.Group, m.RemoteArray, m.State, m.Risk)
 			}
 		}
 	}
@@ -62,6 +71,7 @@ func buildDellExtras(w *writer, in Inputs) {
 				w.exec("INSERT OR IGNORE INTO pflex_sds_more(source,sds_id,maintenance,version) VALUES(?,?,?,?)", inv.Name, s.ID, s.Maintenance, s.Version)
 			}
 		}
+		buildPFRisk(w, inv) // pool settings, SDS maintenance type (dell_risk.go)
 		for _, d := range inv.Devices {
 			if d.ErrorState != "" || d.State != "" {
 				w.exec("INSERT OR IGNORE INTO pflex_dev_state(source,dev_id,name,sds_id,pool_id,error_state,state) VALUES(?,?,?,?,?,?,?)",

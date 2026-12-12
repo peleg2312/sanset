@@ -20,6 +20,8 @@ func (e *Estate) rdfPairs(a int) []simRDF {
 	var out []simRDF
 	for i, sg := range sgs {
 		switch {
+		case i < 2 && e.metroBias(a): // -fault unisphere-metro-bias (metro.go)
+			out = append(out, simRDF{sg, "ActiveBias", 10})
 		case i < 2:
 			out = append(out, simRDF{sg, "Synchronized", 10})
 		case i == 2:
@@ -78,8 +80,8 @@ func (e *Estate) replicationRoutes(mux *http.ServeMux, byID map[string]int) {
 			http.NotFound(w, r)
 			return
 		}
-		writeJSON(w, map[string]any{"rdfgNumber": n, "label": g[0], "remoteRdfgNumber": n, "remoteSymmetrix": remote(a), "numDevices": 24,
-			"modes": []string{g[1]}, "type": "Dynamic", "async": g[1] == "Asynchronous", "metro": false})
+		writeJSON(w, e.metroGroup(a, n, map[string]any{"rdfgNumber": n, "label": g[0], "remoteRdfgNumber": n, "remoteSymmetrix": remote(a), "numDevices": 24,
+			"modes": []string{g[1]}, "type": "Dynamic", "async": g[1] == "Asynchronous", "metro": false}))
 	})
 	mux.HandleFunc(base+"/storagegroup", func(w http.ResponseWriter, r *http.Request) {
 		a, ok := arr(w, r)

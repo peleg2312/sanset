@@ -119,6 +119,8 @@ type platformData struct {
 
 	// HA takeovers, aggregate space, the host's SDC (diagnose_arrays.go).
 	arr arrState
+	// PowerFlex mapping limits, pool settings, SDS maintenance (diagnose_pflex_risk.go).
+	pfRisk pfRiskData
 
 	deep naDeep // inside the ONTAP node: CPU domains, CPs, disks, FC port errors, SnapMirror, neighbours (diagnose_ontap_deep.go)
 
@@ -249,6 +251,7 @@ func (s *Server) platformQueries(q *queries, t *topology.Snapshot, d *topology.V
 		q.run("max by (system, pool, sds) (avg_over_time(sanset_powerflex_sds_disk_write_latency_ms"+ps+"[15m]))", sk, &p.sdsDisk)
 		q.run("max by (system, pool, sds) (max_over_time(sanset_powerflex_sds_disk_write_latency_ms"+ps+"[24h]))", sk, &p.sdsDiskPk)
 		p.pfSDSQueries(q, t, uniq(sys), ps, sk) // SDS state and per-SDS rebalance (diagnose_pflex_sds.go)
+		p.pfRiskQueries(q, t, d)                // mapping limits, pool settings, SDS maintenance (diagnose_pflex_risk.go)
 	}
 
 	// VAST: the volume, its whole cluster (every volume shares the CNodes
@@ -629,6 +632,7 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 		}
 		hops = append(hops, DiagHop{Key: "pf-volume", Layer: "PowerFlex volume", Items: vols},
 			DiagHop{Key: "pf-pool", Layer: "PowerFlex pool", Items: pools})
+		hops = append(hops, p.pfRiskHops()...) // mapping limit, pool settings and maintenance (diagnose_pflex_risk.go)
 		if len(disks) > 0 {
 			hops = append(hops, DiagHop{Key: "pf-disk", Layer: "PowerFlex disks", Items: disks})
 		} else {
@@ -899,6 +903,8 @@ func platformVerdict(d *Diagnosis, find func(k, label string, states ...string) 
 	// PowerFlex. Every fault rule that fires is recorded (diagnose_rank.go weighs them).
 	fired := false
 	fired = pfSDCVerdict(d, find, set) // the host's SDC cut off from the MDM (diagnose_arrays.go)
+	// A mapping limit, an unlimited rebuild, an SDS in maintenance (diagnose_pflex_risk.go).
+	fired = pfRiskVerdict(d, find, set) || fired
 	if it, c := find("pf-volume", "Write latency", "bad", "warn"); it != nil {
 		if p, r := find("pf-pool", "Rebuild traffic", "bad"); p != nil {
 			set("pf-pool", "pf-rebuild", fmt.Sprintf("PowerFlex is rebuilding data in pool %s", p.Name),

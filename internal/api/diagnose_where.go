@@ -163,6 +163,11 @@ var caseWhere = map[string]string{
 	"pmax-srp-full":       whereBack, // the SRP allocates space while each write waits
 	"pf-sdc-disconnected": whereSAN,  // the host's SDC sends I/O on a stale map, retried below the host
 
+	// PowerFlex settings and maintenance (diagnose_pflex_risk.go)
+	"pf-volume-limit":        whereLimit, // the mapping's limit holds the host's I/O back in the SDC
+	"pf-rebuild-unthrottled": whereBack,  // rebuild or rebalance with no limit takes the disks
+	"pf-sds-maintenance":     whereBack,  // the SDSs left serve the data of the one in maintenance
+
 	// Fabric path causes (diagnose_fabpath.go)
 	"fab-timeout-drops":    whereFabric, // the switch drops frames past the timeout on a port of the path
 	"fab-path-aborts":      whereFabric, // I/Os aborted on one host-to-array path
@@ -267,6 +272,9 @@ func arrayReadRT(d *Diagnosis) *float64 {
 
 func evidenceLine(it DiagItem, c Check) string {
 	s := it.Name + ": " + lowerFirst(c.Label) + " " + valText(c.Now, unitWord(c.Unit))
+	if c.Unit == "text" && c.Now == nil && c.Note != "" { // a setting or state in words (diagnose_pflex_risk.go)
+		return it.Name + ": " + lowerFirst(c.Label) + " " + c.Note
+	}
 	var extra []string
 	if c.Normal != nil {
 		extra = append(extra, "normally "+valText(c.Normal, unitWord(c.Unit)))

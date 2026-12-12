@@ -428,6 +428,7 @@ func (col *Collector) readExtras(ctx context.Context, apiVersion, a string) erro
 			ai.Ucode = ucode
 		}
 		ai.RDF = rdfModes(col.rep[a])
+		ai.Metro = metroPairs(col.rep[a]) // SRDF/Metro bias and witness (metro.go)
 		col.good[a] = ai
 	}
 	return errors.Join(errs...)

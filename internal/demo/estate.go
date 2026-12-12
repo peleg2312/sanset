@@ -841,6 +841,7 @@ func Build(sc Scale) *Estate {
 	e.portNormCases() // ports off their hour-of-week normal (portnorms.go)
 	e.nvmeCases()     // NVMe/TCP to PowerMax and NVMe/FC to ONTAP (nvme.go)
 	e.dellGapCases()  // masking, SRDF modes, PowerFlex MDM/SDS/disk states (dellgaps.go)
+	e.pfRiskCases()   // PowerFlex pool settings, SDS maintenance type, SRDF/Metro witness (cases_pflex_risk.go)
 	e.vsphereFacts()
 	e.dupFLOGICase() // one vHBA WWPN on two domains' port-channels (pcdup.go)
 	for _, a := range e.Arrays {
