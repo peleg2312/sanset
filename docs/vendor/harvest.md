@@ -173,6 +173,13 @@ Checked and dropped:
   latency); `fcvi.yaml` is MetroCluster only. The `nvlog` delay center stays the signal.
 - FC LIF on a non-home port: FC LIFs do not migrate (the host fails over by ALUA), and the Health plugin's
   `health_lif_alerts` lists IP interfaces only. `fc_lif_labels` (SANset's template) already shows node vs home.
+
+Components and space (docs/netapp-health.md): `disk_labels` (Rest `disk.yaml`: `container_type`, `node`, `owner_node`, `type`,
+`shelf`, `shelf_bay`, `failed`; no `state`, no aggregate), `aggr_labels{state}`, `node_labels{ha_partner,model,serial}`,
+`health_ha_alerts{takeover_possible,partner}` (Health plugin, on in the default Rest templates), `volume_size_total`,
+`volume_guarantee_footprint`, `aggr_logical_used_wo_snapshots`, `aggr_physical_used_wo_snapshots`. Not in stock
+templates (site template or direct read; check on site): `aggr_labels{raid_type,raid_status}`, `disk_labels{state,aggr}`,
+`volume_labels{space_guarantee}`, `lun_labels{space_reserve}`. Harvest's `AggregateEfficiency` template is off by default.
 - FCP LIF ops and latency (`fcp_lif_*`, `fcp_lif_avg_latency`): already read per path (portperf.go, `port-one-of-n`).
 - Efficiency state: the VolumeEfficiency template is commented out in Rest `default.yaml` and has no
   running-state label SANset could use cheaply; the `wafl_exempt` domain stands in (`na-cpu-wafl`).

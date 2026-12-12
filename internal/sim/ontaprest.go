@@ -305,7 +305,11 @@ func (f *ontapFake) collection(p string, q url.Values, now time.Time) ([]any, bo
 		for _, d := range f.find("disk_labels") {
 			l := d.l
 			bay, _ := strconv.Atoi(l["shelf_bay"])
-			rec := map[string]any{"name": l["disk"], "state": cmpOrS(l["state"], map[bool]string{true: "broken", false: "present"}[l["container_type"] == "broken"]),
+			state := l["state"]
+			if state == "" {
+				state = map[bool]string{true: "broken", false: "present"}[l["container_type"] == "broken"]
+			}
+			rec := map[string]any{"name": l["disk"], "state": state,
 				"container_type": l["container_type"], "type": strings.ToLower(l["type"]), "node": nm(l["node"]), "home_node": nm(l["owner_node"]),
 				"bay": bay, "shelf": map[string]any{"uid": l["shelf"]}}
 			if l["aggr"] != "" {

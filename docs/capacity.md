@@ -8,6 +8,8 @@ One row per pool, read from VictoriaMetrics through vmauth:
 | PowerMax SRP | `sanset_powermax_srp_used_bytes` | `sanset_powermax_srp_capacity_bytes` | `sanset_powermax_srp_subscribed_bytes` | Unisphere collector, hourly with the inventory |
 | PowerFlex storage pool | `sanset_powerflex_pool_used_bytes` | `sanset_powerflex_pool_capacity_bytes` | not shown | PowerFlex collector |
 | ONTAP aggregate | `aggr_space_used` | `aggr_space_total` | not shown | Harvest (Rest collector, Aggregate object) |
+| ONTAP aggregate (subscribed) | | | sum of `volume_size` per aggregate, overcommit %, thick volumes, data reduction in `Thin` (docs/netapp-health.md) | Harvest or direct ONTAP REST |
+| VAST cluster (subscribed) | | | sum of `sanset_vast_volume_size_bytes`, `sanset_vast_data_reduction_ratio` | VAST collector |
 
 - The API reads the daily high (`max_over_time(...[1d])`, one point a day) over the window, fits a least-squares line
   and divides free space by the slope. The band is the slope's 95% interval. Fewer than 7 days or no growth: no date.
@@ -34,6 +36,7 @@ One row per pool, read from VictoriaMetrics through vmauth:
 - A platform the topology knows but with no pool metrics is not hidden: the page says "NetApp: no data from
   Harvest (aggr_space_used)" (`NoData` in the answer). Usual cause: Harvest's Aggregate template is off.
 - Front-end director headroom (and ports, ONTAP nodes, PowerFlex pools): the Performance headroom tab, docs/headroom.md.
+- Capacity search kinds `volume` (NetApp volumes holding LUNs that fill) and `quota` (VAST quotas at 85%+ of the hard limit): docs/netapp-health.md.
 
 ## Overview and search (`/capacity`, `GET /api/capacity/find`, `GET /api/capacity/overview`)
 The first tab. Totals (used, free, pools full soon, pools 90%+ used), **Filling soon** (pools that fill within the
