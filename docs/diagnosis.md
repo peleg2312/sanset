@@ -513,7 +513,7 @@ slow-drain host's VM.
 | combo-decoy-offpath | cause `pmax-group`; decoys `pmax-fe-port`, `pmax-fe-director`: a port of another director on the same array at +62 %, not on the VM's paths |
 | combo-fast-warning | `clean`: back-end directors at 88 % on its array, the VM at its normal; decoy `pmax-be-director` |
 | combo-array-hostq | cause `pmax-group`; side effect `host-queue` (outstanding I/O 96 piles up 4 min later) |
-| combo-iolimit-drain | cause `pmax-io-limit` (group 3.6 ms, host I/O limit 48 %); also `fab-slow-drain-host` (TxWait 8 % on every member of the FI's port-channel), same start |
+| combo-iolimit-drain | cause `pmax-io-limit` (group 4.4 ms, host I/O limit 76 %: about 4.75 ms of QOS delay, 60 % of the VM's 7.6 ms); also `fab-slow-drain-host` (TxWait 8 % on every member of the FI's port-channel; the 2.5 ms, 30 %, the array does not account for), same start. The drain stays under 70 % of the limit's share and over 25 % of the VM's latency at any moment of the week (demo `TestComboIOLimitDrainShares`) |
 | combo-na-disk-cp | cause `na-slow-disk`; side effect `na-back-to-back-cp` (+8 min), node ntap-01-21 |
 | combo-na-sm-wafl | cause `na-snapmirror-transfer`; side effect `na-cpu-wafl` (+6 min), node ntap-01-22 |
 | combo-na-neighbour | cause `na-neighbour` (vol_etl_03 +9,000 IOPS); side effect `na-disks-busy` (+5 min), node ntap-01-23 |

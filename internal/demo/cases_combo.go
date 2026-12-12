@@ -144,14 +144,20 @@ func (p *picker) comboCases(group func(*VMInfo) *GroupInfo, naCase func(code, st
 	}
 	// Two independent causes: the group's host I/O limit (about 60 %) and
 	// slow drain on the host's switch port (about 30 %), from the same moment.
+	// The limit's delay (IOLimit/16 ms per I/O, cases_pmax_deep.go) and what
+	// the array does not account for (the VM minus the group: host and
+	// fabric, where the drain sits) each carry their own noise; at 3 ms each
+	// (limit 48 %) they tied and the hour picked the verdict. These keep the
+	// drain under 70 % of the limit and over 25 % of the VM's latency at any
+	// moment of the week (combo_test.go TestComboIOLimitDrainShares).
 	p.fiFault = true // the drain is on the FI's F port-channel: a UCS domain of its own
 	if v := p.pick("combo-iolimit-drain", "Host I/O limit (most of it) and slow drain on the switch ports toward the host's FI (some) at once", "group", false); v != nil {
 		g := group(v)
-		g.Hot, g.IOLimit = 3.6, 48
+		g.Hot, g.IOLimit = 4.4, 76
 		if pi, ok := p.portOf[p.hbas(v)[0]]; ok {
 			e.onMembers(pi, true, func(m *PortInfo, _ *FIPort) { m.TxWait = 0.08 })
 		}
-		v.Hot = 6
+		v.Hot = 6.2
 		truth("pmax-io-limit", []string{"fab-slow-drain-host"}, nil, nil)
 	}
 	p.fiFault = false

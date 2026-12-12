@@ -131,6 +131,9 @@ the MDS and smart zoning. The demo follows it as far as is safe:
   member), `combo-iolimit-drain` (TxWait on every member). Each takes a UCS domain no other case uses (the
   picker keeps a few for them, `fiResv`: a third of the free domains, at most 5, at least 2 in the browser
   demo's 420-host estate, and every other case crowds into the domains and arrays that already hold one).
+  The extra domains of a small estate (beyond the third) skip the domains with a general VM on a PowerMax array
+  whose VMs use 4 storage groups or more: the game day `pm-full-cache` needs a quiet VM there (its root offers the
+  3 other groups), and an FI fault puts its whole domain on a troubled path, where no simulated game runs.
   `fi-port-errors#mds` is picked before `fab-credit-loss`, so the small estate keeps its second weak optic. Three cases cannot stay host-side in NPV and moved: a CRC error on a member is an FI uplink's
   error, so the old `fab-crc` host case is now `fi-port-errors` read at the MDS end (key
   `fi-port-errors#mds`); a host link near line rate is the FI's uplinks near line rate (`fi-uplink-busy`). The

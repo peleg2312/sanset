@@ -184,7 +184,19 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		// A third of the free ones, at most 5; at least 2 in a small estate
 		// (the browser demo's 420 hosts), so the bad optic case has one too.
 		keep := min(5, max(n/3, min(2, n)))
+		// The small estate's extra domains are not taken from the domains
+		// with general VMs on a PowerMax array whose VMs use 4 storage
+		// groups or more: the game day "Nowhere to write" (pm-full-cache)
+		// needs a quiet VM there (the 3 other groups are its root's
+		// choices), and an FI fault case puts every VM of its domain on a
+		// troubled path, where no simulated game may run. In the 400-host
+		// game-day estate the second domain was the last such home.
+		third := min(5, n/3)
+		gameHome := e.gameHomeDoms(p.dom)
 		for _, d := range doms {
+			if len(p.fiResv) >= third && gameHome[d] {
+				continue
+			}
 			if len(p.fiResv) < keep && has[d] && !p.domUsed[d] && spare(d) {
 				p.fiResv[d] = true
 				for a := range arrs[d] {
@@ -821,4 +833,43 @@ func (p *picker) peerOutlier(v *VMInfo) {
 		p.hostVMs[tk] = append(p.hostVMs[tk], i)
 	}
 	p.hostVMs[hk] = stay
+}
+
+// gameHomeDoms: the UCS domains with a general VM (candidate, no RDMs) on a
+// PowerMax array whose VMs use 4 storage groups or more (their datastores
+// and RDMs): where the game day "Nowhere to write" finds a VM whose array
+// offers 3 other groups as the root's choices (gameday root kind array-sg).
+func (e *Estate) gameHomeDoms(dom func(*VMInfo) string) map[string]bool {
+	sgOf := map[string]string{} // naa -> array/first group
+	for _, inv := range e.Inputs.PowerMax {
+		for _, a := range inv.Arrays {
+			for _, v := range a.Volumes {
+				if len(v.SGs) > 0 {
+					sgOf[v.NAA] = a.Array + "/" + v.SGs[0]
+				}
+			}
+		}
+	}
+	used := map[string]map[string]bool{} // array -> groups its VMs use
+	for _, x := range e.Exports {
+		for _, vm := range x.VMs {
+			for _, naa := range append([]string{x.DS[vm.Datastore].NAA}, vm.NAAs...) {
+				if g := sgOf[naa]; g != "" {
+					a, _, _ := strings.Cut(g, "/")
+					if used[a] == nil {
+						used[a] = map[string]bool{}
+					}
+					used[a][g] = true
+				}
+			}
+		}
+	}
+	out := map[string]bool{}
+	for i := range e.VMs {
+		v := &e.VMs[i]
+		if candidate(v.Name) && v.RDMs == 0 && v.Array != "" && len(used[v.Array]) >= 4 {
+			out[dom(v)] = true
+		}
+	}
+	return out
 }
