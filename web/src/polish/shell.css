@@ -1,1 +1,144 @@
-/* UI polish pass (Dec 12): shell. Motion = transform/opacity only; prefers-reduced-motion turns it off (styles.css top). */
+/* UI polish pass (Dec 12): shell. Motion = transform/opacity only; prefers-reduced-motion turns it off (styles.css top).
+   Header rules start with .top so the dark build plugin leaves them alone (the header is dark in both themes). */
+
+/* ---- Header: one row from 1000 px up. Controls 32 px tall; the time line gives way first, then wraps under 1000. ---- */
+.top { flex-wrap: nowrap; gap: 14px; padding: 10px 20px 13px; }
+.top .brand { flex: none; }
+.top .search { flex: 1 1 260px; min-width: 180px; max-width: 620px; }
+.top .meta { flex: 0 0 auto; flex-wrap: nowrap; gap: 8px; }
+.top .site-pick { flex: none; margin-left: 0; }
+.top .site-pick .sel { height: 32px; min-width: 0; padding-right: 28px; border-radius: 8px; border-color: rgba(255,255,255,.18); background-color: rgba(255,255,255,.07); transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out); }
+.top .site-pick .sel:hover { border-color: rgba(255,255,255,.32); background-color: rgba(255,255,255,.11); }
+/* Read-only and the two times are in the tooltip at laptop widths; a warning (old data, offline) always shows. */
+@media (max-width: 1439px) { .top .meta .upd { display: none; } }
+@media (max-width: 1319px) { .top .meta .asof-t { display: none; } }
+.top .meta .asof { cursor: default; }
+.top .meta .asof .down { margin-left: 0; }
+
+/* Search: a quiet glass field with a lens; the sunset ring on focus. */
+.top .search .search-ic { position: absolute; left: 11px; top: 50%; width: 16px; height: 16px; margin-top: -8px; color: #b9b1c8; pointer-events: none; transition: color var(--dur-1) var(--ease-out); }
+.top .search input { height: 36px; padding-left: 34px; border-radius: 9px; font-size: 14.5px; }
+.top .search input:focus { background: rgba(255,255,255,.12); }
+.top .search:focus-within .search-ic { color: #ffd59a; }
+.top .search kbd { top: 50%; margin-top: -11px; line-height: 16px; transition: opacity var(--dur-1) var(--ease-out); }
+.top .search input:focus ~ kbd { opacity: 0; }
+
+/* Signals: same height and corner as the pickers. */
+.top .alerts, .top .stale-badge { min-height: 32px; padding: 0 11px; white-space: nowrap; }
+.top .alerts { transition: transform var(--dur-1) var(--ease-out); }
+.top .alerts:not(.calm):hover { filter: none; transform: translateY(-1px); background: linear-gradient(90deg, #d24d25, #cb4258); box-shadow: 0 2px 10px rgba(228,87,46,.3); }
+.top .alerts.calm:hover { transform: none; }
+/* Open problems: only the dot breathes, slowly (it is live); the pill stays still. */
+.top .alerts:not(.calm)::before { animation: ss-live 3.2s ease-in-out infinite; }
+.top .stale-badge { transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out); }
+
+/* Theme: an icon button; the real <select> lies over it, invisible (ThemeMenu.tsx). */
+.top .theme-pick { position: relative; flex: none; width: 32px; height: 32px; justify-content: center; border-radius: 8px; border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.07); color: #e9e2f2; transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out); }
+.top .theme-pick:hover { border-color: rgba(255,255,255,.32); background: rgba(255,255,255,.11); }
+.top .theme-pick .ic { width: 17px; height: 17px; }
+.top .theme-pick .sel { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: 0; padding: 0; }
+.top .theme-pick:focus-within { outline: 2px solid #f6dcb4; outline-offset: 2px; }
+.top .theme-pick .sel:focus-visible { outline: none; }
+.top .user { white-space: nowrap; font-size: 13px; }
+
+/* Narrow windows: the search takes its own row under the logo and the signals. */
+@media (max-width: 999px) {
+  .top { flex-wrap: wrap; row-gap: 10px; padding: 10px 16px 13px; }
+  .top .search { order: 5; flex: 1 1 100%; max-width: none; }
+  .top .meta { margin-left: auto; }
+}
+@media (max-width: 560px) { .top .site-pick { display: none; } .top .meta { flex-wrap: wrap; justify-content: flex-end; } }
+
+/* Logo: the sun rises once from behind the horizon on first load (it is clipped at the horizon line). */
+.logo-sun { animation: ss-sunrise var(--dur-3) var(--ease-out) 80ms both; }
+@keyframes ss-sunrise { from { opacity: .2; transform: translateY(7px); } to { opacity: 1; transform: none; } }
+.brand .wm b { transition: opacity var(--dur-1) var(--ease-out); }
+
+/* Search results: scale/fade in, kinds grouped under small headings, a sunset bar on the highlighted row. */
+.search .drop { padding: 4px; border-radius: 12px; box-shadow: 0 12px 32px rgba(30,27,46,.2), 0 0 0 1px rgba(30,27,46,.03); animation: ss-drop var(--dur-1) var(--ease-out) both; transform-origin: 50% 0; }
+.search .drop .drop-g { padding: 8px 10px 3px; font: 600 10.5px/14px Inter, sans-serif; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
+.search .drop .drop-g:not(:first-child) { margin-top: 2px; border-top: 1px solid var(--line-2); padding-top: 9px; }
+.search .drop a { align-items: baseline; gap: 12px; padding: 7px 10px; border-bottom: 0; border-radius: 8px; transition: background-color var(--dur-1) var(--ease-out); }
+.search .drop a b { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 14px; }
+.search .drop a .muted { margin-left: auto; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; text-align: right; }
+.search .drop a:hover { background: var(--sand-2); }
+.search .drop a[aria-selected="true"] { background: var(--line-2); box-shadow: inset 3px 0 0 var(--sun-2); }
+.search .drop .drop-none, .search .drop .note { border-bottom: 0; border-radius: 8px; }
+
+/* ---- Left menu ---- */
+.nav a .ic { color: var(--muted); transition: color var(--dur-1) var(--ease-out); }
+.nav a:hover .ic { color: var(--ink); }
+.nav a.active .ic { color: var(--sun-2); }
+.nav a { transition: background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out); }
+.nav a:focus-visible { outline-offset: -2px; box-shadow: none; }
+.nav .grp { color: var(--muted); letter-spacing: .08em; }
+button.grp .chev { transition: transform var(--dur-1) var(--ease-out); }
+/* The current-page marker: a white card with a sunset edge that glides from item to item (Layout.tsx useSlider).
+   Until it is placed (first paint), the active link draws its own card as before. */
+.nav-ind { position: absolute; left: 0; top: 0; z-index: 0; border-radius: 9px; background: #fff; box-shadow: 0 1px 3px #1e1b2e14; opacity: 0; pointer-events: none; }
+.nav-ind::before { content: ""; position: absolute; left: 0; top: 7px; bottom: 7px; width: 3px; border-radius: 0 3px 3px 0; background: var(--sun-2); }
+.nav-ind.glide { transition: transform var(--dur-2) var(--ease-out), opacity var(--dur-1) linear; }
+@media (min-width: 1101px) {
+  .nav a, .nav .grp { position: relative; z-index: 1; }
+  .nav.ind-on a.active { background: transparent; box-shadow: none; font-weight: 600; }
+  .nav.ind-on a.active:hover { background: transparent; }
+}
+@media (max-width: 1100px) { .nav-ind { display: none; } }
+@media (forced-colors: active) { .nav-ind { display: none; } }
+
+/* Fit the whole menu with no inner scroll down to a 720 px tall window (header 62 px, 21 entries, 5 headings).
+   Rows stay at least 25 px with 14 px text; the section rules and headings give up space first. */
+@media (min-width: 1101px) and (max-height: 1000px) {
+  .nav { padding-top: 6px; padding-bottom: 8px; gap: 0; }
+  .nav .sec { gap: 1px; }
+  .nav a { min-height: 29px; padding: 4px 12px; font-size: 14px; }
+  .nav .grp, .nav .sec .grp, .nav .sec:first-child .grp { padding: 7px 12px 3px; }
+  .nav .sec + .sec { margin-top: 4px; padding-top: 2px; }
+}
+@media (min-width: 1101px) and (max-height: 860px) {
+  .nav .sec { gap: 0; }
+  .nav a { min-height: 27px; padding: 3px 12px; }
+  .nav .grp, .nav .sec .grp, .nav .sec:first-child .grp { padding: 6px 12px 2px; }
+  .nav .sec + .sec { margin-top: 3px; padding-top: 1px; }
+}
+@media (min-width: 1101px) and (max-height: 760px) {
+  .nav { padding-top: 4px; padding-bottom: 4px; }
+  .nav a { min-height: 25px; padding: 2px 12px; line-height: 19px; }
+  .nav .grp, .nav .sec .grp, .nav .sec:first-child .grp { padding: 5px 12px 1px; font-size: 10.5px; }
+  .nav .sec + .sec { margin-top: 2px; }
+}
+
+/* ---- Hub tabs: a sunset underline that glides to the picked tab (Layout.tsx useSlider, transform only). ---- */
+.hubtabs { position: relative; }
+.hubtabs a { transition: color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out); }
+.hubtabs a:focus-visible { outline-offset: -2px; box-shadow: none; border-radius: 6px; }
+.tab-ind { position: absolute; left: 0; top: 0; width: 100px; height: 2px; border-radius: 2px; background: var(--sun-2); transform-origin: 0 0; opacity: 0; pointer-events: none; }
+.tab-ind.glide { transition: transform var(--dur-2) var(--ease-out), opacity var(--dur-1) linear; }
+.hubtabs.ind-on a.active { border-bottom-color: transparent; font-weight: 600; }
+@media (forced-colors: active) { .tab-ind { display: none; } .hubtabs.ind-on a.active { border-bottom-color: Highlight; } }
+
+/* ---- Page entrance: one short fade-and-rise per route (pages remount per path; data refreshes do not remount).
+   Ends with no transform left (fill backwards), so position: fixed inside a page works once it has landed;
+   toasts and pop-ups are portalled to <body> anyway. The page skeleton only fades (it is replaced soon). ---- */
+main > * { animation: ss-page-in var(--dur-2) var(--ease-out) backwards; }
+main > .skel-page { animation-name: ss-fade-in; }
+
+/* ---- Loading skeleton: a soft light band sweeps across (a pseudo-element moved with translateX). ---- */
+.skel { position: relative; overflow: hidden; animation: none; }
+.skel::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 100%; background: linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,255,255,.6) 50%, rgba(255,255,255,0) 100%); transform: translateX(-100%); animation: ss-shimmer 1.5s ease-in-out infinite; }
+.pt-more:not(.busy) .skel::after { animation: none; }
+
+/* ---- Toast (portalled to <body>): rises in, sized to its text. ---- */
+.toast { border-radius: 10px; padding: 9px 16px; font-weight: 500; animation-duration: var(--dur-2); animation-timing-function: var(--ease-out); }
+
+/* ---- Selection, scrollbars, focus ---- */
+::selection { background: rgba(245,165,36,.3); }
+html { scrollbar-color: #d3c6b5 transparent; }
+* { scrollbar-width: thin; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #d3c6b5; border-radius: 10px; border: 3px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: #b8a994; border: 3px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-corner { background: transparent; }
+.nav::-webkit-scrollbar { width: 8px; }
+.top .search input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
