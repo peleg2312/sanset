@@ -210,28 +210,24 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
     if (v?.State === "cause") {
       const pc = plainCause(v.Case, v.Layer);
       headline = <>{name} is slow right now. {pc.what}</>;
-      lines.push({ label: "Speed", body: speed || "–" });
       if (culprit) lines.push({ label: "Where", body: culprit.to ? <Link to={culprit.to}>{culprit.name}</Link> : culprit.name });
       // What is wrong on that object, in its own page's words (QoS or I/O limit and how close it is, rebuild, noisy neighbour).
       if (onIt && culprit?.to) lines.push({ label: "The problem", body: <span className={onIt.Tone === "crit" ? "ans-prob crit" : "ans-prob"}>{onIt.Title.replace(/^(Not normal|Worth a look): /, "")}{onIt.Lines?.[1] ? <span className="muted"> {onIt.Lines[1].Text}</span> : null} <Link to={culprit.to}>Open it</Link></span> });
       lines.push({ label: "Who can fix it", body: teamName[pc.team] });
       lines.push({ label: "What to do", body: pc.todo });
-      if (inc) lines.push({ label: "Incident", body: <><Link to={`/incidents/${enc(inc.ID)}`}>{serialsShort(inc.Title)}</Link>{inc.VMs > 1 ? <span className="muted">{` · ${num(inc.VMs)} VMs`}</span> : null}</> });
-      lines.push({ label: "In SAN terms", body: <span className="ans-tech"><Plain text={v.Title} /> <button type="button" className="linkish" onClick={() => open("why")}>Step by step</button></span> });
+      // Short (Dec 12, Gilad: too long, repeats "Speed now"): the incident and the specialist steps share one line.
+      lines.push({ label: "More", body: <span className="ans-tech">{inc ? <><Link to={`/incidents/${enc(inc.ID)}`} title={serialsShort(inc.Title)}>Incident{inc.VMs > 1 ? `, ${num(inc.VMs)} VMs` : ""}</Link> · </> : null}<button type="button" className="linkish" onClick={() => open("why")} title={v.Title}>Step by step</button></span> });
     } else if (dg?.ArrayUnread) {
       headline = <>{name} is slow right now. {dg.ArrayWhy ? "Its array's numbers cannot be read" : "Its array is not measured yet"}, so SANset cannot tell the storage from the host.</>;
-      lines.push({ label: "Speed", body: speed || "–" });
       lines.push({ label: "What to do", body: dg.ArrayWhy ? "Read this VM's LUN latency on the array itself; ask the team to send the LUN serial from Harvest." : "Wait a few minutes for the array's numbers, or read this VM's LUN latency on the array itself." });
     } else if (v?.State === "nodata" || dg?.Hops.some((h) => h.Status === "suspect" || h.Status === "cause")) {
       // The latency chart says slow, but the step-by-step check has no latency for it yet (Aria's first
       // samples, a cached answer) or it names no cause: never "the path looks fine" while a step is off.
       headline = <>{name} is slow right now. SANset has not tied it to one cause yet.</>;
-      lines.push({ label: "Speed", body: speed || "–" });
       if (v?.Also?.length) lines.push({ label: "Off on its path", body: <Plain text={v.Also.join("; ")} /> });
       lines.push({ label: "What to do", body: <>Read the steps one by one; this check refreshes within a minute. <button type="button" className="linkish" onClick={() => open("why")}>Step by step</button></> });
     } else {
       headline = <>{name} is slow right now, and the storage path looks fine.</>;
-      lines.push({ label: "Speed", body: speed || "–" });
       lines.push({ label: "Who can fix it", body: teamName.app });
       lines.push({ label: "What to do", body: "Check the app and the guest OS first. Every storage step SANset can read is within its normal." });
     }
@@ -252,17 +248,14 @@ export function VmAnswer({ d, dg, dgPending, hops, hopsPending, noAria, vmSt, to
     // the array may be the problem, so no green verdict on them.
     tone = "none";
     headline = <>{name} is not slow from the VM side, but SANset cannot say its storage is fine: the array's numbers are old.</>;
-    lines.push({ label: "Speed", body: speed });
     lines.push({ label: "Old numbers", body: dg.Stale.join("; ") });
     lines.push({ label: "What to do", body: "If users say it is slow, read the array on Unisphere itself. This answer updates within a minute of the source answering again." });
   } else if (vmSt === "warn" || problems > 0 || issues > 0) {
     tone = "warn";
     headline = vmSt === "warn" ? <>{name} is a bit slower than usual, not slow.</> : <>{name} is working normally. A few things to look at.</>;
-    lines.push({ label: "Speed", body: speed });
   } else {
     tone = "ok";
     headline = <>{name} is working normally.</>;
-    lines.push({ label: "Speed", body: speed });
     lines.push({ label: "What to do", body: dg?.ArrayUnread ? (dg.ArrayWhy ? "Nothing now. Its array's numbers cannot be read, so the storage side is not measured." : "Nothing now. Its array's numbers are not in yet, so the storage side is not measured.") : "Nothing. If users say it is slow, the cause is likely inside the VM or the app." });
   }
   if (dg?.ArrayUnread) lines.push({ label: "Storage", body: dg.ArrayWhy || "Not measured yet: the first array pull lands within minutes of a start." });

@@ -4,6 +4,7 @@
 import "uplot/dist/uPlot.min.css";
 import { useEffect, useRef } from "react";
 import uPlot from "uplot";
+import { hoverTip } from "./hoverTip";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api, enc, num, qs } from "../api";
@@ -48,7 +49,8 @@ function Chart({ t, win }: { t: NonNullable<Resp["Timeline"]>; win: string }) {
     const since = t.Since;
     const plot = new uPlot({
       width: el.current.clientWidth, height: 130, legend: { show: false }, cursor: { points: { size: 5 } },
-      series: [{}, { label: "ms", stroke: LAT, width: 2, points: { show: false } }, { label: "load", stroke: LOAD, width: 1.5, scale: "load", points: { show: false } },
+      plugins: [hoverTip({ fmt: (v, i) => (i === 1 ? `${v.toFixed(v < 10 ? 1 : 0)} ms` : v >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${Math.round(v)}`), time: hhmm })],
+      series: [{}, { label: "Latency", stroke: LAT, width: 2, points: { show: false } }, { label: t.LoadName || "Load", stroke: LOAD, width: 1.5, scale: "load", points: { show: false } },
         // the usual band: the same hours on earlier days, lowest to highest
         { label: "usual ms hi", stroke: "rgba(207,63,28,.35)", width: 0.5, dash: [2, 3], points: { show: false } },
         { label: "usual ms lo", stroke: "rgba(207,63,28,.35)", width: 0.5, dash: [2, 3], points: { show: false } },

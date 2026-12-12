@@ -36,7 +36,7 @@ export function TargetPorts({ ports, notes }: { ports?: TargetPort[] | null; not
                 <td className="mono">{p.Platform === "netapp" ? <Link to={naLIFHref(p.WWPN)}>{p.Name}</Link> : <Link to={pmaxPortHref(p.System, p.Name)}>{p.Name}</Link>}</td>
                 <td>{p.Platform === "netapp" ? ((p.Node || p.Sub) ? <Link to={objLink("netapp-node", { cluster: p.System, node: p.Node || p.Sub })}>{p.Node || p.Sub}</Link> : p.System) : <Link to={`/arrays/${encodeURIComponent(p.System)}`}>{p.System}</Link>}</td>
                 <td>{p.Fabric || "–"}</td>
-                <td>{pct(p.Busy)}</td>
+                <td>{p.State === "bad" || p.State === "warn" ? <span className={`tp-busy ${p.State === "bad" ? "crit" : "warn"}`}>{pct(p.Busy)}</span> : pct(p.Busy)}</td>
                 <td>{ms(p.LatMs)}</td>
                 <td>{mbs(p.MBps)}</td>
                 {na && <td>{alua(p)}</td>}

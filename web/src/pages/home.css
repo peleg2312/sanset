@@ -342,3 +342,9 @@ tr.src-picked > td { box-shadow: inset 0 -2px 0 var(--fabric-a); }
   .src-pn .seg { flex-wrap: wrap; max-width: 100%; }
   #expiries .st-tbl, section[aria-labelledby="h-drift"] .st-tbl { display: block; max-width: 100%; overflow-x: auto; }
 }
+/* Since yesterday, opened (Dec 12): counts in one row; the lists only on request. */
+.br-counts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 4px 2px 2px; font-size: 13.5px; }
+.br-counts a { color: var(--ink-2); text-decoration: none; }
+.br-counts a:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.br-counts b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.br-todo { background: #fff; border: 1px solid var(--line-2); }

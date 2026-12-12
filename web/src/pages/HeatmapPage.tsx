@@ -269,7 +269,14 @@ export function HeatmapPage() {
         )}
         <div className="fz-pager">
           <span>{num(d.Rows.length)} of {num(d.Total)} {wp ? "PowerMax arrays and groups" : kinds.find(([v]) => v === kind)?.[2] ?? "rows"}{array ? ` on ${arrayLabel(array)}` : ""} · measured at the array · click a cell for detail</span>
-          {d.Rows.length < d.Total && <button type="button" className="btn xs" onClick={() => set({ limit: limit + 50 })}>50 more</button>}
+          {/* Each button says exactly how many rows it adds (Dec 12: "50 more" added 3). */}
+          {(() => {
+            const left = d.Total - d.Rows.length;
+            if (left <= 0) return null;
+            const base = Math.max(d.Rows.length, 1);
+            const steps = [...new Set([Math.min(5, left), Math.min(50, left)])];
+            return steps.map((n) => <button key={n} type="button" className="btn xs" onClick={() => set({ limit: base + n })}>{n === left && steps.length > 1 ? `All ${num(left)}` : `${num(n)} more`}</button>);
+          })()}
         </div>
       </section>
       {pq.data && (pats.length > 0 || pq.data.HistoryWeeks < 3) && (

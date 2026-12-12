@@ -17,6 +17,7 @@ import { waitPct } from "./CongestionPage";
 import { Answer, type Tone } from "../components/Answer";
 import { Term } from "../components/Term";
 import { glossary } from "../glossary";
+import { fabricQ } from "../queries";
 
 // Fabric map (NDFC SAN "Topology"): every switch and ISL per site and fabric,
 // each ISL coloured by its state and load (docs/fabric-map.md). Read-only.
@@ -178,6 +179,7 @@ function MapAnswer({ d, probs, faults }: { d: FabricMapResp; probs: MapLink[]; f
 export function FabricMapPage() {
   const [u, set] = useUrlState({ isl: "", show: "", sort: "-busy" });
   const q = useQuery({ queryKey: ["fabric-map"], queryFn: ({ signal }) => api<FabricMapResp>("/api/fabric/map", signal), refetchInterval: 60_000 });
+  const fq = useQuery(fabricQ()); // UCS FIs: Gilad's MDS have no ISLs, their port-channels are uplinks to the FIs
   const d = q.data;
   const { sites } = useSite();
   const siteOrder = useMemo(() => sites.map((x) => x.Name), [sites]);
@@ -224,12 +226,24 @@ export function FabricMapPage() {
             <div className="ph"><h2><span className={g.fabric === "B" ? "lane-b" : "lane-a"}>Fabric {g.fabric}</span>{g.site && <span className="note"> · {g.site}</span>}</h2>
               <span className="note">{num(g.switches.length)} switches · {num(g.links.length)} ISLs{g.links.some((l) => l.Level !== "ok") ? ` · ${num(g.links.filter((l) => l.Level !== "ok").length)} to look at` : ""}</span></div>
             {g.switches.length > 0 && <GroupMap g={g} sel={u.isl} pick={(k) => set({ isl: k })} utilShown={d.Metrics} />}
-            {g.links.length === 0 && <p className="note pad">{g.switches.length > 1 ? "No ISL read between these switches yet." : "One switch: no ISLs inside this fabric."}</p>}
+            {(() => {
+              const fis = (fq.data?.FIs ?? []).filter((f) => f.Side === g.fabric && (!g.site || (f.Site ?? "") === g.site));
+              if (!fis.length) return g.links.length === 0 && <p className="note pad">{g.switches.length > 1 ? "No ISL read between these switches yet." : "One switch: no ISLs inside this fabric."}</p>;
+              return (
+                <div className="fm-fis">
+                  <small>Uplinks to UCS fabric interconnects</small>
+                  <ul>{fis.map((f) => {
+                    const down = f.Uplinks - f.UplinksUp;
+                    return <li key={`${f.Domain}/${f.Side}`}><Link to={`/fabric/fi/${enc(f.Domain)}/${enc(f.Side)}`} title={`${f.Domain} FI-${f.Side}: ${f.UplinksUp} of ${f.Uplinks} uplinks up`}>{down > 0 && <span className="fz-sdot crit" aria-hidden="true" />}{f.Domain} <b>{f.UplinksUp}/{f.Uplinks}</b></Link></li>;
+                  })}</ul>
+                </div>
+              );
+            })()}
           </section>
         ))}
       </div>
 
-      <section className="pn" aria-labelledby="h-isls">
+      {(d.Links.length > 0 || d.Unmatched.length > 0) && <section className="pn" aria-labelledby="h-isls">
         <div className="ph"><h2 id="h-isls"><Term k="isl">ISLs</Term><span className="count">{num(rows.length)}</span></h2>
           <Chips label="Show" value={u.show} onChange={(v) => set({ show: v })} options={[{ value: "problems", label: "To look at", count: probs.length }]} /></div>
         {rows.length === 0 ? <p className="note pad">{u.show && d.Links.length ? "Every ISL is fine." : unreadIsl ? `No ISL read yet: ${num(unreadIsl)} ISL${unreadIsl === 1 ? "" : "s"} below, far end not read.` : d.Unmatched.length ? "No ISL with both ends read." : "No ISL ports: the switches link to UCS FIs, hosts and arrays only."}</p> : (
@@ -261,7 +275,7 @@ export function FabricMapPage() {
             </table>
           </div>
         )}
-      </section>
+      </section>}
 
       {d.Unmatched.length > 0 && (
         <section className="pn" aria-labelledby="h-unm">

@@ -639,3 +639,22 @@ details.imp-caveat p { margin: 4px 0 0; }
 .fp-singles > li { padding: 1px 0; }
 /* Impact: the surviving side's load (ImpactPage SurvivorBlock). */
 .imp-surv td .sub { display: block; font-size: 12px; color: var(--muted); }
+
+/* Fabric overview, calm layout (Dec 12): status chips under the title, equal cards, compact problem rows. */
+.fz-sum { flex-basis: 100%; list-style: none; margin: 2px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.fz-sum a { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px; border: 1px solid var(--line); border-radius: 999px; background: #fff; font-size: 13px; color: var(--ink-2); text-decoration: none; white-space: nowrap; }
+.fz-sum a:hover { border-color: var(--ink); color: var(--ink); }
+.fz-sum b, .fz-plist b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.fz-sdot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #c98a1a; }
+.fz-sdot.crit { background: var(--critical); }
+.fz-cards { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+@media (min-width: 1101px) { .fz-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.fz-card > div:first-child { align-items: center; }
+.fz-card h2 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.fz-state { flex: none; cursor: pointer; background: #fff; font: 600 12px Inter, sans-serif; }
+.fz-plist { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; font-size: 13px; }
+.fz-plist a { display: flex; align-items: center; gap: 7px; padding: 2px 0; color: var(--ink-2); text-decoration: none; }
+.fz-plist a:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.fz-swrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.fz-swrow > small { font-size: 12px; color: var(--muted); }
+.fz-card .fz-facts-line { margin-top: auto; padding-top: 6px; border-top: 1px solid var(--line-2); }

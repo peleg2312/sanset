@@ -3,6 +3,7 @@ import { ErrText } from "../components/ErrText";
 import "uplot/dist/uPlot.min.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import uPlot from "uplot";
+import { hoverTip } from "../components/hoverTip";
 import { DefMarkNote, defMarkPlugin } from "../components/DefMarks";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
@@ -106,7 +107,7 @@ function PoolChart({ p }: { p: Pool }) {
         },
         // Space is never below zero: a steep trend fitted back in time must not draw a negative axis.
         scales: { y: { range: (_u, _min, max) => [0, Math.max(max, p.Total / 2 ** 40) * 1.05] } },
-        plugins: p.DefChange ? [defMarkPlugin([p.DefChange])] : [], // a new definition at an upgrade (docs/definition-changes.md)
+        plugins: [...(p.DefChange ? [defMarkPlugin([p.DefChange])] : []), hoverTip({ fmt: (v) => `${v.toFixed(v < 10 ? 2 : 1)} TB`, skip: () => false, time: (t) => fmtDayMonth(t * 1000) })], // a new definition at an upgrade (docs/definition-changes.md)
         series: [{}, ...fc.map(([label, stroke, width, dash]) => ({ label, stroke, width, dash, points: { show: false } }))],
         axes: [
           // "Dec 7", as everywhere else; never uPlot's US "12/7".

@@ -262,16 +262,18 @@ export function Diagnosis({ vc, name, risk }: { vc: string; name: string; risk?:
             </p>
           ) : d.PathsDown > 0 && <p className="pd">{d.PathsDown} of its HBA paths carry no I/O: no redundancy until they are fixed.</p>}
           {detail && risk && clean && <p>{detail}</p>}
-          {v.State === "cause" && v.WhereText && <p className="where"><b>Where the time goes:</b> {v.WhereText}.</p>}
           {v.State === "cause" && <TimeBudget slices={v.Budget ?? []} />}
-          {v.State === "cause" && d.Layers?.Text && <p className="where"><b>{d.Layers.Text}.</b></p>}
-          {v.State === "cause" && (v.Evidence ?? []).length > 0 && (
+          {/* Short by default (Dec 12, Gilad: the cause block was too long): the bar and the first check show;
+              where the time goes, the numbers and how sure SANset is open on a click. */}
+          {v.State === "cause" && (
             <details className="evid">
-              <summary>The numbers behind it</summary>
-              <ul>{(v.Evidence ?? []).map((e) => <li key={e}><Plain text={e} /></li>)}</ul>
+              <summary>Details: where the time goes, the numbers, how sure</summary>
+              {v.WhereText && <p className="where"><b>Where the time goes:</b> {v.WhereText}.</p>}
+              {d.Layers?.Text && <p className="where"><b>{d.Layers.Text}.</b></p>}
+              {(v.Evidence ?? []).length > 0 && <ul>{(v.Evidence ?? []).map((e) => <li key={e}><Plain text={e} /></li>)}</ul>}
+              <Rigor v={v} />
             </details>
           )}
-          {v.State === "cause" && <Rigor v={v} />}
           {/* The first step inline: it is what a non-expert most needs; the rest fold. */}
           {next.length > 0 && <p className="next1"><b>Check first:</b> <Plain text={next[0]} /></p>}
           {next.length > 1 && (
