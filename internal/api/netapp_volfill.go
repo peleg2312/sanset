@@ -320,11 +320,13 @@ func naVolFillFrom(in naVolInput) *naVolFill {
 		switch {
 		case effPct >= naVolCritPct:
 			v.Tone = "crit"
+		case v.Pct >= naVolCritPct && v.AutosizeRoom != nil && !*v.AutosizeRoom:
+			v.Tone = "crit" // autosize cannot reach its max: the aggregate is the limit
 		case days != nil && *days < naVolCritDays:
 			v.Tone = "crit"
 		case v.Pct >= naVolWarnPct && grow == 0, effPct >= naVolWarnPct, days != nil && *days < naVolWarnDays:
 			v.Tone = "warn"
-		case v.Spill > 0 && v.Pct >= 80:
+		case v.Spill > 0 && v.SnapReserve != nil && *v.SnapReserve > 0 && v.Pct >= 80:
 			v.Tone = "warn"
 		}
 		why = append(why, fmt.Sprintf("%.0f%% used", v.Pct))
@@ -340,7 +342,7 @@ func naVolFillFrom(in naVolInput) *naVolFill {
 		default:
 			why = append(why, "autosize to "+objBytes(*v.AutosizeMax))
 		}
-		if v.Spill > 0 {
+		if v.Spill > 0 && v.SnapReserve != nil && *v.SnapReserve > 0 { // a 0% reserve (the SAN default) keeps snapshots in the data space by design
 			why = append(why, "snapshots spill "+objBytes(v.Spill)+" past their reserve")
 		}
 		if days != nil {
