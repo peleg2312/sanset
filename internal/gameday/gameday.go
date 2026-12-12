@@ -265,6 +265,11 @@ type Scenario struct {
 	Lab *Lab `json:"lab,omitempty"`
 	// HasSim is set from Sim for the page.
 	HasSim bool `json:"has_sim"`
+	// Techs: the technologies the case works through (teaches.go), in
+	// TechOrder on the case list so the order names no cause. Teaches: the
+	// skill it trains, one line.
+	Techs   []string `json:"techs,omitempty"`
+	Teaches string   `json:"teaches,omitempty"`
 }
 
 // Root is the exact thing the player names. Kind says where the game looks
@@ -473,6 +478,9 @@ func All() []Scenario {
 	out := slices.Clone(catalogue)
 	for i := range out {
 		out[i].HasSim = out[i].Simulated()
+		if t, ok := teaches[out[i].ID]; ok {
+			out[i].Techs, out[i].Teaches = slices.Clone(t.Techs), t.Teaches
+		}
 	}
 	return out
 }

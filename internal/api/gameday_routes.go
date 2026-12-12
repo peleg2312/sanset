@@ -467,6 +467,9 @@ func (s *Server) gamedayAnswer(w http.ResponseWriter, r *http.Request) {
 			return errors.New("only the player answers")
 		}
 		sc, _ := gameday.Get(g.Scenario)
+		if a.Fix != "" && !slices.ContainsFunc(fixOptions(sc, g.ID), func(o fixChoice) bool { return o.Value == a.Fix || o.Label == a.Fix }) {
+			return errors.New("that fix is not one of the choices") // a silent +0 read as a wrong fix
+		}
 		now := time.Now()
 		a.At = now
 		g.Answer, g.Score = &a, scoreAnswer(sc, *g, a)

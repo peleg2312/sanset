@@ -741,6 +741,7 @@ func gameObjects(sc gameday.Scenario, v map[string]string) []string {
 // inventory sync") tells what kind of problem it is.
 func publicScenario(sc gameday.Scenario) gameday.Scenario {
 	return gameday.Scenario{ID: gameday.CaseID(sc.ID), Title: gameday.Codename(sc.ID), Story: sc.Story, Level: sc.Level, Platforms: sc.Platforms, Minutes: sc.Minutes, HasSim: sc.HasSim,
+		Techs: gameday.SortedTechs(sc.Techs), Teaches: sc.Teaches,
 		Lab: func() *gameday.Lab {
 			if sc.Lab == nil {
 				return nil
@@ -773,6 +774,8 @@ type gameReveal struct {
 	Where    string   `json:"where"`
 	Fix      string   `json:"fix"`
 	Explain  string   `json:"explain"`
+	Teaches  string   `json:"teaches,omitempty"` // the skill the case trains
+	Techs    []string `json:"techs,omitempty"`   // cause first
 	Herrings []string `json:"herrings,omitempty"`
 	// Walkthrough: every clue, page by page, to the answer.
 	Walkthrough []gameday.Clue `json:"walkthrough"`
@@ -817,7 +820,7 @@ func (s *Server) gameViewOf(r GameRun, user string) gameView {
 	v.FixOpts = fixOptions(sc, r.ID)
 	if r.End != nil || v.IsMaster {
 		explain, _ := gameday.Fill(sc.Explain, r.Vars)
-		v.Reveal = &gameReveal{Title: sc.Title, Root: rootWas(sc, r), Cause: sc.Cause, CauseTxt: gameday.CauseName(sc.Cause), Where: sc.Where, Fix: sc.Fix, Explain: explain, Herrings: sc.Herrings, Walkthrough: clues}
+		v.Reveal = &gameReveal{Title: sc.Title, Root: rootWas(sc, r), Cause: sc.Cause, CauseTxt: gameday.CauseName(sc.Cause), Where: sc.Where, Fix: sc.Fix, Explain: explain, Teaches: sc.Teaches, Techs: sc.Techs, Herrings: sc.Herrings, Walkthrough: clues}
 	}
 	if r.Mode == "lab" && sc.Lab != nil && (r.End != nil || v.IsMaster || r.Master == "") {
 		lab := gameday.Lab{Wait: sc.Lab.Wait}
@@ -1005,7 +1008,7 @@ func scoreAnswer(sc gameday.Scenario, r GameRun, a GameAnswer) *GameScore {
 	g.CauseNear = !g.CauseOK && a.Cause != "" && (slices.Contains(sc.Accept, a.Cause) || slices.Contains(sc.AcceptFull, a.Cause))
 	g.WhereOK = a.Where == sc.Where || slices.Contains(sc.AcceptWhere, a.Where)
 	for _, o := range fixOptions(sc, r.ID) {
-		if o.Value == a.Fix {
+		if o.Value == a.Fix || o.Label == a.Fix { // the choice's value, or its words (a scripted player)
 			g.FixOK = o.Label == sc.Fix
 		}
 	}
