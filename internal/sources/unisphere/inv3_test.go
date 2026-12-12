@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -220,5 +221,64 @@ func TestPortsFailureSaid(t *testing.T) {
 	_, err = col.Cycle(context.Background(), time.Now())
 	if err == nil || !sched.IsPartial(err) || !strings.Contains(err.Error(), "front-end ports not read") || !strings.Contains(err.Error(), "masking views not read") {
 		t.Errorf("cycle err %v, want a partial saying ports and masking were not read", err)
+	}
+}
+
+// A release that sends a resume_token and a total but no remaining count:
+// the list was cut after the first page without a word (inventory short by
+// everything past page one). The next pages are asked for while the total
+// says objects are missing, and an empty last page ends the read.
+func TestGetListNoRemainingCount(t *testing.T) {
+	t.Setenv("SANSET_TEST_U4P_PW", "pw")
+	for _, tc := range []struct {
+		name  string
+		total string
+		want  int
+	}{{"total known", `,"total_instances":3`, 3}, {"total unknown", ``, 3}} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int64
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				switch r.URL.Query().Get("resume_token") {
+				case "":
+					w.Write([]byte(`{"volumes":[{"id":"1"},{"id":"2"}],"paging":{"resume_token":"t1"` + tc.total + `}}`))
+				case "t1":
+					w.Write([]byte(`{"volumes":[{"id":"3"}],"paging":{"resume_token":"t2"` + tc.total + `}}`))
+				default:
+					w.Write([]byte(`{"volumes":[],"paging":{"resume_token":"t2"` + tc.total + `}}`))
+				}
+			}))
+			defer srv.Close()
+			src := testSource(srv.URL)
+			src.Budget.Retries = new(int)
+			c, _ := New(src, nil)
+			var raw json.RawMessage
+			if err := c.getList(context.Background(), "/univmax/rest/v1/systems/x/volumes", &raw); err != nil {
+				t.Fatal(err)
+			}
+			var items []json.RawMessage
+			json.Unmarshal(raw, &items)
+			if len(items) != tc.want {
+				t.Errorf("read %d objects, want %d (%d calls)", len(items), tc.want, calls.Load())
+			}
+		})
+	}
+}
+
+// Arrays typed in the config as "197900123" or " 000197900124 " are the arrays
+// the server lists as 12 digits: one key everywhere.
+func TestConfiguredArraysNormalised(t *testing.T) {
+	t.Setenv("SANSET_TEST_U4P_PW", "pw")
+	src := testSource("http://127.0.0.1:1")
+	src.Unisphere.Arrays = []string{"197900123", " 000197900124 ", "", "VMAX-1"}
+	c, _ := New(src, nil)
+	got, err := c.Arrays(context.Background(), "101")
+	want := []string{"000197900123", "000197900124", "VMAX-1"}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("got %v, %v want %v", got, err, want)
+	}
+	got2, _, _ := c.ArraysAny(context.Background(), Version{})
+	if !slices.Equal(got2, want) {
+		t.Errorf("ArraysAny %v", got2)
 	}
 }

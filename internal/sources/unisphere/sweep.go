@@ -73,7 +73,7 @@ func (c *Client) ArraysAny(ctx context.Context, ver Version) ([]string, string, 
 	if len(c.src.Unisphere.Arrays) > 0 {
 		api := ver.APIVer()
 		c.setAPI(api)
-		return c.src.Unisphere.Arrays, api, nil
+		return c.configuredArrays(), api, nil
 	}
 	apis := []string{ver.APIVer()}
 	for _, s := range ver.Supported {
