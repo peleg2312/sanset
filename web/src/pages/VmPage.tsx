@@ -68,6 +68,8 @@ function VmPageNow() {
   const swap = useSmoothSwap(`${sp.get("disk") ?? ""}|${sp.get("paths") ?? ""}`);
   const [copied, setCopied] = useState(false);
   const [lview, setLview] = useState<"time" | "layers">("time");
+  // Every hook before the early returns below (a hook after them broke the page on load, React #310).
+  const [range, setRange] = useChartRange();
   if (q.isError) return <Failed error={q.error} />;
   if (!vm) return <VmSkeleton vc={vc} name={name} />;
   const d = vm;
@@ -76,7 +78,6 @@ function VmPageNow() {
   const want = sp.get("disk") ?? "";
   const selected = disks.some((x) => x.naa === want) ? want : disks.length === 1 ? disks[0].naa : "";
   const mode = (sp.get("paths") as PathMode) || "grouped";
-  const [range, setRange] = useChartRange();
   const setMany = (kv: Record<string, string>) => setSp((prev) => {
     const n = new URLSearchParams(prev);
     for (const [k, v] of Object.entries(kv)) {
