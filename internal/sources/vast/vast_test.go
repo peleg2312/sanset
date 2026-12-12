@@ -233,3 +233,41 @@ func TestParseMonitorWithoutPropList(t *testing.T) {
 		}
 	}
 }
+
+// A VMS downgraded from /api/v7 to /api/v6 under a running client: the first
+// 404 finds the new root once; a path that is simply missing does not loop.
+func TestRootFoundAgainAfter404(t *testing.T) {
+	var root atomic.Value
+	root.Store("/api/v7")
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		p := r.URL.Path
+		cur := root.Load().(string)
+		if !strings.HasPrefix(p, cur+"/") || strings.HasSuffix(p, "/nothere/") {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`[{"id":1}]`))
+	}))
+	defer srv.Close()
+	c, _ := New(source(t, srv.URL, true), nil)
+	var raw json.RawMessage
+	if err := c.get(context.Background(), "/views/", &raw); err != nil || c.Base() != "/api/v7" {
+		t.Fatal(err, c.Base())
+	}
+	root.Store("/api/v6")
+	if err := c.get(context.Background(), "/views/", &raw); err != nil || c.Base() != "/api/v6" {
+		t.Fatal(err, c.Base())
+	}
+	n := calls.Load()
+	for i := 0; i < 3; i++ {
+		if err := c.get(context.Background(), "/nothere/", &raw); err == nil {
+			t.Fatal("want 404")
+		}
+	}
+	if d := calls.Load() - n; d != 3 {
+		t.Errorf("%d calls for 3 missing paths, want 3 (no rediscovery within the hour)", d)
+	}
+}
