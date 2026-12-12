@@ -373,12 +373,12 @@ One entry per system read. Common keys first, then the per-type blocks.
 | `sources[].vcenter.name` | automatic | The vCenter's name in SANset (default: the kuparashit name of the same vCenter, else its FQDN). |
 | `sources[].vcenter.host_luns` | 8 | Per-LUN DAVG/KAVG/QAVG series per host (the LUNs its VMs use most first); -1 = none. |
 | `sources[].vcenter.path_luns` | 0 | LUNs per host whose per-path I/O is read every cycle (0 = none; path state is always read). The pages read per-path I/O live on demand either way; storing it costs about 81,000 series per LUN per host at site scale (docs/vcenter.md). |
-| `sources[].vcenter.concurrency` | 2 | QueryPerf calls at once. |
-| `sources[].vcenter.max_entities` | 250 | VMs or hosts per QueryPerf call. |
-| `sources[].vcenter.max_query_metrics` | 4000 | Metric ids per real-time QueryPerf call. vCenter's vpxd.stats.maxQueryMetrics limits historical queries only; if vCenter refuses a batch for its size anyway, SANset drops to that limit (256 when unreadable, 1,024 when unlimited) and then halves. |
+| `sources[].vcenter.concurrency` | 1 | QueryPerf calls at once (one: never two SANset queries in vCenter at the same moment). |
+| `sources[].vcenter.max_entities` | 500 | VMs or hosts per QueryPerf call. |
+| `sources[].vcenter.max_query_metrics` | 8000 | Metric ids per real-time QueryPerf call. vCenter's vpxd.stats.maxQueryMetrics limits historical queries only; if vCenter refuses a batch for its size anyway, SANset drops to that limit (256 when unreadable, 1,024 when unlimited) and then halves. |
 | `sources[].vcenter.per_disk` | false | Per-virtual-disk series for VMs with more than one disk (the VM page's chart shows the VM's 20 s numbers without them). |
 | `sources[].vcenter.export_every` | 15m | Shortest time between two writes of a changed inventory file. |
-| `sources[].vcenter.full_every` | 24h | Full inventory re-read (changes are read every cycle). |
+| `sources[].vcenter.full_every` | 168h | Full inventory re-read, a weekly safety net (every change is read every cycle). |
 | `sources[].unisphere` | | Unisphere for PowerMax. |
 | `sources[].unisphere.arrays` | every local array | |
 | `sources[].unisphere.categories` | `StorageGroup, FEPort, SRP, FEDirector` | |

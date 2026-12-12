@@ -71,9 +71,9 @@ func TestRealtimeLimitFallback(t *testing.T) {
 	}
 }
 
-// The daily full read asks the same collectors from the empty version:
+// The weekly full read asks the same collectors from the empty version:
 // everything again, no new view, collector or filter.
-func TestDailyFullReadReusesCollectors(t *testing.T) {
+func TestWeeklyFullReadReusesCollectors(t *testing.T) {
 	e := sim.New(sim.Small, 1)
 	srv := httptest.NewTLSServer(e.VCenter(0))
 	defer srv.Close()
@@ -91,12 +91,12 @@ func TestDailyFullReadReusesCollectors(t *testing.T) {
 	first := col.Inventory()
 	pcs := cl.rt.MethodCalls("CreatePropertyCollector")
 	views := cl.rt.MethodCalls("CreateContainerView")
-	if _, err := col.Cycle(ctx, now.Add(25*time.Hour)); err != nil {
+	if _, err := col.Cycle(ctx, now.Add(8*24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	inv := col.Inventory()
-	if inv == first || !inv.FullAt.Equal(now.Add(25*time.Hour)) {
-		t.Fatalf("no full read after a day (full at %v)", inv.FullAt)
+	if inv == first || !inv.FullAt.Equal(now.Add(8*24*time.Hour)) {
+		t.Fatalf("no full read after a week (full at %v)", inv.FullAt)
 	}
 	if len(inv.VMs) != len(first.VMs) || len(inv.Hosts) != len(first.Hosts) || len(inv.DS) != len(first.DS) {
 		t.Errorf("full read: %d VMs %d hosts %d DS, before %d %d %d", len(inv.VMs), len(inv.Hosts), len(inv.DS), len(first.VMs), len(first.Hosts), len(first.DS))

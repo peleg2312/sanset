@@ -294,12 +294,13 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	return finish(nil)
 }
 
-// queryShape: QueryPerf calls at once (default 2) and entities per call
-// (default RealtimeMaxEntities).
+// queryShape: QueryPerf calls at once (default 1: never two SANset
+// queries in vCenter at the same moment) and entities per call (default
+// RealtimeMaxEntities).
 func (col *Collector) queryShape() (conc, maxEnt int) {
 	conc, maxEnt = col.opt().Concurrency, col.opt().MaxEntities
 	if conc <= 0 {
-		conc = 2
+		conc = 1
 	}
 	if maxEnt <= 0 {
 		maxEnt = RealtimeMaxEntities
