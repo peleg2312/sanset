@@ -386,7 +386,10 @@ export function FIDomainPage() {
   }
   const both = sides.length === 2;
   const one = [...hosts.values()].filter((h) => both && (!h.A || !h.B));
-  const rows = sortRows([...hosts.values()].filter((h) => (!f.q || matchText(f.q, h.Host, h.VC, h.Server, h.A?.WWPN, h.B?.WWPN)) && (f.only !== "one" || !both || !h.A || !h.B)), f.sort, {
+  // A vHBA UCS has but no MDS logs in: the server runs on one path (bad day: every FI-B vHBA of a domain).
+  const isOff = (h: { A?: FIVHBA; B?: FIVHBA }) => sides.some(([side]) => { const v = (h as Record<string, FIVHBA | undefined>)[side]; return !!v && !v.Switch; });
+  const off = [...hosts.values()].filter(isOff);
+  const rows = sortRows([...hosts.values()].filter((h) => (!f.q || matchText(f.q, h.Host, h.VC, h.Server, h.A?.WWPN, h.B?.WWPN)) && (f.only !== "one" || !both || !h.A || !h.B) && (f.only !== "off" || isOff(h))), f.sort, {
     host: (h) => h.Host || `~${h.Server}`,
   });
   const vhba = (v: FIVHBA | undefined, side: string) => !v ? <td className="crit" title={`No vHBA of this server on FI-${side}: it has one fabric only`}>none</td> : (
@@ -426,7 +429,7 @@ export function FIDomainPage() {
               {ups.length === 0 ? <div className="pb muted">UCS reports no FC uplinks for this FI.</div> : (
                 <div className="scroll">
                   <table className="fi-tbl">
-                    <thead><tr><th>Uplink</th><th>Port-channel</th><th>State</th><th className="n">Speed</th><th>MDS port</th><th className="n" title="Load on the MDS port this link lands on, 15 minutes">MDS load</th></tr></thead>
+                    <thead><tr><th>Uplink</th><th title="SAN port-channel">PC</th><th>State</th><th className="n">Speed</th><th>MDS port</th><th className="n" title="Load on the MDS port this link lands on, 15 minutes">Load</th></tr></thead>
                     <tbody>
                       {ups.map((u) => {
                         const pc = !u.Switch && u.PortChannel ? (d.PortChannels ?? []).find((x) => x.ID === u.PortChannel && x.Switch && x.SwitchPort) : undefined;
@@ -434,7 +437,7 @@ export function FIDomainPage() {
                         return (
                           <tr key={u.Port} className={!isUp(u.State) ? "hot" : undefined}>
                             <td><b className="mono">{u.Port}</b></td>
-                            <td>{u.PortChannel ? `PC ${u.PortChannel}` : <span className="muted">none</span>}</td>
+                            <td>{u.PortChannel ? u.PortChannel : <span className="muted">none</span>}</td>
                             <td><State s={u.State} /></td>
                             <td className="n">{speed(u.Speed)}</td>
                             <td>{pc ? <span className="muted">in <Link to={portLink(pc.Switch, pc.SwitchPort)}>{pc.Switch} {pc.SwitchPort}</Link></span> : <Mds sw={u.Switch} port={u.SwitchPort} />}</td>
@@ -453,11 +456,11 @@ export function FIDomainPage() {
       <section className="pn fadein" aria-labelledby="fi-dom-hosts">
         <div className="ph">
           <h2 id="fi-dom-hosts">Servers<span className="count">{num(hosts.size)}</span></h2>
-          {both && <span className={one.length ? "warn" : "note"}>{one.length ? `${num(one.length)} with a vHBA on one FI only` : "every server has a vHBA on both FIs"}</span>}
+          {both && <span className={one.length || off.length ? "warn" : "note"}>{[one.length && `${num(one.length)} with a vHBA on one FI only`, off.length && `${num(off.length)} with a vHBA not logged in`].filter(Boolean).join(" · ") || "every server has a vHBA on both FIs"}</span>}
         </div>
         <div className="pb fi-filter">
           <ListFilters f={f} set={(kv) => { set(kv); setMore(100); }} className="solo" clear={["only"]} placeholder="Host, profile or WWPN" count={rows.length !== hosts.size ? `${num(rows.length)} of ${num(hosts.size)}` : undefined}>
-            {both && one.length > 0 && <Chips label="Show" value={f.only} onChange={(x) => set({ only: x })} options={[{ value: "", label: "All", count: hosts.size }, { value: "one", label: "One FI only", count: one.length }]} />}
+            {(both && one.length > 0) || off.length > 0 ? <Chips label="Show" value={f.only} onChange={(x) => set({ only: x })} options={[{ value: "", label: "All", count: hosts.size }, ...(both && one.length ? [{ value: "one", label: "One FI only", count: one.length }] : []), ...(off.length ? [{ value: "off", label: "Not logged in", count: off.length }] : [])]} /> : null}
           </ListFilters>
         </div>
         <div className="scroll">

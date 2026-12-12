@@ -140,3 +140,8 @@
 .ob-tbl tr.ob-sub-row td { font-size: 12.5px; color: var(--muted); border-top: 0; padding-top: 2px; padding-bottom: 2px; }
 .ob-tbl tr.ob-sub-row td:first-child { padding-left: 22px; }
 .ob-tbl tr.ob-sub-row td:first-child::before { content: "↳ "; }
+/* Calm: the "hot" mark is an outlined pill, not a red fill (array ports heatmap). */
+.ob-hot.b-crit, .ob-hot.b-warn { background: #fff; color: var(--ink); font-weight: 600; }
+.ob-hot.b-crit { box-shadow: inset 0 0 0 1.5px var(--critical); }
+.ob-hot.b-warn { box-shadow: inset 0 0 0 1.5px var(--warning); }
+@media (forced-colors: active) { .ob-hot { border: 1px solid CanvasText; } }

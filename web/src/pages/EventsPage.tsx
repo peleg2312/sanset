@@ -35,12 +35,14 @@ function Cnt({ n, crit }: { n: number; crit?: boolean }) {
 // Rows shown before "Show all": the page used to be 8,600 px tall with every list open.
 const FIRST = { dev: 10, devShort: 5, port: 10, pat: 5, lines: 20 };
 
-function More({ id, n, shown, open, toggle }: { id: string; n: number; shown: number; open: boolean; toggle: (k: string) => void }) {
+// total: the section's full count when the server sent only the busiest n ("5 of 59", then "Show the 50 busiest", not "5 of 50 · Show all 50").
+function More({ id, n, shown, open, toggle, total = n }: { id: string; n: number; shown: number; open: boolean; toggle: (k: string) => void; total?: number }) {
   if (n <= shown && !open) return null;
+  const capped = total > n;
   return (
     <div className="fz-pager">
-      <span>{open ? `${num(n)} shown` : `${num(shown)} of ${num(n)}`}</span>
-      <button type="button" className="btn xs" aria-expanded={open} onClick={() => toggle(id)}>{open ? "Fewer" : `Show all ${num(n)}`}</button>
+      <span>{open ? `${num(n)}${capped ? ` of ${num(total)}` : ""} shown` : `${num(shown)} of ${num(total)}`}</span>
+      <button type="button" className="btn xs" aria-expanded={open} onClick={() => toggle(id)}>{open ? "Fewer" : capped ? `Show the ${num(n)} busiest` : `Show all ${num(n)}`}</button>
     </div>
   );
 }
@@ -196,7 +198,7 @@ export function EventsPage() {
                 </table>
               </div>
             )}
-            <More id="dev" n={devs.length} shown={devRows.length} open={open.has("dev")} toggle={toggle} />
+            <More id="dev" n={devs.length} total={d.DevicesN} shown={devRows.length} open={open.has("dev")} toggle={toggle} />
           </section>
           <section className="pn fadein" aria-label="Switch and FI ports">
             <div className="ph"><h2>Fabric: switch and FI ports<span className="count">{num(d.PortsN)}</span></h2><span className="note">MDS and UCS syslog, per port{capNote(d.Ports.length, d.PortsN)}</span></div>
@@ -217,7 +219,7 @@ export function EventsPage() {
                 </table>
               </div>
             )}
-            <More id="port" n={ports.length} shown={portRows.length} open={open.has("port")} toggle={toggle} />
+            <More id="port" n={ports.length} total={d.PortsN} shown={portRows.length} open={open.has("port")} toggle={toggle} />
           </section>
           {!f.host && !f.naa && !f.switch && pq.data && pq.data.Configured && <Patterns p={pq.data} open={open.has("pat")} toggle={toggle} />}
           <section className="pn fadein" aria-label="Latest events">

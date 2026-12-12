@@ -5,6 +5,7 @@ import { bytes, fmtDateTime, num } from "../format";
 import { enc } from "../data/client";
 import { arrayLabel } from "../data/perf";
 import { dellCapQ, pflexStateQ, pmaxAlertsQ, sloComplianceQ, sloQ, type DellPool, type PmaxAlertsResp, type SLORow } from "../data/dell";
+import { arrayLabel } from "../data/perf";
 import { SortTh } from "./SortTh";
 import { Chips } from "./Chips";
 import { FilterInput } from "./FilterInput";
@@ -39,8 +40,8 @@ export function PmaxAlertTable({ r, title = "Alerts from Unisphere", showArray }
               {r.Items.map((a) => (
                 <tr key={`${a.Instance}/${a.ID}`} title={`Alert ${a.ID} · ${a.Type || "type not sent"} · ${a.State || ""}`}>
                   <td className={lvlClass(a.Level)}>{a.Severity || "–"}</td>
-                  {showArray && <td><Link to={`/arrays/${enc(a.Array)}`}>{a.Array}</Link></td>}
-                  <td className="mono">{a.Object || "–"}{a.ObjectType && <span className="sub">{a.ObjectType}</span>}</td>
+                  {showArray && <td><Link to={`/arrays/${enc(a.Array)}`}>{arrayLabel(a.Array)}</Link></td>}
+                  <td className={a.Object ? "mono" : undefined}>{a.Object ? <>{a.Object}{a.ObjectType && <span className="sub">{a.ObjectType}</span>}</> : a.ObjectType ? <span className="sub">{a.ObjectType === "Array" ? "the array" : a.ObjectType}</span> : "–"}</td>
                   <td>{a.Text}</td>
                   <td>{a.Created ? fmtDateTime(a.Created) : "–"}</td>
                 </tr>

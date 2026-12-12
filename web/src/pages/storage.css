@@ -595,3 +595,12 @@ td.rc-step { white-space: normal; }
 .lul-bar > .lul-pill { order: 2; }
 /* uxr objects: NVMe paths: "Hosts without NVMe redundancy" and "Subsystems" sat edge to edge. */
 .nv-page > .pn + .pn { margin-top: 14px; }
+/* Arrays list at 1180: the last column (Replication) sat past the card edge. */
+@media (max-width: 1300px) {
+  .ar-list th, .ar-list td { padding-left: 6px; padding-right: 6px; }
+  .ar-list td .sub { max-width: 170px; }
+}
+/* Replication SRDF at 1180: array names wrap between "PowerMax" and the serial rather than lose digits. */
+.rp-srdf td:nth-child(2), .rp-srdf td:nth-child(4) { white-space: normal; }
+.rp-srdf th:first-child { width: auto; }
+.rp-snapshots td:nth-child(2) { white-space: normal; }

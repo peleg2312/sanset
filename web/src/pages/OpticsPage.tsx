@@ -96,7 +96,7 @@ const metricWord: Record<OpticTrend["Metric"], string> = { rx: "Rx", tx: "Tx", t
 const counterWord: Record<PortErrTrend["Counter"], string> = { crc: "CRC errors", link_reset: "Link resets", timeout_discard: "Timeout discards" };
 const daysLeft = (d: number | null) => (d == null ? "–" : d === 0 ? "passed" : `${num(d)} d`);
 const portCell = (p: { Switch: string; Port: string; Fabric: string }) => (
-  <><Link to={portHref(p.Switch, p.Port)}>{`${p.Switch} ${p.Port}`}</Link> <span className={p.Fabric === "B" ? "lane-b" : "lane-a"} title={`Fabric ${p.Fabric}`}>{p.Fabric}</span></>
+  <><Link to={portHref(p.Switch, p.Port)}><span style={{ whiteSpace: "nowrap" }}>{p.Switch}</span> <span style={{ whiteSpace: "nowrap" }}>{p.Port}</span></Link> <span className={p.Fabric === "B" ? "lane-b" : "lane-a"} title={`Fabric ${p.Fabric}`}>{p.Fabric}</span></>
 );
 
 /** "Getting worse": optics whose light falls (or temperature rises) slowly, with the days left to their own
@@ -120,7 +120,7 @@ function GettingWorse({ match, open, toggle }: { match: (p: { Switch: string; Fa
           <p className="note op-fc-none">{d.Fitted ? `No optic is heading for its limits (${num(d.Fitted)} with enough history).` : d.Note ?? `Not enough history yet: an optic needs ${cfg.min_days} days of readings.`}</p>
         ) : (
           <div className="scroll">
-            <table className="fixed cg-tbl op-fc">
+            <table className="fixed cg-tbl op-fc op-fc-t">
               <thead><tr><th>Port</th><th>Connected to</th><th title="Rx or Tx light, or the optic's temperature">Reading</th>
                 <th className="r" title="Where the trend line is now">Now</th><th className="r" title="Change a day, from a robust fit that ignores single bad readings and gaps">A day</th>
                 <th className="r" title="Days until the trend reaches the optic's own warning level">To warning</th>
@@ -162,7 +162,7 @@ function GettingWorse({ match, open, toggle }: { match: (p: { Switch: string; Fa
           <div className="ph"><h2 id="op-eg-h">Errors growing<span className="count">{num(errs.length)}</span></h2>
             <span className="note">at least {cfg.error_growth}× last week's errors and {num(cfg.min_errors)} or more this week</span></div>
           <div className="scroll">
-            <table className="fixed cg-tbl op-fc">
+            <table className="fixed cg-tbl op-fc op-fc-e">
               <thead><tr><th>Port</th><th>Connected to</th><th>Counter</th><th className="r">Last week</th><th className="r">This week</th>
                 <th className="r">Growth</th><th title="Errors per day, last 14 days">Per day</th></tr></thead>
               <tbody>
@@ -229,7 +229,7 @@ export function OpticsPage() {
   return (
     <div className="fz">
       <div className="fz-head">
-        <div><h1>Optics<small>{problems ? `${num(problems)} of ${num(d.Total)} optics need a look` : d.Total ? `${num(d.Total)} optics, ${fq.data?.Optics.length || fq.data?.Errors.length ? "none weak or dropping" : "all fine"}` : "no readings yet"}{switchPorts > d.Total && d.Total > 0 ? <span title="The fabric pages' port count (physical ports of the polled switches, as on Fabrics and Switch inventory); a port with no optic, or one that reports no light levels, has no row here"> · {num(switchPorts - d.Total)} of {num(switchPorts)} switch ports report no optic</span> : null}{opticsHeaderParts(d, fq.data)}, read hourly</small></h1><Purpose /></div>
+        <div><h1>Optics<small title={`Read hourly.${switchPorts > d.Total && d.Total > 0 ? ` ${num(switchPorts - d.Total)} of ${num(switchPorts)} switch ports (the fabric pages' count) have no optic or report no light levels, so no row here.` : ""}`}>{problems ? `${num(problems)} of ${num(d.Total)} optics need a look` : d.Total ? `${num(d.Total)} optics, ${fq.data?.Optics.length || fq.data?.Errors.length ? "none weak or dropping" : "all fine"}` : "no readings yet"}{opticsHeaderParts(d, fq.data)}</small></h1><Purpose /></div>
       </div>
       <StaleNote types={["mds"]} />
       <details className="fz-how">
@@ -315,10 +315,13 @@ export function OpticsPage() {
 
 /** " (2 weak · 2 dropping · 4 getting worse · 4 errors growing)": every section of the page in the header. */
 function opticsHeaderParts(d: { Bad: number; Weak: number; Dropping: number }, fc?: OpticsForecastResp): string {
-  const parts: string[] = [];
-  if (d.Bad + d.Weak) parts.push(`${num(d.Bad + d.Weak)} weak`);
-  if (d.Dropping) parts.push(`${num(d.Dropping)} dropping`);
-  if (fc?.Optics.length) parts.push(`${num(fc.Optics.length)} getting worse`);
-  if (fc?.Errors.length) parts.push(`${num(fc.Errors.length)} errors growing`);
-  return parts.length > 1 || (parts.length === 1 && !(d.Bad + d.Weak + d.Dropping)) ? ` (${parts.join(" · ")})` : "";
+  // "5 of 923 optics need a look (3 weak, 2 dropping) · 4 getting worse · 22 with errors growing": the split
+  // belongs to the count it splits; the forecasts are separate lists, not part of the 5.
+  const now: string[] = [];
+  if (d.Bad + d.Weak) now.push(`${num(d.Bad + d.Weak)} weak`);
+  if (d.Dropping) now.push(`${num(d.Dropping)} dropping`);
+  const later: string[] = [];
+  if (fc?.Optics.length) later.push(`${num(fc.Optics.length)} getting worse`);
+  if (fc?.Errors.length) later.push(`${num(fc.Errors.length)} with errors growing`);
+  return (now.length > 1 ? ` (${now.join(", ")})` : "") + later.map((x) => ` · ${x}`).join("");
 }

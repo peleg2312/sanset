@@ -172,9 +172,10 @@ export function ReplicationPage() {
           <section key={k} className="pn rp-sec fadein" aria-label={title}>
             <div className="ph"><h2>{title}<span className="count">{num(rows.length)}</span></h2><span className="note">{note}</span></div>
             <table className={`fixed rp-tbl rp-${k}`} style={{ opacity: q.isPlaceholderData ? 0.5 : 1 }}>
-              {k === "srdf" && <colgroup><col style={{ width: 120 }} /><col style={{ width: 212 }} /><col /><col style={{ width: 212 }} /><col style={{ width: 96 }} /><col style={{ width: 66 }} /><col style={{ width: 112 }} /></colgroup>}
+              {/* Shares, not px: at 1180 the fixed px left the storage group ~40 px ("S..." over five lines). */}
+              {k === "srdf" && <colgroup><col style={{ width: "12%" }} /><col style={{ width: "17%" }} /><col /><col style={{ width: "17%" }} /><col style={{ width: "11%" }} /><col style={{ width: "7%" }} /><col style={{ width: "12%" }} /></colgroup>}
               {/* Snapshots: room for the full array name and group or volume; the Why column wraps. */}
-              {k === "snapshots" && <colgroup><col style={{ width: 140 }} /><col style={{ width: 212 }} /><col style={{ width: "24%" }} /><col style={{ width: 96 }} /><col style={{ width: 96 }} /><col style={{ width: 70 }} /><col /></colgroup>}
+              {k === "snapshots" && <colgroup><col style={{ width: "13%" }} /><col style={{ width: "18%" }} /><col /><col style={{ width: "10%" }} /><col style={{ width: "10%" }} /><col style={{ width: "7%" }} /><col style={{ width: "27%" }} /></colgroup>}
               <thead>
                 <tr><th>State</th><SortTh id="system" sort={sort} onSort={(v) => set({ sort: v })}>{k === "snapmirror" ? "Cluster" : k === "srdf" ? "Array" : "System"}</SortTh>{heads[k].map((h, i) => {
                   const cls = (k === "srdf" && i >= 3) || (k === "snapmirror" && i >= 3) || (k === "snapshots" && (i === 2 || i === 3)) ? "r" : "";

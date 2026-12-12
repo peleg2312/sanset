@@ -236,7 +236,12 @@ func portCreditLoss(out *switchHealthResp, loss map[string]float64) {
 			if len(ports) > 4 {
 				ports = append(ports[:4], fmt.Sprintf("+%d more", len(ports)-4))
 			}
-			c.Reason = strings.TrimSpace(c.Reason + fmt.Sprintf(" Port counters: %.0f credit losses in 24 h (%s), as on Congestion.", n[sh.Switch], strings.Join(ports, ", ")))
+			// The switch log saying "No credit loss in 7 days." beside 6 losses in the counters read as a contradiction.
+			lead := c.Reason + " Port counters show"
+			if c.State == "pass" {
+				lead = "None in the switch log for 7 days, but port counters show"
+			}
+			c.Reason = strings.TrimSpace(lead + fmt.Sprintf(" %.0f credit losses in 24 h (%s), as on Congestion.", n[sh.Switch], strings.Join(ports, ", ")))
 			c.State = "warn"
 		}
 	}
