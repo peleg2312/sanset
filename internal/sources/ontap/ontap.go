@@ -209,10 +209,10 @@ func (inv *Inventory) Fill(prev *Inventory) {
 	// A LUN's serial never changes: one read without it (the serial series
 	// aged out of the 6 h window, a failed side poller) must not drop the
 	// LUN from its ESXi device (NAA) until the next good hour.
-	sn := map[string]string{}
+	sn := map[string]LUN{}
 	for _, l := range prev.LUNs {
-		if len(l.SerialHex) == 24 {
-			sn[lk(l)] = l.SerialHex
+		if len(l.SerialHex) == 24 && l.SerialKept < MaxSerialKept {
+			sn[lk(l)] = l
 		}
 	}
 	for i := range inv.LUNs {
@@ -220,8 +220,9 @@ func (inv *Inventory) Fill(prev *Inventory) {
 			inv.LUNs[i].SizeBytes = ls[lk(inv.LUNs[i])]
 		}
 		if len(inv.LUNs[i].SerialHex) != 24 {
-			if s := sn[lk(inv.LUNs[i])]; s != "" {
-				inv.LUNs[i].SerialHex = s
+			if o, ok := sn[lk(inv.LUNs[i])]; ok {
+				inv.LUNs[i].SerialHex = o.SerialHex
+				inv.LUNs[i].SerialKept = o.SerialKept + 1
 				inv.Read.NoSerial = max(inv.Read.NoSerial-1, 0)
 			}
 		}
@@ -518,8 +519,15 @@ type LUN struct {
 	Name      string `json:"name"`
 	Node      string `json:"node,omitempty"`
 	SerialHex string `json:"serial_hex"` // lower case
-	SizeBytes int64  `json:"size_bytes,omitempty"`
+	// SerialKept counts hourly reads that reused the last serial (Fill); a
+	// LUN deleted and re-created under one name must not keep the old NAA
+	// for ever when the serial never comes back.
+	SerialKept int   `json:"serial_kept,omitempty"`
+	SizeBytes  int64 `json:"size_bytes,omitempty"`
 }
+
+// MaxSerialKept is how many hourly reads (a day) may reuse a LUN's last serial.
+const MaxSerialKept = 24
 
 // NAAPrefix starts every ONTAP LUN's device id; the hex of the serial follows.
 const NAAPrefix = "naa.600a0980"

@@ -422,3 +422,19 @@ func TestFillKeepsSerial(t *testing.T) {
 		})
 	}
 }
+
+// A serial reused for a day is dropped: the LUN may have been re-created.
+func TestFillSerialKeptBounded(t *testing.T) {
+	const hx = "38304b733030313530303030"
+	l := LUN{Cluster: "c", SVM: "s", Volume: "v", Name: "l1", SerialHex: hx}
+	prev := &Inventory{LUNs: []LUN{l}}
+	for h := 1; h <= MaxSerialKept+2; h++ {
+		inv := &Inventory{LUNs: []LUN{{Cluster: "c", SVM: "s", Volume: "v", Name: "l1"}}}
+		inv.Fill(prev)
+		want := h <= MaxSerialKept
+		if got := inv.LUNs[0].SerialHex == hx; got != want {
+			t.Fatalf("hour %d kept=%v want %v", h, got, want)
+		}
+		prev = inv
+	}
+}
