@@ -156,6 +156,8 @@ type Collector struct {
 	schemaSum string        // checksum schemaVer was read for
 	schemaVer int           // schema version of the snapshot on disk
 
+	elector *sched.Elector // nil without election (selfhealth.go)
+
 	srcMu     sync.Mutex
 	srcs      []config.Source
 	names     map[string]bool   // every configured source, disabled ones too (topology inputs)
@@ -380,6 +382,7 @@ func (c *Collector) Run(ctx context.Context) error {
 	srv := &http.Server{Addr: c.cfg.Collector.Listen, Handler: c.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
 	defer serveUntil(ctx, srv, 5*time.Second)()
 	defer c.serveTelemetry(ctx)()
+	go c.watchVolume(ctx)
 
 	elect := c.cfg.Collector.Election == nil || *c.cfg.Collector.Election
 	if _, err := os.Stat("/var/run/secrets/kubernetes.io/serviceaccount/token"); err != nil && c.cfg.Collector.Election == nil {
@@ -395,8 +398,10 @@ func (c *Collector) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("leader election: %w", err)
 	}
+	el.OnTransition(countTransition(el.Name))
 	c.mu.Lock()
 	c.holder = el.Holder
+	c.elector = el
 	c.mu.Unlock()
 	el.Run(ctx, c.lead)
 	return ctx.Err()
@@ -1303,6 +1308,7 @@ func (c *Collector) Handler() http.Handler {
 	// PowerMax telemetry: pushes a standby proxied here, and the hub's view (telemetry.go).
 	mux.HandleFunc("POST /v1/metrics", c.otlpMetrics)
 	mux.HandleFunc("GET /status/telemetry", c.telemetryStatus)
+	mux.HandleFunc("GET /status/self", c.selfStatus) // Settings > System health strip (selfhealth.go)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		c.mu.RLock()
 		defer c.mu.RUnlock()

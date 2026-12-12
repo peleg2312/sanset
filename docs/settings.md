@@ -95,6 +95,27 @@ docs/upgrades.md.
 schema of the loaded snapshot. The demos (browser and `sanset-demo`, `upgrade: {demo: true}`) make up a history
 and run any upload, or "Try a sample upgrade", through the steps in about 20 seconds.
 
+## Own health
+
+Settings > System has a short strip on SANset itself (`GET /api/system/health`, cached 30 s). It never calls a
+polled source: the collector answers from memory, ConfigMaps are read from the Kubernetes API, disks by statfs.
+
+- **Collector leader**: who holds the `sanset-collector` Lease, since when, and the last 10 changes with the
+  reason (`acquired`, `new holder`, `lease lost`, `step-down`, `etcd stall`, `release on shutdown`). The
+  collector keeps them in memory and answers on its `GET /status/self` (a standby hands it to the leader, like
+  `/status/sources`). Warns with no holder, or at 3 or more changes in an hour.
+  Metric: `sanset_leader_transitions_total{lease,reason}` (counted by each replica, for what it saw).
+- **ConfigMap fill**: every ConfigMap SANset writes its own state to (settings overlay, plans, game days, views,
+  migrations, team state parts, incidents and investigations, memory, sign-outs, advisories, interop) with
+  all its keys against the 1 MiB limit. Warns at 75 %. A write that would leave more than 1000 KiB of data is
+  refused with a message naming the ConfigMap ("not saved: ... remove old entries"), before the API server
+  answers with an opaque error. Stores in files (dev) have no such limit.
+- **Disk free**: the collector's topology build dir and each api's snapshot dir. Warns under 15 % free or under
+  twice the current topology.db. Metric: `sanset_volume_free_bytes{role,what}`, every minute.
+
+Outside Kubernetes (dev, `sanset-demo`) a line says "Not known" where there is no Lease or statfs; the browser
+demo shows a made-up leader history and its in-memory stores.
+
 ## Who can change settings
 
     api:
