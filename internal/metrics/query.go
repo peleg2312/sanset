@@ -437,13 +437,19 @@ func (c *VMClient) queryRangeSplit(ctx context.Context, q string, start, end tim
 // included, must work with its default flags.
 const freshWindow = 45 * time.Minute
 
+// FreshSplit turns the two-part ask on (default). Tests whose fake
+// VictoriaMetrics counts queries and keeps no cache turn it off.
+var FreshSplit atomic.Bool
+
+func init() { FreshSplit.Store(true) }
+
 // queryRange sends one query. A range ending in the last freshWindow is
 // asked in two parts on the same step grid: the older part from the answer
 // cache (every sample in it has landed), the recent part with nocache=1
 // (a few points, computed from the stored samples). Same answer as one
 // query, never a stale cached end.
 func (c *VMClient) queryRange(ctx context.Context, q string, start, end time.Time, step time.Duration) ([]Series, error) {
-	if b, ok := freshCut(start, end, step, time.Now()); ok && !c.NoCache && ctx.Value(noCacheKey{}) == nil {
+	if b, ok := freshCut(start, end, step, time.Now()); ok && FreshSplit.Load() && !c.NoCache && ctx.Value(noCacheKey{}) == nil {
 		old, err := c.queryRange1(ctx, q, start, b, step)
 		if err != nil {
 			return nil, err
