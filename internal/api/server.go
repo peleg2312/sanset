@@ -151,6 +151,8 @@ type Server struct {
 	capCache   cache[*capacityResp]
 	breakCache cache[*breakdown]
 
+	capHistCache cache[*capHistResp] // capacity graphs per range and system (caphist.go)
+
 	capFindCache cache[*capIndex] // capacity search rows per window and snapshot (capfind.go)
 
 	headCache    cache[*headroomResp]     // performance headroom per window (headroom.go)

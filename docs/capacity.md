@@ -184,3 +184,37 @@ weighted by used space.
 
 Also fixed in this round: `Subscribed` is null (not 0) for platforms where it is not read (ONTAP), and
 a forecast over 10 years (a pool barely growing) is no date ("not growing"), not "full in 36502036084578 days".
+
+## Capacity graphs (`/capacity?view=graphs`, `GET /api/capacity/history?range=&platform=&array=`)
+
+Pick a platform and a system (PowerMax array, NetApp cluster, PowerFlex system, VAST cluster), then
+all or some of its pools (SRPs, aggregates, storage pools), and a range: 1d, 7d, 30d, 90d, 180d, 1y.
+URL keeps every choice (`plat`, `sys`, `pools`, `range`, `show`, `sort`).
+
+- **Tiles**: used (% of size), free, grew over the range (+ per day; per week in the tooltip),
+  subscribed (% of usable), written by hosts (PowerMax allocated), snapshots, data reduction.
+- **Space over time**: used (filled), size, subscribed (dashed), written by hosts, snapshots for the
+  picked pools added up; click a legend item to hide or show its line. **Compare** draws each pool's
+  used as % of its size (7 largest; hues in a fixed order).
+- **Change per hour / day / week** (bars, per hour up to 2 days, per week past 120 days) and data
+  reduction over time (weighted by used), or the biggest growers where reduction is not read.
+- **Table**: every pool with used, size, full, grew, per day, per week, subscribed, reduction; sort by
+  growth, fullness, used or name; a row click adds or removes the pool. With no system picked the
+  lines are systems (their pools added up) and a row click opens that system.
+
+Points: 15 min (1d), 1 h (7d), 6 h (30d), 1 day (90d+), each the highest in its window
+(`max_over_time`). Growth = used now minus used at the start; per day = least-squares slope.
+Series read (stored only, no new array call):
+
+| Platform | used / size | subscribed | written by hosts | snapshots | reduction |
+|---|---|---|---|---|---|
+| PowerMax | srp_used / srp_capacity | srp_subscribed | srp_allocated | srp_snapshot_used | srp_drr |
+| NetApp (Harvest) | aggr_space_used / total | sum volume_size by aggr | – | sum volume_snapshots_size_used by aggr | aggr_logical / physical_used_wo_snapshots |
+| PowerFlex | pool_used / pool_capacity | pool_subscribed | – | – | – |
+| VAST | cluster_physical_used / physical | sum volume_size by cluster | – | – | data_reduction_ratio |
+
+A measure with no number is left out (never drawn as 0). Without a system only used and size are read
+(the systems view and top growers). Answers are cached 1 minute (5 minutes at 6-hour and daily points).
+Site picker applies to the systems view. Assumption to check on site: Harvest's `volume_size` and
+`volume_snapshots_size_used` carry the `aggr` label (Harvest's volume template has it as an instance key).
+The browser demo's pools now have a daily snapshot saw tooth (drop at 02:00) and PowerFlex pools grow.

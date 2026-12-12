@@ -57,6 +57,7 @@ var routeDocList = []routeDoc{
 	{Pat: "GET /api/capacity/overview", Sum: "Capacity overview by platform, array and vCenter.", Query: "array platform site vc warn window", Resp: (*capOverview)(nil)},
 	{Pat: "GET /api/capacity/owners", Sum: "Capacity by owner (owner rules), paged.", Query: "limit offset q sort"},
 	{Pat: "GET /api/capacity/summary", Sum: "Capacity totals for the header tiles.", Resp: (*capSummary)(nil)},
+	{Pat: "GET /api/capacity/history", Sum: "Capacity graphs: per pool used, size, subscribed, written by hosts, snapshots and data reduction over 1 day to 1 year, with growth.", Query: "range platform array site", Resp: (*capHistResp)(nil)},
 	{Pat: "GET /api/capacity/surges", Sum: "Groups whose use grew fast lately.", Resp: (*surgesResp)(nil)},
 	{Pat: "GET /api/changes", Sum: "What changed in the topology (zones, masking, devices, paths), paged."},
 	{Pat: "GET /api/checks", Sum: "Every SAN health check with its open and ignored findings.", Query: "site", Resp: (*checksResp)(nil)},
