@@ -62,3 +62,12 @@
 :root[data-theme="dark"] .fm-node rect { fill: #211e2d; }
 /* The problems pill's dot: white on the red pill, not a dark hole. */
 :root[data-theme="dark"] .alerts:not(.calm)::before { background: #fff; box-shadow: 0 0 0 3px rgba(255,255,255,.25); }
+/* Shell polish (Dec 12, polish/shell.css): hand-set dark values the build cannot guess. */
+:root[data-theme="dark"] { scrollbar-color: #4a4358 transparent; }
+:root[data-theme="dark"] ::-webkit-scrollbar-thumb { background: #4a4358; border: 3px solid transparent; background-clip: padding-box; }
+:root[data-theme="dark"] ::-webkit-scrollbar-thumb:hover { background: #6a6178; border: 3px solid transparent; background-clip: padding-box; }
+:root[data-theme="dark"] ::selection { background: rgba(232,144,42,.38); color: #fff; }
+:root[data-theme="dark"] .skel { background: #2a2637; }
+:root[data-theme="dark"] .skel::after { background: linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,255,255,.07) 50%, rgba(255,255,255,0) 100%); }
+:root[data-theme="dark"] .nav-ind { background: #262233; box-shadow: 0 0 0 1px #3a3448, 0 1px 3px rgba(0,0,0,.35); }
+:root[data-theme="dark"] .search .drop a[aria-selected="true"] { background: #2c2839; }

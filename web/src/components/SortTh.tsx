@@ -20,9 +20,21 @@ export function SortTh({ id, sort, onSort, children, first = "", className, titl
   return (
     <th className={className} title={title} aria-sort={on ? (desc ? "descending" : "ascending") : undefined}>
       <button type="button" className={on ? "on" : undefined} onClick={() => onSort(on ? (desc ? id : `-${id}`) : `${first}${id}`)}>
-        {children}<span className="sortmark" aria-hidden="true">{on ? (desc ? "↓" : "↑") : "↕"}</span>
+        {children}<SortMark on={on} desc={desc} />
       </button>
     </th>
+  );
+}
+
+/**
+ * The arrow after a sortable header: one SVG arrow that points down (descending) and turns over for
+ * ascending (a transform, so the change of direction rotates). Faint when the column is not sorted.
+ */
+export function SortMark({ on, desc }: { on: boolean; desc: boolean }) {
+  return (
+    <svg className={`sortmark${on ? " on" : ""}${on && !desc ? " up" : ""}`} width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+      <path d="M5 1.5v6.5M2 5.2 5 8.2 8 5.2" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
   );
 }
 

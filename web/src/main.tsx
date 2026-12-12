@@ -12,6 +12,13 @@ import "./pages/vm.css";
 import "./pages/storage.css";
 import "./pages/fabric.css";
 import "./pages/settings.css";
+import "./polish/motion.css";
+import "./polish/signin.css";
+import "./polish/shell.css";
+import "./polish/home.css";
+import "./polish/objects.css";
+import "./polish/lists.css";
+import "./polish/across.css";
 import { StrictMode, lazy, useState, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -48,6 +55,7 @@ const ReclaimPage = page(pages.ReclaimPage, "ReclaimPage");
 const HeatmapPage = page(pages.HeatmapPage, "HeatmapPage");
 const SourcesPage = page(pages.SourcesPage, "SourcesPage");
 const ApiDocsPage = page(pages.ApiDocsPage, "ApiDocsPage");
+const GuidePage = page(pages.GuidePage, "GuidePage");
 const VmList = page(pages.VmList, "VmList");
 const VmPage = page(pages.VmPage, "VmPage");
 const HostPage = page(pages.HostPage, "HostPage");
@@ -183,6 +191,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="report" element={<ReportPage />} />
               <Route path="sources" element={<SourcesPage />} />
               <Route path="api-docs" element={<ApiDocsPage />} />
+              <Route path="guide" element={<GuidePage />} />
               <Route path="reclaim" element={<ReclaimPage />} />
               <Route path="alerts" element={<AlertsPage />} />
               <Route path="tuner" element={<TunerPage />} />

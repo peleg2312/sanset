@@ -130,7 +130,7 @@ async function logo() {
   s.addText("Four questions, one clear answer each", { placeholder: "title" });
   {
     const qs = [
-      [Lu.LuGauge, "Why is it slow?", "One verdict per VM, LUN or host: the slow hop, who can fix it, what to do. 40 known causes."],
+      [Lu.LuGauge, "Why is it slow?", "One verdict per VM, LUN or host: the slow hop, who can fix it, what to do. More than 90 known causes."],
       [Lu.LuUnplug, "What breaks if I reboot this?", "Switch, port, FI, array port, director, host or PowerFlex node: every VM that loses its last path."],
       [Lu.LuTrash2, "Can I remove this LUN?", "Every user: VMs, RDMs, hosts, OpenShift volumes, copies. A yes or no, and why."],
       [Lu.LuDatabase, "How much is left?", "Each pool's fill date, who uses the space, and what nobody uses that we can take back."],
@@ -214,7 +214,7 @@ async function logo() {
   shot(s, "impact", 0.6, 1.45, 7.6, 4.54, "Maintenance impact screenshot");
   callouts(s, [
     ["Pick what goes down", "Switch, port, FI, fabric, host, array port, director, PowerFlex node."],
-    ["Lose all paths: must be 0", "VMs that would stop. Here none: every VM keeps a path on fabric B."],
+    ["Lose all paths: must be 0", "VMs that would stop. Each shows why, such as a host whose other fabric is already down."],
     ["Fewer paths: copy to the ticket", "Every VM that runs with no spare while mds-a-01 is down, listed by cluster."],
   ], 8.65, 1.6, 4.1);
   s.addNotes("Also one click from any switch page (Impact if down) or host page (Reboot impact). Check a change takes a whole multi-step plan pasted from the ticket.");
@@ -262,7 +262,7 @@ async function logo() {
     { text: "Ask SANset", options: { bold: true, color: HEX.ink, breakLine: true } },
     { text: "Plain words in, tables and links out. Numbers always come from SANset's rules; the model only reads the question.", options: { color: HEX.ink2 } },
   ], { x: 6.75, y: 4.95, w: 5.95, h: 1.8, fontSize: 15, valign: "top", margin: 0, paraSpaceAfter: 4, isTextBox: true, objectName: "home ask caption" });
-  s.addNotes("Also: a printable daily report, Investigations that test each cause of a complaint, and alert drafts that replay an alert over 30 days before it goes to Grafana.");
+  s.addNotes("Also: What changed and a time machine for any past hour, a printable daily report, Investigations, game days to practise, and alert drafts replayed over 30 days.");
 
   // 11. Safe by design
   pres.addSection({ title: "How" });
@@ -348,7 +348,7 @@ async function logo() {
   {
     const needs = [
       [Lu.LuServer, "3 VMs", "16 vCPU, 32 GB reserved, 600 GB flash each, on 2+ arrays."],
-      [Lu.LuKeyRound, "Read-only accounts", "Aria, each Unisphere, PowerFlex, MDS, UCS Central, OpenShift; kuparashit API."],
+      [Lu.LuKeyRound, "Read-only accounts", "vCenter, Aria, Unisphere, PowerFlex, NetApp, VAST, MDS, UCS Central, OpenShift."],
       [Lu.LuUsers, "Two AD groups", "SANset users, and SANset admins who may change settings."],
       [Lu.LuChartLine, "Our Harvest", "Harvest and VictoriaMetrics addresses, so SANset reads ours, not its own."],
       [Lu.LuBot, "Model gateway (optional)", "URL and key, for Ask SANset in free text and change-plan reading."],
@@ -367,7 +367,7 @@ async function logo() {
   // 15. Close
   s = pres.addSlide({ masterName: "SANset dark title", sectionTitle: "Rollout" });
   s.addText("The whole SAN, one picture", { placeholder: "title" });
-  s.addText("Full guide: guide/index.html in the install zip. Opens offline in any browser.", { placeholder: "body" });
+  s.addText("Full guide: Guide in the SANset menu (or the ? button), and guide/index.html offline.", { placeholder: "body" });
   s.addImage({ data: await logo(), x: 11.3, y: 0.8, w: 1.2, h: 1.2, altText: "SANset logo: a sun on the horizon", objectName: "logo" });
   s.addNotes("Questions.");
 

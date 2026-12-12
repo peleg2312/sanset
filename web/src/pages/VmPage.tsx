@@ -209,7 +209,7 @@ function VmPageNow() {
             ))}
           </div>
         </div>
-        <div id="vm-tab" role="tabpanel" aria-labelledby={`vt-${tab}`}>
+        <div id="vm-tab" role="tabpanel" aria-labelledby={`vt-${tab}`} className="vm-tabpanel" key={tab}>
           {tab === "why" && (
             <>
               <Diagnosis vc={vc} name={name} risk={risk} />
