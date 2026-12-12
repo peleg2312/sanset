@@ -270,8 +270,8 @@ func naArrVerdict(d *Diagnosis, it *DiagItem, c *Check, find findFn, set setFn) 
 		}
 		if why != "" && (top == "" || in(top, "suspend", "disk", "data", "nvlog")) {
 			set("na-ha", "na-aggr-full", fmt.Sprintf("NetApp aggregate %s is %s full: writes wait for free space", a.Name, pctText(f.Now)),
-				lun+fmt.Sprintf("Aggregate %s is %s used, and %s. Past about 90%% WAFL finds few free stripes: each consistency point reads before it writes and runs long, so writes wait for it. Busy disks or long consistency points are the effect of the missing free space.", a.Name, pctText(f.Now), why),
-				fmt.Sprintf("Free space until it is under 85%% (90%% on an AFF): move a volume to another aggregate (volume move start), delete old snapshots, or add disks. See it with storage aggregate show-space -aggregate-name %s.", a.Name),
+				lun+fmt.Sprintf("Aggregate %s is %s used, and %s. Past about 90%% (SANset's limit; it warns from 85%%) WAFL finds few free stripes: each consistency point reads before it writes and runs long, so writes wait for it. Busy disks or long consistency points are the effect of the missing free space.", a.Name, pctText(f.Now), why),
+				fmt.Sprintf("Free space until it is under 85%%, the warning level: move a volume to another aggregate (volume move start), delete old snapshots, or add disks. See it with storage aggregate show-space -aggregate-name %s.", a.Name),
 				"Keep volume autosize and snapshot autodelete from filling it again (volume autosize, volume snapshot autodelete).")
 			hit = true
 		}

@@ -120,6 +120,10 @@ type platformData struct {
 	// HA takeovers, aggregate space, the host's SDC (diagnose_arrays.go).
 	arr arrState
 
+	t     *topology.Snapshot // for the NetApp culprit's VMs and LIFs (diagnose_ontap_culprit.go)
+	vmKey string             // vc/name of the VM diagnosed
+	cul   naCul              // the LUN, VM, LIF, disk or policy a NetApp cause is laid on (diagnose_ontap_culprit.go)
+
 	deep naDeep // inside the ONTAP node: CPU domains, CPs, disks, FC port errors, SnapMirror, neighbours (diagnose_ontap_deep.go)
 
 	lifState map[string]float64 // cluster/svm/lif\x00state (fc_lif_labels, live; pickLIFStates)
@@ -149,6 +153,7 @@ func naKeyStr(parts ...string) string { return strings.Join(parts, "/") }
 // queries for them and for the VM's host.
 func (s *Server) platformQueries(q *queries, t *topology.Snapshot, d *topology.VMDetail) *platformData {
 	p := &platformData{host: d.Host}
+	p.t, p.vmKey = t, d.VC+"/"+d.Name
 	// Every disk: the home datastore, the VM's other datastores (a data disk
 	// on PowerFlex or NetApp while home is on PowerMax), every extent, RDMs.
 	naas := append([]string{d.DatastoreNAA}, d.RDMs...)
@@ -397,6 +402,7 @@ func (s *Server) ontapQueries(q *queries, p *platformData) {
 	}
 	naDeepQueries(sub, p, cl, nodes, aggrs) // inside the node (diagnose_ontap_deep.go)
 	naArrQueries(sub, p, cl, nodes, aggrs)  // HA takeovers, aggregate space (diagnose_arrays.go)
+	s.naCulQueries(sub, p, cl, nodes)       // who loads what the LUNs share (diagnose_ontap_culprit.go)
 	if len(sub.errs) > 0 {
 		q.mu.Lock()
 		q.errs = append(q.errs, sub.errs...)
@@ -543,6 +549,7 @@ func delayCenter(resource string) (code, name string) {
 func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 	var hops []DiagHop
 	out.naPorts = p.naPortNumbers()
+	out.naCul, out.naDeep = &p.cul, &p.deep
 	out.naLIFState = map[string]string{} // cluster/lif -> live state; a LIF name taken twice in a cluster shows the one not up
 	for k, v := range pickLIFStates(p.lifState) {
 		parts := strings.SplitN(k, "/", 3)
@@ -974,10 +981,17 @@ ontap:
 			fired = true
 		}
 		if l, mc := find("na-lun", "Misaligned writes", "bad"); l != nil {
-			set("na-lun", "na-misaligned", fmt.Sprintf("NetApp LUN %s gets misaligned writes", l.Name),
-				fmt.Sprintf("%s of its writes do not start on a 4 KB block, so ONTAP reads each block before writing it. That turns one write into a read and a write.", pctText(mc.Now)),
-				"Check the LUN's OS type (lun show -fields ostype) matches the host: vmware for VMFS datastores, the guest OS for RDMs.",
-				"Check the guest's partition starts on a 4 KB boundary (old Windows 2003 or Linux partitions start at sector 63).")
+			who, fix := naMisalignedWho(d, l.Name) // the VM whose new writes are misaligned (diagnose_ontap_culprit.go)
+			title := fmt.Sprintf("NetApp LUN %s gets misaligned writes", l.Name)
+			next := []string{"Check the LUN's OS type (lun show -fields ostype) matches the host: vmware for VMFS datastores, the guest OS for RDMs.",
+				"Check the guest's partition starts on a 4 KB boundary (old Windows 2003 or Linux partitions start at sector 63)."}
+			if who != "" {
+				title = fmt.Sprintf("NetApp LUN %s gets misaligned writes from VM %s", l.Name, d.naCul.misVM.vm)
+				next = append([]string{fix}, next[0])
+			}
+			set("na-lun", "na-misaligned", title,
+				fmt.Sprintf("%s of its writes do not start on a 4 KB block, so ONTAP reads each block before writing it. That turns one write into a read and a write.", pctText(mc.Now))+who,
+				next...)
 			fired = true
 		}
 		// Inside the node (diagnose_ontap_deep.go): port errors, a slow disk, a
@@ -1036,6 +1050,11 @@ ontap:
 			if t.title == "" {
 				t = txt{"NetApp spends the time in " + strings.ToLower(w.Name), "This part of ONTAP takes most of the LUN's latency.", []string{"Look at that part of the node in Harvest."}}
 			}
+			if code == "throttle" { // the policy, where it sits, who shares it and who used it up (diagnose_ontap_culprit.go)
+				if ti, de, nx, ok := naThrottleText(d, it); ok {
+					t = txt{ti, de, nx}
+				}
+			}
 			set("na-where", "na-"+code, t.title, naWhereText(c, wc, w.Name, share, t.detail), t.next...)
 			fired = true
 		}
@@ -1049,17 +1068,26 @@ ontap:
 		}
 		if n, nc := naAggrHead(find); n != nil {
 			a := strings.TrimSuffix(strings.TrimPrefix(nc.Label, "Aggregate "), " headroom used")
+			who, next := "", []string{"See which volumes drive it (the aggregate page lists its volumes and VMs, busiest first) and move a busy one to a quieter aggregate (volume move start).",
+				"Look for a scrub, reconstruction or SnapMirror transfer on the aggregate."}
+			if w := naDiskLoader(d, a); w != nil { // the LUN that loads it (diagnose_ontap_culprit.go)
+				who = " Who loads it: " + w.text() + "."
+				next = []string{fmt.Sprintf("Move LUN %s to a quieter aggregate (its volume: volume move start -vserver %s -volume %s -destination-aggregate <aggr>) or cap it with its own QoS policy.", w.lun, w.svm, w.volume), next[1]}
+			}
 			set("na-node", "na-aggr", fmt.Sprintf("NetApp aggregate %s is past its optimal point (%s of it)", a, pctText(nc.Now)),
 				fmt.Sprintf("Aggregate %s's disks are at %s of their optimal point%s. Past that point ONTAP says latency climbs fast for little more work: its disks are the limit.%s",
-					a, pctText(nc.Now), naHeadLatWords(findCheck(n, "Latency of aggregate "+a)), naHeadTrendWords(nc)),
-				"See which volumes drive it (Harvest volume IOPS on the aggregate) and move a busy one to a quieter aggregate (volume move start).",
-				"Look for a scrub, reconstruction or SnapMirror transfer on the aggregate.")
+					a, pctText(nc.Now), naHeadLatWords(findCheck(n, "Latency of aggregate "+a)), naHeadTrendWords(nc))+who,
+				next...)
 			fired = true
 		}
 		if l, lc := find("na-lun", "I/O through the partner node", "bad"); l != nil {
-			set("na-lun", "na-indirect", "NetApp I/O takes the indirect path through the partner node",
-				fmt.Sprintf("%s of the LUN's I/O arrives on the node that does not own it and crosses the cluster interconnect.", pctText(lc.Now)),
-				"Check the ESXi path policy uses the active-optimised paths (ALUA).")
+			if ti, de, nx, ok := naIndirectText(d, l); ok { // the owning node's LIFs are down (diagnose_ontap_culprit.go)
+				set("na-lun", "na-indirect", ti, fmt.Sprintf("%s of the LUN's I/O arrives on the node that does not own it. ", pctText(lc.Now))+de, nx...)
+			} else {
+				set("na-lun", "na-indirect", "NetApp I/O takes the indirect path through the partner node",
+					fmt.Sprintf("%s of the LUN's I/O arrives on the node that does not own it and crosses the cluster interconnect. The owning node's FC LIFs read up, so the host itself picks the partner's paths.", pctText(lc.Now)),
+					"Check the host's paths to this LUN from vCenter (vSphere Client: host > Configure > Storage Devices > Paths, or PowerCLI Get-ScsiLunPath): the paths to the owning node should be Active (I/O) under VMW_SATP_ALUA; a LUN moved to another node (volume move, takeover) needs a rescan.")
+			}
 			fired = true
 		}
 		if !carries(c) {
