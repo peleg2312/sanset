@@ -69,6 +69,7 @@ func (e *Estate) powerFlex5(idx int, sysID, pool string, vols []pfVol, unmapped 
 			if !unmapped[v.id] {
 				maps = []any{map[string]any{"sdcId": fmt.Sprintf("sdc%04x%08x", idx, n%40), "sdcIp": fmt.Sprintf("10.2.%d.%d", idx, n%40+1), "hostType": "SdcHost"}}
 				maps = append(maps, e.pfESXiMaps(idx, n, "SdcHost")...)
+				e.pfAddLimit(idx, n, maps)
 				if n%10 == 5 { // also reached over NVMe/TCP
 					maps = append(maps, map[string]any{"sdcId": nvmeID(n % 4), "hostType": "NVMeHost"})
 				}
@@ -151,6 +152,9 @@ func (e *Estate) powerFlex5(idx int, sysID, pool string, vols []pfVol, unmapped 
 			x := res{ID: id, Metrics: []metric{}}
 			for _, m := range q.Metrics {
 				v, ok := pf5Value(idx, q.Type, id, m, now.Unix()/60, reb, unmapped[id])
+				if lim, hot := e.PFQoSHot(idx, id); hot && q.Type == "volume" && (m == "host_read_iops" || m == "host_write_iops") {
+					v = pfQoSHotIOPS(lim)
+				}
 				if ok {
 					x.Metrics = append(x.Metrics, metric{m, []any{v}})
 				}

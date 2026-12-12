@@ -1110,7 +1110,11 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 			e.Groups = append(e.Groups, GroupHealth{Array: arr, Name: g, Measure: Measure{ptr(gNow, k), ptr(gNorm, k)}, IOPS: ptr(gIOPS, k)})
 		}
 	}
-	addNoNumbers(arrays, pmaxArrays, gIOPS)
+	// Nothing read from any array yet (a cold start): Home says so once
+	// (ArraysUnread) instead of listing every array without numbers.
+	if !e.ArraysUnread {
+		addNoNumbers(arrays, pmaxArrays, gIOPS)
+	}
 	for k, b := range dirBusy {
 		arr, _, _ := strings.Cut(k, "/")
 		if a := arrays[arr]; a != nil && (a.Busy == nil || b > *a.Busy) {

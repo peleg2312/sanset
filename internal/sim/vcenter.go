@@ -613,6 +613,7 @@ func (f *fakeVC) devices(v *VM) []types.BaseVirtualDevice {
 	}
 	slot := 0
 	disk := func(backing types.BaseVirtualDeviceBackingInfo, kb int64) {
+		lim := DiskIOPSLimit(v.Name, slot)
 		c, u := slot/15, slot%15
 		if u >= 7 {
 			u++ // unit 7 is the controller's own
@@ -622,8 +623,12 @@ func (f *fakeVC) devices(v *VM) []types.BaseVirtualDevice {
 			return
 		}
 		unit := int32(u)
+		alloc := &types.StorageIOAllocationInfo{Limit: &lim, Shares: &types.SharesInfo{Shares: 1000, Level: types.SharesLevelNormal}}
+		if lim > 0 {
+			alloc.Shares = &types.SharesInfo{Shares: 2000, Level: types.SharesLevelHigh}
+		}
 		vd := &types.VirtualDisk{VirtualDevice: types.VirtualDevice{Key: int32(2000 + slot), ControllerKey: int32(1000 + c), UnitNumber: &unit,
-			Backing: backing}, CapacityInKB: kb}
+			Backing: backing}, CapacityInKB: kb, StorageIOAllocation: alloc}
 		f.vmConfDisk(v, vd) // snapshot chain or IOPS limit (faults_vmconf.go)
 		out = append(out, vd)
 	}
@@ -643,6 +648,25 @@ func (f *fakeVC) devices(v *VM) []types.BaseVirtualDevice {
 			LunUuid: lunUUID(n), DeviceName: "/vmfs/devices/disks/" + n, CompatibilityMode: "physicalMode"}, 100<<20)
 	}
 	return out
+}
+
+// diskIOPSLimits are the IOPS limits the sim gives limited disks.
+var diskIOPSLimits = []int64{500, 1000, 2000, 5000}
+
+// DiskIOPSLimit is the StorageIOAllocation limit of a VM's disk (slot 0 is
+// the home disk), -1 = unlimited as vCenter sends it. One VM in 40 has its
+// home disk limited; one sql-* or db* VM in three has about half of its
+// first six data disks limited. Stable per VM and slot.
+func DiskIOPSLimit(vm string, slot int) int64 {
+	pick := func(k string) int64 { return diskIOPSLimits[fnvIdx(k, len(diskIOPSLimits))] }
+	if slot == 0 && fnvIdx(vm+"#iolim", 40) == 0 {
+		return pick(vm + "#iolim/v")
+	}
+	if slot > 0 && slot <= 6 && (strings.HasPrefix(vm, "sql-") || strings.HasPrefix(vm, "db")) && fnvIdx(vm+"#iolim/db", 3) == 0 &&
+		fnvIdx(fmt.Sprintf("%s#iolim/%d", vm, slot), 2) == 0 {
+		return pick(fmt.Sprintf("%s#iolim/%d/v", vm, slot))
+	}
+	return -1
 }
 
 // lunUUID is the ScsiLun uuid ESXi gives a device: 02 00 00 00 00, its id, the product.

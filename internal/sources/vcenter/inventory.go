@@ -63,10 +63,8 @@ type Disk struct {
 	RDM       string // the device of a raw device mapping (naa...), "" otherwise
 	LunUUID   string
 	CapKB     int64
-	// IOPSLimit is the disk's Storage I/O limit (storageIOAllocation.limit,
-	// IOPS); 0 when it has none (vSphere's -1). Read from the device list
-	// SANset already asks for.
-	IOPSLimit int64
+	IOPSLimit int64  // StorageIOAllocation.Limit; 0 = unlimited (vCenter sends -1 or nothing)
+	Shares    string // StorageIOAllocation.Shares.Level: low, normal, high, custom; "" if not sent
 	// SnapDepth: the snapshot delta disks under it (backing parents), from
 	// the same config.hardware.device answer (vmconf.go).
 	SnapDepth int
@@ -546,9 +544,6 @@ func (vm *VM) setDevices(devs []types.BaseVirtualDevice) {
 			continue
 		}
 		x := Disk{Key: disk.Key, CapKB: disk.CapacityInKB}
-		if a := disk.StorageIOAllocation; a != nil {
-			x.IOPSLimit = allocMHz(a.Limit) // an IOPS count here; -1 or nil is no limit
-		}
 		if disk.UnitNumber != nil {
 			if p, ok := ctl[disk.ControllerKey]; ok {
 				x.Instance = fmt.Sprintf("%s:%d", p, *disk.UnitNumber)
@@ -565,10 +560,28 @@ func (vm *VM) setDevices(devs []types.BaseVirtualDevice) {
 			x.LunUUID = r.LunUuid
 			x.RDM = deviceOf(r.DeviceName)
 		}
+		x.IOPSLimit, x.Shares = ioAllocation(disk.StorageIOAllocation)
 		x.SnapDepth = diskDepth(disk)
 		vm.Disks = append(vm.Disks, x)
 	}
 	sort.Slice(vm.Disks, func(i, j int) bool { return vm.Disks[i].Key < vm.Disks[j].Key })
+}
+
+// ioAllocation is a disk's IOPS limit (0 = unlimited: vCenter sends -1 or
+// leaves it out) and its shares level.
+func ioAllocation(a *types.StorageIOAllocationInfo) (int64, string) {
+	if a == nil {
+		return 0, ""
+	}
+	var lim int64
+	if a.Limit != nil && *a.Limit > 0 {
+		lim = *a.Limit
+	}
+	var sh string
+	if a.Shares != nil {
+		sh = string(a.Shares.Level)
+	}
+	return lim, sh
 }
 
 // deviceOf is the device name of "/vmfs/devices/disks/naa.6000..." (or a vml id).

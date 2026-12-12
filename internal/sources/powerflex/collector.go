@@ -64,6 +64,8 @@ type wireVolume struct {
 		SdcID     string `json:"sdcId"`
 		LimitIOPS lnum   `json:"limitIops"`
 		LimitBw   lnum   `json:"limitBwInMbps"`
+		// Some gateways send the bandwidth as KB/s instead of limitBwInMbps.
+		LimitKBs lnum `json:"bandwidthLimitInKbps"`
 	} `json:"mappedSdcInfo"` // null and [] both mean mapped to nothing (unless MapAll)
 	MapAll lbool `json:"mappingToAllSdcsEnabled"`
 }
@@ -94,7 +96,14 @@ func (v wireVolume) mappings() (sdcs []string, lim map[string]SDCLimit) {
 			continue
 		}
 		sdcs = append(sdcs, id)
-		if l := (SDCLimit{IOPS: limitOf(m.LimitIOPS), MBps: limitOf(m.LimitBw)}); l.IOPS != nil || l.MBps != nil {
+		l := SDCLimit{IOPS: limitOf(m.LimitIOPS), MBps: limitOf(m.LimitBw)}
+		if l.MBps == nil {
+			if kb := limitOf(m.LimitKBs); kb != nil {
+				mb := *kb / 1024
+				l.MBps = &mb
+			}
+		}
+		if l.IOPS != nil || l.MBps != nil {
 			if lim == nil {
 				lim = map[string]SDCLimit{}
 			}
@@ -533,6 +542,42 @@ func (c *Client) readVolumes(ctx context.Context) ([]Volume, []string, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, problems, nil
+}
+
+// LimitSamples: the per-SDC QoS limits of the volumes (inventory values, sent
+// every cycle) and their count per system, sent also when 0 so "read, no
+// limits" differs from "not read".
+func LimitSamples(inv *Inventory, now time.Time) []metrics.Sample {
+	poolName := inv.PoolLabels()
+	sdcName := make(map[string]string, len(inv.SDCs))
+	for _, s := range inv.SDCs {
+		sdcName[s.ID] = cmpOr(strings.TrimSpace(s.Name), s.ID)
+	}
+	var out []metrics.Sample
+	n := 0
+	for _, v := range inv.Volumes {
+		ids := make([]string, 0, len(v.Limits))
+		for id, l := range v.Limits {
+			if l.IOPS != nil && *l.IOPS > 0 || l.MBps != nil && *l.MBps > 0 { // 0 = unlimited
+				ids = append(ids, id)
+			}
+		}
+		sort.Strings(ids)
+		for _, id := range ids {
+			l := v.Limits[id]
+			n++
+			labels := []metrics.Label{metrics.L("instance", inv.Name), metrics.L("system", inv.System), metrics.L("pool", poolName[v.PoolID]),
+				metrics.L("volume", v.Name), metrics.L("volume_id", v.ID), metrics.L("sdc", cmpOr(sdcName[id], id))}
+			if l.IOPS != nil && *l.IOPS > 0 {
+				out = append(out, metrics.NewSample("sanset_powerflex_volume_sdc_limit_iops", float64(*l.IOPS), now, labels...))
+			}
+			if l.MBps != nil && *l.MBps > 0 {
+				out = append(out, metrics.NewSample("sanset_powerflex_volume_sdc_limit_mbs", float64(*l.MBps), now, labels...))
+			}
+		}
+	}
+	return append(out, metrics.NewSample("sanset_powerflex_sdc_limits", float64(n), now,
+		metrics.L("instance", inv.Name), metrics.L("system", inv.System)))
 }
 
 // poolHealthProps say whether a pool is degraded or rebuilding.
@@ -974,6 +1019,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			metrics.L("source", config.TypePowerFlex), metrics.L("instance", src.Name)),
 		metrics.NewSample("sanset_powerflex_volumes", float64(len(inv.Volumes)), now, base...),
 		metrics.NewSample("sanset_powerflex_sdcs", float64(len(inv.SDCs)), now, base...))
+	r.State = append(r.State, LimitSamples(inv, now)...)
 	return col.finish(r, t0, c0, errors.Join(errs...))
 }
 

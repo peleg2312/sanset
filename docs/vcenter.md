@@ -289,6 +289,11 @@ Gilad's vCenters are mostly 7.0 and 8.0, moving to 9.0. The collector needs no s
 - **Tested:** the fake vCenters answer as 8.0.3, 7.0.3, 6.7.0 and 9.0.0 in turn (full-scale test covers all four);
   `TestSpeakVersion` checks the version cap.
 
+QoS: each virtual disk's `storageIOAllocation` (already in `config.hardware.device`, no extra call): a disk with
+`limit` > 0 gets `sanset_vm_disk_iops_limit{vc,vm,disk,datastore,naa}` (plus `moid`, `instance`; `naa` for an RDM),
+and `sanset_vm_disk_iops_limits{vc}` counts them (0 = read, none). Shares level kept in the inventory. Unverified on site.
+Sim: one VM in 40 has its home disk limited, one `sql-*`/`db*` VM in three about half of its first six data disks (500, 1000, 2000, 5000).
+
 ## Simulator
 
 `sansim -vcenter` serves one lean SOAP fake per vCenter (same VM, host, datastore, NAA and WWPN names as the other

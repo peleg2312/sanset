@@ -924,6 +924,7 @@ func hostSamples(d entityData, ps *perfSetup, h *Host, vc, inst string, start, e
 // inventory, sent every cycle (no-gap rule 1).
 func vmLimitSamples(inv *Inventory, vc, inst string, now time.Time) []metrics.Sample {
 	var out []metrics.Sample
+	n := 0 // disks with a limit: sent even when 0, so the QoS page tells none from not read
 	for _, v := range inv.VMs {
 		if v.Template || v.Name == "" {
 			continue
@@ -935,7 +936,14 @@ func vmLimitSamples(inv *Inventory, vc, inst string, now time.Time) []metrics.Sa
 				if disk == "" {
 					disk = fmt.Sprint(d.Key)
 				}
-				out = append(out, metrics.NewSample("sanset_vm_disk_iops_limit", float64(d.IOPSLimit), now, append(append([]metrics.Label{}, l...), metrics.L("disk", disk))...))
+				n++
+				ds := ""
+				if x := inv.DS[d.Datastore]; x != nil {
+					ds = x.Name
+				}
+				// datastore, naa (RDM) and moid let the QoS page place the limit.
+				out = append(out, metrics.NewSample("sanset_vm_disk_iops_limit", float64(d.IOPSLimit), now, append(append([]metrics.Label{}, l...),
+					metrics.L("disk", disk), metrics.L("datastore", ds), metrics.L("naa", d.RDM), metrics.L("moid", v.MOID))...))
 			}
 		}
 		if v.CPULimitMHz > 0 || v.CPUReservMHz > 0 {
@@ -948,5 +956,6 @@ func vmLimitSamples(inv *Inventory, vc, inst string, now time.Time) []metrics.Sa
 			out = append(out, metrics.NewSample("sanset_vm_vcpus", float64(v.NumCPU), now, l...))
 		}
 	}
+	out = append(out, metrics.NewSample("sanset_vm_disk_iops_limits", float64(n), now, metrics.L("vc", vc), metrics.L("instance", inst)))
 	return out
 }

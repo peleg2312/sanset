@@ -47,6 +47,13 @@ Metrics: `sanset_vast_<cluster|cnode|view|volume>_<read|write>_{iops,bytes_per_s
 `sanset_vast_node_up{kind,node,state}`, `sanset_vast_quota_{used,hard}_bytes`, `sanset_vast_volume_{size,used}_bytes`.
 Labels: `instance` (source name), `cluster`, then `cnode`, `view`, `volume`, `volume_id`, `tenant`.
 
+QoS (hourly, one extra call per cluster: `qospolicies/` without `fields=`; 404/405/501/400 = absent until the next
+inventory): each view with a policy (`qos_policy_id`, else `qos_policy`, id or name) gets
+`sanset_vast_view_qos_max_iops{view,policy,dir}`, `sanset_vast_view_qos_max_mbs{view,policy,dir}` (dir read, write, or
+total for a combined limit) and `sanset_vast_view_qos_info{view,policy,mode}` = 1; `sanset_vast_qos_policies` counts the
+policies read. `view` is the label the view's volumes carry. Limits are read flat or under `static_limits`, else per TB
+(`capacity_limits`, `*_per_tb`): then `mode` holds "capacity" and the max numbers are per TB. Field names unverified on site.
+
 ## In SANset
 
 - ESXi sees a VAST volume as `eui.<NGUID>` (NVMe/TCP). SANset links it in every form a host prints:
@@ -99,3 +106,6 @@ NGUIDs look valid. Send its output if a row says "absent" or "guessed".
 ad hoc), and v7 with an API token (comma-joined ids, ms latency, odd NGUID spelling). Each has 2,000
 volumes, 6 of them used by ESXi (4 datastores, 2 RDMs, 12 VMs `vast-app-NN-n`); volume 1 is slow
 (6-12 ms) so its VMs get the `vast-volume` cause.
+QoS: three policies per cluster (`block-20k-iops` 20,000 IOPS total, `bw-1000r-500w`, `per-tb-capacity`); vast-01's
+block view uses the first and its `/k8s` view the third, the other block views the second. On the bad day vast-01's
+block view volumes run at about 97% of the 20,000 IOPS cap.

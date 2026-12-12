@@ -495,6 +495,7 @@ func State(inv *Inventory, now time.Time) []metrics.Sample {
 	add("sanset_vast_volumes", float64(len(inv.Volumes)))
 	add("sanset_vast_views", float64(len(inv.Views)))
 	add("sanset_vast_block_hosts", float64(len(inv.Hosts)))
+	qosSamples(inv, add)
 	return out
 }
 

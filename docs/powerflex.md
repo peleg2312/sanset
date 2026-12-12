@@ -13,6 +13,10 @@ upgraded to 4.x, which has no `/api/login`) the 4.x login is tried again, no res
 - Metrics: `sanset_powerflex_volume_{read,write}_{iops,bytes_per_second,latency_ms}`
   (labels instance, system, pool, volume, volume_id) and
   `sanset_powerflex_pool_{capacity,used,allocatable}_bytes`.
+- QoS, from the same hourly volume list (no extra call): each `mappedSdcInfo` item's `limitIops` and `limitBwInMbps`
+  (else `bandwidthLimitInKbps`/1024; 0 = none) give `sanset_powerflex_volume_sdc_limit_{iops,mbs}` (volume labels plus
+  `sdc` = SDC name, else id) and `sanset_powerflex_sdc_limits{system}` = their count, every cycle. Field names unverified
+  on site (5.x: same list, read when present). Sim: 1 volume in 12 plus volume 2 of each system; bad day: `pf02-vol0002` at ~97%.
   Pool names are unique per protection domain only: a name used in two domains of one
   system is labelled (and shown everywhere) as `PD/pool`, e.g. `PD2/SP1`; other pools keep their name.
 - Pool capacity is usable, not raw. `maxCapacityInKb` and `capacityInUseInKb`
