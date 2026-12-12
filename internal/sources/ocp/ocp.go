@@ -152,6 +152,8 @@ type PV struct {
 	// VAST (csi.vastdata.com NFS, block.csi.vastdata.com NVMe/TCP): see vast.go.
 	VAST *VASTRef `json:"vast,omitempty"`
 	Pods []string `json:"pods,omitempty"` // namespace/name of pods mounting the claim
+	// Nodes: the nodes the pods mounting the claim run on (spec.nodeName), sorted.
+	Nodes []string `json:"nodes,omitempty"`
 }
 
 // Inventory is one cluster's PVs; saved hourly as JSON next to topology.db.
@@ -171,6 +173,16 @@ type Inventory struct {
 	// which PowerFlex SDC runs on which node. Best effort: a refused node
 	// list leaves it empty (noted).
 	Nodes []Node `json:"nodes,omitempty"`
+	// NodesFresh: Nodes were listed in this read (not the hourly cache). Not saved.
+	NodesFresh bool `json:"-"`
+	// NodeLUNs: which node reaches which SAN device on how many paths, and
+	// whether multipath holds it (nodedisk.go; hourly, with a Thanos URL).
+	NodeLUNs []NodeLUN `json:"node_luns,omitempty"`
+	// NodeLUNsRead: NodeLUNs came from Thanos (in this read or carried from the last).
+	NodeLUNsRead bool `json:"node_luns_read,omitempty"`
+	// StaleAttach: "node|pv" -> when the PV was first seen attached to a node
+	// where none of its pods runs (nodedisk.go staleAttach).
+	StaleAttach map[string]time.Time `json:"stale_attach,omitempty"`
 	// Problems are plain lines about items left out or read another way
 	// (for the source's problems and the probe). Not saved.
 	Problems []string `json:"-"`
@@ -234,7 +246,8 @@ type podItem struct {
 		Namespace string `json:"namespace"`
 	} `json:"metadata"`
 	Spec struct {
-		Volumes []struct {
+		NodeName string `json:"nodeName"`
+		Volumes  []struct {
 			Name string `json:"name"`
 			PVC  *struct {
 				ClaimName string `json:"claimName"`
@@ -340,6 +353,12 @@ type Node struct {
 	Name  string            `json:"name"`
 	Addrs []string          `json:"addrs,omitempty"`
 	CSI   map[string]string `json:"csi,omitempty"`
+	// Taints: spec.taints as key=value:effect (same nodes list).
+	Taints []string `json:"taints,omitempty"`
+	// Attached: status.volumesAttached names ("kubernetes.io/csi/<driver>^<handle>").
+	Attached []string `json:"attached,omitempty"`
+	// NotReady: the Ready condition is not True.
+	NotReady bool `json:"not_ready,omitempty"`
 }
 
 type nodeItem struct {
@@ -347,11 +366,25 @@ type nodeItem struct {
 		Name        string            `json:"name"`
 		Annotations map[string]string `json:"annotations"`
 	} `json:"metadata"`
+	Spec struct {
+		Taints []struct {
+			Key    string `json:"key"`
+			Value  string `json:"value"`
+			Effect string `json:"effect"`
+		} `json:"taints"`
+	} `json:"spec"`
 	Status struct {
 		Addresses []struct {
 			Type    string `json:"type"`
 			Address string `json:"address"`
 		} `json:"addresses"`
+		VolumesAttached []struct {
+			Name string `json:"name"`
+		} `json:"volumesAttached"`
+		Conditions []struct {
+			Type   string `json:"type"`
+			Status string `json:"status"`
+		} `json:"conditions"`
 	} `json:"status"`
 }
 
@@ -383,6 +416,7 @@ func (c *Client) readNodes(ctx context.Context, inv *Inventory, note func(string
 		c.nodes, c.nodesAt = inv.Nodes, time.Now()
 	}()
 	c.nodesErr = false
+	inv.NodesFresh = true
 	err := list(ctx, c, "/api/v1/nodes", "", func(it nodeItem) {
 		n := Node{Name: it.Metadata.Name}
 		for _, a := range it.Status.Addresses {
@@ -396,11 +430,26 @@ func (c *Client) readNodes(ctx context.Context, inv *Inventory, note func(string
 				n.CSI = m
 			}
 		}
+		for _, t := range it.Spec.Taints {
+			x := t.Key
+			if t.Value != "" {
+				x += "=" + t.Value
+			}
+			n.Taints = append(n.Taints, x+":"+t.Effect)
+		}
+		for _, a := range it.Status.VolumesAttached {
+			n.Attached = append(n.Attached, a.Name)
+		}
+		for _, c := range it.Status.Conditions {
+			if c.Type == "Ready" {
+				n.NotReady = c.Status != "True"
+			}
+		}
 		inv.Nodes = append(inv.Nodes, n)
 	}, note)
 	if err != nil {
 		// A cut-off list is partial: never cached as the node list.
-		inv.Nodes, c.nodesErr = nil, !forbidden(err)
+		inv.Nodes, c.nodesErr, inv.NodesFresh = nil, !forbidden(err), false
 	}
 	if err != nil && ctx.Err() == nil {
 		note("nodes cannot be listed (" + httpx.Why(err) + "): PowerFlex SDCs on this cluster's nodes are not matched to nodes (RBAC: get/list nodes)")
@@ -500,6 +549,9 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 				if n := len(inv.PVs[i].Pods); n == 0 || inv.PVs[i].Pods[n-1] != pod {
 					inv.PVs[i].Pods = append(inv.PVs[i].Pods, pod)
 				}
+				if nn := it.Spec.NodeName; nn != "" && !slices.Contains(inv.PVs[i].Nodes, nn) {
+					inv.PVs[i].Nodes = append(inv.PVs[i].Nodes, nn)
+				}
 			}
 		}
 	}, note)
@@ -511,7 +563,7 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 		// for an account that may read PVs only, a list cut short) must
 		// not lose every PV of the cluster.
 		for i := range inv.PVs {
-			inv.PVs[i].Pods = nil
+			inv.PVs[i].Pods, inv.PVs[i].Nodes = nil, nil
 		}
 		inv.Pods = 0
 		inv.PodsErr = httpx.Why(err)
@@ -521,6 +573,7 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 	sort.Slice(inv.PVs, func(i, j int) bool { return inv.PVs[i].Name < inv.PVs[j].Name })
 	for i := range inv.PVs {
 		sort.Strings(inv.PVs[i].Pods)
+		sort.Strings(inv.PVs[i].Nodes)
 	}
 	return inv, nil
 }
@@ -801,6 +854,10 @@ type Collector struct {
 	invWarn string
 	// pvTotal: the PV count the last liveness check saw (remainingItemCount).
 	pvTotal int
+	// latAt: last node-side latency read (nodedisk.go); nodeErr: why the
+	// last node paths or latency read failed ("" when fine).
+	latAt   time.Time
+	nodeErr string
 }
 
 // NewCollector wraps a client.
@@ -845,20 +902,24 @@ func carryPods(inv, prev *Inventory) {
 		inv.PodsUnread = true
 		return
 	}
-	old := make(map[string][]string, len(prev.PVs))
+	old := make(map[string]PV, len(prev.PVs))
 	for _, pv := range prev.PVs {
-		old[pv.Name+"\x00"+pv.Claim] = pv.Pods
+		old[pv.Name+"\x00"+pv.Claim] = pv
 	}
 	inv.Pods = prev.Pods
 	for i, pv := range inv.PVs {
-		inv.PVs[i].Pods = old[pv.Name+"\x00"+pv.Claim]
+		o := old[pv.Name+"\x00"+pv.Claim]
+		inv.PVs[i].Pods, inv.PVs[i].Nodes = o.Pods, o.Nodes
 	}
 }
 
 // Result of one cycle.
 type Result struct {
-	State     []metrics.Sample
-	Perf      []metrics.Sample // PVC fullness, every 15 minutes when a Thanos URL is set
+	State []metrics.Sample
+	Perf  []metrics.Sample // PVC fullness, every 15 minutes when a Thanos URL is set
+	// NodeLat: node-side await and IOPS of the PVs' multipath devices, every
+	// 5 minutes when a Thanos URL is set (read every cycle: not re-emitted).
+	NodeLat   []metrics.Sample
 	Pull      metrics.PullResult
 	Inventory *Inventory
 }
@@ -906,6 +967,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			for _, p := range inv.Problems {
 				sources.Problem(config.TypeOCP, col.c.src.Name, "inventory_item", p)
 			}
+		}
+		if err == nil && inv != nil {
+			col.nodeDisks(ctx, inv, col.last(inv.Cluster))
 		}
 		if err == nil && col.allow(inv) {
 			col.inv, col.invAt = inv, now
@@ -971,8 +1035,23 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 		t1c = th.Stats()
 	}
+	if th := col.c.thanos; th != nil && now.Sub(col.latAt) >= NodeLatEvery-10*time.Second {
+		t0n := th.Stats()
+		ss, lerr := ReadNodeLat(ctx, th, col.c.src.Name, col.c.src.OCP.ThanosSelector)
+		if lerr == nil {
+			col.latAt, r.NodeLat = now, ss
+		} else {
+			col.noteNode(lerr)
+		}
+		t1n := th.Stats()
+		t1c.Calls += t1n.Calls - t0n.Calls
+		t1c.Bytes += t1n.Bytes - t0n.Bytes
+	}
 	if col.invWarn != "" {
 		warns = append(warns, col.invWarn)
+	}
+	if col.nodeErr != "" {
+		warns = append(warns, "node paths or latency not read: "+col.nodeErr)
 	}
 	if col.pvcErr != "" {
 		warns = append(warns, "PVC fullness not read: "+col.pvcErr)
@@ -1132,6 +1211,7 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 		rec.R.Note("why", httpx.Why(err))
 	}
 	c.probeAuth(ctx, rec, now)
+	c.probeNodeDisks(ctx, rec, inv)
 	return rec.Finish(err)
 }
 

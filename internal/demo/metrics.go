@@ -59,6 +59,8 @@ type Metrics struct {
 	vmLoadOnce sync.Once
 	devVMs     map[string][]vmShare // array/device -> the VMs on it (vmLoad.go)
 	groupVMs   map[string][]vmShare // array/storage group -> the VMs on its devices
+	sumMu      sync.Mutex
+	sumMemo    map[sumKey]float64 // groupVMIOPS' sums of VMs that never rise, per group and time (vmload.go)
 
 	hostOnce sync.Once
 	hostVMs  map[string][]VMInfo // vc/host -> its VMs on FC (vmload.go)
@@ -567,6 +569,9 @@ func (m *Metrics) series(name, q string) []gen {
 		}
 		return out
 	}
+	if g, ok := m.ocpNodeSeries(name); ok { // OpenShift node-side await (cases_ocp.go)
+		return g
+	}
 	if g, ok := m.vmConfSeries(name, q); ok { // VM configuration from vCenter (cases_vmconf.go)
 		return g
 	}
@@ -905,6 +910,9 @@ func (m *Metrics) series(name, q string) []gen {
 				return 0
 			}})
 		}
+	case "sanset_mds_port_link_resets_total", "sanset_mds_port_link_failures_total", "sanset_mds_port_fec_corrected_total",
+		"sanset_mds_port_fec_uncorrected_total", "sanset_mds_port_dirl_rate_percent":
+		out = append(out, m.linkSeries(name)...) // cases_linkfab.go
 	case "sanset_mds_sfp_rx_power_dbm", "sanset_mds_sfp_tx_power_dbm", "sanset_mds_sfp_temperature_celsius",
 		"sanset_mds_sfp_rx_power_warn_low_dbm", "sanset_mds_sfp_rx_power_alarm_low_dbm",
 		"sanset_mds_sfp_tx_power_warn_low_dbm", "sanset_mds_sfp_tx_power_alarm_low_dbm",

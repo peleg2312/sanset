@@ -77,7 +77,7 @@ function Row({ r }: { r: IncidentRow }) {
       <td className="inc-sev">{r.Open ? <Sev s={sev(r.Severity)} compact /> : <span className="tag ok">closed</span>}</td>
       <td className="inc-t"><Link to={`/incidents/${r.ID}`} title={serialsShort(r.Title)}><b>{serialsShort(r.Title)}</b></Link>{r.Practice && <span className="inc-practice" title={`On test objects during a game day by ${r.Practice}: a drill, not a real problem`}>practice</span>}<span className="sub">{r.ID}</span></td>
       <td className="inc-where-c"><Elem el={r.Element} quiet /></td>
-      <td className="inc-when">{fmtWhen(r.Start)}<span className="sub">{r.Open ? `going on, ${minutes(r.Minutes)}` : `lasted ${minutes(r.Minutes)}`}</span></td>
+      <td className="inc-when">{fmtWhen(r.Start)}<span className="sub">{r.Open ? (r.Minutes < 1 ? "just started" : `going on, ${minutes(r.Minutes)}`) : `lasted ${minutes(r.Minutes)}`}</span></td>
       <td className="n inc-blast">{blast(r)}{reach(r) && <span className="sub" title="VMs whose storage runs through its element; the number above is the VMs its signals are about">{reach(r)}</span>}</td>
       <td className="n">{num(r.Signals)}</td>
     </tr>
@@ -338,7 +338,7 @@ export function IncidentPage() {
           <div className="pb">
             {d.Blast.VMs + d.Blast.Hosts + d.Blast.PVs === 0 ? <p className="sub">{d.Blast.StaleVMs ? `A source's numbers are old for ${num(d.Blast.StaleVMs)} VMs: they are not known to be hit, only not measured now.` : "No VM, host or OpenShift volume maps to this element."}</p> : (
               <>
-                {reach(d.Blast) && <p className="sub">The VMs its signals are about. {num(d.Blast.ReachVMs!)} VMs{d.Blast.ReachHosts ? ` on ${num(d.Blast.ReachHosts)} hosts` : ""} use storage through {elemName(d.Element)[1]}: reachable, not all affected.</p>}
+                {reach(d.Blast) && <p className="sub">Listed: the VMs its signals are about. In all, {num(d.Blast.ReachVMs!)} VMs{d.Blast.ReachHosts ? ` on ${num(d.Blast.ReachHosts)} hosts` : ""} use storage through {elemName(d.Element).join(" ")}; not all of them are hit.</p>}
                 {/* The list link names the element's whole VM list: only when that is the affected set. */}
                 <Chips title="VMs" refs={d.Blast.SampleVMs} kind="vm" total={d.Blast.VMs} more={reach(d.Blast) ? undefined : allVMs(d)} />
                 <Chips title="Hosts" refs={d.Blast.SampleHosts} kind="host" total={d.Blast.Hosts} />

@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { onlineManager } from "@tanstack/react-query";
 import { ApiError, fmtDateTime, fmtTime, num, srcName } from "../api";
@@ -202,6 +202,13 @@ function useActiveInView(pathname: string, items: number) {
   }, [pathname, items]);
 }
 
+// The menu fits the window with no inner scroll on short laptop screens (760-1000 px tall): rows share the height
+// left after the headings (polish/shell.css uses --nav-rows and --nav-grps), between 22 and 30 px each.
+function navFit(sections: { title: string; pages: PageInfo[] }[], short: boolean, here: string | undefined, folded: Set<string>): CSSProperties {
+  const rows = sections.reduce((n, sec, i) => n + (!short || i === 0 || sec.title === here || !folded.has(sec.title) ? menuItems(sec.pages).length : 0), 0);
+  return { "--nav-rows": Math.max(rows, 1), "--nav-grps": sections.length } as CSSProperties;
+}
+
 // The browser has no network: queries wait (they do not fail), so the page would show skeletons with no reason.
 const useOnline = () => useSyncExternalStore(onlineManager.subscribe.bind(onlineManager), () => onlineManager.isOnline());
 
@@ -259,13 +266,24 @@ export function Layout() {
         <SearchBox />
         <SitePicker />
         <div className="meta">
-          <span className={`asof${ageH > 2 ? " old" : ""}`} title={`Read-only${built ? `. Topology built ${fmtDateTime(built)}` : ""}${updated > 0 ? `. Pages updated ${fmtTime(updated)}` : ""}`}>
-            {built && ageH > 2 ? `Data ${Math.floor(ageH)} h old` : <span className="asof-t"><span className="ro">Read-only{built ? " · " : ""}</span>{built ? `inventory ${fmtTime(built)}` : ""}</span>}
-            {updated > 0 && <span className="upd" title="Pages update on their own about once a minute while open, and when you come back to the tab"> · updated {fmtTime(updated)}</span>}
-            {built && ageH > 2 && <span className="sr-only"> (built {fmtDateTime(built)})</span>}
-            {!online ? <span className="down" role="status" title="This computer has no network. Pages update when it is back.">Offline</span>
-              : sum.isError && <span className="down" role="status" title={String(sum.error)}>{noSnap ? "No topology yet" : "API not answering"}</span>}
-          </span>
+          {/* One calm dot, no text (Gilad 2026-12-12: the "Read-only · inventory · updated" line was too much). Neutral while
+              fresh, amber when the inventory is over 2 h old or a source is stale; times and read-only on hover or focus. */}
+          {(() => {
+            const late = (built && ageH > 2) || stale.length > 0;
+            const tip = [
+              "Read-only: SANset never changes a source system.",
+              built ? `Inventory built ${fmtDateTime(built)}${ageH > 2 ? ` (${Math.floor(ageH)} h old)` : ""}.` : "No inventory built yet.",
+              updated > 0 ? `Pages updated ${fmtTime(updated)}; they update on their own about once a minute.` : "",
+              stale.length > 0 ? `${stale.length === 1 ? "1 source is" : `${stale.length} sources are`} late.` : "",
+            ].filter(Boolean).join("\n");
+            return (
+              <span className={`asof fresh-dot${late ? " late" : ""}`} tabIndex={0} role="img" aria-label={tip} title={tip}>
+                <i aria-hidden="true" />
+                {!online ? <span className="down" role="status" title="This computer has no network. Pages update when it is back.">Offline</span>
+                  : sum.isError && <span className="down" role="status" title={String(sum.error)}>{noSnap ? "No topology yet" : "API not answering"}</span>}
+              </span>
+            );
+          })()}
           {stale.length > 0 && (
             <Link className="stale-badge" to="/sources?status=stale" title={staleLines(fresh.data, { types: stale.map((s) => s.Type) }).map((l) => `${l.text}. ${l.detail}`).join("\n")}>
               {stale.length === 1 ? `${srcName(stale[0].Name)} stale` : `${stale.length} sources stale`}
@@ -279,7 +297,7 @@ export function Layout() {
       </header>
       <div className="hz" aria-hidden="true" />
       <div className="shell">
-        <nav ref={navBox} className={`nav${short ? " folds" : ""}`} aria-label="Main">
+        <nav ref={navBox} className={`nav${short ? " folds" : ""}`} aria-label="Main" style={navFit(sections, short, here, folded)}>
           <span ref={navInd} className="nav-ind" aria-hidden="true" />
           {sections.map((sec) => {
             const isOpen = !short || sec.title === sections[0].title || sec.title === here || !folded.has(sec.title);

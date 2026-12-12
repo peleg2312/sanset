@@ -62,8 +62,9 @@ export async function startDemo(): Promise<void> {
   window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     if (!url.startsWith("/api/")) return realFetch(input, init);
-    // The demo has no sign-in: answer at once, so the app draws while the API loads.
-    if (url === "/api/me") return Promise.resolve(new Response('{"auth":false}', { headers: { "Content-Type": "application/json" } }));
+    // Sign-in is played in the page, answered at once so the app draws while the API loads: the demo opens
+    // signed in as "Demo user"; Sign out shows the real sign-in page, and any name and password sign in again.
+    if (url === "/api/me" || url === "/api/login" || url === "/api/logout") return Promise.resolve(demoAuth(url, init));
     return new Promise<Response>((resolve, reject) => {
       const id = next++;
       pending.set(id, { resolve, reject });
@@ -98,4 +99,26 @@ export async function startDemo(): Promise<void> {
     },
     (err) => ui.fail(`The demo could not start: ${(err as Error).message}`),
   );
+}
+
+const outKey = "sanset.demo.signedout";
+const nameKey = "sanset.demo.user";
+function demoAuth(url: string, init?: RequestInit): Response {
+  const json = (status: number, v: unknown) => new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
+  const store = (() => { try { return window.sessionStorage; } catch { return null; } })();
+  if (url === "/api/logout") {
+    store?.setItem(outKey, "1");
+    return json(200, {});
+  }
+  if (url === "/api/login") {
+    let user = "", password = "";
+    try { ({ username: user = "", password = "" } = JSON.parse(String(init?.body ?? "{}"))); } catch { /* empty body */ }
+    if (!user.trim() || !password) return json(401, { error: "Enter your user name and password." });
+    store?.removeItem(outKey);
+    store?.setItem(nameKey, user.trim());
+    return json(200, {});
+  }
+  if (store?.getItem(outKey)) return json(401, { auth: true });
+  const user = store?.getItem(nameKey) || "demo";
+  return json(200, { auth: true, user, name: user === "demo" ? "Demo user" : user, admin: true, expires: String(Math.floor(Date.now() / 1000) + 8 * 3600) });
 }

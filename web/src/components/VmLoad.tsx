@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { bps, iops, latState, ms, offNormal, ratio, type HopHealth, type MaxKind, type VMStat } from "../api";
-import { maxShort, maxWhat } from "../format";
+import { maxAdds, maxShort, maxWhat } from "../format";
 import { useStat } from "./Stats";
 
 /** "1.2k" or "–": a read or write half of the load. Unknown is a dash, never 0. */
@@ -22,7 +22,7 @@ function LatTile({ title, now, normal, hops }: { title: string; now: number | nu
   return (
     <Tile title={title} hint={hint}>
       <b className={st === "crit" || st === "warn" ? st : undefined}>{ms(now)}</b>
-      <small className="muted"> normal {normal != null && normal > 0 ? ms(normal) : "–"}{off && now != null && normal ? ` · ${ratio(now / normal)}` : ""}</small>
+      <small className="muted"> {normal != null && normal > 0 ? `normal ${ms(normal)}` : "no normal yet"}{off && now != null && normal ? ` · ${ratio(now / normal)}` : ""}</small>
     </Tile>
   );
 }
@@ -36,7 +36,8 @@ export function VmLoad({ stat, hops }: { stat: VMStat | null | undefined; hops?:
   const none = stat === null || (stat !== undefined && stat.IOPS == null && stat.Bps == null);
   // Average · max of each half: the max is Aria's worst 20 s where it keeps peaks, else the highest 5-min average.
   const am = (avg: number | null | undefined, max: number | null | undefined, fmt: (n: number | null | undefined) => string, kind: MaxKind | undefined) =>
-    max != null ? <>{fmt(avg)}<small className="muted"> · {maxShort(kind)} {fmt(max)}</small></> : fmt(avg);
+    // The max only where it says more than the average ("15 · max 5-min avg 15" told nothing; F38).
+    maxAdds(avg, max, fmt) ? <>{fmt(avg)}<small className="muted"> · {maxShort(kind)} {fmt(max)}</small></> : fmt(avg);
   const hint = (what: string, kind: MaxKind | undefined) => `${what}, 15-minute average (Aria, all the VM's disks) · max: ${maxWhat(kind)} in the same 15 minutes`;
   return (
     <section className="pn vmp vl" aria-label="Load">

@@ -25,6 +25,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/peleg2312/sanset/internal/sources/mds"
 )
 
 func (e *Estate) mdsRelease(i int) string {
@@ -292,6 +294,8 @@ func (e *Estate) mdsText(i int, cmd string, body any) (string, bool) {
 		for _, r := range rows(body, "Mounted-on") {
 			p("%-24s %10s %9s %11s %5s  %s\n", sv(r, "Mounted-on"), sv(r, "1K-blocks"), sv(r, "Used"), sv(r, "Available"), strings.TrimSuffix(sv(r, "Use%"), "%"), sv(r, "Filesystem"))
 		}
+	case mds.DIRLCommand:
+		b.WriteString(dirlText(body)) // faults_mds_link.go
 	default:
 		return "", false
 	}

@@ -96,7 +96,7 @@ export function ApiDocsPage() {
     <>
       <div className="st-head">
         <div><h1>API reference{doc.data && <small>{num(rows.length)} routes · version {doc.data.info.version}</small>}</h1><Purpose /></div>
-        <a className="btn xs" href="/api/openapi.json" download="sanset-openapi.json">Download OpenAPI</a>
+        <div className="st-act"><a className="btn xs" href="/api/openapi.json" download="sanset-openapi.json">Download OpenAPI</a></div>
       </div>
       <div className="ss-bar solo" role="search">
         <FilterInput className="inp search sm" value={q} placeholder="Search routes" aria-label="Search routes" onCommit={(v) => set({ q: v })} />

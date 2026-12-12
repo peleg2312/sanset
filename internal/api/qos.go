@@ -558,6 +558,9 @@ func (s *Server) loadQoS(ctx context.Context, t *topology.Snapshot) *qosAll {
 			r.TopVMs = append(r.TopVMs, QoSVM{VC: vc, Name: vm})
 		}
 		r.ID = r.Platform + "|" + r.System + "|" + r.Kind + "|" + r.Object + "|" + r.Policy
+		if r.Platform == "powerflex" && len(r.Members) == 1 {
+			r.ID += "|" + r.Members[0].Name // one row per volume and host: the same volume has a limit per host
+		}
 	}
 	for k := range vmDisk {
 		if arrayVM[k] {
@@ -1033,7 +1036,7 @@ SELECT lv.k AS k, c.name AS vc, v.name AS vm, v.host_name AS host FROM lv JOIN v
 			MaxIOPS: limI[k], MaxMBs: limM[k], Held: -1, IOPS: -1, MBs: -1, PeakIOPS: -1, vmKeys: map[string]bool{}}
 		host := sdcHost[sys+"|"+sdc]
 		name := sdc
-		if host[1] != "" {
+		if host[1] != "" && host[1] != sdc {
 			name = sdc + " (" + host[1] + ")"
 		}
 		r.Members = []QoSMember{{Name: name, Href: objHref("pflex-sdc", "system", sys, "sdc", sdc)}}

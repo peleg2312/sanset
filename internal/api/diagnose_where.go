@@ -163,10 +163,25 @@ var caseWhere = map[string]string{
 	"pmax-srp-full":       whereBack, // the SRP allocates space while each write waits
 	"pf-sdc-disconnected": whereSAN,  // the host's SDC sends I/O on a stale map, retried below the host
 
+	// PowerFlex settings and maintenance (diagnose_pflex_risk.go)
+	"pf-volume-limit":        whereLimit, // the mapping's limit holds the host's I/O back in the SDC
+	"pf-rebuild-unthrottled": whereBack,  // rebuild or rebalance with no limit takes the disks
+	"pf-sds-maintenance":     whereBack,  // the SDSs left serve the data of the one in maintenance
+
 	// Fabric path causes (diagnose_fabpath.go)
 	"fab-timeout-drops":    whereFabric, // the switch drops frames past the timeout on a port of the path
 	"fab-path-aborts":      whereFabric, // I/Os aborted on one host-to-array path
 	"fab-write-host-delay": whereFabric, // the host side (HBA, FI) slow to send write data after XFER_RDY
+	"fab-link-reset":       whereFabric, // a link of the path re-initialises (OLS/NOS/LRR): in-flight frames lost
+	"fab-fec-degrading":    whereFabric, // FEC corrects far more blocks than usual on a link: the optic weakens
+	"fab-dirl-active":      whereFabric, // DIRL rate-limits a port of the path (every host behind the FI)
+
+	// OpenShift PVs, on the PV page (diagnose_ocp.go): the node takes the host's place.
+	"ocp-node-over-device": whereHost,   // the node's multipath, HBA or iSCSI NIC (or the fabric), array fine
+	"ocp-path-lost":        whereFabric, // paths from the node to the array are gone
+	"ocp-no-multipath":     whereHost,   // the node runs the LUN on one sd device
+	"ocp-node-fenced":      whereHost,   // the node is fenced off its storage
+	"ocp-attach-stale":     whereHost,   // the PV is still attached to another node
 }
 
 var prefixWhere = []struct{ prefix, where string }{
@@ -267,6 +282,9 @@ func arrayReadRT(d *Diagnosis) *float64 {
 
 func evidenceLine(it DiagItem, c Check) string {
 	s := it.Name + ": " + lowerFirst(c.Label) + " " + valText(c.Now, unitWord(c.Unit))
+	if c.Unit == "text" && c.Now == nil && c.Note != "" { // a setting or state in words (diagnose_pflex_risk.go)
+		return it.Name + ": " + lowerFirst(c.Label) + " " + c.Note
+	}
 	var extra []string
 	if c.Normal != nil {
 		extra = append(extra, "normally "+valText(c.Normal, unitWord(c.Unit)))

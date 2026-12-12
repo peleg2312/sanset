@@ -6,6 +6,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { createColumnHelper } from "@tanstack/react-table";
 import { api, arrayLabel, num, qs, type Headroom, type HeadroomRow } from "../api";
 import { PagedTable } from "../components/PagedTable";
+import { windowLabel } from "../format";
 import { ListFilters } from "../components/ListFilters";
 import { Select } from "../components/Select";
 import { Chips } from "../components/Chips";
@@ -14,7 +15,6 @@ import { ErrText } from "../components/ErrText";
 import { hasPlatform, usePresent } from "../components/present";
 import { ErrLine, Failed, Loading } from "../components/Status";
 import { resourceHref } from "../links";
-import { windowLabel } from "../format";
 
 // Performance headroom next to space (GET /api/capacity/headroom, docs/headroom.md): FE directors and ports,
 // ONTAP nodes and aggregates, PowerFlex pools. Busy at the busy hour against the limit, days until the trend
@@ -25,6 +25,8 @@ const kinds: [string, string, string][] = [
   ["node", "ONTAP nodes", "NetApp node CPU"], ["aggr", "Aggregates", "NetApp aggregate"], ["pool", "PowerFlex pools", "PowerFlex pool, worst SDS disk"],
 ];
 const kindWord = Object.fromEntries(kinds.map(([k, , w]) => [k, w]));
+// The line under the name: the array label already says the platform, so only the kind (the full serial fits).
+const subWord: Record<string, string> = { director: "Front-end director", port: "Front-end port", node: "Node CPU", aggr: "Aggregate", pool: "Pool, worst SDS disk" };
 const platformName: Record<string, string> = { powermax: "PowerMax", ontap: "NetApp", powerflex: "PowerFlex" };
 const states: [string, string][] = [["", "Any"], ["risk", "Over or near"], ["bad", "Over the limit now"], ["warn", "Limit within 90 days"]];
 const windows = ["30d", "90d"];
@@ -42,9 +44,9 @@ function Days({ r }: { r: HeadroomRow }) {
 function BusyBar({ r }: { r: HeadroomRow }) {
   const share = r.Limit > 0 ? r.Busy / r.Limit : 0;
   return (
-    <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "flex-end", gap: 6 }} title={`Busiest daily 95th percentile of the last 7 days: ${fmtV(r.Busy, r.Unit)}; limit ${fmtV(r.Limit, r.Unit)}`}>
-      <span className="dbar" style={{ width: 60 }}><span className={`dfill ${share >= 1 ? "crit" : share >= 0.85 ? "warn" : ""}`} style={{ width: `${Math.min(100, share * 100)}%` }} /></span>
-      <span>{fmtV(r.Busy, r.Unit)} <span className="muted">of {fmtV(r.Limit, r.Unit)} · {windowLabel("p95-7d")}</span></span>
+    <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "flex-end", gap: 6 }} title={`${fmtV(r.Busy, r.Unit)} (${windowLabel("p95-7d")}); limit ${fmtV(r.Limit, r.Unit)}`}>
+      <span className="dbar" style={{ width: 36 }}><span className={`dfill ${share >= 1 ? "crit" : share >= 0.85 ? "warn" : ""}`} style={{ width: `${Math.min(100, share * 100)}%` }} /></span>
+      <span style={{ whiteSpace: "nowrap" }}>{r.Unit === "ms" ? r.Busy.toFixed(1) : fmtV(r.Busy, r.Unit)} <span className="muted">of {fmtV(r.Limit, r.Unit)}</span></span>
     </span>
   );
 }
@@ -53,7 +55,7 @@ function BusyBar({ r }: { r: HeadroomRow }) {
 function Spark({ r }: { r: HeadroomRow }) {
   const d = r.Daily ?? [];
   if (d.length < 2) return <span className="muted">–</span>;
-  const top = Math.max(r.Limit, ...d) * 1.05, w = 90, h = 22;
+  const top = Math.max(r.Limit, ...d) * 1.05, w = 72, h = 22;
   const x = (i: number) => (i / (d.length - 1)) * w, y = (v: number) => h - (v / top) * h;
   return (
     <svg width={w} height={h} role="img" aria-label={`Daily busy, ${d.length} days`} style={{ verticalAlign: "middle" }}>
@@ -67,20 +69,20 @@ function columns() {
   const c = createColumnHelper<HeadroomRow>();
   return [
     c.accessor("Name", {
-      id: "name", header: "Name", size: 260,
+      id: "name", header: "Name", size: 280,
       cell: (x) => {
         const r = x.row.original;
         // The name opens its own page (director, port, node, aggregate, pool); the array is the line under it.
-        return <>{resourceHref(r.Platform, r.Kind, r.Array, r.Name) ? <Link to={resourceHref(r.Platform, r.Kind, r.Array, r.Name)}><b>{r.Name}</b></Link> : <ArrayLink name={r.Array} tab={r.Kind === "director" || r.Kind === "port" ? "frontend" : "capacity"} platform={r.Platform}><b>{r.Name}</b></ArrayLink>}<span className="sub">{kindWord[r.Kind]} on <ArrayLink name={r.Array} platform={r.Platform}>{where(r.Platform, r.Array)}</ArrayLink></span></>;
+        return <>{resourceHref(r.Platform, r.Kind, r.Array, r.Name) ? <Link to={resourceHref(r.Platform, r.Kind, r.Array, r.Name)}><b>{r.Name}</b></Link> : <ArrayLink name={r.Array} tab={r.Kind === "director" || r.Kind === "port" ? "frontend" : "capacity"} platform={r.Platform}><b>{r.Name}</b></ArrayLink>}<span className="sub" title={kindWord[r.Kind]}>{subWord[r.Kind] ?? kindWord[r.Kind]} on <ArrayLink name={r.Array} platform={r.Platform}>{where(r.Platform, r.Array)}</ArrayLink></span></>;
       },
     }),
-    c.display({ id: "busy", header: "Busy (p95)", size: 190, meta: { num: true }, cell: (x) => <BusyBar r={x.row.original} /> }),
-    c.accessor("Left", { id: "left", header: "Left", size: 80, meta: { num: true }, cell: (x) => { const r = x.row.original; return r.Left <= 0 ? <span className="crit">none</span> : fmtV(r.Left, r.Unit); } }),
-    c.display({ id: "trend", header: "Daily", size: 110, cell: (x) => <Spark r={x.row.original} /> }),
-    c.accessor("GrowthPerMonth", { id: "growth", header: "Trend / month", size: 100, meta: { num: true }, cell: (x) => { const g = x.getValue(); const r = x.row.original; return g === null ? <span className="muted">flat</span> : `+${r.Unit === "%" ? `${g.toFixed(1)} pts` : `${g.toFixed(2)} ms`}`; } }),
-    c.accessor("DaysLeft", { id: "days", header: "Limit in", size: 96, meta: { num: true }, cell: (x) => <Days r={x.row.original} /> }),
+    c.display({ id: "busy", header: "Busy (p95, 7 days)", size: 186, meta: { num: true }, cell: (x) => <BusyBar r={x.row.original} /> }),
+    c.accessor("Left", { id: "left", header: "Left", size: 64, meta: { num: true }, cell: (x) => { const r = x.row.original; return r.Left <= 0 ? <span className="crit">none</span> : fmtV(r.Left, r.Unit); } }),
+    c.display({ id: "trend", header: "Daily", size: 90, cell: (x) => <Spark r={x.row.original} /> }),
+    c.accessor("GrowthPerMonth", { id: "growth", header: "Trend / month", size: 90, meta: { num: true }, cell: (x) => { const g = x.getValue(); const r = x.row.original; return g === null ? <span className="muted">flat</span> : `+${r.Unit === "%" ? `${g.toFixed(1)} pts` : `${g.toFixed(2)} ms`}`; } }),
+    c.accessor("DaysLeft", { id: "days", header: "Limit in", size: 104, meta: { num: true }, cell: (x) => <Days r={x.row.original} /> }),
     c.display({
-      id: "hosts", header: "More hosts", size: 100, meta: { num: true },
+      id: "hosts", header: "More hosts", size: 84, meta: { num: true },
       cell: (x) => {
         const r = x.row.original;
         if (r.MoreHosts === undefined || r.MoreHosts === null) return <span className="muted" title={r.Unit === "ms" ? "Latency does not grow in step with hosts" : r.Kind === "aggr" ? "Depends on which aggregate new LUNs go to" : "Hosts on this array not known"}>–</span>;
@@ -150,7 +152,7 @@ export function HeadroomView() {
         </section>
       )}
       <section className="pn pb st-1l" aria-label="Performance headroom">
-        <ListFilters f={{ q, array, vc: "" }} set={(kv) => update(kv as Record<string, string>)} placeholder="Find director, port, node, pool" arrays clear={[]}>
+        <ListFilters f={{ q, array, vc: "" }} set={(kv) => update(kv as Record<string, string>)} placeholder="Find director, port, pool" arrays clear={[]}>
           <Select size="sm" label="Platform" prefix="Platform" value={platform} onChange={(v) => update({ platform: v })}
             options={[{ value: "", label: "All" }, ...Object.entries(platformName).filter(([v]) => hasPlatform(present, v)).map(([v, l]) => ({ value: v, label: l }))]} />
           <Select size="sm" label="State" prefix="State" value={state} onChange={(v) => update({ state: v })} options={states.map(([v, l]) => ({ value: v, label: l }))} />

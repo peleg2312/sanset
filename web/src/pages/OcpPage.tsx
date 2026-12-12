@@ -117,7 +117,7 @@ function tailAt(name: string) {
 const col = createColumnHelper<PVRow>();
 export const pvColumns = [
   col.accessor("Claim", {
-    id: "claim", header: "Claim", size: 280, cell: (c) => {
+    id: "claim", header: "Claim", size: 266, cell: (c) => {
       const r = c.row.original;
       const name = r.Claim ? r.Claim.split("/").slice(1).join("/") : "";
       // Long claims keep their end (the StatefulSet ordinal tells replicas apart): the middle gives way.
@@ -127,9 +127,9 @@ export const pvColumns = [
       return <><b className="st-mid" title={r.Claim || r.PV}><a href={href(objLink("ocp-pvc", { cluster: r.Cluster, pv: r.PV }))} title="Open this volume's page">{label}</a></b><span className="sub">{r.Namespace ? `${r.Namespace}, ` : ""}{r.Cluster}</span></>;
     },
   }),
-  col.display({ id: "lat", header: "Write latency", size: 118, meta: { num: true }, cell: (c) => (pvStatRef(c.row.original) ? <StatWrite s={rowStat(c)} /> : <span className="muted">–</span>) }),
+  col.display({ id: "lat", header: "Write latency", size: 136, meta: { num: true }, cell: (c) => (pvStatRef(c.row.original) ? <StatWrite s={rowStat(c)} /> : <span className="muted">–</span>) }),
   col.display({ id: "spark", header: "Last 24 h", size: 90, cell: (c) => (pvStatRef(c.row.original) ? <StatLine s={rowStat(c)} /> : null) }),
-  col.display({ id: "dev", header: "LUN", size: 200, cell: (c) => device(c.row.original, rowStat(c)) }),
+  col.display({ id: "dev", header: "LUN", size: 190, cell: (c) => device(c.row.original, rowStat(c)) }),
   col.accessor("SizeBytes", { id: "size", header: "Size", size: 80, meta: { num: true }, cell: (c) => <span title={c.row.original.StorageClass ? `Storage class ${c.row.original.StorageClass}` : undefined}>{bytes(c.getValue()) || <span className="muted">–</span>}</span> }),
   col.accessor("Pods", { id: "pods", header: "Used by", size: 150, cell: (c) => phase(c.row.original) }),
 ] as never[];
@@ -371,7 +371,7 @@ function PVCFullness({ cluster, pickNs }: { cluster: string; pickNs: (cluster: s
     </table>
   );
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(420px, 1fr))", gap: 12 }}>
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 640px), 1fr))", gap: 12 }}>{/* side by side only where each table gets 640 px: at 420 the words broke letter by letter */}
       <section className="pn" aria-labelledby="h-pvcfull">
         <div className="ph"><h2 id="h-pvcfull">Nearly full inside</h2><span className="note">{num(cluster ? d.FullBy?.[cluster] ?? 0 : d.FullN)} at {d.FullPct}% or more. The array may still show room: grow the claim or clean up.</span></div>
         <div className="scroll">{table(pick(d.Full), false)}</div>

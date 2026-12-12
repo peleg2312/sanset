@@ -66,7 +66,7 @@ export function RansomwarePage() {
   return (
     <>
       <div className="st-head">
-        <div><h1>Ransomware signals<small>{d.Signals ? `${num(d.Signals)} signal${d.Signals === 1 ? "" : "s"}` : none ? (unread ? unread.head : "nothing read") : "no signal"}</small></h1><Purpose everySite /></div>
+        <div><h1>Ransomware signals<small>{d.Signals ? `${num(d.Signals)} signal${d.Signals === 1 ? "" : "s"}` : none ? (unread ? unread.head : "nothing read") : d.Learning && !d.Normal && !d.Watch ? `still learning, ${num(d.Learning)} groups` : "no signal"}</small></h1><Purpose everySite /></div>
         <details className="fz-how rp-how">
           <summary>How this works</summary>
           <ul className="fz-expl">

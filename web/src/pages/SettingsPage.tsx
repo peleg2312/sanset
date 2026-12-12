@@ -970,11 +970,11 @@ function HistoryTab({ s }: { s: Settings }) {
 }
 
 /** The link to a source's row on the Sources page. The status itself is there; a failing or late source is
- *  marked here too, so it stands out while you edit it. */
+ *  marked here too, so it stands out while you edit it. Every row says its state word ("working"), not a bare "Status". */
 function StatusLink({ name, type, s }: { name: string; type: string; s?: SourceStatus }) {
   const bad = s?.Status === "failing" || s?.Status === "late";
   const tip = s ? `${srcState(s)}${s.LastSuccess ? `, last success ${lastSuccessText(s.LastSuccess)}` : ""}. Open on the Sources page.` : "Open on the Sources page.";
-  return <Link to={sourceStatusLink(name, type)} className={`set-stat${bad ? " bad" : ""}`} title={tip} aria-label={`Status of ${name}${bad && s ? `: ${srcState(s)}` : ""}`}>{bad && s ? srcState(s) : "Status"}</Link>;
+  return <Link to={sourceStatusLink(name, type)} className={`set-stat${bad ? " bad" : ""}`} title={tip} aria-label={`Status of ${name}${s ? `: ${srcState(s)}` : ""}`}>{s ? srcState(s) : "Status"}</Link>;
 }
 
 // ---------- PowerMax telemetry (docs/powermax-telemetry.md) ----------

@@ -141,7 +141,7 @@ func (e *Estate) pfGaps(idx int, mux *http.ServeMux) http.Handler {
 	if idx%3 == 0 {
 		ver = "R3_6.700.0"
 	}
-	return rewrite(mux, func(p string) bool {
+	return e.pfRisk(idx, rewrite(mux, func(p string) bool { // pool settings, maintenance type, limit faults (dellrisk.go)
 		return p == "/api/types/System/instances" || p == "/api/types/Sds/instances" || p == "/api/types/Device/instances"
 	}, func(r *http.Request, v any) any {
 		l, ok := v.([]any)
@@ -175,5 +175,5 @@ func (e *Estate) pfGaps(idx int, mux *http.ServeMux) http.Handler {
 			}
 		}
 		return l
-	})
+	}))
 }

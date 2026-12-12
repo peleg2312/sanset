@@ -120,6 +120,7 @@ func objPVC(ctx context.Context, s *Server, t *topology.Snapshot, q url.Values, 
 		specs[len(specs)-1].Limit, specs[len(specs)-1].LimitLabel = float64(r.SizeBytes), "size"
 	}
 	p.Metrics = s.objMetrics(ctx, specs, rng)
+	s.ocpPVDiagnosis(ctx, t, r, p) // why slow or at risk on its nodes (diagnose_ocp.go)
 	if r.PodNames != "" {
 		tb := ObjTable{Key: "pods", Title: "Pods that mount it", Total: r.Pods, Open: true, Cols: []ObjCol{{Key: "pod", Label: "Pod"}}}
 		for _, x := range strings.Split(r.PodNames, ",") {
@@ -129,7 +130,7 @@ func objPVC(ctx context.Context, s *Server, t *topology.Snapshot, q url.Values, 
 		}
 		p.Tables = append(p.Tables, tb)
 	}
-	p.Actions = append(p.Actions, ObjLink{Name: "Why is it slow", Href: "/ocp?cluster=" + url.QueryEscape(r.Cluster) + "&q=" + url.QueryEscape(r.PV)})
+	p.Actions = append(p.Actions, ObjLink{Name: "Why is it slow", Href: "/ocp?cluster=" + url.QueryEscape(r.Cluster) + "&q=" + url.QueryEscape(r.PV) + "&why=" + url.QueryEscape(r.PV)})
 	p.Notes = []string{"Latency is the array's for the device or volume; OpenShift does not report per-volume latency.", "Used space is kubelet's (through Thanos), read every 15 minutes; block volumes report none."}
 	return p, nil
 }

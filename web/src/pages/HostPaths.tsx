@@ -26,8 +26,9 @@ function AluaSplit({ a }: { a?: HostALUA }) {
       <span title="NetApp LIFs on the HA partner or another reporting node: used only when the optimized paths fail"><small className="muted">Active-non-optimized</small> <b className={a.NonOptimized && !a.Optimized && !a.ActiveActive ? "warn" : ""}>{a.NonOptimized}</b></span>
       {a.Unknown > 0 && <span title="NetApp paths whose LUN node or LIF node is not known"><small className="muted">Not known</small> <b>{a.Unknown}</b></span>}
       {a.Live - opt - a.NonOptimized - a.Unknown > 0 && <span title="Live paths to arrays with neither ALUA nor active/active known (PowerFlex, other)"><small className="muted">Other</small> <b>{a.Live - opt - a.NonOptimized - a.Unknown}</b></span>}
-      {a.Total > a.Live && <span title="Zoned and masked, but the HBA or the array port is not logged in"><small className="muted">Not live</small> <b className="warn">{a.Total - a.Live}</b></span>}
-      <span className="note">{a.Devices} device{a.Devices === 1 ? "" : "s"}{a.ActiveActive ? "; PowerMax paths are all active (active/active)" : ""}{a.Capped ? "; first 400 devices" : ""}</span>
+      {/* Not live is not part of the sum after "=": it read "972 = 972 + 0 + not live 972". Said on its own line. */}
+      <span className="note">{a.Devices} LUN{a.Devices === 1 ? "" : "s"}{a.ActiveActive ? "; PowerMax paths are all active (active/active)" : ""}{a.Capped ? "; first 400 LUNs" : ""}</span>
+      {a.Total > a.Live && <span className="note hp-notlive" title="Zoned and masked, but the HBA or the array port is not logged in"><b>{(a.Total - a.Live).toLocaleString("en-US")}</b> more zoned and masked paths are not live: the HBA or the array port is not logged in</span>}
     </div>
   );
 }

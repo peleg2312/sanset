@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, bytes, enc, num, objLink, qs, type VMDisksResp, type VDisk } from "../api";
+import { api, bytes, enc, num, objLink, qs, shortNAA, type VMDisksResp, type VDisk } from "../api";
 
 // A VM's virtual disks as vCenter lists them, RVTools style (docs/vsphere-facts.md): the SCSI
 // controller and unit DBAs quote ("scsi2:7"), thin or thick, RDM physical or virtual, sharing.
@@ -39,7 +39,7 @@ export function VDisks({ vc, vm }: { vc: string; vm: string }) {
     <section className="pn vmp" aria-labelledby="vdisks-h">
       {head}
       <div className="scroll">
-        <table className="disklist">
+        <table className="disklist vdl">
           <thead><tr><th title="Controller and unit, as the guest and vCenter name it">Disk</th><th className="n">Size</th><th>Type</th><th>On</th><th title="Disk sharing (multi-writer) and the SCSI controller's bus sharing">Sharing</th><th>Mode</th></tr></thead>
           <tbody>
             {shown.map((d, i) => {
@@ -50,7 +50,7 @@ export function VDisks({ vc, vm }: { vc: string; vm: string }) {
                   <td className="mono"><b>{d.Unit || "?"}</b></td>
                   <td className="n">{d.SizeKB != null ? bytes(d.SizeKB * 1024) : <span className="muted">–</span>}</td>
                   <td title={k.title}>{k.text}</td>
-                  <td>{d.RDM ? <Link className="mono" to={`/luns/${enc(d.RDM)}`}>{d.RDM}</Link> : d.Datastore ? <Link to={objLink("datastore", { vc, name: d.Datastore })}>{d.Datastore}</Link> : <span className="muted">–</span>}</td>
+                  <td>{d.RDM ? <Link className="mono" to={`/luns/${enc(d.RDM)}`} title={d.RDM}>NAA {shortNAA(d.RDM)}</Link> : d.Datastore ? <Link to={objLink("datastore", { vc, name: d.Datastore })}>{d.Datastore}</Link> : <span className="muted">–</span>}</td>
                   <td>{d.Sharing === "sharingMultiWriter" ? "multi-writer" : ""}{d.Sharing === "sharingMultiWriter" && bus ? ", " : ""}{bus ? `bus ${bus}` : ""}{!bus && d.Sharing !== "sharingMultiWriter" && <span className="muted">none</span>}</td>
                   <td className="muted">{(d.Mode || "").replace(/_/g, " ")}</td>
                 </tr>

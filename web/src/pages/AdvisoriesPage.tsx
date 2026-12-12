@@ -185,7 +185,8 @@ function Upload({ d, onDone }: { d: Resp; onDone: () => void }) {
       onDone();
     } catch (e) { setMsg((e as Error).message); } finally { setBusy(false); if (input.current) input.current.value = ""; }
   };
-  if (!d.CanEdit) return d.Why ? <p className="note">{d.Why}</p> : null;
+  // The server's reason names a "Sign-in tab" that is not on this page: say where it is.
+  if (!d.CanEdit) return d.Why ? <p className="note">{d.Why.startsWith("Set sign-in first") ? <>Loading a pack needs an admin, and admins need sign-in: set it up in <Link to="/settings?tab=auth">Settings</Link> first.</> : d.Why}</p> : null;
   return (
     <div className="adv-actions">
       <input ref={input} type="file" accept=".tar.gz,.tgz,.zip" hidden onChange={(e) => e.target.files?.[0] && load(e.target.files[0])} />
@@ -284,7 +285,7 @@ export function AdvisoriesPage() {
       {d.Pack && packPanel}
       <section className="pn rp-sec" aria-label="Coverage">
         <div className="ph"><h2>What SANset can match</h2><span className="note">Versions it polls, per product</span></div>
-        <table className="fixed adv-tbl">
+        <table className="fixed adv-tbl adv-cov">
           <thead><tr><th>Product</th><th className="r">With a version</th><th className="r">Without</th><th>Note</th></tr></thead>
           <tbody>{d.Coverage.filter((c) => coverageShown(c.Product, pr)).map((c) => <tr key={c.Product}><td>{c.Name}</td><td className="r">{num(c.Known)}</td><td className={`r${c.NoVersion ? " warn" : ""}`}>{num(c.NoVersion)}</td><td className="note">{c.Note}</td></tr>)}</tbody>
         </table>

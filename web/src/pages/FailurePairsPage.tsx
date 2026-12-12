@@ -37,10 +37,18 @@ function elemHref(e: PairElem): string {
   }
 }
 
+/** A part's name as the app writes it: "PowerMax 000197900634 FA-2D" (full label, not a bare serial), and the
+ *  last word ("FA-2D") never broken at its hyphen. */
+function elemText(label: string) {
+  const l = label.replace(/^(\d{9,})(?=\s|$)/, "PowerMax $1");
+  const i = l.lastIndexOf(" ");
+  return i < 0 ? l : <>{l.slice(0, i + 1)}<span style={{ whiteSpace: "nowrap" }}>{l.slice(i + 1)}</span></>;
+}
+
 // Cells use plain anchors: PagedTable routes them.
 function Unit({ e }: { e: PairElem }) {
   const to = elemHref(e);
-  return <>{to ? <a href={href(to)}>{e.Label}</a> : <span>{e.Label}</span>}<span className="sub">{kindLabel[e.Kind] ?? e.Kind}</span></>;
+  return <>{to ? <a href={href(to)}>{elemText(e.Label)}</a> : <span>{elemText(e.Label)}</span>}<span className="sub">{kindLabel[e.Kind] ?? e.Kind}</span></>;
 }
 
 const col = createColumnHelper<FailurePair>();
@@ -71,14 +79,14 @@ function Singles({ es, vms }: { es: PairElem[] | null | undefined; vms: number[]
       {(es ?? []).map((e, i) => {
         const to = elemHref(e);
         const n = vms?.[i];
-        return <li key={e.Kind + e.Value}>{to ? <Link to={to}>{e.Label}</Link> : e.Label}<span className="note"> {kindLabel[e.Kind] ?? e.Kind}{n != null ? ` · cuts ${num(n)} VM${n === 1 ? "" : "s"}` : ""}</span></li>;
+        return <li key={e.Kind + e.Value}>{to ? <Link to={to}>{elemText(e.Label)}</Link> : elemText(e.Label)}<span className="note"> {kindLabel[e.Kind] ?? e.Kind}{n != null ? ` · cuts ${num(n)} VM${n === 1 ? "" : "s"}` : ""}</span></li>;
       })}
     </ul>
   );
 }
 
 function Units({ es }: { es: PairElem[] | null | undefined }) {
-  return <>{(es ?? []).map((e, i) => { const to = elemHref(e); return <span key={e.Kind + e.Value}>{i > 0 && " + "}{to ? <Link to={to}>{e.Label}</Link> : e.Label}</span>; })}</>;
+  return <>{(es ?? []).map((e, i) => { const to = elemHref(e); return <span key={e.Kind + e.Value}>{i > 0 && " + "}{to ? <Link to={to}>{elemText(e.Label)}</Link> : elemText(e.Label)}</span>; })}</>;
 }
 
 /** Per ESXi cluster: hosts one failure from an outage now, and the worst pair. Paged on the server. */

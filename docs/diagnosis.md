@@ -67,6 +67,7 @@ instead of write.
 | FI or host-side port-channel members | MDS `sanset_mds_port_utilization_ratio` of the members (topology `port_channel_members`, or `SwitchPCMembers` of the path) | busiest member against the median of the others: warn at 50 % and 3x, bad at 70 % and 3x |
 | SAN Analytics flows, added | the cached flow set (flows page) | on each of the VM's flows, the other host with the most IOPS to the same array port and its share: bad at 50 % and 5x this host's, when the flow loses time between host and array or the array-side port is at 70 % |
 | Switch ports, timeout discards | MDS `sanset_mds_port_timeout_discards_total` (already stored) | timeout discards in the last hour (sum of plausible 15-minute steps): warn 1, bad 50; the note names the FI or array port on the link |
+| Switch ports, link resets, FEC, DIRL | MDS `sanset_mds_port_link_resets_total`, `_link_failures_total`, `_fec_corrected_total`, `_fec_uncorrected_total` (same counter answers, no new command), `sanset_mds_port_dirl_rate_percent` (`show fpm ingress-rate-limit status` in the 5-minute counter call, only on 8.5(1)+ switches whose config turns DIRL on); on the port and its port-channel members, the worst member named | link resets + failures in the last hour warn 1, bad 2 (warn at most with credit loss on the link); FEC corrected blocks in the last hour against the 7-day hourly median: bad at 1,000 and 10x or any uncorrected, warn at 3x; DIRL lowest rate in the hour, bad under 100 % (now, or lifted since) |
 | SAN Analytics flows, per path | MDS `sanset_mds_path_errors_total`, `_timed_ios_total`, `_ect_us_total{op="write"}`, `_write_host_delay_us_total`, `_write_array_delay_us_total`, `_write_seqs_total` (ITL rows summed per path, already stored), filtered to the VM's switches and its flows' initiator and target FCIDs, 30-minute rates | aborted or failed I/Os per 15 minutes on each flow's path: warn 1, bad 5; write data wait on the host side per write sequence: bad at 1 ms and 50 % of the write completion time when above the array's wait (NX-OS 9.2(2)+, 64G analytics; no row where the switch does not fill it); the array's wait to ask for data, shown |
 
 **I/O size and read share.** The PowerMax group, NetApp LUN and PowerFlex volume steps also show the average
@@ -110,6 +111,9 @@ normal array puts it in the fabric or the host.
 | `pmax-group` | The group alone is slow: snapshots, one hot LUN | the group slow and nothing else; adds "large I/O" when its average I/O is 64 KB or more |
 | `host-over-group` | The group is slow, but more of the VM's time is added before the array (guest, ESXi queue, fabric): host side named first, the group too | the group slow and the VM-minus-array gap bad and larger than the group's latency |
 | `pf-sdc-disconnected` | The VM's host's PowerFlex client (SDC) is disconnected from the MDM: it does I/O on its last map of the data, so after any SDS change (rebuild, rebalance, maintenance) I/O to moved data fails and is retried, and the next change can drop the datastore | VM slow, on a PowerFlex volume of that system, the host's SDC `mdmConnectionState` Disconnected (topology `pflex_sdcs.state`, hourly); first of the PowerFlex rules |
+| `pf-volume-limit` | The volume's mapping sets an IOPS or MB/s limit on the VM's host (mappedSdcInfo limitIops / limitBwInMbps) and the volume runs at it: I/O waits in the host's SDC while PowerFlex is fine (the PowerFlex twin of `pmax-io-limit`) | VM slow, volume latency off normal, volume read + write IOPS or MB/s (15-minute average) at 90 % or more of the host's limit when the volume is mapped to that host alone; mapped to n hosts the total must pass 90 % of n × the limit (past one limit only: warn, "maybe", never the verdict); before `pf-volume` |
+| `pf-rebuild-unthrottled` | A rebuild or rebalance runs while the pool's I/O priority policy for it is `unlimited` (left so after an upgrade, Dell KB 000186547): it takes the disks and SDS network from the VMs | `pf-rebuild` or `pf-rebalance` conditions (volume off normal, pool rebuild or rebalance traffic bad) and the pool's `rebuildIoPriorityPolicy` / `rebalanceIoPriorityPolicy` `unlimited` (topology `pflex_pool_more`, hourly pool list); replaces `pf-rebuild` / `pf-rebalance` (same finding, more precise) |
+| `pf-sds-maintenance` | An SDS of the volume's pool is in instant maintenance: the other SDSs serve its data alone (one copy) and copy its changes back when it returns | VM slow, volume latency off normal, an SDS giving disks to the volume's pool with `maintenanceState` in maintenance and `maintenanceType` not protected (or not sent) (topology `pflex_sds_more`, `pflex_sds_mtype`, hourly Sds list); explains disk, pool load, SDS network, rebalance and rebuild findings |
 | `pf-rebuild` | PowerFlex rebuilding after a failure | volume off normal, pool rebuild traffic bad |
 | `pf-degraded` | PowerFlex pool degraded, rebuild due | volume slow, unprotected data |
 | `pf-rebalance` | PowerFlex rebalancing | volume slow, rebalance traffic bad |
@@ -158,6 +162,9 @@ normal array puts it in the fabric or the host.
 | `fab-timeout-drops` | The switch drops frames on a port of the VM's path after waiting past the drop timeout (500 ms congestion-drop, or no-credit-drop): each one is a SCSI timeout and a retry on the host; on the FI uplink the FI or its hosts are the slow drain, on the array side the array port | timeout discards on a host-side or array-side port: warn at 1 in the last hour, bad at 50; a side effect of slow drain, credit loss or over-utilisation on the path |
 | `fab-path-aborts` | I/Os on one host-to-array path end in an abort (ABTS) or a failed exchange: the host waits out the SCSI timeout and retries | SAN Analytics path errors (aborts + failures) bad at 5 per 15 minutes on one of the VM's flows (30-minute rate); the note says whether the VM's other paths are clean; a side effect of CRC, credit loss, timeout drops, slow drain or FI port errors |
 | `fab-write-host-delay` | Writes wait on the host side: after the array asks for data (XFER_RDY) the host, its HBA or FI takes long to send it, not the array | SAN Analytics write host delay per write sequence at least 1 ms and 50 % of the write completion time, and above the array's own wait; VM slow on writes |
+| `fab-link-reset` | A link of the VM's path re-initialises (OLS, NOS, LRR primitives, link failure, loss of sync or signal): the frames in flight are lost and I/Os abort and retry, but the port is back within a second, so the 5-minute up/down poll never sees it | `sanset_mds_port_link_resets_total` + `_link_failures_total` on a host-side or array-side port or its port-channel members: warn at 1 in the last hour, bad at 2, with no credit loss on that link in the hour (credit-loss recoveries reset the link too: `fab-credit-loss`); a side effect of credit loss, CRC or a degrading optic |
+| `fab-fec-degrading` | On a 32G/64G link FEC corrects far more bit errors than usual, or fails to correct some: the optic or cable is weakening; CRC errors and aborts come next (a risk; the check shows on VMs that are not slow too) | FEC corrected blocks in the last hour at least 1,000 and 10x the port's 7-day hourly median (warn at 3x), or any uncorrected block; not while the link's CRC check is bad (`fab-crc` names it then) |
+| `fab-dirl-active` | DIRL (NX-OS 8.5(1)+) rate-limits a port of the VM's path: with the FIs in NPV mode that is the FI's F port-channel, so every server on that FI slows, not only the slow one; TxWait looks clean because DIRL removed the symptom | the port (or a member) listed by `show fpm ingress-rate-limit status` under 100 % in the last hour (`sanset_mds_port_dirl_rate_percent`), named with its FI and whether it is still limited; a side effect of slow drain on that port |
 | `fab-between` | Time lost between host and array that no port shows: on the ISLs where the path crosses one; with host and array on the same switch (no ISLs, every port-channel to an FI), on the FI uplinks or inside the FI | flows: ECT minus DAL bad |
 | `pmax-few-devices` | A few devices slow while the group average is normal | flows: DAL bad, no group slow; PowerMax LUNs only (a storage group on the path) |
 | `host-psp-not-rr` | The host sends a PowerMax or NetApp LUN's I/O down one path (MRU or FIXED, not Round Robin) ([multipath.md](multipath.md)) | the VM slow, array and fabric fine, a LUN's path policy bad (kuparashit multipath records) |
@@ -179,6 +186,11 @@ normal array puts it in the fabric or the host.
 | `vm-iops-limit` | An IOPS limit on one of the VM's virtual disks (vCenter) holds its I/O back | the VM's IOPS at 90 % or more of a disk's limit (`sanset_vm_disk_iops_limit`); before the queue causes |
 | `host-cpu` | The VM waits for CPU | CPU ready warn or bad |
 | `host-guest` | Inside the host or guest, SAN clean | the VM slow and nothing above |
+| `ocp-node-over-device` | OpenShift PV (PV page, not a VM): the PV is slow on its node while its array object is fine; the time is lost in the node's multipath, HBA or iSCSI NIC, or the fabric (the OpenShift twin of `host-over-group`) | the node's dm-multipath device of the PV waits 10 ms or more and 3x the array object's latency (PowerMax device or group, NetApp LUN or namespace) at 20 IOPS or more (`sanset_ocp_node_dev_await_ms`, node-exporter through the cluster's Thanos, 5 min) |
+| `ocp-path-lost` | OpenShift PV: a node lost some paths to the PV's LUN and runs on the rest; the next failure takes the PV offline | the node reaches the LUN on fewer sd devices than at least 2 other nodes reach the same target ports, gone for 15 minutes (`node_disk_info` ID_PATH, hourly; topology `ocp_node_luns`); named instead of `ocp-node-over-device` on the same node |
+| `ocp-no-multipath` | OpenShift PV: the node uses the PV's LUN through one sd device with no dm-multipath device (multipathd off or `find_multipaths` not `no` on its MachineConfigPool) | 2 or more sd devices of the LUN, no `node_disk_device_mapper_info{uuid="mpath-<wwid>"}`, on a cluster where other nodes have multipath devices (same hourly read) |
+| `ocp-node-fenced` | OpenShift PV: a node holding the PV is fenced (`node.kubernetes.io/out-of-service`, Dell CSM podmon taint); its pods are being force-detached | the node's `spec.taints` (hourly nodes list) and the PV in its `status.volumesAttached` or paths |
+| `ocp-attach-stale` | OpenShift PV: still attached to a node none of its pods runs on; moving the pod can fail with Multi-Attach | the PV in the node's `status.volumesAttached` with no pod of its claim on that node (`spec.nodeName`), for 30 minutes over two reads |
 
 "A group slow" means bad, or off normal and carrying at least half the VM's
 latency. A bad array-side fault (rebuild, slow disk, busy director, queue full)
@@ -232,7 +244,7 @@ fallback when nothing else decides.
    are; `na-cp-time` when a finer CP finding fired; `na-cp-deferred-b2b`
    when real back-to-back CPs did; `host-davg` when the array or fabric is; `fab-between` when a switch or
    FI port is; `pmax-fe-port` when `port-one-of-n` is; `pf-degraded` beside
-   `pf-rebuild`; `fi-fault` beside the uplink finding; `host-peer-outlier`
+   `pf-rebuild`; `pf-rebuild` and `pf-rebalance` beside `pf-rebuild-unthrottled`; `fi-fault` beside the uplink finding; `host-peer-outlier`
    beside `host-wide`. Its evidence joins the precise one.
 3. **Was it there before?** A candidate whose number is no higher than its
    4-week normal (within 20 %) was like that before the VM slowed. It is ruled
@@ -264,6 +276,10 @@ fallback when nothing else decides.
    | `fab-crc`, `fab-credit-loss`, `fab-timeout-drops`, `fab-slow-drain-*`, `fab-overload`, `fi-port-errors` | `fab-path-aborts` | dropped or corrupt frames end in aborted I/Os |
    | `fab-slow-drain-host`, `fab-rxwait-host`, `host-hba-one`, `fi-uplink-busy`, `fi-pc-imbalance`, `fi-uplink-down` | `fab-write-host-delay` | a congested or slow host side sends write data late |
    | `fab-timeout-drops`, `fab-path-aborts`, `fab-write-host-delay` | `host-queue`, `host-kavg`, `host-lun-one`, `port-one-of-n` | I/O retried or waiting in the fabric fills the host's queues |
+   | `fab-credit-loss`, `fab-crc`, `fab-fec-degrading` | `fab-link-reset` | the link is reset to recover from lost credits or bad bits |
+   | `fab-link-reset`, `fab-fec-degrading` | `fab-path-aborts`, `fab-timeout-drops`, `path-dead-events`, `host-scsi-aborts` | frames lost on the link end in aborted I/Os |
+   | `fab-slow-drain-host`, `fab-slow-drain-array` | `fab-dirl-active` | the switch rate-limits the port of the slow device |
+   | `fab-link-reset`, `fab-fec-degrading`, `fab-dirl-active` | `host-queue`, `host-kavg`, `host-lun-one`, `port-one-of-n`, `fab-write-host-delay` | I/O retried or held back on the link fills the host's queues |
    | `na-slow-disk`, `na-disks-busy`, `na-ems-disk`, `na-ems-aggregate` | back-to-back CP, deferred back-to-back, CP time, `na-suspend`, `na-disk`, `na-aggr`, `na-nvlog` | slow disks make CPs late |
    | `na-snapmirror-transfer`, `na-neighbour` | `na-cpu-*`, disks busy, aggregate, node, `na-data`, `na-disk`, every CP finding | the transfer or neighbour loads CPU and disks |
    | `na-lun-load` | node, `na-cpu-*`, aggregate, disks busy, NVLog-full CPs | the LUN's own extra I/O |
@@ -275,6 +291,10 @@ fallback when nothing else decides.
    | `na-aggr-full` | every CP finding, `na-aggr`, disks busy, `na-suspend`, `na-disk` | with little free space each CP reads before it writes and runs long |
    | `pmax-srp-full` | write pending, WP limit, group WP, pool | writes wait for space allocation and pile up in cache |
    | `pf-sdc-disconnected` | `pf-sds-network`, `pf-pool-load`, `host-queue`, `host-kavg` | I/O sent on a stale map fails and is retried |
+   | `ocp-path-lost`, `ocp-no-multipath`, `ocp-node-fenced` | `ocp-node-over-device` on the same node | the node's I/O to the PV runs on fewer paths, or none (PV page) |
+   | `pf-volume-limit` | `host-queue`, `host-kavg`, `host-wide`, `host-lun-one`, `host-davg` | I/O held back at the cap waits in the host's queues |
+   | `pf-rebuild-unthrottled` | `pf-disk`, `pf-pool-load`, `pf-sds-network`, `pf-degraded` | the unthrottled rebuild keeps the disks and SDS network busy |
+   | `pf-sds-maintenance` | `pf-disk`, `pf-pool-load`, `pf-sds-network`, `pf-rebalance`, `pf-rebuild`, `pf-degraded`, `pf-rebuild-unthrottled` | the SDSs left carry the data of the one in maintenance |
    | `pf-rebuild`, `pf-degraded`, `pf-rebalance` | `pf-disk`, `pf-pool-load`, `pf-sds-network` | rebuild traffic uses the disks and SDS network |
    | `fab-crc` | `fab-credit-loss`, `path-dead-events` | bit errors lose frames and credits |
    | any fabric or FI fault | `host-queue`, `host-kavg`, `host-lun-one`, `host-hba-one`, `port-one-of-n` | I/O waiting in the fabric fills the host's queues |
@@ -390,6 +410,13 @@ signal), and SnapVX copy cost (Unisphere has no performance number for it: the s
   writes are mirrored SDS to SDS and reads are not, so slow writes with normal
   reads point at the SDS-to-SDS network
   ([KB 000223654](https://www.dell.com/support/kbdoc/en-ie/000223654/powerflex-write-performance-issues)).
+  Per-SDC volume limits (`pf-volume-limit`: goscaleio `MappedSdcInfo` limitIops / limitBwInMbps,
+  [Dell Terraform docs](https://dell.github.io/terraform-docs/docs/storage/platforms/powerflex/product_guide/resources/sdc_volumes_mapping/));
+  rebuild/rebalance I/O priority left at unlimited after upgrades (`pf-rebuild-unthrottled`,
+  [KB 000186547](https://www.dell.com/support/kbdoc/en-qa/000186547/powerflex-performance-settings-that-should-be-set-before-and-after-rcm-upgrades));
+  instant vs protected maintenance (`pf-sds-maintenance`,
+  [Dell infohub](https://www.dell.com/en-us/infohub/articles/dell-powerflex-maintenance-modes)).
+  Research notes: docs/research/kb-2026-12-12/dell.md (candidates 3 to 5).
 - ONTAP: every delay center and what it means
   ([NetApp KB](https://kb.netapp.com/on-prem/ontap/Perf/Perf-KBs/What_are_the_Delay_Centers_from_different_performance_monitoring_tools)),
   QoS limits ([KB](https://kb.netapp.com/on-prem/ontap/Perf/Perf-KBs/QoS_Limits_causing_high_volume_latency)),
@@ -417,6 +444,16 @@ signal), and SnapVX copy cost (Unisphere has no performance number for it: the s
   normal DAL and a high host delay is not the array
   ([Cisco blog](https://blogs.cisco.com/datacenter/cisco-mds-64g-san-analytics-architecture-evolution),
   [BRKDCN-3645](https://www.ciscolive.com/c/dam/r/ciscolive/global-event/docs/2023/pdf/BRKDCN-3645.pdf)).
+  Link resets (OLS, NOS, LRR) lose the frames in flight and are counted in `show interface counters detailed`; Cisco's
+  sample alerts on link resets and link, sync and signal loss rising
+  ([Cisco white paper](https://cisco.com/c/en/us/td/docs/dcn/whitepapers/monitoring-and-alerting-in-san-fabric-with-mds9000-and-ndfc.html),
+  [MDS congestion counters](https://www.cisco.com/c/en/us/support/docs/storage-networking/mds-9000-nx-os-san-os-software/226524-understanding-mds-congestion-counters.html)).
+  On 32G/64G links FEC corrections rise before CRC errors
+  ([SFP troubleshooting](https://www.cisco.com/c/en/us/support/docs/storage-networking/mds-9000-fabricware-software/212910-troubleshoot-small-form-factor-pluggable.html)).
+  DIRL (8.5(1)+) rate-limits a port it judges congested, the whole port, so on an FI uplink every host behind it
+  ([NX-API fpm](https://developer.cisco.com/cisco-mds-9000-series-nx-api-reference/latest/fpm),
+  [Cisco blog](https://blogs.cisco.com/datacenter/san-congestion-innovation-with-cisco-dirl/)).
+  Research notes: cisco.md 3, 5, 9 of 2026-12-12 (docs/research/kb-2026-12-12/cisco.md).
 - ESXi: DAVG (device), KAVG and QAVG (queued in the kernel), queue depth
   ([Broadcom KB 1008205](https://knowledge.broadcom.com/external/article?legacyId=1008205)).
 - VM configuration (research notes vmware.md 1, 4, 5, 11 and crosslayer.md 4, 5 of 2026-12-12): snapshots
@@ -432,6 +469,14 @@ signal), and SnapVX copy cost (Unisphere has no performance number for it: the s
   [KB 343252](https://knowledge.broadcom.com/external/article/343252/space-utilization-on-thinprovisioned-dev.html)),
   ATS heartbeat miscompares ([KB 326437](https://knowledge.broadcom.com/external/article/326437/esxi-host-loses-connectivity-to-a-vmfs-d.html)),
   reservation conflicts ([KB 323126](https://knowledge.broadcom.com/external/article/323126/resolving-scsi-reservation-conflicts.html)).
+- OpenShift PVs (`ocp-*`, [research/kb-2026-12-12/ocp.md](research/kb-2026-12-12/ocp.md) #1, #2, #3, #5, #13): node-side
+  diskstats and udev ids from node-exporter ([diskstats_linux.go](https://github.com/prometheus/node_exporter/blob/master/collector/diskstats_linux.go)),
+  DM-MPIO on RHCOS required by Dell CSM and Trident ([CSM PowerMax prerequisites](https://dell.github.io/csm-docs/docs/getting-started/installation/openshift/powermax/prerequisite),
+  [Trident worker node prep](https://docs.netapp.com/us-en/trident/trident-use/worker-node-prep.html)),
+  [multipath troubleshooting](https://docs.redhat.com/en/documentation/Red_Hat_Enterprise_Linux/8/html/configuring_device_mapper_multipath/troubleshooting-dm-multipath),
+  stale attachments and force detach ([Red Hat 3568581](https://access.redhat.com/node/3568581),
+  [Trident force detach](https://docs.netapp.com/us-en/trident/trident-reco/force-detach.html)),
+  fencing taints ([CSM resiliency](https://dell.github.io/csm-docs/v2/resiliency/design)).
 
 ## Inside the 5 minutes (VM page chart)
 Aria gives a VM 5-minute averages, and an average hides a 20-second stall. The VM page's disk chart (latency, IOPS,
@@ -509,7 +554,18 @@ step = the source's resolution when the range is 6 h or less. Each device is a c
   lists it). No new call: the host stats queries stay at 100 hosts each (13 per Aria at site scale, with or without the key).
 - MDS: `sanset_mds_port_rxwait_total` (already pulled; NX-OS 9.3(2)+ on 64G ports, 9.4(5) in plain show interface, absent on
   8.x), member port utilisation of port-channels, and SAN Analytics per-initiator IOPS from the flows set (no new query to a switch).
+- MDS link causes (round 2, new fields and one command): `sanset_mds_port_link_resets_total` (OLS + NOS + LRR in and
+  out), `_link_failures_total` (link failures, loss of sync, loss of signal), `_fec_corrected_total`,
+  `_fec_uncorrected_total`, all from the counter answers already read every 5 minutes (keys matched loosely per release:
+  `sanset probe` lists them; site capture still needed), and `sanset_mds_port_dirl_rate_percent` /
+  `sanset_mds_dirl_limited_ports` from `show fpm ingress-rate-limit status`, joined into the 5-minute counter call only
+  on switches at NX-OS 8.5(1)+ whose newest config copy turns DIRL on (docs/mds.md, "DIRL state").
 - PowerFlex: pool rebuild, rebalance and degraded capacity, and per-SDS disk write latency (devices and SDSs read hourly).
+- PowerFlex settings and maintenance (`diagnose_pflex_risk.go`): the mapping limits of the VM's volumes on its host
+  (topology `pflex_maps.limit_iops` / `limit_mbps` via `PFLimitsOnHost`, hourly Volume list), the pools' `rebuildIoPriorityPolicy` and
+  `rebalanceIoPriorityPolicy` (`pflex_pool_more`, same hourly pool list), the pools' SDSs with `maintenanceState` and
+  `maintenanceType` (`pflex_sds_more`, `pflex_sds_mtype`, same hourly Sds list): two SQLite reads; one query
+  (`sanset_powerflex_volume_{read,write}_bytes_per_second`, 15-minute average) only when a mapping has a limit.
 - Unisphere StorageGroup `HostMBs`, `HostReads`, `HostWrites` and Harvest `lun_read_ops`, `lun_write_ops`,
   `lun_read_data`, `lun_write_data` (I/O size): site assumptions, in the probe's field check. When a name differs,
   the size or read share is not shown.
@@ -550,6 +606,19 @@ step = the source's resolution when the range is 6 h or less. Each device is a c
   list, Harvest `health_ha_alerts` on ntap-01-01), `ontap-aggr-full` (aggr1_01 at 93 %), `unisphere-srp-full` (the
   first array's SRP_1 at 96 %), `powerflex-sdc-disconnected` (the first ESXi SDC of the first system); the state only,
   so combine them with `-day bad` for slow VMs there.
+  sansim fault modes for the PowerFlex settings causes (internal/sim/dellrisk.go): `powerflex-volume-limit` (system 0's
+  volume 1: every mapping limitIops 1000, the volume at 97 % of 1000 x its mappings, 8 ms), `powerflex-rebuild-unthrottled`
+  (the bad day's rebuilding 4.x system: rebuild policy unlimited; with `-day bad`), `powerflex-sds-maintenance`
+  (system 0's SDS in maintenance in instant maintenance; with `-day bad`), and for the checks `powerflex-rebuild-disabled`
+  and `unisphere-metro-bias` (internal/sim/metro.go).
+
+- OpenShift PV page (`internal/api/diagnose_ocp.go`, docs/openshift.md "Node paths and latency"): topology
+  `ocp_node_luns`, `ocp_node_attached`, `ocp_node_fenced` (one SQLite read each, filtered to the PV and its
+  cluster) and, per device of the PV under multipath, two queries `last_over_time(sanset_ocp_node_dev_await_ms|_iops
+  {instance=<cluster>,naa=<device>}[15m])`. The array side is the page's own latency numbers. Site assumptions:
+  node-exporter's `instance` label is the node name (or a `node` label is set), and it sees /run/udev (serial and
+  path labels). sansim fault modes (internal/sim/faults_ocp_nodes.go, on ocp-1): `ocp-node-over-device`,
+  `ocp-path-lost`, `ocp-no-multipath`, `ocp-node-fenced`, `ocp-attach-stale`.
 
 ## Demo VMs (`internal/demo`)
 
@@ -594,10 +663,17 @@ slow-drain host's VM.
 | na-aggr-full | `na-aggr-full`: aggr1_33 (ntap-01-33) 93 % full, the volume's time in WAFL suspends (`na-suspend` a side effect) |
 | pmax-srp-full | `pmax-srp-full`: its array's SRP at 96 %, group writes slow, reads normal |
 | pf-sdc-disconnected | `pf-sdc-disconnected`: its host's SDC Disconnected, its PowerFlex volume slow |
+| pf-volume-limit | `pf-volume-limit`: its volume's mapping caps its host at the volume's usual IOPS, the volume runs at it (the pf-volume case's host now has room) |
+| pf-rebuild-unthrottled | `pf-rebuild-unthrottled`: its pool rebuilds at 220 MB/s with rebuild I/O priority `unlimited` |
+| pf-sds-maintenance | `pf-sds-maintenance`: an SDS of its pool (PD-M) in instant maintenance, its volume slow |
 | fab-timeout-drops | `fab-timeout-drops`: 60 timeout discards an hour on the host's fabric A switch port (toward its FI), no TxWait |
 | fab-path-aborts | `fab-path-aborts`: 18 aborted I/Os per 15 minutes on its fabric A HBA's first path, its other paths clean |
 | fab-write-host-delay | `fab-write-host-delay`: on one fabric A path the host takes 4.5 ms to send write data after XFER_RDY; the path loses 5 ms outside the array |
+| fab-dirl-active | `fab-dirl-active`: DIRL holds the host's FI port-channel (fabric A) at 40 %, TxWait clean; a UCS domain of its own (two more domains are kept in the full estate) |
+| fab-link-reset | `fab-link-reset`: one member of the host's FI port-channel re-initialises 6 times an hour, no credit loss, no CRC |
+| fab-fec-degrading | `fab-fec-degrading`: one member of the host's FI port-channel corrects 24,000 FEC blocks an hour against a usual 600 and fails 3, no CRC |
 | host-scsi-aborts, host-thinprov-space, host-vmfs-heartbeat, host-reservation-conflict | the ESXi log causes, each on a host of its own (cases_esxlog.go) |
+| ocp-node-over-device, ocp-path-lost, ocp-no-multipath, ocp-node-fenced, ocp-attach-stale | not VMs: one PowerMax PV each on ocp-prod-01, on workers 21, 22, 23, 24 and 20 that no other PV uses (`Estate.PVScenarios`, cases_ocp.go; its PV page names the cause, TestDemoPVDiagnosis): 18 ms on the node with the array under 1 ms; 2 of 4 paths; 4 sd devices, no multipath; out-of-service taint; still attached to worker-20 for 2 hours while its pod runs on worker-03 |
 | &lt;code&gt; | every other code in the table above, with the same key |
 | combo-xcopy-feq | cause `pmax-xcopy`; side effect `pmax-fe-queue` (FE director queues fill 8 min after the copies start) |
 | combo-drives | cause `pmax-drives`; side effects `pmax-be-director` (+6 min), `pmax-write-pending` (+10 min) |

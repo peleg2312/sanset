@@ -48,6 +48,8 @@ type RDFGroup struct {
 	Mode         string // Synchronous, Asynchronous, Adaptive Copy, Active (Metro)
 	Devices      int
 	Async, Metro bool
+	// Witness: the group's SRDF/Metro witness fields (metro.go); nil = not sent.
+	Witness *MetroWitness
 }
 
 // SGRDF is one storage group's SRDF state in one RDF group.
@@ -374,6 +376,7 @@ func parseRDFGroup(n int, o map[string]json.RawMessage) RDFGroup {
 	if strings.Contains(strings.ToLower(g.Mode), "async") {
 		g.Async = true
 	}
+	g.Witness = parseWitness(o) // same answer, extra fields (metro.go)
 	return g
 }
 

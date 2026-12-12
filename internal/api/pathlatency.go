@@ -80,6 +80,7 @@ type PathLatencyResult struct {
 	Imbalanced int
 	Wanted     int    // paths of the object (VM, host, device) the topology knows
 	Covered    int    // of those, paths with analytics numbers
+	Measured   int    // every path with numbers in the window (the estate list: 0 means none measured, not none slow)
 	Note       string `json:",omitempty"`
 	Errors     []string
 	// Disks: for a VM or a device, each LUN and how much of it the numbers
@@ -144,6 +145,7 @@ func (s *Server) PathLatency(ctx context.Context, t *topology.Snapshot, q PathQu
 		return nil, err
 	}
 	res.Errors = append(res.Errors, set.errs...)
+	res.Measured = len(set.paths)
 	var idx []int
 	var wantInit map[string]bool
 	switch {

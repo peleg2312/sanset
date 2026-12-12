@@ -933,7 +933,7 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 			r, err := col.Cycle(ctx, now)
 			r.Pull.Progress = failedProgress(r.Pull.Progress, err)
 			// PVC fullness is read every 15 minutes: re-emitted until the next read.
-			return c.store(ctx, nil, append(r.State, r.Perf...), r.Pull, err, func() {
+			return c.store(ctx, nil, append(append(r.State, r.Perf...), r.NodeLat...), r.Pull, err, func() {
 				c.lv.ObserveStateFor(r.Perf, 3*ocp.PVCStatsEvery)
 			})
 		}, nil, nil

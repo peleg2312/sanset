@@ -308,7 +308,7 @@ export function TierEditor({ pts, fill: fillIn, onCommit, onFill, onReset, range
         <span className="qs-ed-act">
           <span className="seg sm" role="group" aria-label="Tiers">
             <button type="button" disabled={lim.length <= 1} onClick={() => commit(lim.slice(0, -1))} aria-label="Remove the top tier">−</button>
-            <button type="button" disabled aria-label="Tiers">{lim.length} tiers</button>
+            <button type="button" disabled aria-label="Tiers">{lim.length} tier{lim.length === 1 ? "" : "s"}</button>
             <button type="button" disabled={lim.length >= 6} onClick={() => commit([...lim, niceNear(lim[lim.length - 1] * 2.5)])} aria-label="Add a tier on top">+</button>
           </span>
           <label className="qs-chk"><input type="checkbox" checked={round} onChange={(e) => setRound(e.target.checked)} /> Round numbers</label>

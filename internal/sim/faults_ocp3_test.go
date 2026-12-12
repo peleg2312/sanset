@@ -108,8 +108,9 @@ func TestOCPFaultAPF(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 	// 1 class + 3 PV + 3 pod pages + 1 node list (hourly, PR 320), plus one
-	// retry per 429: at most ~12 calls.
-	if n := ocpAPFCalls.Load() - before; n > 13 || r.Pull.Calls > 13 {
+	// retry per 429: at most ~12 calls; plus the two node-exporter Thanos
+	// queries (node paths hourly, node latency every cycle; kb causes round 2).
+	if n := ocpAPFCalls.Load() - before; n > 13 || r.Pull.Calls > 15 {
 		t.Errorf("%d calls (%d counted by the fake)", r.Pull.Calls, n)
 	}
 }

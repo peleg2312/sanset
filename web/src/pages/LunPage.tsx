@@ -167,7 +167,7 @@ function why(ls: Layer[], h: DeviceHealth, dev: string, blind = blindPractice())
   }
   const rest = ls.filter((l) => l !== cause && l.st === "ok").map((l) => l.name.toLowerCase());
   const also = ls.filter((l) => l !== cause && l.st === "crit");
-  const tail = also.length ? ` Also off, not the cause: ${also.map((l) => `${l.name.toLowerCase()} (${l.brief ?? l.note ?? l.now})`).join(", ")}.` : "";
+  const tail = also.length ? ` Also off, not the cause: ${also.map((l) => `${/^(PowerMax|PowerFlex|NetApp)/.test(l.name) ? l.name : l.name.toLowerCase()} (${l.brief ?? l.note ?? l.now})`).join(", ")}.` : "";
   if (cause.name === "Storage group") {
     return `Storage group ${cause.where.replace(" (Unisphere)", "")} writes at ${cause.now} (${normalPhrase(cause.normal)}). ${dev} is in it. ${rest.length ? `${cap(rest.map((r) => (r === "guest and host" ? "hosts" : r)).join(" and "))} ${rest.length > 1 || rest[0] === "guest and host" ? "are" : "is"} normal: check the array, its other writers and write cache.` : "Check the array: its other writers and write cache."}${tail}`;
   }
@@ -444,6 +444,8 @@ function LunPageNow() {
   const ls = h ? layers(h, platform) : [];
   const vl = volLayer(h, platform);
   const g = (platform === "powermax" ? vl : undefined) ?? [...(h?.Groups ?? [])].sort((a, b) => (b.Now ?? 0) - (a.Now ?? 0))[0] ?? vl;
+  // The spark below the layer table is the storage group's (g0): its normal, not the device's own.
+  const grpNormal = (h?.Groups ?? []).find((x) => x.Name === g0)?.Normal ?? (g && g !== vl ? g.Normal : null);
   const gWord = vl && g === vl ? (platform === "netapp" ? "LUN" : platform === "powermax" ? "Device" : "Volume") : "Group";
   // Nothing in VMware or OpenShift uses it, yet I/O is seen: a user SANset does not see. Never "Unused" then (review F28).
   const ioState = unusedState(d.Kind, g ? g.IOPS : ps.data?.IOPS, g && g !== vl ? "group" : "lun");
@@ -516,7 +518,7 @@ function LunPageNow() {
     what: ds.length ? `Datastore ${refName(ds[0])}` : pvcs.length ? `OpenShift volume ${pvcs[0].Claim || pvcs[0].PV}${pvcs.length > 1 ? ` (+${pvcs.length - 1})` : ""}` : pf ? `Volume ${pf.Name}` : `LUN ${dev}`,
     pending: hq.isPending,
     cause: cause?.name, causeWhere: cause?.where.replace(/ \(.*\)$/, ""),
-    store: g ? { now: g.Now, normal: g.Normal, st: gst, word: gWord === "Group" ? "Its storage group" : gWord === "LUN" ? "The NetApp LUN" : gWord === "Device" ? "The device" : "The volume" }
+    store: g ? { now: g.Now, normal: g.Normal, st: gst, word: gWord === "Group" ? "Its storage group" : gWord === "LUN" ? "The NetApp LUN" : gWord === "Device" ? "The LUN" : "The volume" }
       : ps.data?.Write != null ? { now: ps.data.Write, normal: pNorm, st: pst, word: "The volume" } : undefined,
     vms: h ? { now: vNow, normal: vNorm, st: vst } : undefined,
     fabric: fab ? { st: fab.st, text: fab.brief ? cap(fab.brief) : `Busiest port ${fab.util ?? fab.now} busy, no errors` } : undefined,
@@ -614,7 +616,7 @@ function LunPageNow() {
           </div>
           {gs.data?.Spark?.length ? (
             <div className="lun-trend">
-              <small className="note">Group write, last 24 h{g.Normal != null ? `, normal ${ms(g.Normal)}` : ""}</small>
+              <small className="note">Group write, last 24 h{grpNormal != null ? `, normal ${ms(grpNormal)}` : ""}</small>
               <Spark points={gs.data.Spark} state={gst} w={1100} h={44} />
             </div>
           ) : null}
