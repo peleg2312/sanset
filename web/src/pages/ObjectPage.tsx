@@ -6,6 +6,7 @@ import { Link, useLocation, useParams } from "react-router-dom";
 import { useUrlState } from "../components/urlState";
 import { useQuery } from "@tanstack/react-query";
 import uPlot from "uplot";
+import { UPlot24 } from "../uplot24";
 import { hoverTip } from "../components/hoverTip";
 import { api, num, serialsShort, type DefMarker, type ObjCapacity, type ObjCell, type ObjMetric, type ObjPageResp, type ObjSeriesSet, type ObjTable } from "../api";
 import { Failed, Loading } from "../components/Status";
@@ -127,7 +128,7 @@ function Chart({ ms, title, defs = [], win }: { ms: ObjMetric[]; title: string; 
     const series: uPlot.Series[] = [{}];
     ms.forEach((m, i) => series.push({ label: m.Label, stroke: COLORS[i % COLORS.length], width: 1.5, value: (_u, v) => fmtObj(v, unit) }));
     ms.filter((m) => m.Limit).forEach((m) => series.push({ label: `${m.LimitLabel ?? "limit"}`, stroke: "#b4350f", dash: [6, 4], width: 1, value: (_u, v) => fmtObj(v, unit) }));
-    const u = new uPlot({
+    const u = new UPlot24({
       width: el.clientWidth || 600, height: 170, series,
       axes: [xAxis24, { size: fitAxis(56), values: (_u, vs) => vs.map((v) => axisVal(v, unit)), ...countAxis(unit) }],
       legend: { live: true }, cursor: { drag: { x: false, y: false } }, plugins: [defMarkPlugin(marks)],
@@ -231,7 +232,7 @@ function TotalChart({ ms, title, win, marks = [] }: { ms: ObjMetric[]; title: st
     const bands: uPlot.Band[] = data.banded.map(({ i }, k) => ({ series: [bandBase + 2 * k, bandBase + 2 * k + 1], fill: TOTAL_COLORS[i % TOTAL_COLORS.length] + "1f" }));
     const lo = Math.min(0, ...ms.map((m) => m.NormalLo ?? 0));
     const hiData = Math.max(...ms.map((m) => Math.max(m.NormalHi ?? 0, m.Limit && m.Limit < 3 * (m.Peak ?? 0) ? m.Limit : 0, m.Peak ?? 0)));
-    const u = new uPlot({
+    const u = new UPlot24({
       width: el.clientWidth || 400, height: 150, series, bands, legend: { show: false },
       axes: [xAxis24, { size: fitAxis(56), values: (_u, vs) => vs.map((v) => axisVal(v, unit)), ...countAxis(unit) }],
       cursor: { drag: { x: false, y: false } }, plugins: [markPlugin(marks)],
@@ -291,7 +292,7 @@ export function CapacityPanel({ c }: { c: ObjCapacity }) {
       for (let d = 7; d <= days; d += 7) { ts.push(last[0] + d * 86400); used.push(null); ahead.push(Math.min(c.Size, last[1] + c.PerDay * d)); }
     }
     const size = ts.map(() => c.Size);
-    const u = new uPlot({
+    const u = new UPlot24({
       width: el.clientWidth || 400, height: 150, legend: { show: false },
       series: [{}, { label: "used", stroke: "#4b3a9c", width: 1.75, fill: "#4b3a9c18" }, { label: "trend", stroke: "#4b3a9c", dash: [4, 4], width: 1.25 }, { label: "size", stroke: "#b4350f", dash: [6, 4], width: 1 }],
       axes: [xAxis24, { size: fitAxis(56), values: (_u, vs) => vs.map((v) => fmtObj(v, "bytes")) }],
@@ -540,7 +541,7 @@ export function MemberChart({ set, win }: { set: ObjSeriesSet; win?: [number, nu
     const el = ref.current;
     const series: uPlot.Series[] = [{}];
     lines.forEach((l, i) => series.push({ label: l.Name, stroke: color(i), width: i < 5 ? 2 : 1, value: (_u, v) => fmtObj(v, set.Unit) }));
-    const u = new uPlot({
+    const u = new UPlot24({
       width: el.clientWidth || 600, height: 160, series, legend: { show: false },
       axes: [xAxis24, { size: fitAxis(56), values: (_u, vs) => vs.map((v) => axisVal(v, set.Unit)) }],
       cursor: { drag: { x: false, y: false }, focus: { prox: 16 } }, focus: { alpha: 0.25 },

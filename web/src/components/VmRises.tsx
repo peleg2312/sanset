@@ -4,6 +4,7 @@
 import "uplot/dist/uPlot.min.css";
 import { useEffect, useRef } from "react";
 import uPlot from "uplot";
+import { UPlot24 } from "../uplot24";
 import { hoverTip } from "./hoverTip";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -50,7 +51,7 @@ function Chart({ t, win }: { t: NonNullable<Resp["Timeline"]>; win: string }) {
     if (x.length < 2) return;
     const align = (pts: [number, number][]) => { const m = new Map(pts); return x.map((k) => m.get(k) ?? null); };
     const since = t.Since;
-    const plot = new uPlot({
+    const plot = new UPlot24({
       width: el.current.clientWidth, height: 130, legend: { show: false }, cursor: { points: { size: 5 } },
       plugins: [hoverTip({ fmt: (v, i) => (i === 1 ? `${v.toFixed(v < 10 ? 1 : 0)} ms` : v >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${Math.round(v)}`), time: hhmm })],
       series: [{}, { label: "Latency", stroke: LAT, width: 2, points: { show: false } }, { label: t.LoadName || "Load", stroke: LOAD, width: 1.5, scale: "load", points: { show: false } },

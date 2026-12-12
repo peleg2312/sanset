@@ -3,6 +3,7 @@ import "./capgraphs.css";
 import "uplot/dist/uPlot.min.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import uPlot from "uplot";
+import { UPlot24 } from "../uplot24";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api, arrayLabel, bytes, fmtDateTime, fmtDayMonth, num, qs } from "../api";
@@ -99,7 +100,7 @@ function LineChart({ t, lines, fmt, height, y0, label, span, step }: {
   useEffect(() => {
     if (!el.current || t.length < 2 || !lines.length) return;
     const box = el.current;
-    const plot = new uPlot({
+    const plot = new UPlot24({
       width: box.clientWidth || 600, height,
       legend: { show: false },
       cursor: { points: { size: 6 }, drag: { x: false, y: false } },
@@ -125,7 +126,7 @@ function ChangeBars({ rows, span, label }: { rows: [number, number][]; span: num
     const up = rows.map((r) => (r[1] >= 0 ? r[1] : null));
     const down = rows.map((r) => (r[1] < 0 ? r[1] : null));
     const bars = uPlot.paths.bars!({ size: [0.7, 24], gap: 2, radius: 0.15 });
-    const plot = new uPlot({
+    const plot = new UPlot24({
       width: box.clientWidth || 400, height: h, legend: { show: false },
       cursor: { points: { show: false }, drag: { x: false, y: false } },
       series: [{}, { label: "Grew", fill: "#463c55", stroke: "#463c55", width: 0, paths: bars, points: { show: false } },

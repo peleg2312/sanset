@@ -1,6 +1,7 @@
 import "uplot/dist/uPlot.min.css";
 import { useEffect, useMemo, useRef } from "react";
 import uPlot from "uplot";
+import { UPlot24 } from "../uplot24";
 import { hoverTip } from "../components/hoverTip";
 import { bytes, type Pool } from "../api";
 import { fmtDayMonth } from "../format";
@@ -31,7 +32,7 @@ export function EstateTrend({ pools, win }: { pools: Pool[]; win: string }) {
       ahead[ahead.length - 1] = u0;
       for (let k = 7; k <= 90; k += 7) { ts.push(t0 + k * 86400); total.push(null); lines.forEach((l) => l.push(null)); ahead.push(Math.min(size, u0 + perDay * k)); }
     }
-    const u = new uPlot({
+    const u = new UPlot24({
       width: el.clientWidth || 600, height: 180,
       series: [{}, { label: "Estate used", stroke: "#1e1b2e", width: 2, fill: "#1e1b2e10", value: (_u, v) => (v == null ? "–" : bytes(v)) },
         ...plats.map(([, l, c]) => ({ label: l, stroke: c, width: 1.5, value: (_u: uPlot, v: number | null) => (v == null ? "–" : bytes(v)) })),

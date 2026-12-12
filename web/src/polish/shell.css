@@ -155,3 +155,10 @@ html { scrollbar-color: #d3c6b5 transparent; }
 .top .search input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
 .top .help-pick { text-decoration: none; }
 .top .help-pick .ic { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+
+/* Header freshness: one calm dot instead of the "Read-only · inventory · updated" line (times on hover/focus). */
+.top .meta .fresh-dot { display: inline-flex; align-items: center; gap: 8px; padding: 6px; border-radius: 999px; outline-offset: 2px; }
+.top .meta .fresh-dot > i { display: block; width: 8px; height: 8px; border-radius: 50%; background: #b9b0c9; box-shadow: 0 0 0 3px rgba(185, 176, 201, .18); }
+.top .meta .fresh-dot.late > i { background: #f0b45a; box-shadow: 0 0 0 3px rgba(240, 180, 90, .22); }
+.top .meta .fresh-dot:focus-visible { outline: 2px solid #f0b45a; }
+@media (forced-colors: active) { .top .meta .fresh-dot > i { background: CanvasText; } .top .meta .fresh-dot.late > i { background: Highlight; } }

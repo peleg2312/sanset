@@ -266,13 +266,24 @@ export function Layout() {
         <SearchBox />
         <SitePicker />
         <div className="meta">
-          <span className={`asof${ageH > 2 ? " old" : ""}`} title={`Read-only${built ? `. Topology built ${fmtDateTime(built)}` : ""}${updated > 0 ? `. Pages updated ${fmtTime(updated)}` : ""}`}>
-            {built && ageH > 2 ? `Data ${Math.floor(ageH)} h old` : <span className="asof-t"><span className="ro">Read-only{built ? " · " : ""}</span>{built ? `inventory ${fmtTime(built)}` : ""}</span>}
-            {updated > 0 && <span className="upd" title="Pages update on their own about once a minute while open, and when you come back to the tab"> · updated {fmtTime(updated)}</span>}
-            {built && ageH > 2 && <span className="sr-only"> (built {fmtDateTime(built)})</span>}
-            {!online ? <span className="down" role="status" title="This computer has no network. Pages update when it is back.">Offline</span>
-              : sum.isError && <span className="down" role="status" title={String(sum.error)}>{noSnap ? "No topology yet" : "API not answering"}</span>}
-          </span>
+          {/* One calm dot, no text (Gilad 2026-12-12: the "Read-only · inventory · updated" line was too much). Neutral while
+              fresh, amber when the inventory is over 2 h old or a source is stale; times and read-only on hover or focus. */}
+          {(() => {
+            const late = (built && ageH > 2) || stale.length > 0;
+            const tip = [
+              "Read-only: SANset never changes a source system.",
+              built ? `Inventory built ${fmtDateTime(built)}${ageH > 2 ? ` (${Math.floor(ageH)} h old)` : ""}.` : "No inventory built yet.",
+              updated > 0 ? `Pages updated ${fmtTime(updated)}; they update on their own about once a minute.` : "",
+              stale.length > 0 ? `${stale.length === 1 ? "1 source is" : `${stale.length} sources are`} late.` : "",
+            ].filter(Boolean).join("\n");
+            return (
+              <span className={`asof fresh-dot${late ? " late" : ""}`} tabIndex={0} role="img" aria-label={tip} title={tip}>
+                <i aria-hidden="true" />
+                {!online ? <span className="down" role="status" title="This computer has no network. Pages update when it is back.">Offline</span>
+                  : sum.isError && <span className="down" role="status" title={String(sum.error)}>{noSnap ? "No topology yet" : "API not answering"}</span>}
+              </span>
+            );
+          })()}
           {stale.length > 0 && (
             <Link className="stale-badge" to="/sources?status=stale" title={staleLines(fresh.data, { types: stale.map((s) => s.Type) }).map((l) => `${l.text}. ${l.detail}`).join("\n")}>
               {stale.length === 1 ? `${srcName(stale[0].Name)} stale` : `${stale.length} sources stale`}
