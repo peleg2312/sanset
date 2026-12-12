@@ -244,6 +244,8 @@ type Collector struct {
 	cmdTime map[string]time.Duration
 	// itl: the per initiator-target-LUN read's state (itl.go).
 	itl *ITLState
+	// dirl: DIRL rate limits, asked in the counter call where configured (dirl.go).
+	dirl dirlState
 }
 
 // HealthUnreadKind: the source problem kind that says why a switch's health
@@ -437,6 +439,13 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 		cmds = append(cmds, c)
 	}
+	// DIRL state rides with the counters (dirl.go): only on a release that
+	// has DIRL and a switch whose config turns it on.
+	askDIRL := col.dirlWanted(now)
+	if askDIRL {
+		cmds = append(cmds, cmdDIRL)
+	}
+	counterCmds := append(append([]string(nil), src.MDS.CounterCommands...), cmdDIRL)
 	// An inventory round a slow switch could not finish before the cycle
 	// deadline continues with the commands not read yet.
 	cont := len(col.invPend) > 0
@@ -478,19 +487,32 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	if textIf {
 		ifTxt, ifTxtAt, ifTxtErr = col.ifaceText(ctx, ifCmd)
 	}
-	nc := countersIn(cmds, src.MDS.CounterCommands)
+	nc := countersIn(cmds, counterCmds)
 	var outs []Output
 	var left []string // inventory commands carried over to the next cycle
 	var err error
-	switch {
-	case len(cmds) == 0:
-	case wantInv && col.c.Slow():
-		// A slow switch splits every call into one command each. Counters
-		// go in their own call first: a cycle deadline hit during a slow
-		// inventory command must not throw away counters already read.
-		outs, left, err = col.showSplit(ctx, cmds, nc)
-	default:
-		outs, err = col.c.Show(ctx, cmds...)
+	ask := func() {
+		switch {
+		case len(cmds) == 0:
+		case wantInv && col.c.Slow():
+			// A slow switch splits every call into one command each. Counters
+			// go in their own call first: a cycle deadline hit during a slow
+			// inventory command must not throw away counters already read.
+			outs, left, err = col.showSplit(ctx, cmds, nc)
+		default:
+			outs, err = col.c.Show(ctx, cmds...)
+		}
+	}
+	ask()
+	if askDIRL && errors.Is(err, errOutputCount) {
+		// A release that stops a joined call at a command it does not know:
+		// DIRL is left out for a day and the call asked again without it.
+		col.dirl.off = now
+		slog.Info("joined call stopped at the DIRL status, left out for a day", "switch", src.Name)
+		cmds = slices.DeleteFunc(cmds, func(c string) bool { return c == cmdDIRL })
+		nc--
+		outs, left, err = nil, nil, nil
+		ask()
 	}
 	if errors.Is(err, errTooLarge) || errors.Is(err, errOutputCount) || (err != nil && wantInv && ctx.Err() == nil && !errors.Is(err, httpx.ErrNotReadOnly) && !unreachable(err)) {
 		if !errors.Is(err, errTooLarge) && !errors.Is(err, errOutputCount) {
@@ -544,6 +566,12 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	var ifBody any     // the JSON show interface answer
 	ifRefused := false // it has no JSON on this release
 	for _, o := range outs[:nc] {
+		if o.Cmd == cmdDIRL {
+			if why := col.dirlAnswer(ctx, o, now); why != "" {
+				side = append(side, why)
+			}
+			continue
+		}
 		if o.Cmd == ifCmd && canText && errors.Is(o.Err, errNoJSON) {
 			ifRefused = true // read as printed text below
 			continue
@@ -1054,6 +1082,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 	}
 	r.State = append(r.State, metrics.NewSample("sanset_mds_ports_up", float64(up), now, base...))
+	r.State = append(r.State, col.dirlSamples(now)...) // DIRL rate limits (dirl.go)
 	if col.inv != nil {
 		r.State = append(r.State,
 			metrics.NewSample("sanset_mds_logins", float64(len(col.inv.Logins)), now, base...),
@@ -1636,6 +1665,14 @@ func (c *Client) Probe(ctx context.Context, now time.Time) *probe.Report {
 			rec.R.Note(fc.metric, strings.Join(keys, " | "))
 		}
 	}
+	for _, lc := range linkCounters { // linkcounters.go: same answers, no new command
+		if keys := sortedKeys(col.matched[lc.metric]); len(keys) > 0 {
+			rec.R.Note(lc.metric, strings.Join(keys, " | "))
+		} else {
+			rec.R.Note(lc.metric, "no matching key (link resets / FEC not read on this release)")
+		}
+	}
+	col.probeDIRL(rec) // dirl.go
 	if err != nil && res.Pull.OK {
 		// Counters came back; only a side read failed (a refused zoneset,
 		// optics ...). The cycle step keeps the error, so the verdict is
@@ -2051,6 +2088,7 @@ func (col *Collector) readConfig(ctx context.Context, now time.Time) error {
 		return errors.New("empty running config")
 	}
 	col.cfgAnalytics, col.cfgRead = AnalyticsPortsFromConfig(text), true
+	col.dirl.cfg, col.dirl.cfgKnown = DIRLConfigured(text), true // dirl.go
 	c := &ConfigCopy{Switch: src.Name, Fabric: src.MDS.Fabric, At: now, Text: text}
 	if err := SaveConfig(col.Dir, c); err != nil {
 		return err

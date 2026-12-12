@@ -167,6 +167,9 @@ var caseWhere = map[string]string{
 	"fab-timeout-drops":    whereFabric, // the switch drops frames past the timeout on a port of the path
 	"fab-path-aborts":      whereFabric, // I/Os aborted on one host-to-array path
 	"fab-write-host-delay": whereFabric, // the host side (HBA, FI) slow to send write data after XFER_RDY
+	"fab-link-reset":       whereFabric, // a link of the path re-initialises (OLS/NOS/LRR): in-flight frames lost
+	"fab-fec-degrading":    whereFabric, // FEC corrects far more blocks than usual on a link: the optic weakens
+	"fab-dirl-active":      whereFabric, // DIRL rate-limits a port of the path (every host behind the FI)
 }
 
 var prefixWhere = []struct{ prefix, where string }{

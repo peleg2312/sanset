@@ -187,6 +187,13 @@ var counterPerSec = map[string]float64{
 	"sanset_mds_port_timeout_discards_total": 20000,
 	"sanset_mds_port_tx_credit_zero_total":   4e6,
 	"sanset_mds_port_crc_errors_total":       4e6,
+
+	// Link resets and failures: a re-initialisation takes milliseconds at
+	// least; FEC blocks at most a 64G link's block rate (diagnose_linkfab.go).
+	"sanset_mds_port_link_resets_total":     1000,
+	"sanset_mds_port_link_failures_total":   1000,
+	"sanset_mds_port_fec_corrected_total":   1e8,
+	"sanset_mds_port_fec_uncorrected_total": 1e8,
 }
 
 // counterStep is the 15-minute increase of an MDS counter, left out where

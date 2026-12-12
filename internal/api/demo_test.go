@@ -628,6 +628,11 @@ func TestDemoDiagnosis(t *testing.T) {
 	if len(e.Scenarios) < 40 {
 		t.Fatalf("scenarios: %+v", e.Scenarios)
 	}
+	for _, c := range []string{"fab-link-reset", "fab-fec-degrading", "fab-dirl-active"} { // diagnose_linkfab.go
+		if !slices.ContainsFunc(e.Scenarios, func(s demo.Scenario) bool { return s.Cause == c }) {
+			t.Errorf("no demo case for %s", c)
+		}
+	}
 	for _, sc := range e.Scenarios {
 		var d Diagnosis
 		if code := get(t, h, "/api/vms/"+sc.VC+"/"+sc.VM+"/diagnosis", &d); code != 200 {

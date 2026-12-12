@@ -743,6 +743,8 @@ func (f *Iface) Counters() (vals map[string]float64, matched map[string]string) 
 		}
 	}
 	rateFromBits(f.Fields, vals) // counters_meaning.go
+	// Link resets, link failures, FEC (linkcounters.go).
+	linkValues(f.Fields, vals, matched)
 	keys := make([]string, 0, len(f.Fields))
 	for k := range f.Fields {
 		keys = append(keys, k)

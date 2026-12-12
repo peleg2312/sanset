@@ -68,6 +68,16 @@ Read-only: the client only sends `cli_show`, and every command must pass
   `_{rx,tx}_errors_total`, `_{rx,tx}_discards_total`, `_{rx,tx}_bytes_per_second`,
   `_utilization_ratio`, `_up`, and when the release reports them
   `_txwait_total`, `_rxwait_total` (NX-OS 9.3(2)+, 64G ports, per Cisco), `_credit_loss_total`, `_timeout_discards_total`.
+  Link causes (round 2, `linkcounters.go`), from the same `show interface counters detailed` answer, no new call:
+  `_link_resets_total` (OLS + NOS + LRR, each direction once), `_link_failures_total` (link failure +
+  loss of sync + loss of signal), `_fec_corrected_total`, `_fec_uncorrected_total`; a key the release does not print gives no series.
+- DIRL (`dirl.go`): `sanset_mds_port_dirl_rate_percent{instance,fabric,port}` (ingress rate a port is
+  held to, only ports below 100 %) and `sanset_mds_dirl_limited_ports{instance,fabric}`, from
+  `show fpm ingress-rate-limit status`. Asked inside the joined 5-minute counter call (no extra call;
+  one more call on a switch that is read command by command) and only on a switch at NX-OS 8.5(1) or
+  later whose config backup shows `feature fpm` and a port-monitor counter with portguard `DIRL`. A switch
+  that refuses the command is not asked again for 24 h; without a config copy it is never asked. On
+  an NPV site the limited port is usually the port-channel to a UCS FI: every host behind that FI is slowed.
   `port_kind` is `portchannel` (the logical `port-channel N` / `san-port-channel N`, known by
   name) or `port` (every physical port, members included: a member label would flip after each
   restart until `show port-channel database` is read). The switch counts a channel's traffic on
@@ -132,6 +142,8 @@ Read-only: the client only sends `cli_show`, and every command must pass
 | --- | --- | --- |
 | `show interface` keys (`rx_invalid_crc`, `rx_bytes`, `rx_rate_bytes_ps`, `oper_speed`, ...) | Cisco MDS NX-API reference | `samples`, `ports` |
 | TxWait / RxWait / credit loss keys contain `txwait` / `rxwait` / `credit_loss` / `timeout_discard` in `show interface counters detailed` | not documented per release | which keys matched, or "no matching key" |
+| Link reset / link failure / FEC keys in `show interface counters detailed` contain `ols`, `nos`, `lrr`, `link_fail`, `sync_loss`, `signal_loss`, `fec_corrected`, `fec_uncorrected` (any prefix `rx_`/`tx_`/`input_`/`output_`, Cisco spellings like `rx_link_faliures`) | guessed from CLI names; JSON keys not documented | per metric: which keys matched, or "no matching key" |
+| `show fpm ingress-rate-limit status` rows carry `interface` and `ingress_rate_perc` (TABLE_interface_ingress_rate) | Cisco NX-API reference (fpm), 8.5(1)+ | `dirl`: asked or why not, ports limited |
 | `show interface transceiver details` rows carry `interface`, and beneath it keys naming Rx/Tx power (`rx_pwr`, `tx_pwr`), `temperature` and their low warning / alarm levels (`*_warn_lo`, `*_alrm_lo`), values as numbers or strings with units | Nexus NX-API layout; MDS not documented | `optics`: ports read and the keys that matched |
 | `show system resources`: `cpu_state_idle` (or `_user` + `_kernel`), `memory_usage_total` / `_used` / `_free`, `current_memory_status` | Nexus NX-API layout | `health: show system resources` keys |
 | `show system internal flash` has a row whose value names `/bootflash` with df columns (`1K-blocks`, `Used`, `Available`, `Use%`) in KB | NX-OS CLI columns; JSON not documented | `health: show system internal flash` keys |

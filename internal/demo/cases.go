@@ -193,6 +193,9 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		// troubled path, where no simulated game may run. In the 400-host
 		// game-day estate the second domain was the last such home.
 		third := min(5, n/3)
+		if n >= 20 { // the full estate: two more for the link cases on an FI's port-channel (cases_linkfab.go)
+			keep, third = keep+2, third+2
+		}
 		gameHome := e.gameHomeDoms(p.dom)
 		for _, d := range doms {
 			if len(p.fiResv) >= third && gameHome[d] {
@@ -664,6 +667,7 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 	// Array state (cases_arrays.go): a takeover, a full aggregate or SRP, an SDC cut off from the MDM.
 	p.arraysCases(pf, sdc, group, naCase)
 	p.fabPathCases() // timeout discards, path aborts, write data delay (cases_hostfab.go), after the combos so they keep their VMs
+	p.linkFabCases() // link resets, FEC, DIRL on an FI's port-channel (cases_linkfab.go)
 	return p.flowHot
 }
 
