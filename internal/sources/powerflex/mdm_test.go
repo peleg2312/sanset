@@ -1,9 +1,13 @@
 package powerflex
 
 import (
+	"context"
 	"encoding/json"
+	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/peleg2312/sanset/internal/sim"
 )
 
 func TestMDMClusterParse(t *testing.T) {
@@ -92,5 +96,37 @@ func TestPoolProvisioned(t *testing.T) {
 	}
 	if v, ok := got["sanset_powerflex_pool_subscribed_bytes/SP2"]; !ok || v != 0 {
 		t.Errorf("SP2 (empty pool) reads 0: %v", got)
+	}
+}
+
+// Against sansim: system 1's MDM cluster is degraded; system 0 has an SDS in
+// maintenance and a disk with errors.
+func TestMDMSim(t *testing.T) {
+	e := sim.New(sim.Small, 1)
+	for idx, want := range []string{"ClusteredNormal", "ClusteredDegraded"} {
+		srv := httptest.NewServer(e.PowerFlex(idx))
+		c, _ := New(source(t, srv.URL), nil)
+		inv, err := c.ReadInventory(context.Background(), time.Now())
+		srv.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if inv.MDM == nil || inv.MDM.State != want {
+			t.Errorf("system %d: mdm %+v", idx, inv.MDM)
+		}
+		maint, bad := 0, 0
+		for _, s := range inv.SDSs {
+			if SDSInMaintenance(s.Maintenance) {
+				maint++
+			}
+		}
+		for _, d := range inv.Devices {
+			if DeviceErrorBad(d.ErrorState) {
+				bad++
+			}
+		}
+		if idx == 0 && (maint != 1 || bad != 1) {
+			t.Errorf("system 0: %d in maintenance, %d disk errors", maint, bad)
+		}
 	}
 }

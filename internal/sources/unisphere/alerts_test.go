@@ -9,6 +9,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/peleg2312/sanset/internal/sched"
+	"github.com/peleg2312/sanset/internal/sim"
 )
 
 func TestParseAlertIDs(t *testing.T) {
@@ -270,5 +273,35 @@ func TestParseSRPEfficiency(t *testing.T) {
 				t.Errorf("alloc %v", e.Allocated)
 			}
 		})
+	}
+}
+
+// Against sansim: server 0 has a failed director, among others; the SRP
+// answer carries the efficiency keys.
+func TestAlertsAndSRPSim(t *testing.T) {
+	t.Setenv("SANSET_TEST_U4P_PW", "pw")
+	e := sim.New(sim.Small, 1)
+	srv := httptest.NewServer(e.Unisphere(0))
+	defer srv.Close()
+	src := testSource(srv.URL)
+	src.Unisphere.Categories = []string{"StorageGroup"}
+	c, err := New(src, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	col := NewCollector(c)
+	r, err := col.Cycle(context.Background(), time.Now())
+	if err != nil && !sched.IsPartial(err) {
+		t.Fatal(err)
+	}
+	var dir, drr bool
+	for _, s := range r.State {
+		for _, l := range s.Labels {
+			dir = dir || s.Name == AlertMetric && l.Name == "object" && l.Value == "FA-2D"
+		}
+		drr = drr || s.Name == SRPDRRMetric && s.Value >= 1
+	}
+	if !dir || !drr {
+		t.Errorf("director alert %v, DRR %v", dir, drr)
 	}
 }

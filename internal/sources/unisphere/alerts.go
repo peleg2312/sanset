@@ -204,6 +204,17 @@ func parseAlert(m map[string]any) (Alert, bool) {
 	if a.Severity == "" && a.Text == "" && a.ID == "" {
 		return a, false
 	}
+	// The spellings other reads see: a serial without its leading zeros, a
+	// director or port in lower case ("fa-2d", "fa-1d:04").
+	if n := len(a.Array); n > 0 && n < 12 && strings.Trim(a.Array, "0123456789") == "" {
+		a.Array = strings.Repeat("0", 12-n) + a.Array
+	}
+	if ot := strings.ToLower(a.ObjectType); strings.Contains(ot, "director") || strings.Contains(ot, "port") {
+		a.Object = strings.ToUpper(a.Object)
+		if strings.Contains(a.Object, ":") {
+			a.Object = NormFEPort(a.Object, nil)
+		}
+	}
 	if v, ok := fieldAny(m, "created_date_milliseconds", "createdDateMilliseconds", "created_date", "createdDate", "created"); ok {
 		a.Created, _ = anyTime(v)
 	}
