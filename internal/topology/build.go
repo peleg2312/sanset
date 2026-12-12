@@ -40,7 +40,7 @@ import (
 )
 
 // SchemaVersion goes up on every incompatible schema change.
-const SchemaVersion = 25
+const SchemaVersion = 26
 
 const schema = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -188,7 +188,9 @@ CREATE TABLE pflex_volumes (
   alloc_bytes INTEGER, -- space held in the pool (VTree in use); NULL = not reported
   UNIQUE (source, vol_id));
 CREATE INDEX pflex_volumes_lun ON pflex_volumes(lun_id);
-CREATE TABLE pflex_maps (volume INTEGER NOT NULL, sdc TEXT NOT NULL, ip TEXT, os TEXT, PRIMARY KEY (volume, sdc)) WITHOUT ROWID;
+CREATE TABLE pflex_maps (volume INTEGER NOT NULL, sdc TEXT NOT NULL, ip TEXT, os TEXT,
+  limit_iops INTEGER, limit_mbps INTEGER, -- the mapping's I/O limit on this SDC: 0 = unlimited, NULL = not known
+  PRIMARY KEY (volume, sdc)) WITHOUT ROWID;
 CREATE INDEX pflex_volumes_vol ON pflex_volumes(vol_id);
 -- PowerFlex protection domains, pools and SDSs (storage servers), for the SDS-down impact.
 -- Health columns are as the hourly inventory read them (read_at); health_read = 0: not read.
@@ -2100,7 +2102,8 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 				if name == "" {
 					name = id
 				}
-				w.exec("INSERT OR IGNORE INTO pflex_maps(volume,sdc,ip,os) VALUES(?,?,?,?)", next, name, s.IP, s.OS)
+				lim := v.Limits[id] // nil pointers: not known
+				w.exec("INSERT OR IGNORE INTO pflex_maps(volume,sdc,ip,os,limit_iops,limit_mbps) VALUES(?,?,?,?,?,?)", next, name, s.IP, s.OS, lim.IOPS, lim.MBps)
 			}
 		}
 	}

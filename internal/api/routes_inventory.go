@@ -79,6 +79,7 @@ func (s *Server) inventoryRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/vms/{vc}/{name}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		return s.vmDetail(t, r.PathValue("vc"), r.PathValue("name"))
 	}))
+	mux.HandleFunc("GET /api/vms/{vc}/{name}/pflexlimits", s.snap(s.vmPflexLimits)) // PowerFlex per-host I/O limits vs last-hour peak
 	mux.HandleFunc("GET /api/facets", s.snap(s.facets))
 	mux.HandleFunc("GET /api/groupstats", s.groupStats)
 	mux.HandleFunc("GET /api/lunstats", s.lunStats)

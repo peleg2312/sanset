@@ -180,3 +180,15 @@ export type Facets = {
   Arrays: { Name: string; Platform: string; LUNs: number; VMs: number }[];
   Clusters: { VC: string; Name: string; VMs: number; Hosts: number }[];
 };
+
+/** GET /api/vms/{vc}/{name}/pflexlimits: the PowerFlex I/O limit each of a VM's PowerFlex disks has on its host
+ * (the host's SDC), with the volume's last-hour peak. Limits: 0 = unlimited, absent = not known. */
+export type PFDiskLimit = {
+  NAA: string; System: string; Volume: string; SDC: string;
+  LimitIOPS?: number; LimitMBps?: number; PeakIOPS?: number; PeakMBps?: number;
+  /** SDCs the volume is mapped to; Exact: one, so the peak is this host's own. */
+  Hosts: number; Exact: boolean;
+  /** Last-hour peak IOPS or MB/s at or past 90% of the limit (only when Exact). */
+  Near: boolean; Note?: string;
+};
+export type PFLimits = { Host: string; Disks: PFDiskLimit[] };
