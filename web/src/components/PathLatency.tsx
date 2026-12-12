@@ -2,6 +2,8 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, enc, qs, type PathLat, type PathLatency } from "../api";
+import { num } from "../format";
+import { ArrayLink, ArrayPortLink } from "./ArrayLink";
 import "./pathlatency.css";
 
 // Per-path latency from MDS SAN Analytics (docs/path-latency.md): one line with the switch-side split
@@ -76,17 +78,17 @@ export function PathRows({ rows, showHost }: { rows: PathLat[]; showHost?: boole
         {rows.map((p) => {
           const [vt, tone] = p.Imbalanced ? ["Path (imbalanced)", "crit"] : verdict[p.Verdict] ?? [p.Verdict, "info"];
           return (
-            <tr key={`${p.Fabric}|${p.Initiator.FCID}|${p.Target.FCID}`} className={p.Imbalanced ? "crit" : ""}
+            <tr key={`${p.Fabric}|${p.Initiator.FCID}|${p.Target.FCID}`} className={p.Imbalanced ? "hot" : ""}
               title={`Seen on ${p.Switch}, fabric ${p.Fabric}, VSAN ${p.VSAN}${p.WriteHostDelayMs != null ? `; write data from host ${ms(p.WriteHostDelayMs)}, array asks for it after ${ms(p.WriteArrayDelayMs)}` : ""}`}>
               {showHost && <td>{p.Initiator.Host ? <Link to={`/hosts/${enc(p.Initiator.VC)}/${enc(p.Initiator.Host)}`}>{p.Initiator.Host.split(".")[0]}</Link> : "–"}</td>}
               <td className="mono" title={p.Initiator.WWPN}>{short(p.Initiator.WWPN)}</td>
-              <td className="mono" title={p.Target.WWPN}>{p.Target.FEPort ? `${p.Target.Array} ${p.Target.FEPort}` : short(p.Target.WWPN)}</td>
-              <td>{p.Fabric}</td>
+              <td title={p.Target.WWPN}>{p.Target.FEPort && p.Target.Array ? <><ArrayLink name={p.Target.Array} /> <ArrayPortLink array={p.Target.Array} port={p.Target.FEPort} className="mono" /></> : <span className="mono">{p.Target.FEPort || short(p.Target.WWPN)}</span>}</td>
+              <td><span className={p.Fabric === "B" ? "lane-b" : "lane-a"} title={`Fabric ${p.Fabric}`}>{p.Fabric}</span></td>
               <td className="n" title={`read ${ms(p.ReadMs)}, write ${ms(p.WriteMs)}`}><b>{ms(p.ECTMs)}</b></td>
               <td className="n">{ms(p.DALMs)}</td>
               <td className="n">{ms(p.PathMs)}</td>
               <td className="n">{ms(p.SiblingMs)}</td>
-              <td className="n">{n1(p.IOPS)}</td>
+              <td className="n">{p.IOPS == null ? "–" : p.IOPS < 10 ? n1(p.IOPS) : num(Math.round(p.IOPS))}</td>
               <td className="n">{n1(p.MBps)}</td>
               <td className="n">{n1(p.IOKB)}</td>
               <td className="n">{n1(p.Outstanding)}</td>

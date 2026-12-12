@@ -377,5 +377,5 @@ func sortedKeys[V any](m map[string]V) []string {
 // advNoVersionNote: "18 with no version yet (from Harvest node_labels version)".
 // The source note starts lower case ("the gateway's ..."), so it is not a sentence of its own.
 func advNoVersionNote(n int, from string) string {
-	return fmt.Sprintf("%d with no version yet (source: %s)", n, from)
+	return fmt.Sprintf("%s with no version yet (source: %s)", commas(float64(n)), from) // "2,540", as everywhere
 }

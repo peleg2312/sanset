@@ -590,3 +590,12 @@ td.rc-step { white-space: normal; }
 /* A totals row over all the rows of a list (UX audit WP7) */
 .st-tbl tfoot td { border-top: 2px solid var(--line, #d8cfc2); background: var(--sand-2, #f3ece2); }
 .st-tbl tfoot small { font-weight: 400; }
+/* Arrays list at 1180: the last column (Replication) sat past the card edge. */
+@media (max-width: 1300px) {
+  .ar-list th, .ar-list td { padding-left: 6px; padding-right: 6px; }
+  .ar-list td .sub { max-width: 170px; }
+}
+/* Replication SRDF at 1180: array names wrap between "PowerMax" and the serial rather than lose digits. */
+.rp-srdf td:nth-child(2), .rp-srdf td:nth-child(4) { white-space: normal; }
+.rp-srdf th:first-child { width: auto; }
+.rp-snapshots td:nth-child(2) { white-space: normal; }

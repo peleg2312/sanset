@@ -16,3 +16,4 @@
 .pl-chain tr.crit td:first-child { box-shadow: inset 3px 0 0 var(--critical); }
 .pl-chain .pl-hot { color: #a3300d; font-weight: 700; }
 .pl-tog { margin-left: 6px; vertical-align: 1px; }
+.pl-table td.warn { color: var(--ink); font-weight: 600; } /* calm: words stay ink */

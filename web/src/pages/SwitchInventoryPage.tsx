@@ -12,6 +12,9 @@ import { Chips } from "../components/Chips";
 import { SortTh, sortRows } from "../components/SortTh";
 import { useUrlState } from "../components/urlState";
 
+/** NX-OS writes licence ends as "2027-Jan-01"; the app writes dates "Jan 1, 2027". Anything else stays as read. */
+const expiryText = (e = "") => e.replace(/^(\d{4})-([A-Za-z]{3})-0?(\d{1,2})$/, (_m, y: string, mo: string, d: string) => `${mo} ${d}, ${y}`);
+
 // Switch inventory (NDFC SAN "Inventory" and "Port usage"): model, serial,
 // release, modules, fans, power, temperatures, licences and VSANs per MDS
 // switch (docs/fabric-map.md). Read every few hours with plain show commands.
@@ -80,7 +83,7 @@ export function SwitchHardware({ name }: { name: string }) {
           <table className="hw-tbl"><thead><tr><th>Feature</th><th>Installed</th><th>Ends</th></tr></thead>
             <tbody>{(d.Licences ?? []).map((l) => (
               <tr key={l.feature}><td className="mono">{l.feature}</td><td>{l.installed ? (l.count ? `yes · ${num(l.count)}` : "yes") : <span className="muted">no</span>}</td>
-                <td className={l.Ends && l.installed && l.DaysLeft <= 30 ? "crit" : l.Ends && l.installed && l.DaysLeft <= 90 ? "warn" : undefined}>{l.Ends ? `${l.expiry} · ${days(l)}` : <span className="muted">{l.expiry && l.expiry !== "-" ? l.expiry : "–"}</span>}</td></tr>
+                <td className={l.Ends && l.installed && l.DaysLeft <= 30 ? "crit" : l.Ends && l.installed && l.DaysLeft <= 90 ? "warn" : undefined}>{l.Ends ? `${expiryText(l.expiry)} · ${days(l)}` : <span className="muted">{l.expiry && l.expiry !== "-" ? l.expiry : "–"}</span>}</td></tr>
             ))}</tbody></table>
           {!d.Licences?.length && <p className="note">Not read.</p>}
         </div>
@@ -144,7 +147,7 @@ export function SwitchInventoryPage() {
       <div className="inv-kpis">
         <div><small>Ports up</small><b>{num(d.Ports.Up)}</b> <span className="note">of {num(d.Ports.Total)}</span></div>
         <div><small>Free ports</small><b>{num(d.Ports.Free)}</b> <span className="note">nothing logged in</span></div>
-        <div title="fc ports in ISL (E) mode, port-channel members counted one by one; the Fabric map counts the links (a port-channel is one)"><small>ISL ports</small><b>{num(d.Ports.ISL)}</b> <span className="note">fc ports in E mode</span></div>
+        {d.Ports.ISL > 0 && <div title="fc ports in ISL (E) mode, port-channel members counted one by one; the Fabric map counts the links (a port-channel is one)"><small>ISL ports</small><b>{num(d.Ports.ISL)}</b> <span className="note">fc ports in E mode</span></div>}
         {/* A count only over the switches read: "0" next to "12 not read" read as healthy. */}
         <div><small>Hardware faults</small>{d.HWRead === 0 && d.Rows.length ? <><b className="muted">–</b> <span className="note">not read yet</span></> : <><b className={bad.length ? "crit" : undefined}>{num(bad.length)}</b> <span className="note">{d.HWRead < d.Rows.length ? `of ${num(d.HWRead)} switches read` : "switches"}</span></>}</div>
         <div><small>Licences ending in 90 days</small>{d.HWRead === 0 && d.Rows.length ? <><b className="muted">–</b> <span className="note">not read yet</span></> : <b className={d.Licences.length ? "warn" : undefined}>{num(d.Licences.length)}</b>}</div>
@@ -156,7 +159,7 @@ export function SwitchInventoryPage() {
         <section className="pn" aria-labelledby="h-lic">
           <div className="ph"><h2 id="h-lic">Licences ending soon</h2><span className="note">Renew before they end: an ended licence turns off its feature (ports, analytics).</span></div>
           <div className="pb"><table className="hw-tbl"><thead><tr><th>Switch</th><th>Feature</th><th>Ends</th></tr></thead>
-            <tbody>{d.Licences.map((l) => <tr key={`${l.Switch}/${l.feature}`}><td><Link to={`/fabric/${enc(l.Switch)}?tab=hardware`}>{l.Switch}</Link></td><td className="mono">{l.feature}</td><td className={l.DaysLeft <= 30 ? "crit" : "warn"}>{l.expiry} · {days(l)}</td></tr>)}</tbody></table></div>
+            <tbody>{d.Licences.map((l) => <tr key={`${l.Switch}/${l.feature}`}><td><Link to={`/fabric/${enc(l.Switch)}?tab=hardware`}>{l.Switch}</Link></td><td className="mono">{l.feature}</td><td className={l.DaysLeft <= 30 ? "crit" : "warn"}>{expiryText(l.expiry)} · {days(l)}</td></tr>)}</tbody></table></div>
         </section>
       )}
       <section className="pn" aria-labelledby="h-sw" style={{ marginTop: 14 }}>
@@ -171,8 +174,8 @@ export function SwitchInventoryPage() {
             <tbody>
               {rows.map((r) => (
                 <tr key={r.Name}>
-                  <td><Link to={`/fabric/${enc(r.Name)}?tab=hardware`}>{r.Name}</Link> <span className={r.Fabric === "B" ? "lane-b" : "lane-a"}>{r.Fabric}</span>{r.Site && <div className="note">{r.Site}</div>}</td>
-                  <td>{r.Model || <span className="muted">not read</span>}</td>
+                  <td style={{ whiteSpace: "nowrap" }}><Link to={`/fabric/${enc(r.Name)}?tab=hardware`}>{r.Name}</Link> <span className={r.Fabric === "B" ? "lane-b" : "lane-a"}>{r.Fabric}</span>{r.Site && <div className="note">{r.Site}</div>}</td>
+                  <td style={{ whiteSpace: "nowrap" }}>{r.Model || <span className="muted">not read</span>}</td>
                   <td className="mono note">{r.Serial || "–"}</td>
                   <td>{r.Version || "–"}</td>
                   <td className="r">{r.HWRead ? num(r.Modules) : "–"}</td>

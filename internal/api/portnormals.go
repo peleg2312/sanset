@@ -508,6 +508,10 @@ func (s *Server) loadPortNow(ctx context.Context, at time.Time) *portNowSet {
 	return out
 }
 
+// portNoNormal is the error text when the metrics store answers but holds no earlier week of this hour (a fresh
+// install); the UI says "no normal yet" for it instead of "not read".
+const portNoNormal = "no normal yet: no earlier week of this hour stored"
+
 // portOffAll is the cached estate-wide answer: normals for the hour, numbers
 // now for a minute.
 func (s *Server) portOffAll(t *topology.Snapshot) (*portOffResp, error) {
@@ -539,6 +543,9 @@ func (s *Server) portOffAll(t *topology.Snapshot) (*portOffResp, error) {
 			n := s.loadPortNormals(ctx, anchor)
 			if n.empty() {
 				// Nothing read (VictoriaMetrics down, or no history yet): not kept for the hour.
+				if len(n.Errors) == 0 {
+					return nil, errors.New(portNoNormal) // young install: no earlier week of this hour yet
+				}
 				return nil, errors.New("no port history read: " + strings.Join(n.Errors, "; "))
 			}
 			return n, nil

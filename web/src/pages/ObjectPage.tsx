@@ -9,7 +9,7 @@ import uPlot from "uplot";
 import { hoverTip } from "../components/hoverTip";
 import { api, num, type DefMarker, type ObjCapacity, type ObjCell, type ObjMetric, type ObjPageResp, type ObjSeriesSet, type ObjTable } from "../api";
 import { Failed, Loading } from "../components/Status";
-import { fmtDateTime, ratio, windowLabel } from "../format";
+import { fmtDateTime, rateBytes, ratio, windowLabel } from "../format";
 import { DefMarkNote, defMarkPlugin, defPlatform, useDefMarks } from "../components/DefMarks";
 import { StaleNote } from "../components/Stale";
 import { axisMBs, fitAxis } from "../axis";
@@ -31,7 +31,7 @@ export function fmtObj(v: number | null | undefined, unit?: string): string {
     case "%": return `${v < 10 ? v.toFixed(1) : Math.round(v)}%`;
     case "ratio": return `${(v * 100).toFixed(v < 0.1 ? 1 : 0)}%`;
     case "iops": return `${short(v)} IOPS`;
-    case "MB/s": return `${v < 10 ? v.toFixed(1) : num(Math.round(v))} MB/s`;
+    case "MB/s": return v >= 1000 ? rateBytes(v * 1e6) : `${v < 10 ? v.toFixed(1) : num(Math.round(v))} MB/s`; // 176 GB/s, not 176,161 MB/s
     case "bytes": return bytes(v);
     case "x": return `×${v < 10 ? v.toFixed(1) : Math.round(v)}`;
     case "/s": return `${short(v)}/s`;
@@ -47,6 +47,7 @@ export function fmtObj(v: number | null | undefined, unit?: string): string {
 
 /** A y-axis tick: big rates in k/M units so the label stays short (120 GB/s). */
 function axisVal(v: number, unit?: string): string {
+  if (unit === "%" && v > 0 && v < 0.1) return `${+v.toPrecision(1)}%`; // a tiny TxWait axis read "0.0%, 0.0%, 0.0%"
   return unit === "MB/s" ? axisMBs(v) : fmtObj(v, unit);
 }
 
@@ -85,7 +86,7 @@ function Tile({ m }: { m: ObjMetric }) {
       <small>{m.Label}{/headroom/i.test(m.Label) ? <span className="muted"> · {windowLabel("now")}</span> : null}</small>
       <b className={m.Tone === "crit" ? "crit" : m.Tone === "warn" ? "warn" : undefined}>{fmtObj(m.Now, m.Unit)}</b>
       <span className="ob-sub">
-        avg {fmtObj(m.Avg, m.Unit)} · {m.Lower ? "low" : "peak"} {fmtObj(m.Peak, m.Unit)}{m.PeakAt ? <span className="muted" title={fmtDateTime(m.PeakAt * 1000)}> @{new Date(m.PeakAt * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span> : null}
+        avg {fmtObj(m.Avg, m.Unit)} · {m.Lower ? "low" : "peak"} {fmtObj(m.Peak, m.Unit)}{m.PeakAt ? <span className="muted" title={fmtDateTime(m.PeakAt * 1000)}> @{new Date(m.PeakAt * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}</span> : null}
       </span>
       {m.Normal != null && <span className="ob-sub">normal {fmtObj(m.Normal, m.Unit)}{m.Now != null && m.Normal > 0 && m.Now / m.Normal >= 1.5 ? <b className="ob-x"> ×{(m.Now / m.Normal).toFixed(1)}</b> : null}</span>}
       {lim != null && (
@@ -600,7 +601,7 @@ export function Heatmap({ set }: { set: ObjSeriesSet }) {
   const lines = set.Lines ?? [];
   const hours = [...new Set(lines.flatMap((l) => l.Points.map((p) => p[0])))].sort((a, b) => a - b).slice(-25);
   if (!lines.length || !hours.length) return null;
-  const hh = (t: number) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit" });
+  const hh = (t: number) => `${String(new Date(t * 1000).getHours()).padStart(2, "0")}:00`; // 24h, not "09 PM"
   return (
     <div className="ob-heat">
       <h3>{set.Title}{set.Note && <span className="ob-i" title={set.Note}>i</span>}</h3>

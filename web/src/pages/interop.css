@@ -18,3 +18,5 @@
 .iop-near { margin: 4px 0 0; padding-left: 18px; font-size: 12.5px; color: var(--ink-2, #4a4658); }
 .iop-pager { padding: 8px 16px; }
 .iop-hosts .tag + .tag, .iop-draft .tag { margin-left: 4px; }
+/* Interop hosts at 1180: "esx0001.corp.loc/al" broke mid-name in mono; host names break at dots only, in the body font. */
+.ip-host a { overflow-wrap: normal; word-break: normal; }

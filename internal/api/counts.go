@@ -512,7 +512,7 @@ func buildCounts(in *countInputs) *countsResp {
 		c.Known, c.N = true, in.fabricCk.Open
 		for _, r := range in.fabricCk.Checks {
 			if r.Open > 0 {
-				c.Parts = append(c.Parts, CountPart{Key: r.ID, N: r.Open, Label: commas(float64(r.Open)) + " " + strings.ToLower(r.Title[:1]) + r.Title[1:], Link: "/checks?open=" + r.ID})
+				c.Parts = append(c.Parts, CountPart{Key: r.ID, N: r.Open, Label: r.Title + ": " + commas(float64(r.Open)), Link: "/checks?open=" + r.ID}) // "HBA logged in to no switch: 32" (a lowered first letter read "hBA")
 			}
 		}
 	}
