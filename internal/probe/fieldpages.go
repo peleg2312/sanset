@@ -217,6 +217,9 @@ var siteFields = []Field{
 	f(config.TypeVAST, "views", "docs/capacity.md", "logical_capacity", "used_capacity"),
 	f(config.TypeVAST, "quotas", "docs/capacity.md", "hard_limit"),
 	f(config.TypeVAST, "quotas", "docs/capacity.md", "used_effective_capacity", "used_capacity"),
+	f(config.TypeVAST, "views", "docs/vendor/vast.md (QoS, unverified)", "qos_policy_id", "qos_policy"),
+	f(config.TypeVAST, "qospolicies", "docs/vendor/vast.md (QoS, unverified)", "name"),
+	f(config.TypeVAST, "qospolicies", "docs/vendor/vast.md (QoS, unverified)", "mode", "policy_type"),
 
 	// ONTAP REST (direct, without Harvest)
 	f(config.TypeONTAPRest, "api/cluster", "internal/sources/ontaprest", "version.full"),
@@ -237,7 +240,7 @@ var siteFields = []Field{
 
 func init() {
 	baseFields = append(baseFields, siteFields...)
-	for _, w := range []string{"clusters", "cnodes", "dnodes", "tenants", "vippools", "views", "quotas", "blockhosts", // VAST
+	for _, w := range []string{"clusters", "cnodes", "dnodes", "tenants", "vippools", "views", "quotas", "blockhosts", "qospolicies", // VAST
 		"cluster", "nodes", "storage", "aggregates", "luns", "lun-maps", "igroups", "protocols", "san", "network", "fc", "interfaces",
 		"namespaces", "snapmirror", "relationships"} { // ONTAP REST
 		callWords[w] = true

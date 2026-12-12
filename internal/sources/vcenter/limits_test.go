@@ -46,7 +46,7 @@ func TestVMLimits(t *testing.T) {
 		}
 		got[k] = s.Value
 	}
-	want := map[string]float64{"sanset_vm_disk_iops_limit scsi0:1 app-2272": 150, "sanset_vm_cpu_limit_mhz app-2272": 1200, "sanset_vm_vcpus app-2272": 4}
+	want := map[string]float64{"sanset_vm_disk_iops_limit scsi0:1 app-2272": 150, "sanset_vm_cpu_limit_mhz app-2272": 1200, "sanset_vm_vcpus app-2272": 4, "sanset_vm_disk_iops_limits": 1}
 	if len(got) != len(want) {
 		t.Fatalf("got %v", got)
 	}

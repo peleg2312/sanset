@@ -293,6 +293,8 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	s.inventoryRoutes(mux)
 	s.perfRoutes(mux)
+	s.qosRoutes(mux)     // QoS limits across the SAN (qos.go)
+	s.qosPlanRoutes(mux) // QoS tier planning (qos_plan.go)
 	s.fabricRoutes(mux)
 	s.fiRoutes(mux)
 	s.hostBladeRoutes(mux)

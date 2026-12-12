@@ -553,6 +553,9 @@ func (m *Metrics) series(name, q string) []gen {
 	if g, ok := m.pmaxDeepSeries(name); ok { // PowerMax inside the array (cases_pmax_deep.go)
 		return g
 	}
+	if g, ok := m.qosSeries(name, q); ok { // QoS page limits (qos.go)
+		return g
+	}
 	if g, ok := m.dellObjSeries(name); ok { // PowerMax object pages (objdell.go)
 		return g
 	}

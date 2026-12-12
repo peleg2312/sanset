@@ -61,6 +61,7 @@ const icons: Record<string, string> = {
   switchhealth: "M4 5h16v6H4z M4 13h16v6H4z M7 8h.01 M7 16h.01 M11 8h6 M11 16h6",
   switchconfig: "M6 4h9l3 3v13H6z M9 10h6 M9 13h6 M9 16h3",
   optics: "M3 12h7 M14 12h7 M10 8h4v8h-4z M5 9l-2 3 2 3 M19 9l2 3-2 3",
+  qos: "M4 18a8 8 0 1 1 16 0 M12 18l4.5-6 M4 18h16 M7.5 11.5l1 1 M12 8v1.5 M16.5 11.5l-1 1",
   replication: "M4 7h11 M12 4l3 3-3 3 M20 17H9 M12 14l-3 3 3 3",
   ransomware: "M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z M9 12h6v5H9z M10 12v-2a2 2 0 0 1 4 0v2",
   advisories: "M12 3L2 20h20z M12 10v5 M12 18h.01",

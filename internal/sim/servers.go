@@ -1474,6 +1474,7 @@ func (e *Estate) powerFlexBase(idx int) http.Handler {
 						m["limitIops"], m["limitBwInMbps"] = 0, 0
 					}
 				}
+				e.pfAddLimit(idx, n, maps) // QoS page cases (pflexqos.go) on the first mapping
 			}
 			m := map[string]any{"id": v.id, "name": v.name, "sizeInKb": 104857600, "storagePoolId": pool, "volumeType": "ThinProvisioned",
 				"vtreeId": "77" + v.id[2:], "mappedSdcInfo": maps}
@@ -1602,6 +1603,9 @@ func (e *Estate) powerFlexBase(idx int) http.Handler {
 					n := int64(1000 + 4000*noise(id+p, now/60))
 					if s.Type == "Volume" && unmapped[id] {
 						n = 0
+					}
+					if lim, hot := e.PFQoSHot(idx, id); hot && s.Type == "Volume" && (p == "userDataReadBwc" || p == "userDataWriteBwc") {
+						n = int64(pfQoSHotIOPS(lim) * 5) // numSeconds 5
 					}
 					w := int64(8 + 400*noise(id, 0))
 					if reb && strings.Contains(p, "Latency") {

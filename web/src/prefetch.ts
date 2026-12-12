@@ -42,6 +42,7 @@ export const pages = {
   ChecksPage: once(() => import("./pages/ChecksPage")),
   GamedayPage: once(() => import("./pages/GamedayPage")),
   NeighboursPage: once(() => import("./pages/NeighboursPage")),
+  QosPage: once(() => import("./pages/QosPage")),
   CongestionPage: once(() => import("./pages/CongestionPage")),
   OpticsPage: once(() => import("./pages/OpticsPage")),
   ZonesPage: once(() => import("./pages/ZonesPage")),
@@ -109,6 +110,7 @@ function plan(path: string, search: URLSearchParams, qc: QueryClient): (() => un
     case "checks": return [pages.ChecksPage];
     case "gameday": return [pages.GamedayPage];
     case "neighbours": return [pages.NeighboursPage];
+    case "qos": return [pages.QosPage];
     case "congestion": return [pages.CongestionPage];
     case "optics": return [pages.OpticsPage];
     case "top-ports": return [pages.TopPortsPage];

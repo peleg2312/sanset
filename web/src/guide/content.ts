@@ -184,6 +184,18 @@ and an outbreak is one row on <a href="/incidents">Incidents</a>. "Likely causes
         caption: "Capacity: every pool and when it fills.",
       },
       {
+        id: "job-qos",
+        title: "QoS: IOPS limit tiers and limits in place",
+        pages: ["/qos"],
+        body: `
+<ol class="gd-steps">
+<li><a href="/qos">QoS</a>, tab <b>Tier plan</b>: each VM's need is its highest normal day of 20-second IOPS (Aria's peaks) in the last 30 days, plus 50%. The VMs fall into 4 tiers of IOPS limits (change the number, the headroom, the days, or type your own limits and press Check).</li>
+<li><b>Need a look</b> lists VMs that went over their tier on many days, whose load changed for good, with one-off peaks, or whose vCenter disk limit is already below what they normally use. Download CSV gives every VM with its tier.</li>
+<li>Tab <b>Limits in place</b>: every vCenter disk IOPS limit, NetApp QoS policy group, PowerMax host I/O limit, PowerFlex per-host volume limit and VAST view QoS, how close each runs to it now, and the VMs behind it. Limits holding I/O back come first.</li>
+<li>Tabs <b>By vCenter</b> and <b>By storage</b>: the same per vCenter, cluster and array; "Limits ÷ usual" says how far the planned limits oversubscribe each system. SANset only reads: set limits in vCenter or on the array.</li>
+</ol>`,
+      },
+      {
         id: "job-changed",
         title: "What changed?",
         pages: ["/history", "/events", "/rollouts", "/defchanges"],
