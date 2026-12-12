@@ -38,7 +38,7 @@ export function TeamViews() {
   const submit = (e: FormEvent) => { e.preventDefault(); if (name.trim()) save.mutate(); };
   return (
     <div className="tv" ref={box}>
-      <button type="button" className="btn xs" aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen(!open)}
+      <button type="button" className="btn sm tv-btn" aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen(!open)}
         title="Saved views of this page, shared with the team">Team views{here.length ? ` · ${here.length}` : ""}</button>
       {open && (
         <div className="tv-pop" role="dialog" aria-label="Team views">

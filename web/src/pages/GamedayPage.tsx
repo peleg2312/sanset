@@ -10,6 +10,7 @@ import { Purpose } from "../components/Purpose";
 import { ErrLine, Failed, Loading } from "../components/Status";
 import { practice, setPractice } from "../practice";
 import { LabMode } from "./GamedayLab";
+import { EmptyIcon } from "../components/PagedTable";
 
 // Game days (docs/gamedays.md): practise storage problems, simulated (only this tab sees it) or for real on test
 // gear (the page fills in the commands, a person runs them; SANset runs nothing).
@@ -532,7 +533,7 @@ function Timeline({ pts, hide }: { pts: GamePoint[]; hide?: boolean }) {
 }
 
 function MyGames({ home, open }: { home: GameHome; open: (id: string) => void }) {
-  if (!home.runs.length) return <section className="pn gd-pad"><div className="empty">No games yet. Start one under New game.</div></section>;
+  if (!home.runs.length) return <section className="pn gd-pad"><div className="empty empty-row"><EmptyIcon /><span>No games yet. Start one under New game.</span></div></section>;
   return (
     <section className="pn">
       <table className="gd-mine">

@@ -10,7 +10,7 @@ import { unusedLabel, unusedState } from "../lunuse";
 import { ExportCSV } from "../components/ExportCSV";
 import { FilterInput } from "../components/FilterInput";
 import { Select } from "../components/Select";
-import { useArrayOpts, useVcOpts } from "../components/ListFilters";
+import { MoreFilters, useArrayOpts, useVcOpts } from "../components/ListFilters";
 import { StatIOPS, StatLine, StatMBps, StatRead, StatWrite, useStat } from "../components/Stats";
 import { href } from "../base";
 import { StaleNote } from "../components/Stale";
@@ -103,7 +103,7 @@ export const lunColumns = [
   col.accessor("SizeBytes", { id: "size", header: "Size", size: 90, meta: { num: true }, cell: (c) => bytes(c.getValue()) || <span className="muted">–</span> }),
   col.display({ id: "lat", header: "Write", size: 120, meta: { num: true, title: "Write latency of this LUN. A PowerMax device without numbers of its own shows its storage group's (marked group)" }, cell: (c) => statCell(c, <StatWrite s={rowStat(c)} />) }),
   col.display({ id: "rlat", header: "Read", size: 112, meta: { num: true, title: "Read latency of this LUN, or of its storage group (marked group)" }, cell: (c) => statCell(c, <StatRead s={rowStat(c)} />) }),
-  col.display({ id: "spark", header: "Last 24 h", size: 82, meta: { title: "Write latency over the last 24 hours" }, cell: (c) => hasStat(c.row.original) ? groupCell(c, <StatLine s={rowStat(c)} />) : null }),
+  col.display({ id: "spark", header: "24 h", size: 82, meta: { title: "Write latency over the last 24 hours" }, cell: (c) => hasStat(c.row.original) ? groupCell(c, <StatLine s={rowStat(c)} />) : null }),
   col.display({ id: "iops", header: "IOPS", size: 120, meta: { num: true, title: "I/O per second of this LUN, or of its whole storage group (marked group): 15-minute average, the highest array sample below. Hover: read and write where the source splits them" }, cell: (c) => statCell(c, <StatIOPS s={rowStat(c)} />) }),
   col.display({ id: "mbps", header: "MB/s", size: 78, meta: { num: true, title: "Throughput of this LUN (read + write), or of its whole storage group (marked group): 15-minute average, the highest array sample below. Hover: read and write where the source splits them" }, cell: (c) => statCell(c, <StatMBps s={rowStat(c)} />) }),
 ] as never[];
@@ -140,6 +140,8 @@ export function LunList() {
   const def = defSort(kind);
   const sort = sp.get("sort") ?? def;
   const isWide = useWide(LUN_WIDE_PX);
+  // Below 1320 px the bar keeps one row: Used by, vCenter and Sort fold into "More filters".
+  const barWide = useWide(1320);
   const q = sp.get("q") ?? "";
   const sum = useQuery({ queryKey: ["summary"], queryFn: ({ signal }) => api<Summary>("/api/summary", signal) });
   const est = useQuery({ queryKey: ["estate"], queryFn: ({ signal }) => api<Estate>("/api/estate", signal), retry: false });
@@ -202,21 +204,32 @@ export function LunList() {
       {q && !others && <button type="button" className="linkish" onClick={() => clear()}>Clear the search</button>}
     </>
   );
+  const usedBy = (
+    <Select size="sm" label="Used by" prefix="Used by" value={kind} onChange={(v) => set("kind", v)}
+      options={[{ value: "", label: "All" }, ...kinds.filter(([k]) => k === kind || has(sum.data?.Present, kindNeeds[k])).map(([k, label]) => ({ value: k, label: k === "no_host" && !vmw ? "Host not known" : label, count: counts[k] ?? 0 }))]} />
+  );
+  const arraySel = (
+    <Select size="sm" label="Array" prefix="Array" value={array} onChange={(v) => update({ array: v, platform: "" })}
+      options={[{ value: "", label: "All" }, ...arrayOpts, ...(array && !arrayOpts.some((o) => o.value === array) ? [{ value: array, label: arrayLabel(array), count: 0 }] : [])]} />
+  );
+  const vcSel = vmw && (vcOpts.length > 0 || vc) && (
+    <Select size="sm" label="vCenter" prefix="vCenter" value={vc} onChange={(v) => set("vc", v)}
+      options={[{ value: "", label: "All" }, ...vcOpts, ...(vc && !vcOpts.some((o) => o.value === vc) ? [{ value: vc, label: vc, count: 0 }] : [])]} />
+  );
+  const sortSel = (
+    <Select size="sm" className={barWide ? "st-push" : undefined} label="Sort by" prefix="Sort" value={sort} onChange={setSort}
+      options={[...sorts.map(([k, label]) => ({ value: k, label })), ...(!sortExact ? [{ value: sort, label: sortFlip ? `${sortFlip}, reversed` : "column" }] : [])]} />
+  );
   return (
     <>
       <div className="st-head"><div><h1>LUNs{s && <small>{num(s.LUNs)}{s.Snapshots ? ` · ${num(s.Snapshots)} snapshot${s.Snapshots === 1 ? "" : "s"}` : ""}</small>}</h1><Purpose /></div></div>
       <StaleNote types={["unisphere", "powerflex"]} arrays={array || groupArray ? [array || groupArray] : undefined} />
 
-      <section className="pn st-bar st-lunbar lul-bar" aria-label="Filters">
+      <section className={`pn st-bar st-lunbar lul-bar${group || pfvolume || mingb ? "" : " one-row"}`} aria-label="Filters">
         <FilterInput className="inp search mono st-q" aria-label="NAA, LUN, group, array or volume" value={q} placeholder="NAA, LUN, group or volume" onCommit={(v) => set("q", v)} />
-        <Select size="sm" label="Used by" prefix="Used by" value={kind} onChange={(v) => set("kind", v)}
-          options={[{ value: "", label: "All" }, ...kinds.filter(([k]) => k === kind || has(sum.data?.Present, kindNeeds[k])).map(([k, label]) => ({ value: k, label: k === "no_host" && !vmw ? "Host not known" : label, count: counts[k] ?? 0 }))]} />
-        <Select size="sm" label="Array" prefix="Array" value={array} onChange={(v) => update({ array: v, platform: "" })}
-          options={[{ value: "", label: "All" }, ...arrayOpts, ...(array && !arrayOpts.some((o) => o.value === array) ? [{ value: array, label: arrayLabel(array), count: 0 }] : [])]} />
-        {vmw && (vcOpts.length > 0 || vc) && (
-          <Select size="sm" label="vCenter" prefix="vCenter" value={vc} onChange={(v) => set("vc", v)}
-            options={[{ value: "", label: "All" }, ...vcOpts, ...(vc && !vcOpts.some((o) => o.value === vc) ? [{ value: vc, label: vc, count: 0 }] : [])]} />
-        )}
+        {barWide && usedBy}
+        {arraySel}
+        {barWide && vcSel}
         <div className="seg" role="group" aria-label="Health">
           <button type="button" aria-pressed={!slow} onClick={() => set("slow", "")}>All</button>
           <button type="button" aria-pressed={slow} onClick={() => update({ slow: "1", group: "" })}>
@@ -227,8 +240,13 @@ export function LunList() {
         {pfvolume && <button type="button" className="tog" aria-pressed onClick={() => set("pfvolume", "")} title="Remove this filter">{pfvolume.slice(pfvolume.indexOf("/") + 1)} on PowerFlex {pfvolume.slice(0, pfvolume.indexOf("/"))}</button>}
         {mingb && <button type="button" className="tog st-x" aria-pressed onClick={() => set("mingb", "")} title="Remove this filter" aria-label={`Remove filter: at least ${bytes(Number(mingb) * 2 ** 30)}`}>At least {bytes(Number(mingb) * 2 ** 30)}<span aria-hidden="true">×</span></button>}
         {active && <button type="button" className="linkish" onClick={() => clear()}>Clear</button>}
-        <Select size="sm" className="st-push" label="Sort by" prefix="Sort" value={sort} onChange={setSort}
-          options={[...sorts.map(([k, label]) => ({ value: k, label })), ...(!sortExact ? [{ value: sort, label: sortFlip ? `${sortFlip}, reversed` : "column" }] : [])]} />
+        {barWide ? sortSel : (
+          <MoreFilters className="st-push" on={(kind ? 1 : 0) + (vc ? 1 : 0) + (sort !== def ? 1 : 0)}>
+            {usedBy}
+            {vcSel}
+            {sortSel}
+          </MoreFilters>
+        )}
         <TeamViews />
         <ExportCSV path={url} what="LUNs" />
       </section>

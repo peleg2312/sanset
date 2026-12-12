@@ -68,7 +68,7 @@ function RulePanel({ r, s }: { r: TunerRule; s: TunerState }) {
   const [tag, label] = statusTag[r.Status] ?? ["", r.Status];
   const has = r.Now.Fires > 0;
   return (
-    <section className="pn">
+    <section className="pn tu-rule">
       <div className="ph">
         <h2>{r.Label}<span className="count">{r.Rule} = {val(r.Current, r.Unit)}</span></h2>
         <span className={`tag ${tag}`}>{label}</span>
@@ -133,7 +133,7 @@ export function TunerPage() {
   return (
     <>
       <div className="st-head"><div><h1>Tune rules{s?.At && <small>replayed {fmtDateTime(s.At)}</small>}</h1><Purpose /></div></div>
-      <section className="pn">
+      <section className="pn tu-intro">
         <div className="pb">
           <p className="note">
             Each threshold is replayed over the last {s?.Days ?? 30} days of stored history at 5-minute steps, as SANset judges it. A firing someone

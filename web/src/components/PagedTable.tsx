@@ -7,6 +7,7 @@ import { flexRender, getCoreRowModel, useReactTable, type ColumnDef, type Row } 
 import { wantNextPage } from "../paging";
 import { api, errorText, num, type Page, type VMStat } from "../api";
 import { Failed } from "./Status";
+import { SortMark } from "./SortTh";
 import { appPath } from "../base";
 import { loadStats, statRefKey, type RowStat, type StatRef } from "./Stats";
 import "../pages/storage.css";
@@ -225,6 +226,10 @@ export function PagedTable<T>(props: {
   const onScroll = () => {
     if (!box.current) return;
     pos.current = box.current.scrollTop;
+    // The header's hairline shadow shows once rows pass under it. An attribute React does not own, so a
+    // re-render (busy, data) never resets it and scrolling never re-renders.
+    const sc = pos.current > 0;
+    if (box.current.hasAttribute("data-scrolled") !== sc) box.current.toggleAttribute("data-scrolled", sc);
     if (restore.current?.to === -1) scrollAt.set(key, pos.current);
   };
   // Measured by a ResizeObserver: its first call comes after the browser's own layout, so the read
@@ -322,7 +327,7 @@ export function PagedTable<T>(props: {
                       {key ? (
                         <button type="button" className={active ? "on" : undefined} title={meta?.title ? `${meta.title}. Click to sort.` : `Sort by ${name}`}
                           onClick={() => onSort(active ? (desc ? key : `-${key}`) : descFirst ? `-${key}` : key)}>
-                          {flexRender(h.column.columnDef.header, h.getContext())}<span className="sortmark" aria-hidden="true">{active ? (desc ? "↓" : "↑") : "↕"}</span>
+                          {flexRender(h.column.columnDef.header, h.getContext())}<SortMark on={!!active} desc={desc} />
                         </button>
                       ) : (
                         flexRender(h.column.columnDef.header, h.getContext())
@@ -359,10 +364,23 @@ export function PagedTable<T>(props: {
         </table>
         {empty && (
           <div className="empty pt-empty">
-            {props.empty ?? <>No {label} match.{props.onClear && <> <button type="button" className="linkish" onClick={props.onClear}>Clear filters</button></>}</>}
+            <EmptyIcon />
+            <span>{props.empty ?? <>No {label} match.{props.onClear && <> <button type="button" className="linkish" onClick={props.onClear}>Clear filters</button></>}</>}</span>
           </div>
         )}
       </div>
     </div>
+  );
+}
+
+/** The small calm mark in front of an empty list's line: a magnifier over an empty row. */
+export function EmptyIcon() {
+  return (
+    <svg className="empty-ic" width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
+      <rect x="2.5" y="6.5" width="17" height="4" rx="2" fill="none" stroke="currentColor" strokeWidth="1.4" opacity=".45" />
+      <rect x="2.5" y="14.5" width="11" height="4" rx="2" fill="none" stroke="currentColor" strokeWidth="1.4" opacity=".3" />
+      <circle cx="19" cy="17" r="5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+      <path d="m22.6 20.6 3 3" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    </svg>
   );
 }
