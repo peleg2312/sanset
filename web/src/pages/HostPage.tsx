@@ -24,6 +24,7 @@ import { PathLatencyBlock } from "../components/PathLatency";
 import { Term } from "../components/Term";
 import { HostAnswer, hostStops } from "./HostAnswer";
 import { HostPathsCard } from "./HostPaths";
+import { BladeLinksCard } from "./HostBlade";
 import { PathIOCard } from "../components/PathIO";
 import { HostVMs } from "./HostVMs";
 import { congestionCauseText, objLink } from "../api";
@@ -314,6 +315,7 @@ function HostPageNow() {
             </div>
           )}
         </section>
+      <BladeLinksCard vc={d.VC} name={d.Name} enabled={(d.Fabric ?? []).some((f) => f.UCSDomain && f.Server)} />
       <TargetPorts ports={tq.data?.Ports} notes={tq.data?.Notes} />
       <PathLatencyBlock host={`${d.VC}/${d.Name}`} />
       <HostPathsCard vc={d.VC} name={d.Name} />

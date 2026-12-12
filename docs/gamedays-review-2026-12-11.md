@@ -279,7 +279,7 @@ Uses A's Inv/Changes for the simulated values; the page work can start at once.
 1. **NetApp:**
    - one item per FC target port, with Link errors (1 h) and Queue full;
    - LIF oper state from Harvest `lif_labels{status}`;
-   - per-disk table on the aggregate page;
+   - per-disk table on the aggregate page (series: chart `sanset_disk.yaml`, 2026-12-12, docs/vendor/harvest.md);
    - volume efficiency / background-work table on the node page;
    - QoS policy use vs limit on the volume page, and a QoS card plus misaligned % on the LUN page;
    - "Rose at" and "vs normal" on the volume's LUN table;
@@ -306,7 +306,7 @@ Uses A's Inv/Changes for the simulated values; the page work can start at once.
    - per-HBA MB/s in the multipathing step;
    - C:T:L → target WWPN → array port / zone, and decoded H:/D: status;
    - FI port-channel member down from MDS `port_up` every 5 minutes, with "since";
-   - UCS server-port and IOM counters;
+   - UCS server-port and IOM counters (done 2026-12-12: docs/ucs.md "Server ports, IOMs and VIC", cause `fi-server-link`);
    - top talkers on the array port by peak.
 5. **VmAnswer:** "1 of its 29 devices".
 6. **History:** `Changes.From = min(changes_from, MIN(At))`, and the UI says "history starts then" only when that is true.

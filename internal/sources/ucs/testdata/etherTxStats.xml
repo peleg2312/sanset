@@ -1,0 +1,4 @@
+<configResolveClass cookie="c1" response="yes" classId="etherTxStats"><outConfigs>
+<etherTxStats dn="sys/switch-A/slot-1/switch-ether/port-1/tx-stats" totalBytes="912345678901" totalPackets="1" timeCollected="2026-12-08T21:55:00.000"/>
+<etherTxStats dn="sys/chassis-1/slot-1/fabric/port-1/tx-stats" totalBytes="812345678901" totalPackets="1" timeCollected="2026-12-08T21:55:00.000"/>
+</outConfigs></configResolveClass>

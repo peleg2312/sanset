@@ -197,7 +197,7 @@ var fabricHostGames = []Scenario{
 	{
 		ID: "one-eye-shut", Title: "One eye shut", Level: "medium", Platforms: []string{"fc"}, Minutes: 20,
 		Story: "\"For about an hour part of the I/O of {{vm}} is slow and the rest is fine. The network team checked the switch: no errors on our ports.\"",
-		Cause: "host-hba-one", Accept: []string{"host-kavg", "host-davg"}, Where: "host",
+		Cause: "host-hba-one", Accept: []string{"host-kavg", "host-davg", "fi-server-link"}, Where: "host", AcceptWhere: []string{"fi"},
 		NoRoot: "the slow HBA is the game host's own and the step names it; the question is which end of its link, which the fix answers (on a UCS blade: VIC, IOM, FI server port).",
 		Fix:    "Work on the host's end of that one path: on a UCS blade, the VIC adapter and its IOM and FI server port (reseat the blade or move the vHBA to the other VIC port), on a rack server the HBA's optic and cable; and bring the adapter's firmware and driver up to date. The switch's ports are clean.",
 		Explain: "One vHBA of the host is many times slower than the other, and every switch port on its way is clean. The damage happens between the host's adapter and the fabric interconnect (on a UCS blade: the VIC, the IOM and the FI server port; on a rack server the HBA's own optic), where only the adapter and UCS count it: " +
@@ -215,6 +215,8 @@ var fabricHostGames = []Scenario{
 				esx("sanset_esx_hba_write_latency_ms", map[string]string{"wwpn": "{{hba_wwpn}}"}, 19),
 				esx("sanset_esx_lun_device_latency_ms", map[string]string{"naa": "{{naa}}"}, 9), // the path is part of DAVG
 				port("sanset_mds_port_crc_errors_total", "{{other_switch}}", "{{other_port}}", 7),
+				// The VIC counts what the MDS never sees: receive errors on the slow vHBA (UCS Manager counters).
+				{Metric: "sanset_ucs_vhba_rx_errors_total", Labels: map[string]string{"wwpn": "{{hba_wwpn}}"}, Value: 45, Add: true},
 			}),
 		Clues: []Clue{
 			whyTab("Find the step \"ESXi HBAs\" and read \"Latency through this HBA\" for each HBA.",
@@ -222,6 +224,9 @@ var fabricHostGames = []Scenario{
 			{Page: whyPage, Do: "Find the steps \"UCS fabric interconnect\" and \"Switch ports, host side\" and read both fabrics.",
 				Look:  "The slow HBA's port-channel and FI uplinks are clean: no CRC errors, no TxWait. The other fabric shows a few CRC errors elsewhere.",
 				Means: "The switch and the FI uplinks see nothing wrong on the slow path, and the few errors are not on it."},
+			{Page: "/hosts/{{vc_q}}/{{host_q}}", Do: "On a UCS blade: open the host page, tab Paths, and read \"Blade side of each HBA\" (VIC errors, IOM host port, chassis links to the FI).",
+				Look:  "The slow HBA's VIC counts receive errors every hour; the other HBA's is clean, and so are the chassis links.",
+				Means: "The frames are lost between the blade's adapter and the IOM: the part of the path the MDS never sees."},
 			{Page: "/hosts/{{vc_q}}/{{host_q}}", Do: "Open the host page and compare its HBAs.",
 				Look:  "One HBA is slow for every VM of the host; the other is fine.",
 				Means: "Answer: one HBA slow, on the host (its own end: on a UCS blade the VIC, IOM and FI server port). Fix: work on that end of the path, not the switch."},

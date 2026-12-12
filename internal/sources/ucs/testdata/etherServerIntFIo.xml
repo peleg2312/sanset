@@ -1,0 +1,5 @@
+<configResolveClass cookie="c1" response="yes" classId="etherServerIntFIo"><outConfigs>
+<etherServerIntFIo dn="sys/chassis-1/slot-1/host/port-1" chassisId="1" slotId="1" portId="1" peerDn="sys/chassis-1/blade-1/adaptor-1/ext-eth-1" operState="up"/>
+<etherServerIntFIo dn="sys/chassis-1/slot-2/host/port-1" chassisId="1" slotId="2" portId="1" peerDn="sys/chassis-1/blade-1/adaptor-1/ext-eth-2" operState="up"/>
+<etherServerIntFIo dn="sys/chassis-1/slot-1/host/port-3" chassisId="1" slotId="1" portId="3" peerDn="" operState="admin-down"/>
+</outConfigs></configResolveClass>

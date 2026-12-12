@@ -171,7 +171,8 @@ sources:
   # One source per UCS Central; it reports every registered UCS domain.
   # Read-only user. SANset only sends aaaLogin, configResolveClass and
   # aaaLogout. For a single UCS Manager instead, set ucs: {mode: manager}
-  # (see docs/ucs.md).
+  # (see docs/ucs.md). ucs: {server_ports: false} skips the blade side of
+  # each path (FI server ports, IOM ports, VIC vHBA counters; on by default).
   - name: ucsc
     type: ucs
     url: https://ucs-central.example.local

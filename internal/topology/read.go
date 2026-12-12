@@ -84,6 +84,9 @@ type PathRow struct {
 	Targets []Target
 	// UCSDomain and FISide: the fabric interconnect carrying this vHBA (from UCS), if known.
 	UCSDomain, FISide string
+	// UCSServer: the UCS server carrying this vHBA ("chassis-1/blade-3",
+	// as the server-port series label it; ucs.ServerKey), "" when unknown.
+	UCSServer string `json:",omitempty"`
 	// FIPortChannel and FIUplinks: the FI's SAN port-channel and FC uplink
 	// ports the vHBA leaves through (fiuplinks.go); SwitchPCMembers: the
 	// MDS ports of SwitchPort when it is a port-channel.
@@ -581,6 +584,7 @@ func (s *Snapshot) addFabric(ctx context.Context, rows []PathRow) error {
 	type hop struct {
 		fabric, sw, port string
 		domain, fi       string
+		server           string
 		vsan             int
 		targets          []Target
 	}
@@ -637,12 +641,12 @@ WHERE l.wwpn IN (%s) ORDER BY l.wwpn, h.wwpn IS NULL, l.switch, l.port`, wwpns, 
 	if err != nil {
 		return err
 	}
-	err = s.eachIn(ctx, "SELECT wwpn, domain, fi FROM ucs_vhbas WHERE wwpn IN (%s)", wwpns, func(rs *sql.Rows) error {
-		var w, dom, fi string
-		if err := rs.Scan(&w, &dom, &fi); err != nil {
+	err = s.eachIn(ctx, "SELECT wwpn, domain, fi, COALESCE(server,'') FROM ucs_vhbas WHERE wwpn IN (%s)", wwpns, func(rs *sql.Rows) error {
+		var w, dom, fi, server string
+		if err := rs.Scan(&w, &dom, &fi, &server); err != nil {
 			return err
 		}
-		done[w].domain, done[w].fi = dom, fi
+		done[w].domain, done[w].fi, done[w].server = dom, fi, ucsServerKey(server)
 		return nil
 	})
 	if err != nil {
@@ -682,7 +686,7 @@ WHERE l.wwpn IN (%s) ORDER BY l.wwpn, h.wwpn IS NULL, l.switch, l.port`, wwpns, 
 		if why := unknown[r.WWPN]; why != "" && h.sw == "" {
 			r.FabricPolled, r.LoginUnknown = false, why
 		}
-		r.UCSDomain, r.FISide = h.domain, h.fi
+		r.UCSDomain, r.FISide, r.UCSServer = h.domain, h.fi, h.server
 	}
 	// An HBA that logged in nowhere while a switch is unread (or one fabric only is polled) may be logged in
 	// there: its login is not known, so it is no "not logged in" (hba_login_unknown, as the issues say).

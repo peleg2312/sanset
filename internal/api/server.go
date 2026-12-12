@@ -294,6 +294,7 @@ func (s *Server) Handler() http.Handler {
 	s.perfRoutes(mux)
 	s.fabricRoutes(mux)
 	s.fiRoutes(mux)
+	s.hostBladeRoutes(mux)
 	s.opsRoutes(mux)
 	s.ocpRoutes(mux)
 	s.capacityRoutes(mux)

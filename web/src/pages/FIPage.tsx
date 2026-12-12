@@ -3,7 +3,7 @@ import "./fi.css";
 import { Fragment, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { enc, fiLink, num, portLink, type FI, type FIDetail, type FIFault, type FIPortNumbers, type FIUplink, type FIVHBA } from "../api";
+import { enc, fiLink, num, portLink, type FI, type FIDetail, type FIFault, type FIPortNumbers, type FIServerPort, type FIUplink, type FIVHBA } from "../api";
 import { Failed, Loading } from "../components/Status";
 import { StaleNote } from "../components/Stale";
 import { Answer } from "../components/Answer";
@@ -60,6 +60,56 @@ function TxWait({ v }: { v: number | null | undefined }) {
 function Pinned({ n }: { n: number }) {
   if (n === -2) return <td className="n"><span className="muted" title="Pinned to its port-channel: counted on the port-channel row">in PC</span></td>;
   return <td className="n">{n < 0 ? <span className="muted" title="UCS does not report pinning">?</span> : num(n)}</td>;
+}
+
+/** Server ports in one line: how many up, over how many chassis, errors in the last hour (domain page). */
+function serverPortsLine(sp: FIServerPort[]): { text: string; tone: "" | "warn" | "crit" } | null {
+  if (sp.length === 0) return null;
+  const up = sp.filter((p) => p.Up).length;
+  const chassis = new Set(sp.map((p) => p.Chassis)).size;
+  const errs = sp.reduce((a, p) => a + (p.Errors ?? 0), 0);
+  const known = sp.some((p) => p.Errors != null);
+  const text = `${num(up)} of ${num(sp.length)} server ports up (${num(chassis)} chassis)${known ? `, ${num(Math.round(errs))} errors 1h` : ""}`;
+  return { text, tone: up < sp.length || errs >= 10 ? (up === 0 ? "crit" : "warn") : errs >= 1 ? "warn" : "" };
+}
+
+/**
+ * The FI's server ports (docs/ucs.md, "Server ports, IOMs and VIC"): each the cable from the FI to one IOM fabric
+ * port of a chassis. Load and errors where the source keeps counters (UCS Manager), else states only.
+ */
+function ServerPorts({ d }: { d: FIDetail }) {
+  const sp = d.ServerPorts ?? [];
+  const [more, setMore] = useState(40);
+  if (sp.length === 0) return null;
+  const stats = !!d.ServerStats;
+  const down = sp.filter((p) => !p.Up).length;
+  // Worst first: down, then errors, then load.
+  const rows = [...sp].sort((a, b) => Number(a.Up) - Number(b.Up) || (b.Errors ?? 0) - (a.Errors ?? 0) || (b.Util ?? 0) - (a.Util ?? 0));
+  return (
+    <section className="pn fadein" aria-labelledby="fi-sp-h" id="fi-sp" data-testid="fi-server-ports">
+      <div className="ph"><h2 id="fi-sp-h">Server ports<span className="count">{down ? `${num(sp.length - down)} of ${num(sp.length)} up` : `${num(sp.length)} up`}</span></h2><span className="note">each a cable from the FI to a chassis I/O module (IOM): the blades' side of the path, which the MDS never sees</span></div>
+      <div className="scroll">
+        <table className="fi-tbl">
+          <thead><tr><th>FI port</th><th>Chassis</th><th>IOM port</th><th>State</th><th className="n">Speed</th>
+            {stats && <><th className="n" title="Busier direction (FI to IOM, IOM to FI) against the link speed, 15 minutes">Load</th><th className="n" title="CRC, transmit errors and discards at both ends, last hour">Errors 1h</th></>}</tr></thead>
+          <tbody>
+            {rows.slice(0, more).map((p) => (
+              <tr key={`${p.Port}/${p.Chassis}/${p.IOMPort}`} className={!p.Up || (p.Errors ?? 0) >= 10 ? "hot" : undefined}>
+                <td><b className="mono">{p.Port || "?"}</b></td>
+                <td>{p.Chassis}</td>
+                <td className="mono">IOM {p.IOM} / {p.IOMPort}</td>
+                <td><State s={p.Up ? "up" : "down"} /></td>
+                <td className="n">{speed(p.Speed)}</td>
+                {stats && <><td className="n"><span className={(p.Util ?? 0) >= 0.9 ? "crit" : (p.Util ?? 0) >= 0.7 ? "warn" : undefined}>{pct(p.Util)}</span></td><Count v={p.Errors} critAt={9} /></>}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {rows.length > more && <div className="pb"><button type="button" className="more" onClick={() => setMore(more + 200)}>Show {num(Math.min(200, rows.length - more))} more ({num(rows.length - more)} left)</button></div>}
+      {!stats && <p className="note pb">The UCS source keeps no port counters (UCS Central 2.0 and later): states only. A UCS Manager source for this domain gives load and errors.</p>}
+    </section>
+  );
 }
 
 export function FIPage() {
@@ -192,6 +242,8 @@ export function FIPage() {
           </div>
         )}
       </section>
+
+      <ServerPorts d={d} />
 
       {faults.length > 0 && (
         <section className="pn fadein" aria-labelledby="fi-faults-h" id="fi-faults">
@@ -364,7 +416,8 @@ export function FIDomainPage() {
                 <h2 id={`fi-dom-${side}`}><Link to={fiLink(domain, side)}>FI-{side}</Link><span className="count">fabric {side}</span></h2>
                 <span className={v.tone === "crit" ? "crit" : v.tone === "warn" ? "warn" : "note"}>{v.headline}</span>
               </div>
-              <div className="pb note">{num(ups.filter((u) => isUp(u.State)).length)} of {num(ups.length)} uplinks up{(d.PortChannels ?? []).length ? ` · ${(d.PortChannels ?? []).map((p) => `PC ${p.ID} ${p.MembersUp}/${p.Members}`).join(", ")}` : ""} · {num((d.VHBAs ?? []).length)} vHBAs</div>
+              <div className="pb note">{num(ups.filter((u) => isUp(u.State)).length)} of {num(ups.length)} uplinks up{(d.PortChannels ?? []).length ? ` · ${(d.PortChannels ?? []).map((p) => `PC ${p.ID} ${p.MembersUp}/${p.Members}`).join(", ")}` : ""} · {num((d.VHBAs ?? []).length)} vHBAs
+                {(() => { const l = serverPortsLine(d.ServerPorts ?? []); return l && <> · <Link to={`${fiLink(domain, side)}#fi-sp`} className={l.tone || undefined} title="The FI's server ports: cables to the chassis I/O modules">{l.text}</Link></>; })()}</div>
               {ups.length === 0 ? <div className="pb muted">UCS reports no FC uplinks for this FI.</div> : (
                 <div className="scroll">
                   <table className="fi-tbl">

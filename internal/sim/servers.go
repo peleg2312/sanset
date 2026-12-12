@@ -1348,6 +1348,8 @@ func (e *Estate) ucsCentralBase() http.Handler {
 							1001+host.UCSDomain, host.Blade, side, 2000+2*h+f, 2000+2*h+f, side, f, 10*(f+1))
 					}
 				}
+			case "etherSwitchIntFIo", "etherServerIntFIo", "etherErrStats", "etherTxStats", "adaptorVnicStats":
+				e.ucsServerPorts(&b, req.ClassID, time.Now())
 			case "fcStats", "fcErrStats":
 				if e.Fault(FaultUCSNoStats) {
 					break

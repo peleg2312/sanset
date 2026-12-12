@@ -140,6 +140,7 @@ normal array puts it in the fabric or the host.
 | `fi-uplink-busy` | FI uplinks near line rate: too many vHBAs pinned to them | utilisation bad (90 %), from UCS counters or the MDS port they land on |
 | `fi-port-errors` | Bit errors on an FI uplink: bad SFP or cable | UCS errors (CRC, discards, link failures) or MDS-end CRC errors, 10 or more in the last hour |
 | `fi-fault` | A major or critical UCS fault on an uplink of the lane, counters clean | an open major or critical fault on those ports |
+| `fi-server-link` | The blade side of the lane loses frames: VIC vHBA or IOM host port errors, a chassis link (IOM to FI server port) down or counting errors | 10 or more errors in the last hour on the VIC and IOM host port of the VM's blade, every link of the chassis to the FI down, or 10 or more errors on its FI server ports (UCS Manager counters; UCS Central 2.0+ gives states only). The MDS never sees this segment (docs/ucs.md) |
 | `fab-overload` | Port near line rate, frames queue for credits | TxWait off and utilisation bad (or utilisation bad alone) |
 | `fab-slow-drain-host` | Slow drain toward the host (FI uplink, HBAs) | TxWait off on a host-side port |
 | `fab-slow-drain-array` | Slow drain toward the array port | TxWait off on an array-side port |

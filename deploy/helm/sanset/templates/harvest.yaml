@@ -154,6 +154,45 @@ data:
         - path
         - svm
         - volume
+  # Per-disk busy and user read/write latency for the aggregate page's disk
+  # table ("which disk of aggr1_01 is slow", docs/vendor/harvest.md): Harvest's
+  # RestPerf Disk template trimmed to the counters SANset reads, with
+  # export_data on. The Aggregator and Max plugins still give aggr_disk_busy
+  # and aggr_disk_max_busy; the Disk plugin's shelf, fan and power calls are
+  # left out. The rows call is the one the stock template makes anyway (one
+  # per cluster per 5 min, 1,000 disks a page); schedule and jitter come from
+  # restperf-sanset.yaml. harvest.diskPerDisk: false uses the stock disk.yaml.
+  restperf-disk.yaml: |
+    name: Disk
+    query: api/cluster/counter/tables/disk:constituent
+    object: disk
+    counters:
+      - ^^id                => instance_uuid
+      - ^name               => partition
+      - ^node.name          => node
+      - ^physical_disk_name => disk
+      - ^raid_group         => raid_group
+      - disk_busy_percent   => busy
+      - user_read_latency
+      - user_write_latency
+    plugins:
+      - LabelAgent:
+          split:
+            - raid_group `/` ,aggr,plex,raid
+          split_regex:
+            - instance_uuid `^[^:]*:[^:]*:(.+)` instance_uuid
+      - Aggregator:
+          - aggr ...
+      - Max:
+          - aggr<>aggr_disk_max ...
+    export_options:
+      instance_keys:
+        - aggr
+        - disk
+        - node
+        - partition
+        - raid_group
+    export_data: true
   restperf-sanset.yaml: |
     collector: RestPerf
     schedule:
@@ -164,6 +203,7 @@ data:
     objects:
       {{- $po := deepCopy $h.perfObjects }}
       {{- if not $h.namespacePerf }}{{ $_ := unset $po "Namespace" }}{{ end }}
+      {{- if and (hasKey $h "diskPerDisk") (not $h.diskPerDisk) (eq (toString (index $po "Disk")) "sanset_disk.yaml") }}{{ $_ := set $po "Disk" "disk.yaml" }}{{ end }}
       {{- toYaml $po | nindent 6 }}
   {{- if $h.zapiFallback }}
   # The same objects through ZAPI, for clusters without the REST counters.
@@ -216,6 +256,8 @@ data:
       {{- $zp := deepCopy $h.perfObjects }}
       {{- if not $h.namespacePerf }}{{ $_ := unset $zp "Namespace" }}
       {{- else if eq (toString (index $zp "Namespace")) "sanset_namespace.yaml" }}{{ $_ := set $zp "Namespace" "namespace.yaml" }}{{ end }}
+      {{- /* sanset_disk.yaml is a RestPerf template too: ZapiPerf takes Harvest's stock disk.yaml (aggregate numbers only) */}}
+      {{- if eq (toString (index $zp "Disk")) "sanset_disk.yaml" }}{{ $_ := set $zp "Disk" "disk.yaml" }}{{ end }}
       {{- toYaml $zp | nindent 6 }}
   {{- end }}
 {{- range $h.pollers }}
@@ -271,6 +313,7 @@ spec:
             - {name: config, mountPath: /opt/harvest/conf/rest/9.10.0/sanset_fc_lif.yaml, subPath: rest-fc-lif.yaml, readOnly: true}
             - {name: config, mountPath: /opt/harvest/conf/restperf/9.12.0/sanset_workload_detail_volume.yaml, subPath: restperf-workload-detail-volume.yaml, readOnly: true}
             - {name: config, mountPath: /opt/harvest/conf/restperf/9.12.0/sanset_namespace.yaml, subPath: restperf-namespace.yaml, readOnly: true}
+            - {name: config, mountPath: /opt/harvest/conf/restperf/9.12.0/sanset_disk.yaml, subPath: restperf-disk.yaml, readOnly: true}
             {{- if $h.zapiFallback }}
             - {name: config, mountPath: /opt/harvest/conf/zapi/sanset.yaml, subPath: zapi-sanset.yaml, readOnly: true}
             - {name: config, mountPath: /opt/harvest/conf/zapiperf/sanset.yaml, subPath: zapiperf-sanset.yaml, readOnly: true}

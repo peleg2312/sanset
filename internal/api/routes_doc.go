@@ -127,6 +127,7 @@ var routeDocList = []routeDoc{
 	{Pat: "GET /api/hosts", Sum: "ESXi hosts with their paths and VMs, paged.", Query: "cluster limit offset paths q site sort vc"},
 	{Pat: "GET /api/hosts/{vc}/{name}", Sum: "One ESXi host: HBAs, paths, datastores and VMs.", Resp: (*topology.HostDetail)(nil)},
 	{Pat: "GET /api/hosts/{vc}/{name}/aria-paths", Sum: "One host's path states from Aria.", Resp: (*ESXPaths)(nil)},
+	{Pat: "GET /api/hosts/{vc}/{name}/ucs-links", Sum: "The UCS blade side of each HBA: VIC counters, IOM host port, the chassis' FI server ports.", Resp: (*HostBladeLinks)(nil)},
 	{Pat: "GET /api/hosts/{vc}/{name}/target-ports", Sum: "The array target ports a host's paths reach, with their load.", Resp: (*PortPerf)(nil)},
 	{Pat: "GET /api/hosts/{vc}/{name}/paths/io", Sum: "Per-path I/O of one ESXi host, as stored by the last cycle.", Query: "naa range"},
 	{Pat: "GET /api/hosts/{vc}/{name}/paths/live", Sum: "Per-path I/O of one ESXi host, read now from vCenter.", Query: "naa"},

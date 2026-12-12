@@ -459,7 +459,7 @@ port-channel shared by every blade of the FI. The fabric cases name the member l
 | crowded-house | `host-kavg` | host-vm | rootLoad 35k IOPS at 8 KB; QAVG/KAVG/HBA queue on the host; Spread host 0.7 |
 | midnight-copy | `fab-slow-drain-host` | host-vm | rootLoad 9,600 reads of 256 KB (2.4 GB/s); TxWait 14% on every member and the channel; Spread host; DAVG |
 | burst-at-the-door | `host-queue-full` | host-vm | root VM peaks 52k/18k IOPS on an ordinary average (rootLoad 1.5k); QUEUE FULL logs; DAVG |
-| one-eye-shut | `host-hba-one` | NoRoot (the host's own HBA) | one HBA 24/19 ms; Spread host; UCS-right fix (VIC, IOM, FI server port) |
+| one-eye-shut | `host-hba-one` (`fi-server-link` accepted, where fi) | NoRoot (the host's own HBA) | one HBA 24/19 ms; Spread host; UCS-right fix (VIC, IOM, FI server port); the slow vHBA's VIC counts 45 receive errors per 15 min (`sanset_ucs_vhba_rx_errors_total`), read on the host page's "Blade side of each HBA" and the FI step (docs/ucs.md) |
 | lost-credits | `fab-credit-loss` | pc-member | credit loss 6, CRC 35, TxWait 3%, Rx -10.8 dBm on the root member; channel sums; Spread fi-pc; DAVG |
 | narrow-door | `host-lun-qdepth` | NoRoot (the step names host and device) | Inv DQLEN 16 on the device; QAVG/KAVG on it |
 

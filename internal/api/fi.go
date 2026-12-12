@@ -51,7 +51,12 @@ type FIDetailPage struct {
 	// StatsAvailable: the UCS source reported port counters. False on UCS
 	// Central 2.0 and later: load and errors are then the MDS side only.
 	StatsAvailable bool
-	Notes          []string
+	// ServerPorts: the FI's server ports, each the cable to one IOM fabric
+	// port of a chassis (fi_server.go); ServerStats: their counters are
+	// known (UCS Manager), else states only.
+	ServerPorts []FIServerPort `json:",omitempty"`
+	ServerStats bool           `json:",omitempty"`
+	Notes       []string
 }
 
 func (s *Server) fiRoutes(mux *http.ServeMux) {
@@ -129,6 +134,10 @@ func (s *Server) fiNumbers(ctx context.Context, out *FIDetailPage) {
 			}
 		},
 	}
+	loads = append(loads, func() {
+		sp, st := serverPorts(try, []string{p.Domain}, p.Side)
+		out.ServerPorts, out.ServerStats = sp[p.Domain+"/"+p.Side], st
+	})
 	if len(mds) > 0 {
 		var sws, pts []string
 		for k := range mds {
