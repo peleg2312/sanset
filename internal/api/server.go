@@ -193,6 +193,9 @@ type Server struct {
 	pvcCache      cache[*pvcFullResp]      // PVC fullness (pvcfull.go)
 	neighCache    cache[*neighboursResp]
 	naPressCache  cache[*naPressureResp] // NetApp headroom and CPs, estate-wide (netapp_pressure.go)
+	naBoxCache    cache[*naBox]          // NetApp disks, aggregate and RAID state, HA partners (netapp_box.go)
+	naVolCache    cache[*naVolFill]      // NetApp LUN volumes that will fill (netapp_volfill.go)
+	naHACache     cache[*naHALoad]       // NetApp HA pair takeover load, per cluster (netapp_ha.go)
 	outCache      cache[*outliersResp]   // peer outliers (outliers.go)
 	shareCache    cache[*sharedResp]     // what the slow VMs share (bubbleup.go)
 	contCache     cache[*contentionResp] // who is hurting it (contention.go)

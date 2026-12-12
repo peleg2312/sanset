@@ -309,6 +309,10 @@ func runChecks(w *writer, at string) {
 			ran, note = nPFSDS > 0, "needs the PowerFlex SDS list"
 		case "pmon":
 			ran, note = nPmon > 0, "needs a running-config backup of an MDS switch"
+		case "ontap_lifs": // checks_netapp.go
+			ran, note = w.has("SELECT 1 FROM ontap_lifs WHERE COALESCE(node, '') <> '' LIMIT 1"), "needs NetApp FC LIFs with their current node (fc_lif_labels)"
+		case "ontap_maps":
+			ran, note = w.has("SELECT 1 FROM ontap_lun_maps WHERE node <> '' LIMIT 1"), "needs NetApp LUN maps with reporting nodes (lun_map_labels)"
 		default:
 			if strings.HasPrefix(c.needs, "mp:") {
 				ran, note = mp[c.needs] > 0, mpNeedNote[c.needs]

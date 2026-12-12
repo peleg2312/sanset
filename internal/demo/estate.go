@@ -809,6 +809,7 @@ func Build(sc Scale) *Estate {
 	e.pcMemberLoad()
 	e.versions(portOf)
 	e.netappVolumes()
+	e.netappHealthCases() // LUN volumes that fill, an overcommitted aggregate (netapp_health.go)
 	e.replication()
 	e.idleVolumes()
 	e.reclaimCases()

@@ -230,6 +230,9 @@ func (m *Metrics) queryRaw(q string, start, end float64, step time.Duration) []m
 	if rolloutQuery(q) {
 		return out
 	}
+	if ser, ok := m.naHealthSeries(q, start, end, step); ok {
+		return ser // NetApp disks, aggregate and RAID state, takeover load, volumes that fill (netapp_health.go)
+	}
 	if ser, ok := m.takeoverSeries(q, start, end, step); ok {
 		return ser // an unplanned ONTAP takeover (defchange.go)
 	}
@@ -998,6 +1001,7 @@ func (m *Metrics) series(name, q string) []gen {
 		}
 		for i, k := range keys {
 			u, total := used[k], used[k]*(1.4+0.4*frac(k.aggr+k.cluster))
+			u, total = naAggrSpaceDemo(k.cluster, k.aggr, u, total) // the overcommitted aggregate (netapp_health.go)
 			perDay := 0.001 * total
 			if i == 0 {
 				perDay = 0.01 * total

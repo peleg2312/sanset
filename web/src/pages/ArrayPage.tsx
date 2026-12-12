@@ -17,6 +17,7 @@ import { fmtDays } from "../format";
 import { useUrlState } from "../components/urlState";
 import { Failed, Loading } from "../components/Status";
 import { HealthBadge } from "../components/HealthBadge";
+import { NetAppBox } from "./ArrayNetApp";
 import type { HealthKindName } from "../data/health";
 import { PathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
@@ -222,6 +223,7 @@ function Tile({ head, v, sub, sub2, tone = "", go, on, title }: { head: string; 
 
 /** The tab a health deduction belongs to, so its reason opens the right part of this page. */
 function reasonTab(x: HealthDeduction, p: ArrayPlatform): string {
+  if (/^ontap_(spares|disk|aggr|raid|ha)$/.test(x.Rule)) return "nodes"; // components (ArrayNetApp.tsx)
   const t = `${x.Title} ${x.Detail}`;
   if (/^stress_(aggr|pool|srp)$|^na_headroom$/.test(x.Rule) && !/^node /.test(x.Detail)) return "capacity"; // busy aggregates and pools are marked there
   if (/^na_(headroom|cp)$/.test(x.Rule)) return p === "ontap" ? "nodes" : "";
@@ -335,6 +337,7 @@ export function ArrayPage() {
           {cur === "groups" && pm && <><SloList array={d.Name} /><SloCompliance array={d.Name} /></>}
           {cur === "frontend" && pf && <PflexState system={d.Name} />}
           {cur === "frontend" && <><PortLoad ld={ld} platform={d.Platform} />{d.Platform !== "ontap" || ld.ports == null ? <FrontEndTab d={d} pick={pickPort} /> : <details className="ar-conn" open={!!pickPort}><summary>Where each LIF logs in to the fabric ({num(d.FEPorts.length)})</summary><FrontEndTab d={d} pick={pickPort} /></details>}</>}
+          {cur === "nodes" && d.NetApp && <NetAppBox h={d.NetApp} cluster={d.Name} />}
           {cur === "nodes" && <NetAppPressure cluster={d.Name} />}
           {cur === "replication" && <ReplTab d={d} />}
           {cur === "hosts" && <HostsTab d={d} />}

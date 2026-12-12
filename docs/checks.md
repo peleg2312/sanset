@@ -53,6 +53,9 @@ Page: **Health checks** (`/checks`). API: `GET /api/checks?area=`,
 | pflex_spare_below_sds | critical | PowerFlex pool whose spare is below the raw capacity of its largest SDS: losing that SDS leaves data with one copy |
 | pflex_mixed_versions | note | PowerFlex system whose SDCs or MDMs run more than one version |
 | source_field_drift | critical | a source's answers dropped or retyped a field SANset reads (read from the collector's sampled answers, not the topology; docs/drift.md) |
+| ontap_lif_not_home | warning | NetApp FC LIF not on its home node or port (from `fc_lif_labels`; not checked without the current node) |
+| ontap_lunmap_not_owner | critical | NetApp LUN map whose reporting nodes leave out the node that holds the LUN's volume (ALUA has no optimized path after a move; needs `reporting_nodes`) |
+| ontap_lun_volume_full | critical | NetApp volume holding LUNs 90% used with no autosize room, or full within 7 days (API-side, docs/netapp-health.md) |
 | mds_port_monitor | warning | MDS switch and port type with a critical or warning port-monitor audit finding: no policy, a slow-drain counter missing or ×2 looser, portguard errordisable, slowport-monitor off (read from the config backups; [port-monitor.md](port-monitor.md)) |
 | ds_full, ds_filling | critical, warning | datastore used (as vSphere sees it: capacity minus free) at or over 95% / 85% (`collector.vsphere.*`; "not read" without a vCenter source; [vsphere-facts.md](vsphere-facts.md)) |
 | ds_overcommit | warning | thin overcommit: provisioned (capacity − free + uncommitted) over 150% of capacity |

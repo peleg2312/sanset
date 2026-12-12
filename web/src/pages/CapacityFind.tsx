@@ -23,6 +23,7 @@ import { objectHref } from "../links";
 const kinds: [CapKind, string, string][] = [
   ["array", "Arrays", "array"], ["pool", "Pools", "pool"], ["group", "Storage groups", "storage group"],
   ["owner", "Owners", "owner"], ["datastore", "Datastores", "datastore"], ["dscluster", "Datastore clusters", "datastore cluster"],
+  ["volume", "NetApp LUN volumes filling", "LUN volume"], ["quota", "VAST quotas near limit", "VAST quota"],
 ];
 const kindWord = Object.fromEntries(kinds.map(([k, , w]) => [k, w])) as Record<CapKind, string>;
 const platformName: Record<string, string> = { powermax: "PowerMax", ontap: "NetApp", powerflex: "PowerFlex" };
@@ -47,6 +48,8 @@ export function capLink(r: CapRow): string {
     case "owner": return `/capacity${qs({ view: "groups", owner: r.Name })}`;
     case "datastore": return objectHref("datastore", { vc: r.VC ?? "", name: r.Name }) || (r.NAA ? `/luns/${enc(r.NAA)}` : `/capacity${qs({ kind: "datastore", q: r.Name })}`);
     case "dscluster": return `/capacity${qs({ kind: "datastore", vc: r.VC ?? "", parent: r.Name })}`;
+    case "volume": return objectHref("volume", { cluster: r.Array, svm: r.Parent ?? "", volume: r.Name });
+    case "quota": return arrayHref(r.Array, "capacity", "vast");
   }
 }
 
@@ -64,6 +67,8 @@ function Sub({ r }: { r: CapRow }) {
     case "owner": return <>Owner, {num(r.Count)} group{r.Count === 1 ? "" : "s"}</>;
     case "datastore": return <>Datastore, {r.VC}{r.Parent ? `, in ${r.Parent}` : ""}{r.Array ? <>, on <On r={r} /></> : null}<DsThin r={r} /></>;
     case "dscluster": return <>Datastore cluster, {r.VC}, {num(r.Count)} datastore{r.Count === 1 ? "" : "s"}{r.Array ? <> on <On r={r} /></> : null}<DsThin r={r} /></>;
+    case "volume": return <><span className={r.Tone}>{r.Tone === "crit" ? "Fills: " : "Filling: "}</span>{r.Note} · SVM {r.Parent} on <On r={r} /></>;
+    case "quota": return <><span className={r.Tone}>VAST quota</span>, {r.Note}, on {r.Array}</>;
   }
 }
 
@@ -138,6 +143,7 @@ function columns(warn: number) {
         const r = x.row.original;
         if (r.Kind === "datastore" || r.Kind === "dscluster") return <>{num(r.VMs ?? 0)} <span className="muted">VMs</span></>;
         if (r.Kind === "group") return <>{num(r.Count)} <span className="muted">LUNs</span></>;
+        if (r.Kind === "volume") return <>{num(r.Count)} <span className="muted">LUNs</span></>;
         return <span className="muted">–</span>;
       },
     }),

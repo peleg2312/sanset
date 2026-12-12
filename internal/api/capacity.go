@@ -50,6 +50,8 @@ type Pool struct {
 	// DefChange: a used-space step from a new definition at an upgrade
 	// (docs/definition-changes.md): the trend is fitted from it on.
 	DefChange *DefChangeMark `json:",omitempty"`
+	// Thin: ONTAP and VAST subscribed, overcommit, data reduction and thick volumes (capacity_netapp.go); nil = not read.
+	Thin *PoolThin `json:",omitempty"`
 }
 
 // poolOldHours: a pool whose newest number is this old (the collectors
@@ -174,6 +176,7 @@ func (s *Server) loadCapacity(ctx context.Context, win string, days int, now tim
 			resp.NoData = append(resp.NoData, msg)
 		}
 	}
+	s.naPoolExtras(ctx, resp) // ONTAP and VAST subscribed space (capacity_netapp.go)
 	if msg := s.unreadNote(ctx); msg != "" {
 		resp.NoData = append(resp.NoData, msg)
 	}

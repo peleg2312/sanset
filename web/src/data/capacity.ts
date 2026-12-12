@@ -14,7 +14,10 @@ export type Pool = {
   AgeHours?: number;
   /** A used-space step from a new definition at an upgrade: the trend is fitted from it on (docs/definition-changes.md). */
   DefChange?: { At: string; Text: string; ID: string };
+  /** ONTAP and VAST: subscribed, overcommit %, data reduction and thick volumes (internal/api/capacity_netapp.go); null fields not read. */
+  Thin?: PoolThin | null;
 };
+export type PoolThin = { Subscribed?: number; Overcommit?: number; Reduction?: number; Guaranteed?: number; Thick?: number; Volumes?: number; From?: string };
 export type GroupCap = {
   Platform: string; Array: string; Group: string; Devices: number; Bytes: number; Used: number | null; Growth: number | null;
   Owner: string; OwnerBy: string; Owners: number; /** A shared group's owners as one ("ocp-prod-02 (358 namespaces)"). */ Shared?: string;
@@ -60,13 +63,15 @@ export type PVCFull = { Cluster: string; Namespace: string; Claim: string; Used:
 export type PVCFullResp = { Full: PVCFull[]; Empty: PVCFull[]; FullN: number; EmptyN: number; FullBy?: Record<string, number>; EmptyBy?: Record<string, number>; Claims: number; Clusters: string[]; FullPct: number; EmptyPct: number; EmptyGiB: number; At: string };
 
 /** Capacity search (internal/api/capfind.go): GET /api/capacity/find and /api/capacity/overview. */
-export type CapKind = "array" | "pool" | "group" | "owner" | "datastore" | "dscluster";
+export type CapKind = "array" | "pool" | "group" | "owner" | "datastore" | "dscluster" | "volume" | "quota";
 export type CapRow = {
   Kind: CapKind; Platform: string; Name: string; Array: string; VC?: string; Parent?: string;
   Size: number; Used: number | null; Free: number | null; Pct: number | null; Growth: number | null; DaysLeft: number | null;
   Count: number; VMs?: number; NAA?: string; UsedBy?: string; Trend?: "new" | "stale";
   /** Array rows with more than one pool: the pool DaysLeft is for (the array's first pool to fill). */
   FirstPool?: string;
+  /** NetApp LUN volume and VAST quota rows: why it is listed, and how bad (crit, warn). */
+  Note?: string; Tone?: string;
   /** Datastores with vSphere's numbers (UsedBy "vsphere"): what the array holds for the LUN, what thin disks may grow to, and that over Size. */
   ArrayUsed?: number | null; Provisioned?: number | null; Overcommit?: number | null;
 };
