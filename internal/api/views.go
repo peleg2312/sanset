@@ -146,12 +146,13 @@ func viewInput(name, path, query string) (SavedView, error) {
 // viewUser is who saves or deletes a view, and whether they may delete
 // anyone's view (admins, and everyone in the demo or without sign-in).
 func (s *Server) viewUser(r *http.Request) (user string, admin, signedIn bool) {
-	if s.Auth != nil {
+	if s.Auth != nil && s.Auth.On() {
 		if ses, ok := s.Auth.Session(r); ok {
 			return ses.User, ses.Admin || (s.Settings != nil && s.Settings.Demo), true
 		}
 		return "", false, false
 	}
+	// Sign-in is always wired but may be off: then everyone saves, as the comment above says.
 	return s.requestUser(r), true, true
 }
 

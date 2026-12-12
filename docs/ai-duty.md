@@ -20,10 +20,14 @@ Without a model the investigation still runs SANset's rules (context pack and hy
 A team view of a list page (VMs, LUNs, OpenShift volumes, reclaim) can be **watched**: from the Team views menu
 (watch / unwatch) or with **Watch** on an Ask answer that became a table ("orphan LUNs over 1 TB on array
 000197900123"). The model, if any, only turned the sentence into filters once; from then on SANset counts the list
-itself every 15 minutes (the same list API the page uses, first 500 rows), and keeps on the view:
+itself every 15 minutes (the same list API the page uses), and keeps on the view:
 
 - the count now, and the count before the last change;
-- when it last changed, the names that joined (up to 10) and how many left.
+- when it last changed, the names that joined (up to 10) and how many left. Names are compared for lists of up
+  to 500 rows; a longer list ("VMs over 5 ms" on a bad day) reports its count only, since its first rows shift
+  with the sort.
+
+Only the list's own filters can be watched (the VM page's "slow" tile reads another API, so it is refused).
 
 Home shows the watched lists, changed ones first ("3 joined: vc01/web-17, ..."). Each count is also
 `sanset_watch_rows{view="<name>"}` on the API's /metrics, so Grafana alerting can fire on it. Lists read the

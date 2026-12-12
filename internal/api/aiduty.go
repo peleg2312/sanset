@@ -538,6 +538,9 @@ func nextSeen(old *WatchSeen, now time.Time, total int, names []string) *WatchSe
 			gone++
 		}
 	}
+	if names == nil || old.Names == nil {
+		added, gone = nil, 0 // a list past the sample: counts only
+	}
 	if total == old.Count && len(added) == 0 && gone == 0 {
 		n.Prev, n.Changed, n.New, n.Gone = old.Prev, old.Changed, old.New, old.Gone
 		return n
@@ -580,6 +583,11 @@ func (s *Server) checkWatches(ctx context.Context, now time.Time) int {
 			continue
 		}
 		total, names := rowNames(res)
+		if total > len(names) {
+			// Only the first rows came back: their names shift with the sort
+			// (latency moves every pass), so only the count tells a change.
+			names = nil
+		}
 		seen[v.ID] = nextSeen(v.Seen, now, total, names)
 		metrics.Self.GetOrCreateGauge(fmt.Sprintf(`sanset_watch_rows{view=%q}`, v.Name), nil).Set(float64(total))
 	}

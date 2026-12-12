@@ -2,6 +2,9 @@ package api
 
 import (
 	"context"
+	"errors"
+	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -246,5 +249,49 @@ func TestAutoInvestigate(t *testing.T) {
 	s.aiConf.Background.Investigate = "off"
 	if x := s.autoInvestigate(ctx, now.Add(time.Hour)); len(x) != 0 {
 		t.Errorf("ran while off: %v", x)
+	}
+}
+
+func TestNextSeenCountsOnly(t *testing.T) {
+	t0 := time.Now()
+	a := nextSeen(nil, t0, 900, nil)
+	b := nextSeen(a, t0.Add(time.Minute), 905, nil)
+	if b.Prev != 900 || len(b.New) != 0 || b.Gone != 0 || !b.Changed.Equal(t0.Add(time.Minute)) {
+		t.Errorf("count-only change: %+v", b)
+	}
+}
+
+func TestSettingsAIDuty(t *testing.T) {
+	s, _ := settingsServer(t, "everyone")
+	s.NewAI = func(config.AI) (*Assistant, error) { return nil, errors.New("no gateway in this test") }
+	h := s.Handler()
+	var cur settingsResp
+	if code := get(t, h, "/api/settings", &cur); code != 200 {
+		t.Fatal(code)
+	}
+	ai := cur.AI
+	ai.TokensPerDay, ai.DeniedTools = 200000, []string{"live", "brain"}
+	ai.Background = &config.AIBackground{Model: "small", TokensPerDay: 50000, Investigate: "warn", PerHour: 5, Hours: "07:00-19:00"}
+	b, _ := json.Marshal(map[string]any{"version": cur.Version, "value": ai})
+	rec, got := put(t, h, "PUT", "/api/settings/ai", string(b))
+	if rec.Code != 200 || got.AI.TokensPerDay != 200000 || got.AI.Background == nil || got.AI.Background.Investigate != "warn" ||
+		strings.Join(got.AI.DeniedTools, ",") != "brain,live" {
+		t.Fatalf("put ai: %d %s", rec.Code, rec.Body)
+	}
+	// Live servers apply it through ApplyLive -> applyAI (sources.go); here, the same call.
+	s.applyAI(config.AI{TokensPerDay: got.AI.TokensPerDay, DeniedTools: got.AI.DeniedTools, Background: *got.AI.Background})
+	if b, total, den := s.aiBackground(); total != 200000 || b.Model != "small" || b.PerHour != 5 || len(den) != 2 {
+		t.Errorf("not applied: %+v %d %v", b, total, den)
+	}
+	// Saving it again unchanged is not a change.
+	b2, _ := json.Marshal(map[string]any{"version": got.Version, "value": got.AI})
+	if rec, again := put(t, h, "PUT", "/api/settings/ai", string(b2)); rec.Code != 200 || len(again.History) != len(got.History) {
+		t.Errorf("no-op save changed: %d %s", rec.Code, rec.Body)
+	}
+	bad := got.AI
+	bad.Background = &config.AIBackground{Hours: "mornings"}
+	b3, _ := json.Marshal(map[string]any{"version": got.Version, "value": bad})
+	if rec, _ := put(t, h, "PUT", "/api/settings/ai", string(b3)); rec.Code != http.StatusBadRequest {
+		t.Errorf("bad hours: %d", rec.Code)
 	}
 }
