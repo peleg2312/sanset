@@ -403,6 +403,7 @@ func (s *Server) incidentSignals(ctx context.Context, t *topology.Snapshot, idx 
 		}
 		ha, _ := s.haTakeoverEvents(24*time.Hour, "24h") // unplanned ONTAP takeovers (takeover.go)
 		out[incidents.SrcTakeover] = takeoverSignals(ha, now, &paths)
+		out[SrcArrayAlert] = s.pmaxAlertSignals(&paths) // PowerMax array alerts (dell_alerts.go)
 	}
 	if sig, ok := s.findingSignals(t, &paths, known, now); ok {
 		out[incidents.SrcCheck] = sig

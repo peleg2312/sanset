@@ -218,6 +218,9 @@ func (s *Server) loadPeriod(ctx context.Context, t *topology.Snapshot, win perio
 	}
 	runLimited(3, jobs...)
 	rep := buildPeriod(in, time.Now())
+	if win.Period == "month" && s.Metrics != nil { // service level compliance (dell_slo.go)
+		rep.Sections = append(rep.Sections, s.sloReportSection(t, win))
+	}
 	if sum, err := t.Summary(ctx); err == nil {
 		rep.BuiltAt = sum.BuiltAt
 	}

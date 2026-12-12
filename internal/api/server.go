@@ -240,6 +240,7 @@ type Server struct {
 	briefCache  cache[*Brief]        // the morning brief, per window and snapshot (5 minutes)
 	periodCache cache[*PeriodReport] // the weekly and monthly report, per period, hour and snapshot (report_period.go)
 	emsCache    cache[[]ontap.Event] // ONTAP EMS events, per window (ontapevents.go)
+	dell        dellCaches           // PowerMax alerts, service levels, Dell capacity (dell_*.go)
 	wiCache     cache[*WhatIfResp]   // what-if scenarios, per scenario and snapshot (whatif.go)
 	replayCache cache[[]gamePoint]   // game day replays, per snapshot, VM and window (gameday_routes.go)
 
@@ -304,6 +305,7 @@ func (s *Server) Handler() http.Handler {
 	s.ransomRoutes(mux)
 	s.decayRoutes(mux)
 	s.countsRoutes(mux) // headline counts, one definition each (counts.go)
+	s.dellRoutes(mux)   // PowerMax alerts, service levels, Dell capacity (dell_routes.go)
 	// /healthz also says the version and the loaded snapshot's schema (the
 	// upgrade agent's health check reads them); the status codes are as before.
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
