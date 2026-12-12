@@ -260,6 +260,7 @@ var routeDocList = []routeDoc{
 	{Pat: "GET /api/vms/{vc}/{name}/hops", Sum: "Health of each hop on a VM's path.", Resp: (*HopHealth)(nil)},
 	{Pat: "GET /api/vms/{vc}/{name}/latency", Sum: "A VM's latency and IOPS series.", Query: "range"},
 	{Pat: "GET /api/vms/{vc}/{name}/live", Sum: "A VM's last 5 minutes (window=1h: last hour) from vCenter at 20 s.", Query: "check, window", Resp: (*VMLive)(nil)},
+	{Pat: "GET /api/vms/{vc}/{name}/pflexlimits", Sum: "PowerFlex I/O limits each of a VM's PowerFlex disks has on its host, with the volume's last-hour peak (near limit at 90%).", Resp: (*PFLimits)(nil)},
 	{Pat: "GET /api/vms/{vc}/{name}/rises", Sum: "What changed around a VM in the last hours (window 1h, 3h, 6h or 12h; default 6h).", Query: "window", Resp: (*VMRises)(nil)},
 	{Pat: "GET /api/vmstats", Sum: "Latency and load of VMs (vm=vc/name, up to 200).", Query: "slim vm", Resp: (*map[string]*VMStat)(nil)},
 	{Pat: "POST /api/whatif", Sum: "What if: the effect of moving or adding load.", Query: "site", Body: (*WhatIfReq)(nil), Resp: (*WhatIfResp)(nil)},

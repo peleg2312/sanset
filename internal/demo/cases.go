@@ -289,6 +289,25 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 			}
 		}
 	}
+	// Per-SDC I/O limits (docs/powerflex.md "Volume limits per host"): the
+	// slow-volume case's host is capped at its usual IOPS (near limit
+	// on the VM page), the slow-disk case's host has room; the rest send no
+	// limit fields (not known), as some gateway versions do.
+	pfLimit := func(pool string, iopsX, mbpsX float64) {
+		for _, cv := range e.PFCaseVols {
+			if cv.Pool != pool {
+				continue
+			}
+			for i := range pf.Volumes {
+				if v := &pf.Volumes[i]; v.Name == cv.Name && len(v.SDCs) == 1 {
+					iops, mbps := int64(math.Round(cv.IOPS*iopsX/100))*100, int64(math.Ceil(cv.IOPS/64*mbpsX))
+					v.Limits = map[string]powerflex.SDCLimit{v.SDCs[0]: {IOPS: &iops, MBps: &mbps}}
+				}
+			}
+		}
+	}
+	pfLimit("SP_VOLUME", 1, 10)
+	pfLimit("SP_DISK", 10, 10)
 	if len(pf.Volumes) > 0 {
 		e.Inputs.PowerFlex = append(e.Inputs.PowerFlex, pf)
 	}

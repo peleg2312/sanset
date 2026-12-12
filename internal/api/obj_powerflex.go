@@ -280,10 +280,11 @@ func objPflexVolume(ctx context.Context, s *Server, t *topology.Snapshot, q url.
 			p.Actions = append(p.Actions, ObjLink{Name: "LUN page", Href: lunHref(naa)})
 		}
 		// SDCs mapped, with their hosts.
-		maps, _ := t.Rows(ctx, `SELECT m.sdc, COALESCE(m.ip,'') AS ip, COALESCE(x.state,'') AS state, COALESCE(h.name,'') AS host, COALESCE(c.name,'') AS vc
+		maps, _ := t.Rows(ctx, `SELECT m.sdc, COALESCE(m.ip,'') AS ip, COALESCE(m.limit_iops,-1) AS limit_iops, COALESCE(m.limit_mbps,-1) AS limit_mbps, COALESCE(x.state,'') AS state, COALESCE(h.name,'') AS host, COALESCE(c.name,'') AS vc
  FROM pflex_maps m LEFT JOIN pflex_sdcs x ON x.system = ? AND (x.name = m.sdc OR x.sdc_id = m.sdc) LEFT JOIN hosts h ON h.id = x.host_id LEFT JOIN vcenters c ON c.id = h.vc_id
  WHERE m.volume = ? ORDER BY m.sdc`, sys, rowInt(r, "id"))
-		mt := ObjTable{Key: "sdcs", Title: "Mapped to (SDCs)", Cols: []ObjCol{{Key: "sdc", Label: "SDC"}, {Key: "ip", Label: "IP"}, {Key: "state", Label: "State"}, {Key: "host", Label: "ESXi host"}}}
+		mt := ObjTable{Key: "sdcs", Title: "Mapped to (SDCs)", Cols: []ObjCol{{Key: "sdc", Label: "SDC"}, {Key: "ip", Label: "IP"}, {Key: "state", Label: "State"}, {Key: "host", Label: "ESXi host"}, {Key: "limit", Label: "I/O limit on this SDC"}}}
+		pi, pm := s.pfPeaks(ctx, []string{sys}, []string{vol})
 		for _, m := range maps {
 			sdc := rowStr(m, "sdc")
 			c := cText(sdc)
@@ -298,7 +299,8 @@ func objPflexVolume(ctx context.Context, s *Server, t *topology.Snapshot, q url.
 			if !pfStateOK(st.Text) {
 				st.Tone = "crit"
 			}
-			mt.Rows = append(mt.Rows, ObjRow{Cells: []ObjCell{c, cText(rowStr(m, "ip")), st, hc}})
+			mt.Rows = append(mt.Rows, ObjRow{Cells: []ObjCell{c, cText(rowStr(m, "ip")), st, hc,
+				pfLimitCell(m, int(rowInt(r, "sdc_count")), ptr(pi, sys+"\x00"+vol), ptr(pm, sys+"\x00"+vol))}})
 		}
 		mt.Total = len(mt.Rows)
 		vms, _ := vmsOnDevices(ctx, t, naas)
