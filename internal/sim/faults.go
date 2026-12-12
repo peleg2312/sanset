@@ -49,7 +49,7 @@ const (
 var FieldDriftAfter = 5 * time.Minute
 
 // FaultModes lists every mode.
-var FaultModes = []string{FaultKupPartial, FaultEmptyList, FaultArrayBroken, FaultUCSEmpty, FaultHarvestGap, FaultNXAPIReject, FaultThrottle, FaultRollout, FaultFieldDrift, FaultNXAPILarge, FaultUCSNoStats, FaultUCSFI, FaultDropField}
+var FaultModes = []string{FaultKupPartial, FaultEmptyList, FaultArrayBroken, FaultUCSEmpty, FaultHarvestGap, FaultNXAPIReject, FaultThrottle, FaultRollout, FaultFieldDrift, FaultNXAPILarge, FaultUCSNoStats, FaultUCSFI, FaultDropField, FaultUCSServerLink}
 
 // SetFaults turns on the given modes (comma list). Unknown names are an error.
 func (e *Estate) SetFaults(list string) error {

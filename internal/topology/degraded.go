@@ -114,7 +114,7 @@ func (s *Snapshot) hostHops(ctx context.Context, id int64) ([]HBAHop, error) {
 		lu = "COALESCE((SELECT why FROM hba_login_unknown lu WHERE lu.wwpn = b.wwpn), '')"
 	}
 	hr, err := s.db.QueryContext(ctx, strings.Replace(`SELECT b.wwpn, COALESCE(hop.fabric,''), COALESCE(hop.switch,''), COALESCE(hop.port,''),
-  COALESCE(u.domain,''), COALESCE(u.fi,''), COALESCE(u.profile,''), (SELECT count(DISTINCT z.fabric || '/' || COALESCE(z.vsan,0) || '/' || z.name) FROM zone_members zm JOIN zones z ON z.id = zm.zone_id WHERE zm.wwpn = b.wwpn),
+  COALESCE(u.domain,''), COALESCE(u.fi,''), COALESCE(u.profile,''), COALESCE(u.server,''), (SELECT count(DISTINCT z.fabric || '/' || COALESCE(z.vsan,0) || '/' || z.name) FROM zone_members zm JOIN zones z ON z.id = zm.zone_id WHERE zm.wwpn = b.wwpn),
   COALESCE(i.model,''), COALESCE(i.driver,''), COALESCE(i.firmware,''),
   COALESCE(sp.state,''), COALESCE(sp.speed,''),
   (SELECT count(*) FROM ucs_uplinks x WHERE x.domain = u.domain AND x.fi = u.fi),
@@ -131,10 +131,12 @@ WHERE b.host_id = ? ORDER BY b.wwpn`, "@LU@", lu, 1), id)
 	var out []HBAHop
 	for hr.Next() {
 		var h HBAHop
-		if err := hr.Scan(&h.WWPN, &h.Fabric, &h.Switch, &h.Port, &h.UCSDomain, &h.FISide, &h.Profile, &h.Zones, &h.Model, &h.Driver, &h.Firmware,
+		var srv string
+		if err := hr.Scan(&h.WWPN, &h.Fabric, &h.Switch, &h.Port, &h.UCSDomain, &h.FISide, &h.Profile, &srv, &h.Zones, &h.Model, &h.Driver, &h.Firmware,
 			&h.PortState, &h.PortSpeed, &h.FIUplinks, &h.FIUplinksUp, &h.LoginUnknown); err != nil {
 			return nil, err
 		}
+		h.Server = ucsServerKey(srv)
 		out = append(out, h)
 	}
 	return out, hr.Err()

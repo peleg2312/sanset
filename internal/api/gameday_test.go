@@ -75,6 +75,7 @@ func TestGameDaySimulated(t *testing.T) {
 			busy[g.Array+"/"+g.Name] = true
 		}
 	}
+	unfit := e.Unfit() // VMs on a demo case's or a permanent fault's path (demo permanent.go)
 	for _, sc := range gameday.All() {
 		if !sc.HasSim {
 			continue
@@ -83,7 +84,7 @@ func TestGameDaySimulated(t *testing.T) {
 			var vm demo.VMInfo
 			tried := 0
 			for _, v := range e.VMs {
-				if v.Hot > 0 || v.OIO > 0 || v.Ready > 0 || busy[v.Array+"/"+v.Group] {
+				if v.Hot > 0 || v.OIO > 0 || v.Ready > 0 || busy[v.Array+"/"+v.Group] || unfit[v.VC+"/"+v.Name] != "" {
 					continue
 				}
 				tried++
@@ -127,6 +128,13 @@ func TestGameDaySimulated(t *testing.T) {
 				}
 			}
 			gameClues(t, h, sc, view, d, full)
+			if runs, err := srv.games().runs(context.Background()); err == nil {
+				for _, g := range runs {
+					if g.ID == view.Run.ID {
+						consistent(t, srv, sc, g)
+					}
+				}
+			}
 			if sc.ID == "busy-neighbour" {
 				busyNeighbourVolumes(t, h, srv, sc, view, full)
 			}
@@ -195,7 +203,7 @@ func TestGameDaySimulated(t *testing.T) {
 // as the VM page's storage group step does (max(...) of one group).
 func pmaxGroupPage(t *testing.T, h http.Handler, sc gameday.Scenario, view gameView, full map[string]string) {
 	t.Helper()
-	want := map[string][2]float64{"the-ceiling": {41, 9}, "pm-greedy-device": {46, 10}}[sc.ID]
+	want := map[string][2]float64{"the-ceiling": {88, 9}, "pm-greedy-device": {62, 10}}[sc.ID]
 	if want[0] == 0 {
 		return
 	}
@@ -299,7 +307,7 @@ func TestGameDayFlow(t *testing.T) {
 	var vm demo.VMInfo
 	for _, v := range e.VMs {
 		var p gamePlan
-		if v.Hot == 0 && get(t, h, "/api/gameday/plan?mode=lab&scenario=quiet-throttle&vm="+v.VC+"/"+v.Name, &p) == 200 && p.Fits {
+		if v.Hot == 0 && get(t, h, "/api/gameday/plan?mode=lab&master=1&scenario=quiet-throttle&vm="+v.VC+"/"+v.Name, &p) == 200 && p.Fits {
 			vm = v
 			if len(p.Missing) > 0 {
 				t.Fatalf("missing %v", p.Missing)
@@ -356,7 +364,7 @@ func TestGameDayFlow(t *testing.T) {
 }
 
 func TestGameScore(t *testing.T) {
-	sc, _ := gameday.Get("narrow-pipe")
+	sc, _ := gameday.Get("one-eye-shut") // a case with no root: cause, where and fix make the whole score
 	r := GameRun{ID: "x", Start: time.Now().Add(-5 * time.Minute), Hints: 1}
 	var fix string
 	for _, o := range fixOptions(sc, r.ID) {
@@ -377,15 +385,15 @@ func TestGameScore(t *testing.T) {
 	if near.CauseOK || !near.CauseNear || full.Points-near.Points < 25+20 || !strings.Contains(strings.Join(near.Lines, "|"), "close:") {
 		t.Fatalf("near %+v full %+v", near, full)
 	}
-	// the tempting wrong fixes (for the causes next to it) are always offered
+	// a fix for a cause this case accepts is fair here too: never a decoy (docs/gamedays.md "Scoring")
 	for _, seed := range []string{"a", "b", "c"} {
 		var labels []string
 		for _, o := range fixOptions(sc, seed) {
 			labels = append(labels, o.Label)
 		}
 		for _, o := range gameday.All() {
-			if o.Cause == sc.Accept[0] && o.Fix != sc.Fix && !slices.Contains(labels, o.Fix) {
-				t.Errorf("seed %s: no decoy fix for %s", seed, o.Cause)
+			if o.Cause == sc.Accept[0] && o.Fix != sc.Fix && slices.Contains(labels, o.Fix) {
+				t.Errorf("seed %s: the fix of %s (a near cause) is a decoy", seed, o.ID)
 			}
 		}
 	}

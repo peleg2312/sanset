@@ -136,3 +136,7 @@
 .ob-tbl tfoot td { border-top: 2px solid var(--line, #d8cfc2); background: var(--sand-2, #f3ece2); }
 .ob-tbl tfoot small { font-weight: 400; }
 .ob-count { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+/* Nested rows (a NetApp FC port's LIFs, UX audit F68): smaller, indented under their row. */
+.ob-tbl tr.ob-sub-row td { font-size: 12.5px; color: var(--muted); border-top: 0; padding-top: 2px; padding-bottom: 2px; }
+.ob-tbl tr.ob-sub-row td:first-child { padding-left: 22px; }
+.ob-tbl tr.ob-sub-row td:first-child::before { content: "↳ "; }

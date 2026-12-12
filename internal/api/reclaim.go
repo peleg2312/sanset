@@ -22,6 +22,12 @@ type reclaimResp struct {
 	// WhereNetApp: where names a NetApp cluster, so the page can say what it
 	// checks there (LUNs hosts see but do not use; not volume or snapshot space).
 	WhereNetApp bool `json:",omitempty"`
+	// NoHost: the storage groups no host uses (masked to no host), the same set
+	// and numbers as Capacity › Owners' "Not in use" (UX audit F110). Their
+	// devices are mostly not reclaim candidates (a host's masking view may
+	// still hold them), so the page shows them as their own line. Estate-wide
+	// only: nil with a where or site filter.
+	NoHost *OwnerCap `json:",omitempty"`
 }
 
 // reclaimPage filters (kind, safe=1|0, q, where; sort: filterReclaim) and pages the cached candidate list,
@@ -108,6 +114,12 @@ func (s *Server) reclaimPage(r *http.Request, t *topology.Snapshot, site string)
 		}
 	}
 	out.Rows = rows[min(p.Offset, len(rows)):min(p.Offset+p.Limit, len(rows))]
+	if q.Get("where") == "" && site == "" {
+		if b, err := s.breakdown(t); err == nil && b.summary.NotInUse.Devices > 0 {
+			nh := b.summary.NotInUse
+			out.NoHost = &nh
+		}
+	}
 	return out, nil
 }
 

@@ -116,7 +116,7 @@ const itemRank: Record<string, number> = { bad: 0, warn: 1 };
 /**
  * The container (storage group, NetApp volume, PowerFlex pool) the storage step blames, of the VM's groups:
  * the cause step first, then suspects, bad items before warnings. A step item names its group (SG_GEN_04)
- * or carries it in its sub line ("NetApp ntap-01, SVM svm_esx, volume vol_esx_throttle"). "" when no step
+ * or carries it in its sub line ("NetApp ntap-01, SVM svm_esx, volume vol_esx_31"). "" when no step
  * on the storage side is off or none names one of groups: the stop then leads with the home disk's group.
  */
 export function faultGroup(hops: FaultHop[] | undefined, storageKeys: Set<string>, groups: string[]): string {

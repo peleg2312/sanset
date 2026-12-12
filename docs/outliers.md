@@ -38,8 +38,8 @@ switch CRC and utilisation. Cached one minute, warmed.
 
 ## Demo and sansim
 
-Demo VM `app-host-peer-outlier`: its host keeps two VMs, both slow, while the 15 other hosts on its storage
-group are fine (verdict `host-peer-outlier`). The fabric cases (`app-fab-*`) and `app-host-wide` hosts also
+The demo's `host-peer-outlier` case VM: its host keeps two VMs, both slow, while the 15 other hosts on its storage
+group are fine (verdict `host-peer-outlier`). The fabric cases' (`fab-*`) and the `host-wide` case's hosts also
 show on Home as host outliers. sansim plants one host whose VMs are all slow in Aria with a cool storage group
 (`Estate.PeerOutlierHost`).
 

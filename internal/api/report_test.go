@@ -164,7 +164,8 @@ func TestBuildReport(t *testing.T) {
 		{"replication", "Replication critical", 1},
 		{"replication", "Replication warnings", 1},
 		{"capacity", "Pools full within 30 days", 1},
-		{"capacity", "Pools full within 90 days", 1},
+		{"capacity", "Pools full within 90 days", 2}, // cumulative: the 30-day pool too (WP8 F6)
+		{"fabric", "Optics to look at", 2},
 		{"reclaim", "Idle 30 days", 7 * 1024},
 		{"changes", "Changes", 3},
 	} {
@@ -216,11 +217,14 @@ func TestBuildReport(t *testing.T) {
 	md := r.Markdown()
 	for _, want := range []string{"# SANset daily report, 2026-12-07", "Sources: 1 fresh, 1 stale (Unisphere unis04)", "## Fabric",
 		"| mds-a2 | Core files | 2 core files |", "SG_EXCH_02", "Congestion culprits: 1 **crit**",
-		"| ora01 | vc1 · esx01 | 15.0 ms", // VM names repeat across vCenters: the printed report names it
-		"| ora01 | vc1 · esx01 | 18.0 ms"} {
+		"| ora01 | vc1 · esx01 | 15.0 ms"} { // VM names repeat across vCenters: the printed report names it
 		if !strings.Contains(md, want) {
 			t.Errorf("markdown lacks %q:\n%s", want, md)
 		}
+	}
+	// Slow now and slow in the last 24 h: one row for ora01, not the same rows twice (WP8 F18).
+	if n := strings.Count(md, "| ora01 |"); n != 1 {
+		t.Errorf("ora01 in %d VM tables, want 1:\n%s", n, md)
 	}
 }
 

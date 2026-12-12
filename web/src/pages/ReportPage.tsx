@@ -53,10 +53,11 @@ const chgWord: Record<string, [string, string]> = {
   port: ["port changes", "port change"], device: ["LUN changes", "LUN change"], datastore: ["datastore changes", "datastore change"],
   vm: ["VM changes", "VM change"], host: ["host changes", "host change"], version: ["version changes", "version change"], source: ["source changes", "source change"],
   portchannel: ["port-channel member changes", "port-channel member change"],
+  vcevent: ["vCenter events", "vCenter event"],
 };
 
 // Change kinds in a Kind column, short.
-const kindCell: Record<string, string> = { ems: "ONTAP event", sg: "storage group", rdm: "RDM", config: "switch config", zone: "zoning", device: "LUN" };
+const kindCell: Record<string, string> = { ems: "ONTAP event", vcevent: "vCenter event", sg: "storage group", rdm: "RDM", config: "switch config", zone: "zoning", device: "LUN" };
 
 // A count to look at: not zero, or not known because its source is down.
 const open = (c: ReportCount) => c.N > 0 || c.Level === "unknown";

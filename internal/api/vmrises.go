@@ -217,9 +217,13 @@ func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topo
 		if lines, err := s.Events.Events(ctx, start, end, 5000); err == nil {
 			counts := map[int64]float64{}
 			var last string
+			mine := vmNAAs(vm)
 			for _, l := range lines {
 				h := strings.ToLower(l.Host)
 				if h != strings.ToLower(vm.Host) && !strings.HasPrefix(h, strings.ToLower(vm.Host)+".") {
+					continue
+				}
+				if !logForVM(l.Msg, mine) { // a line about another VM's device on the host
 					continue
 				}
 				counts[l.Time.Truncate(step).Unix()]++
@@ -240,7 +244,7 @@ func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topo
 					since, normal, now, ok = riseOf(pts[:len(pts)-1], 2)
 				}
 				if ok {
-					add(LoadChange{What: "storage log lines per 15 min", Kind: "log", Host: vm.Host, Now: now, Normal: normal, Since: since, Sample: clip(last, 120)}, nil)
+					add(LoadChange{What: "storage log lines per 15 min", Kind: "log", Host: vm.Host, Now: now, Normal: normal, Since: since, Sample: clipAround(last, "Failed:", 120)}, nil)
 				}
 			}
 		}
@@ -292,9 +296,28 @@ func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topo
 			}
 		}
 	}
+	// Its own load that FELL (an IOPS limit, a throttle: IOPS 500 -> 150).
+	for _, x := range []struct {
+		what  string
+		pts   [][2]float64
+		floor float64
+	}{{"IOPS", sum(ri[self], wi[self], 1), 100}, {"MB/s", sum(rk[self], wk[self], 1.0/1024), 10}} {
+		if since, normal, now, ok := fallOf(x.pts, x.floor); ok {
+			add(LoadChange{What: x.what, Kind: "load", VC: vm.VC, VM: vm.Name, Host: vm.Host, Now: now, Normal: normal, Since: since}, nil)
+		}
+	}
 	byRise := func(a, b cand) int { return cmp.Compare(b.rise, a.rise) }
 	slices.SortFunc(mbs, byRise)
 	slices.SortFunc(ios, byRise)
+	if s.gameBlind { // a detective game day: a neighbour's rise, not its name
+		onHost := map[string]bool{}
+		if h, err := t.Host(ctx, vm.VC, vm.Host); err == nil && h != nil {
+			for _, n := range h.VMNames {
+				onHost[n] = true
+			}
+		}
+		mbs, ios = blindNeighbours(mbs, onHost, func(c *cand) *LoadChange { return &c.c }), blindNeighbours(ios, onHost, func(c *cand) *LoadChange { return &c.c })
+	}
 	var best *cand
 	for _, l := range [][]cand{mbs, ios} {
 		for i := range l[:min(len(l), 3)] {
@@ -306,6 +329,9 @@ func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topo
 	}
 	if best != nil {
 		tl.Load, tl.LoadName, tl.Since = best.pts, best.c.VM+" "+best.c.What, best.c.Since
+		if best.c.VM == "" {
+			tl.LoadName = "" // blind: the neighbour is not named
+		}
 	}
 	// The switch ports on the VM's path, host side.
 	seen := map[string]bool{}
@@ -320,6 +346,12 @@ func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topo
 		if err != nil || h == nil {
 			continue
 		}
+		// Credit-loss recoveries per step (not in the port history): a link
+		// that loses R_RDYs (a bad SFP or cable) resets its credits.
+		var credit [][2]float64
+		if ser, err := s.Metrics.QueryRange(ctx, fmt.Sprintf("max by (instance, port) (increase(sanset_mds_port_credit_loss_total%s%s) <= %g)", psel, win, counterPerSec["sanset_mds_port_credit_loss_total"]*2*step.Seconds()), start, end, step); err == nil && len(ser) > 0 {
+			credit = ser[0].Points
+		}
 		for _, x := range []struct {
 			kind, what string
 			pts        [][2]float64
@@ -328,7 +360,8 @@ func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topo
 			scale      float64
 		}{{"port-busy", "busy %", h.Util, 15, avgOff("sanset_mds_port_utilization_ratio", psel), 100},
 			{"port-txwait", "TxWait %", h.TxWait, 1, "max(increase(sanset_mds_port_txwait_total" + psel + win + usualOff + "))", 2.5e-6 / step.Seconds() * 100},
-			{"port-crc", "CRC errors per 5 min", h.CRC, 5, "max(increase(sanset_mds_port_crc_errors_total" + psel + win + usualOff + "))", 1}} {
+			{"port-crc", "CRC errors per 5 min", h.CRC, 5, "max(increase(sanset_mds_port_crc_errors_total" + psel + win + usualOff + "))", 1},
+			{"port-creditloss", "credit loss recoveries per 5 min", credit, 1, "max(increase(sanset_mds_port_credit_loss_total" + psel + win + usualOff + "))", 1}} {
 			if since, normal, now, ok := riseOf(x.pts, x.floor); ok {
 				add(LoadChange{What: p.Switch + " " + p.SwitchPort + " " + x.what, Kind: x.kind, Host: p.Fabric, Now: now, Normal: normal, Since: since},
 					&usualReq{exprs: []string{x.usual}, useMax: true, scale: x.scale, floor: x.floor})
@@ -337,10 +370,16 @@ func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topo
 	}
 	// Settings that changed: QoS, host I/O limits, queue depth, the path.
 	for _, c := range s.vmConfigChanges(ctx, t, vm, start, end, step) {
+		if s.gameBlind { // a detective game day: when, not what nor to which value
+			c = LoadChange{Kind: "config", What: "a setting on its path", Since: c.Since}
+		}
 		add(c, nil)
 	}
 	// Usual at this hour: the same hours on earlier days, for every rise.
 	var fns []func()
+	if s.gameBlind { // "usual at this hour" would tell the herring from the cause
+		usual = nil
+	}
 	for _, r := range usual {
 		fns = append(fns, func() { r.band = s.usualAt(ctx, r.exprs, r.useMax, r.scale, start, end, step) })
 	}
@@ -384,4 +423,99 @@ func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topo
 		out.Timeline = tl
 	}
 	return out
+}
+
+// fallOf finds the last fall in pts, as riseOf finds a rise: the run of
+// points at the end below the normal before them (under 2/3 of it and at
+// least floor less). A VM held back by an IOPS limit or a throttle does less
+// I/O than it did (500 to 150 IOPS): that is "what changed" too.
+func fallOf(pts [][2]float64, floor float64) (since int64, normal, now float64, ok bool) {
+	if len(pts) < 6 {
+		return 0, 0, 0, false
+	}
+	vals := make([]float64, 0, len(pts)/2)
+	for _, p := range pts[:len(pts)/2] {
+		vals = append(vals, p[1])
+	}
+	base := median(vals)
+	low := func(v float64) bool { return v < base/1.5 && v <= base-floor }
+	now = pts[len(pts)-1][1]
+	if base < 2*floor || !low(now) {
+		return 0, 0, 0, false
+	}
+	i := len(pts) - 1
+	for i > 0 && low(pts[i-1][1]) {
+		i--
+	}
+	if i == 0 || len(pts)-i < 2 { // one low step is a dip, not a change
+		return 0, 0, 0, false
+	}
+	before := make([]float64, 0, i)
+	for _, p := range pts[:i] {
+		before = append(before, p[1])
+	}
+	return int64(pts[i][0]), round2(median(before)), now, true
+}
+
+// blindNeighbours: in a detective game day the VM page does not name the VM
+// next door that rose (that is the case's answer). The biggest rise stays,
+// as "a VM on the same host" (or datastore), with no VM name; the rest go.
+func blindNeighbours[T any](l []T, onHost map[string]bool, c func(*T) *LoadChange) []T {
+	out := l[:0:0]
+	named := false
+	for i := range l {
+		x := c(&l[i])
+		if x.Kind != "neighbour" {
+			out = append(out, l[i])
+			continue
+		}
+		if named {
+			continue
+		}
+		named = true
+		x.Object = "a VM on the same datastore"
+		if onHost[x.VM] {
+			x.Object = "a VM on the same host"
+		}
+		x.VM, x.VC = "", ""
+		out = append(out, l[i])
+	}
+	return out
+}
+
+// vmNAAs are the VM's devices, lower case.
+func vmNAAs(vm *topology.VMDetail) []string {
+	var out []string
+	for _, d := range vmDevices(vm, 64) {
+		out = append(out, strings.ToLower(d[0]))
+	}
+	return out
+}
+
+// logForVM: an ESXi log line counts for the VM when it names one of the VM's
+// devices, or names no device at all (an HBA or link line). A line about
+// another VM's device on the same host does not.
+func logForVM(msg string, naas []string) bool {
+	m := strings.ToLower(msg)
+	if !strings.Contains(m, "naa.") && !strings.Contains(m, "eui.") {
+		return true
+	}
+	for _, n := range naas {
+		if n != "" && strings.Contains(m, n) {
+			return true
+		}
+	}
+	return false
+}
+
+// clipAround clips s to about n characters, keeping the text after tok in
+// view: an NMP line's status ("Failed: H:0x0 D:0x28 P:0x0", QUEUE FULL)
+// sits past the first 120 characters.
+func clipAround(s, tok string, n int) string {
+	i := strings.Index(s, tok)
+	if len(s) <= n || i < 0 || i+len(tok)+40 <= n {
+		return clip(s, n)
+	}
+	from := max(0, i-n/3)
+	return "…" + clip(strings.TrimSpace(s[from:]), n)
 }

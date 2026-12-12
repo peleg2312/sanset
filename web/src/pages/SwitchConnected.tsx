@@ -70,7 +70,9 @@ export function connectedOf(ports: SwitchPort[], isISL: (p: SwitchPort) => boole
       }
     }
   }
-  for (const [fi, n] of vh) { const f = fis.get(fi); if (f) f.vhbas = n; }
+  // Every FI a host row says it comes through (its "Via"), also one whose uplinks are not on this switch (audit F127):
+  // the FI list and the Via column agree.
+  for (const [fi, n] of vh) { const f = fis.get(fi) ?? { fi, ports: [], vhbas: 0 }; f.vhbas = n; fis.set(fi, f); }
   const byName = <T,>(m: Map<string, T>, k: (x: T) => string) => [...m.values()].sort((a, b) => k(a).localeCompare(k(b), undefined, { numeric: true }));
   return { hosts: byName(hosts, (h) => h.host), arrays: byName(arrays, (a) => arrayLabel(a.array)), fis: byName(fis, (f) => f.fi), other };
 }
@@ -177,7 +179,7 @@ export function SwitchConnected({ sw, fabric, ports, pcs, isISL, state, label, l
             {fis.map((f) => (
               <tr key={f.fi} className={worst(f.ports.map(tone)) === "crit" ? "hot" : undefined}>
                 <td>{fiHrefIn(f.fi) ? <Link to={fiHrefIn(f.fi)} title="Open this fabric interconnect: uplinks, port-channels, faults">{f.fi}</Link> : f.fi}</td>
-                <td><span className="fz-cports">{f.ports.map((p) => pill(p))}</span></td>
+                <td>{f.ports.length ? <span className="fz-cports">{f.ports.map((p) => pill(p))}</span> : <span className="note" title="Its vHBAs log in on this switch, but no uplink of the FI is seen logged in here">no uplink on this switch</span>}</td>
                 <td className="n">{num(f.vhbas)}</td>
                 <td>{(fiLoad.find((x) => x.FI === f.fi)?.Lanes ?? []).map((l) => (
                   <span key={l.Lane} className={`sub${l.Over ? " crit" : ""}`} title={`${num(l.VHBAs)} vHBAs, ${num(l.Hosts)} hosts (${l.CountedBy === "logins" ? "by MDS logins" : l.CountedBy})`}>

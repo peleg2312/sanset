@@ -3,6 +3,7 @@ package api
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"log/slog"
 	"math"
 	"net/http"
@@ -33,6 +34,10 @@ type GroupCap struct {
 	Owner                  string
 	OwnerBy                string // name (a rule matched) | use (who uses it) | none
 	Owners                 int    // distinct owners of its devices (more than 1: shared)
+	// Shared names a shared group's owners as one: "ocp-prod-02 (358
+	// namespaces)" when they are namespaces of one OpenShift cluster, not
+	// one namespace picked from them (WP8 F119).
+	Shared string `json:",omitempty"`
 }
 
 // OwnerCap is one owner with everything it holds; a device in several
@@ -171,8 +176,14 @@ func (s *Server) capRoutes(mux *http.ServeMux) {
 		q, array, owner, platform := strings.ToLower(qv.Get("q")), qv.Get("array"), qv.Get("owner"), qv.Get("platform")
 		rows := make([]GroupCap, 0, len(b.groups))
 		for _, g := range b.groups {
+			// Storage groups only: PowerFlex pools are pools (the Pools tab),
+			// unless asked for by platform (WP8 F119).
+			if platform == "" && g.Platform == "powerflex" {
+				continue
+			}
 			if (q == "" || strings.Contains(strings.ToLower(g.Group), q)) && (array == "" || g.Array == array) &&
 				(owner == "" || g.Owner == owner) && (platform == "" || g.Platform == platform) {
+				g.Shared = sharedOwner(g)
 				rows = append(rows, g)
 			}
 		}
@@ -489,4 +500,16 @@ func buildBreakdownBy(hs []topology.Holding, ownerOf func(*topology.Holding) (st
 	}
 	b.summary = sum
 	return b
+}
+
+// sharedOwner: "ocp-prod-02 (358 namespaces)" for a group shared by the
+// namespaces of one cluster (owner "cluster / namespace"); "" otherwise.
+func sharedOwner(g GroupCap) string {
+	if g.Owners <= 1 {
+		return ""
+	}
+	if cl, _, ok := strings.Cut(g.Owner, " / "); ok && cl != "" {
+		return fmt.Sprintf("%s (%d namespaces)", cl, g.Owners)
+	}
+	return ""
 }

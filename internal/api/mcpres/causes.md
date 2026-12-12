@@ -63,6 +63,7 @@ normal array puts it in the fabric or the host.
 | `fi-uplink-busy` | FI uplinks near line rate: too many vHBAs pinned to them | utilisation bad (90 %), from UCS counters or the MDS port they land on |
 | `fi-port-errors` | Bit errors on an FI uplink: bad SFP or cable | UCS errors (CRC, discards, link failures) or MDS-end CRC errors, 10 or more in the last hour |
 | `fi-fault` | A major or critical UCS fault on an uplink of the lane, counters clean | an open major or critical fault on those ports |
+| `fi-server-link` | The blade side of the lane loses frames: VIC vHBA or IOM host port errors, a chassis link (IOM to FI server port) down or counting errors | 10 or more errors in the last hour on the VIC and IOM host port of the VM's blade, every link of the chassis to the FI down, or 10 or more errors on its FI server ports (UCS Manager counters; UCS Central 2.0+ gives states only). The MDS never sees this segment (docs/ucs.md) |
 | `fab-overload` | Port near line rate, frames queue for credits | TxWait off and utilisation bad (or utilisation bad alone) |
 | `fab-slow-drain-host` | Slow drain toward the host (FI uplink, HBAs) | TxWait off on a host-side port |
 | `fab-slow-drain-array` | Slow drain toward the array port | TxWait off on an array-side port |
@@ -81,6 +82,7 @@ normal array puts it in the fabric or the host.
 | `host-wide` | Many VMs on the host slow, SAN clean: host HBA, driver, queues | other VMs on the host slow |
 | `host-peer-outlier` | The host stands out from the other hosts on the same storage (docs/outliers.md): its HBAs, driver or paths to that array | the host's VMs on a storage group at 3x the other hosts' median, over 5 ms |
 | `host-queue` | The VM queues more I/O than its virtual disks take | outstanding I/O warn or bad |
+| `vm-iops-limit` | An IOPS limit on one of the VM's virtual disks (vCenter) holds its I/O back | the VM's IOPS at 90 % or more of a disk's limit (`sanset_vm_disk_iops_limit`); before the queue causes |
 | `host-cpu` | The VM waits for CPU | CPU ready warn or bad |
 | `host-guest` | Inside the host or guest, SAN clean | the VM slow and nothing above |
 
@@ -99,7 +101,7 @@ point the same way as the verdict show "Agrees". When the VM has HBA paths that
 are not logged in or not zoned, the verdict says it has no redundancy.
 
 NetApp over FC uses the same MDS fabric as PowerMax, so every `fab-*` cause
-applies to NetApp paths too (the demo has `app-na-fab-slow-drain`, slow drain on
+applies to NetApp paths too (the demo has the `na-fab-slow-drain` case, slow drain on
 the port facing an ONTAP LIF). ONTAP shows a fabric problem as time in its
 `network` delay center; when a switch port on the path is also off, the switch
 port is named instead.
