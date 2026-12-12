@@ -447,11 +447,13 @@ function TableCount({ t, filtered, shown, onMore }: { t: ObjTable; filtered: num
   const total = Math.max(t.Total, sent);
   if (total <= shown && filtered == null) return null;
   const left = (filtered ?? sent) - shown;
+  // A totals row that names another count ("Total, 456 ports" of 864 rows: the array-ports page adds ports, not directors) is not "all".
+  const ownCount = (t.Totals ?? []).some((c) => { const m = /(\d[\d,]*)/.exec(c.Text ?? ""); return m != null && Number(m[1].replace(/,/g, "")) !== total; });
   return (
     <div className="st-foot ob-count">
       <span>
         {num(total)} rows{filtered != null ? `, ${num(filtered)} match the filter` : ""}; {shown < total ? `top ${num(shown)} shown` : "all shown"}
-        {sent < total && <span className="muted"> (the busiest {num(sent)} are listed here{t.Totals ? "; the totals row counts all " + num(total) : ""})</span>}
+        {sent < total && <span className="muted"> (the busiest {num(sent)} are listed here{t.Totals ? (ownCount ? "; the totals row is over every row, not only these" : "; the totals row counts all " + num(total)) : ""})</span>}
       </span>
       {onMore && left > 0 && <button type="button" className="more" onClick={() => onMore(false)}>Show {num(Math.min(50, left))} more</button>}
       {onMore && left > 50 && <button type="button" className="more" onClick={() => onMore(true)}>Show all {num(filtered ?? sent)}</button>}
@@ -611,10 +613,12 @@ const TAB_OF: Record<string, string> = {
   ports: "ports", fcp: "ports", lifs: "ports", siblings: "ports", hosts: "ports", igroups: "ports", masking: "ports", sdcs: "ports", zones: "ports", shared: "ports",
   luns: "members", volumes: "members", devices: "members", members: "members", aggrs: "members", pools: "members", nodes: "members",
   pds: "members", sds: "members", views: "members", datastores: "members", clusters: "members", arrays: "members",
+  groups: "members", bysize: "members", topdevs: "members",
 };
 const MEMBER_WORD: Record<string, string> = {
   luns: "LUNs", volumes: "Volumes", devices: "Devices", members: "Members", aggrs: "Aggregates", pools: "Pools", nodes: "Nodes",
   pds: "Protection domains", sds: "Storage servers", views: "Views", datastores: "Datastores", clusters: "Clusters", arrays: "Arrays",
+  groups: "Storage groups", bysize: "Storage groups",
 };
 const tabOf = (t: ObjTable) => t.Tab || TAB_OF[t.Key] || "about";
 
@@ -688,7 +692,9 @@ export function ObjectPage({ kindOf }: { kindOf?: string } = {}) {
   const add = (k: string, label: string, ts: ObjTable[], extraCrit = 0, extraWarn = 0, count?: number, what = "row") =>
     tabs.push({ key: k, label, count, what, crit: toneCount(ts, "crit") + extraCrit, warn: toneCount(ts, "warn") + extraWarn });
   const seriesOn = (k: string) => series.filter((x) => (x.Tab || "graphs") === k);
-  if (memberTables.length) add("members", MEMBER_WORD[memberTables[0].Key] ?? memberTables[0].Title, memberTables, 0, 0, MEMBER_WORD[memberTables[0].Key] ? rowCount(memberTables[0]) : undefined, "row");
+  // The tab is named and counted by its first table that lists the members themselves ("Busiest devices behind it" is a top 15, not the count).
+  const memberHead = memberTables.find((t) => MEMBER_WORD[t.Key]) ?? memberTables[0];
+  if (memberHead) add("members", MEMBER_WORD[memberHead.Key] ?? memberHead.Title, memberTables, 0, 0, MEMBER_WORD[memberHead.Key] ? rowCount(memberHead) : undefined, "row");
   const vmTables = byTab("vms");
   if (vmTables.length || seriesOn("vms").length) add("vms", "VMs", vmTables, 0, 0, rowCount(vmTables.find((t) => t.Key === "vms")), "row");
   const portTables = byTab("ports");

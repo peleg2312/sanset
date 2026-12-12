@@ -80,6 +80,9 @@ type PathRow struct {
 	// Fabric hop, from the MDS FLOGI database. Empty when the HBA is not logged in to a polled switch.
 	Fabric, Switch, SwitchPort string
 	VSAN                       int
+	// FabricSite: the data center of Switch (docs/sites.md), "" without sites.
+	// Each site has its own fabrics A and B, so a zone link needs it (fsite).
+	FabricSite string `json:",omitempty"`
 	// Targets are the WWPNs zoned with this HBA (array ports), with where they log in.
 	Targets []Target
 	// UCSDomain and FISide: the fabric interconnect carrying this vHBA (from UCS), if known.
@@ -586,6 +589,7 @@ func (s *Snapshot) addFabric(ctx context.Context, rows []PathRow) error {
 	zonesRead := map[string]bool{}
 	swFab := map[string]string{}
 	swPlain := map[string]string{} // switch -> its fabric letter, for targets
+	swSite := map[string]string{}  // switch -> its site, for zone links
 	zr, err := s.db.QueryContext(ctx, "SELECT name, fabric, site, zones_read FROM switches")
 	if err != nil {
 		return err
@@ -600,6 +604,7 @@ func (s *Snapshot) addFabric(ctx context.Context, rows []PathRow) error {
 		fd := fabricDom(site, f)
 		swFab[name] = fd
 		swPlain[name] = f
+		swSite[name] = site
 		zonesRead[fd] = zonesRead[fd] || r
 	}
 	zr.Close()
@@ -669,6 +674,7 @@ WHERE l.wwpn IN (%s) ORDER BY l.wwpn, h.wwpn IS NULL, l.switch, l.port`, wwpns, 
 		}
 		r := &rows[i]
 		r.Fabric, r.Switch, r.SwitchPort, r.VSAN, r.Targets = h.fabric, h.sw, h.port, h.vsan, tg[r.WWPN]
+		r.FabricSite = swSite[h.sw]
 		for j := range r.Targets {
 			// The target's own fabric (its switch's), also when this HBA is not logged in.
 			r.Targets[j].Fabric = swPlain[r.Targets[j].Switch]

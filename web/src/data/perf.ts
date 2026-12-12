@@ -71,7 +71,9 @@ export function naLoneVolume(c: Cause): { svm: string; volume: string } | null {
   const i = m.indexOf("/");
   return i < 0 ? { svm: "", volume: m } : { svm: m.slice(0, i), volume: m.slice(i + 1) };
 }
-export type ArrayHealth = { Array: string; IOPS: number; Groups: number; SlowGroups: number; Worst: string; WorstNow: number | null; Ratio: number; Busy?: number; Cause?: "director" | "writepend" | "srdf" | "array" | "group" };
+export type ArrayHealth = { Array: string; IOPS: number; Groups: number; SlowGroups: number; Worst: string; WorstNow: number | null; Ratio: number; Busy?: number; Cause?: "director" | "writepend" | "srdf" | "array" | "group";
+  /** In the topology but no storage group latency now (a missing metric field, a broken array): listed, not dropped. */
+  NoNumbers?: boolean };
 export type Estate = {
   SlowMs: number; SlowRatio: number; Slow: SlowVM[] | null; SlowTotal: number; Causes: Cause[] | null;
   /** Slow in Aria but not in the vCenter exports (unread export, other name): not in SlowTotal, cannot be listed. */

@@ -25,7 +25,7 @@ A source is stale when its age is over the limit for its type:
 | openshift | 3 h |
 | ucs | 50 h |
 | kuparashit (vCenter exports) | 26 h |
-| other | 3 intervals |
+| other | 3 intervals (the row's own interval: Harvest's NetApp clusters are read hourly, so 3 h) |
 
 Override per type in config (hot-reloaded):
 
@@ -79,6 +79,11 @@ are rebuilt as soon as a source turns stale or fresh. Demo: `demo.Metrics.AriaDo
 Per Aria: each Aria writes `sanset_aria_vcenter_vms{instance, vc}` every cycle. When one Aria is down, only
 its vCenters' VMs are "as of" or unknown (`StaleVCs`); the others stay live. The VM page's stale line and the
 VM verdict follow the VM's own vCenter. Without that series (older collector) a stale Aria marks every VM.
+
+A vCenter that a `vcenter` source delivered for in the last 15 minutes (`sanset_vcenter_vms{instance, vc}`,
+the collector's `vcCover` window) is fed by vCenter, not Aria: it is in `VCenter` (vCenter -> vcenter source),
+left out of `Aria` and of the Aria's `Covers` (listed in its `ByVCenter`), so a down Aria marks none of its VMs
+stale or "as of", and the VM page says "vCenter ... has no samples" instead of naming Aria.
 Demo: `demo.Metrics.Down`.
 
 One vCenter of an Aria that answers: Aria keeps answering while one of its vCenter adapters stops collecting

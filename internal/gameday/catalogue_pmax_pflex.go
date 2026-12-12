@@ -28,6 +28,12 @@ var pmaxPflexCauses = []Choice{
 	{"pf-disk", "One slow disk in the PowerFlex pool"},
 }
 
+// added: the rule's series is put in when the source has none.
+func added(r Rule) Rule {
+	r.Add = true
+	return r
+}
+
 // PowerMax rules on the player's storage group, on one device and on the array.
 func pmGroup(metric string, v float64) Rule {
 	return Rule{Metric: "sanset_powermax_storage_group_" + metric, Labels: map[string]string{"array": "{{pmax_array}}", "id": "{{pmax_sg}}"}, Value: v}
@@ -69,7 +75,7 @@ var pmaxPflexGames = []Scenario{
 			"and took most of the budget: PowerMax now delays the I/O of every device in the group, {{vm}}'s too. The limit is the mechanism; the device that uses it up is the root.",
 		Herrings: []string{herringCRC},
 		Sim: append(vmSlow(12, 9),
-			pmGroup("host_io_limit_percent_time_exceeded", 46),
+			added(pmGroup("host_io_limit_percent_time_exceeded", 46)), // no series for a group without a limit
 			pmGroup("write_response_time", 10),
 			pmGroup("read_response_time", 7),
 			pmRootDev("io_rate", 24000),

@@ -73,8 +73,10 @@ func TestMaxQueries(t *testing.T) {
 		step time.Duration
 		want string
 	}{
-		{"sanset_vm_read_iops", 30 * time.Minute, `max(sanset_vm_read_iops{vm="a"})`},
-		{"sanset_vm_read_kbps_peak", 5 * time.Minute, `max(sanset_vm_read_kbps_peak{vm="a"})`},
+		// Every sample of the step counts, none from before it (no lookback).
+		{"sanset_vm_read_iops", 30 * time.Minute, `max(avg_over_time(sanset_vm_read_iops{vm="a"}[30m0s]))`},
+		{"sanset_vm_cpu_ready_pct", 5 * time.Minute, `max(avg_over_time(sanset_vm_cpu_ready_pct{vm="a"}[5m0s]))`},
+		{"sanset_vm_read_kbps_peak", 5 * time.Minute, `max(max_over_time(sanset_vm_read_kbps_peak{vm="a"}[5m0s]))`},
 		{"sanset_vm_read_kbps_peak", 30 * time.Minute, `max(max_over_time(sanset_vm_read_kbps_peak{vm="a"}[30m0s]))`},
 		{"sanset_vm_write_latency_peak_ms", 30 * time.Minute, `max(max_over_time(sanset_vm_write_latency_peak_ms{vm="a"}[30m0s]))`},
 		{"sanset_vm_write_iops_max5", 30 * time.Minute, `max(max_over_time(sanset_vm_write_iops{vm="a"}[30m0s]))`},

@@ -32,6 +32,7 @@ func TestVASTLink(t *testing.T) {
 		Capacity: vast.Capacity{PhysicalBytes: 1 << 40, PhysicalUsedBytes: 1 << 39},
 		CNodes:   []vast.Node{{ID: "1", Name: "cn-1", State: "ACTIVE"}, {ID: "2", Name: "cn-2", State: "FAILED"}},
 		Hosts:    []vast.Host{{ID: "h1", Name: "esx1"}, {ID: "h2", Name: "ocp-worker-1"}},
+		Views:    []vast.View{{ID: "3", Path: "/s3/ml-data", Name: "ml-data"}, {ID: "4", Path: "/nfs/home", Name: "home"}},
 		Volumes: []vast.Volume{
 			{ID: "1", Name: "ds-vol", NGUID: plain, SizeBytes: 1000, Hosts: []string{"h1"}},
 			{ID: "2", Name: "rdm-vol", NGUID: swapped, SizeBytes: 500, Hosts: []string{"h1"}},
@@ -68,6 +69,27 @@ func TestVASTLink(t *testing.T) {
 		}
 		if got != kind {
 			t.Errorf("%s kind %q, want %q", key, got, kind)
+		}
+	}
+	// Search: views and block volumes open their own pages; a VAST LUN says VAST, not PowerFlex.
+	for q, want := range map[string]Hit{
+		"ml-data": {Kind: "vast_view", Ref: "/o/vast-view?cluster=vast-dc1&view=%2Fs3%2Fml-data", Where: "VAST vast-dc1 · view"},
+		"home":    {Kind: "vast_view", Ref: "/o/vast-view?cluster=vast-dc1&view=%2Fnfs%2Fhome", Where: "VAST vast-dc1 · view"},
+		"rdm-vol": {Kind: "vast_volume", Ref: "/o/vast-volume?cluster=vast-dc1&volume=rdm-vol", Where: "VAST vast-dc1"},
+		plain:     {Kind: "lun", Where: "VAST vast-dc1 · ds-vol"},
+	} {
+		hits, err := s.Search(ctx, q, 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ok := false
+		for _, h := range hits {
+			if h.Kind == want.Kind && (want.Ref == "" || h.Ref == want.Ref) && h.Where == want.Where {
+				ok = true
+			}
+		}
+		if !ok {
+			t.Errorf("search %q: no %+v in %+v", q, want, hits)
 		}
 	}
 	arr, err := s.ArrayInventory(ctx)

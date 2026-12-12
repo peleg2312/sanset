@@ -93,7 +93,6 @@ export function TimeMachinePage({ kind, objKey, name }: { kind: TMKind; objKey: 
   const main = t.Sections?.[0];
   const lat = t.Latency;
   const latQ = queryOptions({ queryKey: ["latency", "tm", kind, objKey, t.At], queryFn: async (): Promise<Latency> => ({ Range: "4h", Step: "5m", Series: lat?.Series ?? {} }) });
-  const mark = [{ ID: 0, At: t.At, Since: t.At, Kind: "tm", Action: "", Object: "", Detail: "", Refs: null }];
   const related = `${kind}:${objKey}`;
   return (
     <div className="tm-page">
@@ -125,11 +124,11 @@ export function TimeMachinePage({ kind, objKey, name }: { kind: TMKind; objKey: 
       </section>
 
       <section className="pn" aria-labelledby="tm-lat">
-        <div className="ph"><h2 id="tm-lat">{lat?.Label ?? "Latency"} around then</h2><span className="note">{lat?.Start ? `${fmtDateTime(lat.Start)} to ${fmtDateTime(lat.End ?? "")}; dashed line: the chosen time` : ""}</span></div>
+        <div className="ph"><h2 id="tm-lat">{lat?.Label ?? "Latency"} around then</h2><span className="note">{lat?.Start ? `${fmtDateTime(lat.Start)} to ${fmtDateTime(lat.End ?? "")}; dashed line "you are here": the chosen time` : ""}</span></div>
         <div className="pb">
           {lat?.Error && <p className="note">{lat.Error}</p>}
-          {lat?.Note ? <p className="note">{lat.Note}</p> : <LatencyChart vc="" name="" range="4h" query={latQ} lines={latLines} marks={mark} empty="No samples around this time" />}
-          {lat?.Series?.write_iops?.length ? <LatencyChart vc="" name="" range="4h" query={latQ} lines={iopsLines} unit="IO/s" marks={mark} /> : null}
+          {lat?.Note ? <p className="note">{lat.Note}</p> : <LatencyChart vc="" name={name} range="4h" query={latQ} lines={latLines} chosenAt={t.At} empty="No samples around this time" />}
+          {lat?.Series?.write_iops?.length ? <LatencyChart vc="" name={name} range="4h" query={latQ} lines={iopsLines} unit="IO/s" chosenAt={t.At} /> : null}
         </div>
       </section>
 

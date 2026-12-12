@@ -148,7 +148,7 @@ normal array puts it in the fabric or the host.
 | `fab-rxwait-host` | The switch port toward the FI holds receive credits back (RxWait): congestion elsewhere in the switch backs up toward the host | RxWait warn or bad on a host-side port with no TxWait cause named |
 | `fab-noisy-neighbour` | Another host drives most of the I/O on the array port this VM uses; the VM's frames queue behind it | flows: the busiest other host bad (50 % of the port's IOPS, 5x this host's) and the flow losing time or the array-side port busy |
 | `fab-between` | Time lost between host and array that no port shows: on the ISLs where the path crosses one; with host and array on the same switch (no ISLs, every port-channel to an FI), on the FI uplinks or inside the FI | flows: ECT minus DAL bad |
-| `pmax-few-devices` | A few devices slow while the group average is normal | flows: DAL bad, no group slow |
+| `pmax-few-devices` | A few devices slow while the group average is normal | flows: DAL bad, no group slow; PowerMax LUNs only (a storage group on the path) |
 | `host-psp-not-rr` | The host sends a PowerMax or NetApp LUN's I/O down one path (MRU or FIXED, not Round Robin) ([multipath.md](multipath.md)) | the VM slow, array and fabric fine, a LUN's path policy bad (kuparashit multipath records) |
 | `path-dead-events` | Paths to the VM's device dying, or the device all paths down / lost (ESXi syslog, docs/events.md) | a dead or lost path in the last hour, or APD/PDL/lost access in 24 h |
 | `host-queue-full` | The array answers QUEUE FULL (D:0x28) or BUSY: ESXi throttles the device's queue (ESXi syslog) | 10 or more in the last hour for one of the VM's devices on its host |

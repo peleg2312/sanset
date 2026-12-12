@@ -6,6 +6,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -90,6 +91,17 @@ func (o *Overlay) apply(q string, ser []metrics.Series, start, end time.Time, st
 	slices.SortStableFunc(rules, func(a, b Rule) int { return strings.Index(q, b.Metric) - strings.Index(q, a.Metric) })
 	for _, r := range rules {
 		r.Value *= counterScale(q, r.Metric)
+		sub := sumSubquery(q, r.Metric)
+		// val: the rule's value at ts. A sum of 15-minute steps over a
+		// window (sum_over_time(...[1h:15m])) holds as many steps as the
+		// problem has run in that window.
+		val := func(ts float64) float64 {
+			if sub <= 0 {
+				return r.Value
+			}
+			ran := min(sub, time.Unix(int64(ts), 0).Sub(o.Start))
+			return r.Value * max(ran, 0).Seconds() / 900
+		}
 		qOK := queryHas(q, r.Query)
 		if !qOK && len(r.Labels) == 0 {
 			continue
@@ -104,10 +116,11 @@ func (o *Overlay) apply(q string, ser []metrics.Series, start, end time.Time, st
 			copy(pts, ser[i].Points)
 			for j, p := range pts {
 				if o.active(p[0]) || w == "peak" && o.Start.Before(time.Unix(int64(p[0]), 0)) {
-					if w == "peak" && p[1] > r.Value {
+					v := val(p[0])
+					if w == "peak" && p[1] > v {
 						continue
 					}
-					pts[j][1] = r.Value
+					pts[j][1] = v
 				}
 			}
 			ser[i].Points = pts
@@ -119,7 +132,7 @@ func (o *Overlay) apply(q string, ser []metrics.Series, start, end time.Time, st
 			}
 			for t := start; !t.After(end); t = t.Add(step) {
 				if ts := float64(t.Unix()); o.active(ts) || w == "peak" && o.Start.Before(t) {
-					pts = append(pts, [2]float64{ts, r.Value})
+					pts = append(pts, [2]float64{ts, val(ts)})
 				}
 			}
 			if len(pts) > 0 {
@@ -166,6 +179,59 @@ func counterScale(q, metric string) float64 {
 	return 1
 }
 
+// sumSubquery: the window W of a counter read as a sum of its 15-minute
+// steps, sum_over_time((increase(m[15m]) ...)[W:15m]) (api counterInc for
+// 1h, 24h, 1d), or 0. The rule's value is one step; the sum holds W of them.
+func sumSubquery(q, metric string) time.Duration {
+	if !strings.HasSuffix(metric, "_total") {
+		return 0
+	}
+	i := strings.Index(q, metric)
+	if i < 0 {
+		return 0
+	}
+	f := strings.LastIndex(q[:i], "_over_time(")
+	if f < 3 || q[f-3:f] != "sum" {
+		return 0
+	}
+	rest := q[i:]
+	c := strings.Index(rest, "]")
+	if c < 0 {
+		return 0
+	}
+	rest = rest[c+1:]
+	o := strings.Index(rest, "[")
+	e := strings.Index(rest, "]")
+	if o < 0 || e < o {
+		return 0
+	}
+	win, _, ok := strings.Cut(rest[o+1:e], ":")
+	if !ok {
+		return 0
+	}
+	d := promDuration(win)
+	if d <= 0 {
+		return 0
+	}
+	return d
+}
+
+// promDuration parses a PromQL duration (5m, 1h, 1d, 2w); 0 when it cannot.
+func promDuration(s string) time.Duration {
+	mul := time.Duration(1)
+	switch {
+	case strings.HasSuffix(s, "d"):
+		s, mul = strings.TrimSuffix(s, "d")+"h", 24
+	case strings.HasSuffix(s, "w"):
+		s, mul = strings.TrimSuffix(s, "w")+"h", 24*7
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil {
+		return 0
+	}
+	return d * mul
+}
+
 // ruleHits says whether rule r rewrites a series with labels l. A series
 // that carries any of the rule's labels must carry all of them with the
 // rule's values (a list of VMs, vm=~"a|b|c": only the game's VM changes).
@@ -180,7 +246,54 @@ func ruleHits(q string, qOK bool, r Rule, l map[string]string) bool {
 	if len(r.Labels) == 0 {
 		return qOK
 	}
-	return qOK && len(r.Query) > 0
+	return qOK && (len(r.Query) > 0 || matchersSelect(q, r.Labels))
+}
+
+// reMatcher: one label matcher in a query, name op "value".
+var reMatcher = regexp.MustCompile(`([a-zA-Z_][a-zA-Z0-9_]*)\s*(=~|!=|!~|=)\s*"((?:[^"\\]|\\.)*)"`)
+
+// matchersSelect: the query's own label matchers pick exactly the rule's
+// object (every rule label asked with = "value", or =~ of that one value),
+// so an answer rolled into one series (max(...), sum(...) of one LUN or one
+// storage group) is that object. A list (=~"a|b") or another object is not.
+func matchersSelect(q string, want map[string]string) bool {
+	got := map[string][]string{}
+	for _, m := range reMatcher.FindAllStringSubmatch(q, -1) {
+		v, err := strconv.Unquote(`"` + m[3] + `"`)
+		if err != nil {
+			continue
+		}
+		switch m[2] {
+		case "=":
+		case "=~":
+			if v != regexp.QuoteMeta(v) {
+				un := strings.ReplaceAll(v, `\`, "")
+				if regexp.QuoteMeta(un) != v {
+					continue // a real pattern, not one value
+				}
+				v = un
+			}
+		default:
+			continue
+		}
+		got[m[1]] = append(got[m[1]], v)
+	}
+	for k, v := range want {
+		names := []string{k}
+		if k == "svm" {
+			names = append(names, "vserver") // Harvest's older label
+		}
+		ok := false
+		for _, n := range names {
+			if len(got[n]) > 0 && !slices.ContainsFunc(got[n], func(x string) bool { return x != v }) {
+				ok = true
+			}
+		}
+		if !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func queryHas(q string, parts []string) bool {

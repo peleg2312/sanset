@@ -184,10 +184,13 @@ the api's CPU limit stops it from taking the whole node.
 - **Query limits.** SANset's estate-wide queries are larger than VictoriaMetrics' defaults allow. The chart sets
   (`victoriametrics.search`):
   `-search.maxQueryLen=262144 -search.maxQueryDuration=5m -search.maxSamplesPerQuery=5000000000
-  -search.maxUniqueTimeseries=3000000 -search.maxSeries=3000000`, and `-dedup.minScrapeInterval=1m`
+  -search.maxUniqueTimeseries=3000000 -search.maxSeries=3000000 -search.cacheTimestampOffset=30m`, and
+  `-dedup.minScrapeInterval=1m`
   (`dedupInterval`). **An external VictoriaMetrics needs the same flags** (single-node: on the binary;
   cluster: on vmselect, and `-dedup.minScrapeInterval=1m` on vmselect and vmstorage). Without them some pages
-  fail with "query too long", "exceeds -search.maxUniqueTimeseries" or time out.
+  fail with "query too long", "exceeds -search.maxUniqueTimeseries" or time out. Without
+  `-search.cacheTimestampOffset=30m` charts miss samples that arrive with a source time more than 5 minutes old
+  (Aria, Unisphere): a 7-day chart asked once stays empty or short until VictoriaMetrics restarts.
 - **Metrics retention.** 1 year (`victoriametrics.retention: 1y`) is about 220 GB per copy at the assumed series
   mix and fits. Expected disk use per copy: ~0.6 GB/day, ~110 GB at 6 months, ~220 GB at 1 year. Measure after the
   first week (`vm_data_size_bytes`) and lower retention to `6M` if the real rate is higher. With an external

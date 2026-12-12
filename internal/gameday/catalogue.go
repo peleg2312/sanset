@@ -569,7 +569,7 @@ var catalogue = []Scenario{
 		Explain: "The storage group has a host I/O limit. PowerMax delays I/O on purpose whenever the group goes over it.",
 		Hints:   []string{"The array is where the time goes.", "Look at the storage group step.", "Time over its limit."},
 		Sim: append(vmSlow(10, 7),
-			Rule{Metric: "sanset_powermax_storage_group_host_io_limit_percent_time_exceeded", Labels: map[string]string{"array": "{{pmax_array}}", "id": "{{pmax_sg}}"}, Value: 41},
+			Rule{Metric: "sanset_powermax_storage_group_host_io_limit_percent_time_exceeded", Labels: map[string]string{"array": "{{pmax_array}}", "id": "{{pmax_sg}}"}, Value: 41, Add: true}, // Unisphere sends no series for a group without a limit
 			Rule{Metric: "sanset_powermax_storage_group_write_response_time", Labels: map[string]string{"array": "{{pmax_array}}", "id": "{{pmax_sg}}"}, Value: 9},
 			// the setting itself: a host I/O limit someone put on the storage group
 			Rule{Metric: "sanset_powermax_sg_host_io_limit_iops", Labels: map[string]string{"array": "{{pmax_array}}", "sg": "{{pmax_sg}}"}, Value: 2000, Add: true},

@@ -36,7 +36,10 @@ type FIPort struct {
 	Down bool
 	Util float64 // 0..1 of 32G, busier direction
 	Errs float64 // CRC errors per hour
-	mds  int     // index of its MDS member port in e.Ports
+	// Floor: the MDS end never reads below this at any hour (the uneven
+	// member must stay past the port limit in the evening too).
+	Floor float64
+	mds   int // index of its MDS member port in e.Ports
 }
 
 // FIFault is one open UCS fault on an FI port.
@@ -258,7 +261,8 @@ func (e *Estate) fiCases(portOf map[string]int) {
 			for j := range fi.Ports {
 				fi.Ports[j].Util = 0.1
 			}
-			fi.Ports[0].Util = 0.7 // about 75-80 % on the MDS end: past the port limit, under "uplinks busy"; the other seven at 10 %
+			fi.Ports[0].Util = 0.7   // about 75-80 % on the MDS end: past the port limit, under "uplinks busy"; the other seven at 10 %
+			fi.Ports[0].Floor = 0.74 // also in the evening and at night, when the daily shape lowers it under 70 %
 		}},
 	}
 	for _, c := range cases {
@@ -350,7 +354,7 @@ func (e *Estate) fiSync(fi *FIInfo) {
 	sum := 0.0
 	for _, p := range fi.Ports {
 		m := &e.Ports[p.mds]
-		m.Util, m.TxWait, m.CRC, m.Down = p.Util, 0, 0, p.Down
+		m.Util, m.TxWait, m.CRC, m.Down, m.Floor = p.Util, 0, 0, p.Down, p.Floor
 		sum += p.Util
 	}
 	pc := &e.Ports[fi.mdsPC]

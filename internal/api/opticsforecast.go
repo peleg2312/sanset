@@ -96,7 +96,12 @@ type opticsForecastResp struct {
 	Fitted   int            // ports with enough history to fit
 	Settings config.OpticsForecast
 	Notes    []string // readings that could not be read
-	At       time.Time
+	// Note: why there are no rows when SANset has too little history to
+	// fit (a new install: the forecast needs MinDays of readings).
+	Note        string  `json:",omitempty"`
+	ErrorsNote  string  `json:",omitempty"` // the same for Errors growing (two weeks of counters)
+	HistoryDays float64 // the longest optic history found, in days
+	At          time.Time
 }
 
 func (s *Server) opticsForecast(w http.ResponseWriter, r *http.Request) {
@@ -212,6 +217,15 @@ func (s *Server) buildOpticsForecast(ctx context.Context, op *opticsResp, ports 
 	parallel(loads...)
 	out := forecastOptics(op.Ports, hist[0], hist[1], hist[2], tempHi, cfg, float64(now.Unix()))
 	out.Errors = errorGrowth(ports, errCounters, daily, cfg)
+	errDays := 0
+	for _, m := range daily {
+		for _, pts := range m {
+			errDays = max(errDays, len(pts))
+		}
+	}
+	if errDays < 10 {
+		out.ErrorsNote = fmt.Sprintf("Not enough history yet for errors growing: it compares two weeks and needs 10 days of port counters, SANset has %d so far.", errDays)
+	}
 	names := []string{"Rx power history", "Tx power history", "temperature history", "CRC errors per day", "link resets per day",
 		"timeout discards per day", "temperature warning level"}
 	for i, err := range errs {
@@ -276,6 +290,17 @@ func forecastOptics(ports []OpticPort, rx, tx, temp map[string][][2]float64, tem
 		if fitted {
 			out.Fitted++
 		}
+	}
+	for _, m := range []map[string][][2]float64{rx, tx, temp} {
+		for _, pts := range m {
+			if n := len(pts); n > 1 {
+				out.HistoryDays = max(out.HistoryDays, (pts[n-1][0]-pts[0][0])/86400)
+			}
+		}
+	}
+	out.HistoryDays = math.Round(out.HistoryDays*10) / 10
+	if out.Fitted == 0 && out.HistoryDays < cfg.MinDays {
+		out.Note = fmt.Sprintf("Not enough history yet: a forecast needs %g days of optic readings, SANset has %g so far.", cfg.MinDays, out.HistoryDays)
 	}
 	soonest := func(o OpticTrend) float64 {
 		d := math.Inf(1)

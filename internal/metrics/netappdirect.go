@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"context"
+	"math"
 	"regexp"
 	"slices"
 	"sort"
@@ -48,6 +49,10 @@ type naDirectState struct {
 	why     map[string]map[string]string
 	harvest bool // Harvest has any series at all (else its half is skipped)
 	at      time.Time
+	// harvestHas: cluster -> kinds Harvest has now; harvestErr: Harvest
+	// was unreadable (the split over time picks per step with these).
+	harvestHas map[string]map[string]bool
+	harvestErr bool
 }
 
 var (
@@ -63,6 +68,7 @@ func SetNetAppDirect(on bool) {
 	st := &naDirectState{on: on}
 	if old != nil {
 		st.read, st.win, st.why, st.harvest, st.at = old.read, old.win, old.why, old.harvest, old.at
+		st.harvestHas, st.harvestErr = old.harvestHas, old.harvestErr
 	}
 	naDirect.Store(st)
 }
@@ -208,6 +214,22 @@ func RefreshNetAppDirect(ctx context.Context, q *VMClient, now time.Time) error 
 			}
 		}
 	}
+	win, why := pickNetAppFeeds(markCands(marks), harvestHas, herr != nil)
+	st := &naDirectState{on: true, read: true, win: win, why: why, harvest: herr != nil || harvestAny, at: now,
+		harvestHas: harvestHas, harvestErr: herr != nil}
+	if old := naDirect.Load(); old != nil {
+		st.on = old.on
+	}
+	naDirect.Store(st)
+	naSegMu.Lock()
+	clear(naSegCache) // stretches picked with the old kinds
+	naSegMu.Unlock()
+	return nil
+}
+
+// markCands reads the readers' markers (sanset_ontap_direct_info) into
+// candidates per cluster.
+func markCands(marks []Series) map[string][]naCand {
 	cands := map[string][]naCand{}
 	for _, s := range marks {
 		c := s.Labels["cluster"]
@@ -232,11 +254,18 @@ func RefreshNetAppDirect(ctx context.Context, q *VMClient, now time.Time) error 
 		}
 		cands[c] = append(cands[c], naCand{feed: feed, rank: rank, kinds: kinds})
 	}
-	win := map[string]map[string]string{}
-	why := map[string]map[string]string{}
+	return cands
+}
+
+// pickNetAppFeeds picks, per cluster with a candidate and kind, the best
+// reader that has the kind (Harvest by harvestHas; harvestErr: Harvest was
+// unreadable, so it counts as having everything).
+func pickNetAppFeeds(cands map[string][]naCand, harvestHas map[string]map[string]bool, harvestErr bool) (win, why map[string]map[string]string) {
+	win = map[string]map[string]string{}
+	why = map[string]map[string]string{}
 	for c, cs := range cands {
 		hk := harvestHas[c]
-		if herr != nil && hk == nil {
+		if harvestErr && hk == nil {
 			// Harvest unreadable: a prefer-harvest reader stays off (as before).
 			hk = map[string]bool{"inventory": true, "paths": true, "perf": true, "events": true}
 		}
@@ -267,12 +296,7 @@ func RefreshNetAppDirect(ctx context.Context, q *VMClient, now time.Time) error 
 			}
 		}
 	}
-	st := &naDirectState{on: true, read: true, win: win, why: why, harvest: herr != nil || harvestAny, at: now}
-	if old := naDirect.Load(); old != nil {
-		st.on = old.on
-	}
-	naDirect.Store(st)
-	return nil
+	return win, why
 }
 
 // mainFor is the client of SANset's own store (where direct series are).
@@ -318,21 +342,51 @@ func (c *VMClient) queryNetAppSplit(ctx context.Context, q string, start, end ti
 			_ = RefreshNetAppDirect(rctx, c, time.Now())
 		}()
 	}
+	if st == nil || !st.read || step <= 0 || !end.After(start) {
+		return c.queryNetAppWin(ctx, q, start, end, step, stWin(st), st == nil || !st.read || st.harvest)
+	}
+	segs, ok := c.netAppSegments(ctx, st, start, end, step)
+	if !ok || len(segs) == 1 && sameWin(segs[0].win, st.win) {
+		return c.queryNetAppWin(ctx, q, start, end, step, st.win, st.harvest)
+	}
+	// Each reader for the time it fed: Harvest before a direct reader's
+	// first marker (or while it was down), the direct reader after; never
+	// both for one step.
+	var out []Series
+	var firstErr error
+	for i, sg := range segs {
+		harvest := st.harvest || i < len(segs)-1 // Harvest's history, if it has stopped since
+		ser, err := c.queryNetAppWin(ctx, q, sg.from, sg.to, step, sg.win, harvest)
+		out = append(out, ser...)
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
+	return mergeSeries(out), firstErr
+}
+
+func stWin(st *naDirectState) map[string]map[string]string {
+	if st == nil {
+		return nil
+	}
+	return st.win
+}
+
+// queryNetAppWin runs q with one choice of readers (win) for the whole range.
+func (c *VMClient) queryNetAppWin(ctx context.Context, q string, start, end time.Time, step time.Duration, win map[string]map[string]string, harvest bool) ([]Series, error) {
 	// by feed -> kind -> clusters it wins
 	byFeed := map[string]map[string][]string{}
 	others := map[string][]string{} // kind -> clusters some non-Harvest feed wins
-	if st != nil {
-		for cl, kinds := range st.win {
-			for k, f := range kinds {
-				if f == "" {
-					continue
-				}
-				if byFeed[f] == nil {
-					byFeed[f] = map[string][]string{}
-				}
-				byFeed[f][k] = append(byFeed[f][k], cl)
-				others[k] = append(others[k], cl)
+	for cl, kinds := range win {
+		for k, f := range kinds {
+			if f == "" {
+				continue
 			}
+			if byFeed[f] == nil {
+				byFeed[f] = map[string][]string{}
+			}
+			byFeed[f][k] = append(byFeed[f][k], cl)
+			others[k] = append(others[k], cl)
 		}
 	}
 	feeds := make([]string, 0, len(byFeed))
@@ -361,7 +415,7 @@ func (c *VMClient) queryNetAppSplit(ctx context.Context, q string, start, end ti
 			firstErr = err
 		}
 	}
-	if st == nil || !st.read || st.harvest || len(feeds) == 0 {
+	if harvest || len(feeds) == 0 {
 		mq := AddHarvestMatchersFunc(q, func(name string) string {
 			m := DirectSourceLabel + `=""`
 			if cs := others[NetAppKind(name)]; len(cs) > 0 {
@@ -376,6 +430,175 @@ func (c *VMClient) queryNetAppSplit(ctx context.Context, q string, start, end ti
 		}
 	}
 	return out, firstErr
+}
+
+// naSeg is a stretch of a range query's steps with one choice of readers.
+type naSeg struct {
+	from, to time.Time
+	win      map[string]map[string]string
+}
+
+// naMarkQuery: which readers were writing, per step (as the refresh reads it now).
+const naMarkQuery = `max by (cluster, prefer, sanset_source, kinds) (last_over_time(sanset_ontap_direct_info[15m]))`
+
+var (
+	naSegMu    sync.Mutex
+	naSegCache = map[string]naSegEntry{}
+)
+
+type naSegEntry struct {
+	at   time.Time
+	segs []naSeg
+}
+
+// naSegTTL: a page's charts share one marker read.
+const naSegTTL = time.Minute
+
+// netAppSegments reads the readers' markers over [start, end] at step and
+// cuts the steps into stretches of one choice of readers (Harvest's kinds as
+// the last refresh saw them). ok false: the markers could not be read (the
+// caller uses today's choice throughout, as before).
+func (c *VMClient) netAppSegments(ctx context.Context, st *naDirectState, start, end time.Time, step time.Duration) ([]naSeg, bool) {
+	key := strconv.FormatInt(start.Unix(), 10) + "/" + strconv.FormatInt(end.Unix(), 10) + "/" + step.String()
+	now := time.Now()
+	naSegMu.Lock()
+	if e, ok := naSegCache[key]; ok && now.Sub(e.at) < naSegTTL {
+		naSegMu.Unlock()
+		return e.segs, true
+	}
+	naSegMu.Unlock()
+	marks, err := c.mainFor().queryRangeSplit(ctx, naMarkQuery, start, end, step)
+	if err != nil {
+		return nil, false
+	}
+	segs := netAppSegmentsOf(marks, st.harvestHas, st.harvestErr, start, end, step)
+	naSegMu.Lock()
+	if len(naSegCache) > 256 {
+		for k, e := range naSegCache {
+			if now.Sub(e.at) >= naSegTTL {
+				delete(naSegCache, k)
+			}
+		}
+		if len(naSegCache) > 256 {
+			clear(naSegCache)
+		}
+	}
+	naSegCache[key] = naSegEntry{at: now, segs: segs}
+	naSegMu.Unlock()
+	return segs, true
+}
+
+// netAppSegmentsOf picks the readers at every step the markers answer for
+// (steps with no marker: Harvest's) and joins equal neighbours.
+func netAppSegmentsOf(marks []Series, harvestHas map[string]map[string]bool, harvestErr bool, start, end time.Time, step time.Duration) []naSeg {
+	at := map[int64][]Series{} // step -> markers with a point there
+	ts := map[int64]bool{}
+	for _, m := range marks {
+		for _, p := range m.Points {
+			t := int64(p[0])
+			ts[t] = true
+			at[t] = append(at[t], Series{Labels: m.Labels})
+		}
+	}
+	// The steps of the answer: VictoriaMetrics' own when it answered,
+	// else start, start+step, ... (no marker anywhere: Harvest throughout).
+	if len(ts) == 0 {
+		return []naSeg{{from: start, to: end, win: nil}}
+	}
+	// Fill the steps between with no marker (Harvest's) on the answer's grid.
+	var first, last int64 = math.MaxInt64, math.MinInt64
+	for t := range ts {
+		first, last = min(first, t), max(last, t)
+	}
+	sec := int64(step / time.Second)
+	if sec <= 0 {
+		sec = 1
+	}
+	for t := first - sec; t >= start.Unix(); t -= sec {
+		ts[t] = true
+	}
+	for t := last + sec; t <= end.Unix(); t += sec {
+		ts[t] = true
+	}
+	for t := first; t <= last; t += sec {
+		ts[t] = true
+	}
+	steps := make([]int64, 0, len(ts))
+	for t := range ts {
+		steps = append(steps, t)
+	}
+	slices.Sort(steps)
+	var segs []naSeg
+	for _, t := range steps {
+		w, _ := pickNetAppFeeds(markCands(at[t]), harvestHas, harvestErr)
+		tt := time.Unix(t, 0)
+		if n := len(segs); n > 0 && sameWin(segs[n-1].win, w) {
+			segs[n-1].to = tt
+			continue
+		}
+		segs = append(segs, naSeg{from: tt, to: tt, win: w})
+	}
+	// The ends stretch to the asked range (the first and last steps are the
+	// answer's, which VictoriaMetrics may have aligned).
+	if len(segs) > 0 {
+		if start.Before(segs[0].from) {
+			segs[0].from = start
+		}
+		if end.After(segs[len(segs)-1].to) {
+			segs[len(segs)-1].to = end
+		}
+	}
+	return segs
+}
+
+// sameWin: the same non-Harvest readers win the same clusters and kinds.
+func sameWin(a, b map[string]map[string]string) bool {
+	return winKey(a) == winKey(b)
+}
+
+func winKey(w map[string]map[string]string) string {
+	var ks []string
+	for c, kinds := range w {
+		for k, f := range kinds {
+			if f != "" {
+				ks = append(ks, c+"/"+k+"="+f)
+			}
+		}
+	}
+	sort.Strings(ks)
+	return strings.Join(ks, ";")
+}
+
+// mergeSeries joins the stretches' answers: series of one label set become
+// one, points in time order (a step answered twice keeps the first).
+func mergeSeries(ser []Series) []Series {
+	idx := map[string]int{}
+	var out []Series
+	for _, s := range ser {
+		k := labelsKey(s.Labels)
+		i, ok := idx[k]
+		if !ok {
+			idx[k] = len(out)
+			out = append(out, Series{Labels: s.Labels, Points: slices.Clone(s.Points)})
+			continue
+		}
+		out[i].Points = append(out[i].Points, s.Points...)
+	}
+	for i := range out {
+		p := out[i].Points
+		sort.SliceStable(p, func(a, b int) bool { return p[a][0] < p[b][0] })
+		out[i].Points = slices.CompactFunc(p, func(a, b [2]float64) bool { return a[0] == b[0] })
+	}
+	return out
+}
+
+func labelsKey(l map[string]string) string {
+	ks := make([]string, 0, len(l))
+	for k, v := range l {
+		ks = append(ks, k+"\x00"+v)
+	}
+	sort.Strings(ks)
+	return strings.Join(ks, "\x01")
 }
 
 // AddHarvestMatchers adds matchers (`a="x",b=~"y"`) to every selector of a

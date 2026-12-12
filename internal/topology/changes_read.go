@@ -21,6 +21,11 @@ type ChangeQuery struct {
 	From  string // RFC 3339, at or after
 	To    string // RFC 3339, at or before
 	Q     string // text in the object or detail
+	// PathOnly: changes to the objects themselves, for "what changed on its
+	// path": not SANset's own knowledge clearing or appearing (an HBA login
+	// not known while a switch is unread, cleared once it is read at
+	// startup), which touches every host but changes nothing on any path.
+	PathOnly bool
 }
 
 // ChangePage is one page of history, newest first.
@@ -55,6 +60,16 @@ func (q ChangeQuery) where(withKinds bool) (string, []any) {
 	if q.To != "" {
 		conds = append(conds, "c.at <= ?")
 		args = append(args, q.To)
+	}
+	if q.PathOnly {
+		var ns []string
+		for _, k := range KnowledgeProblems {
+			for _, l := range []string{k, issueLabel(k)} {
+				ns = append(ns, "c.object = ? OR c.detail LIKE ? ESCAPE '\\'")
+				args = append(args, l, likeEscape(l)+" (%")
+			}
+		}
+		conds = append(conds, "NOT (c.kind = '"+ChangeProblem+"' AND ("+strings.Join(ns, " OR ")+"))")
 	}
 	if t := strings.TrimSpace(q.Q); t != "" {
 		conds = append(conds, "(c.object LIKE ? ESCAPE '\\' OR c.detail LIKE ? ESCAPE '\\')")

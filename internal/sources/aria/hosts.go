@@ -63,17 +63,29 @@ type KupHost struct {
 // the LUNs its VMs use (datastores, RDMs) first.
 func HostsFromExports(ex []*kuparashit.Export) []KupHost {
 	var out []KupHost
+	// One copy of each device name: a shared LUN is in the list of every
+	// host of its cluster (~1M host-LUN pairs at full scale, ~130 MB as
+	// separate strings, kept by the collector between cycles).
+	names := map[string]string{}
+	naa := func(n string) string {
+		x := kuparashit.NormNAA(n)
+		if y, ok := names[x]; ok {
+			return y
+		}
+		names[x] = x
+		return x
+	}
 	for _, e := range ex {
 		used := map[string][]string{} // lower host -> naas in use
 		for _, v := range e.VMs {
 			h := strings.ToLower(strings.TrimSpace(v.Hostname))
 			for _, ds := range v.AllDatastores() {
 				for _, n := range e.DS[ds].Devices() {
-					used[h] = append(used[h], kuparashit.NormNAA(n))
+					used[h] = append(used[h], naa(n))
 				}
 			}
 			for _, n := range v.NAAs {
-				used[h] = append(used[h], kuparashit.NormNAA(n))
+				used[h] = append(used[h], naa(n))
 			}
 		}
 		for name, h := range e.ESX {
@@ -83,7 +95,7 @@ func HostsFromExports(ex []*kuparashit.Export) []KupHost {
 			}
 			sees := map[string]bool{}
 			for _, n := range h.LUNs {
-				sees[kuparashit.NormNAA(n)] = true
+				sees[naa(n)] = true
 			}
 			seen := map[string]bool{}
 			for _, n := range used[strings.ToLower(name)] {

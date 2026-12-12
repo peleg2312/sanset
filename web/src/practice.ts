@@ -4,7 +4,9 @@
 const KEY = "sanset-practice";
 export const PRACTICE_HEADER = "X-SANset-Practice";
 
-export type Practice = { id: string; title: string; vm: string; vc: string };
+/** blind: a detective game: SANset keeps its own verdict to itself (the API blinds its diagnoses; pages that
+ * name a cause from numbers themselves, like the LUN page, check detective()). */
+export type Practice = { id: string; title: string; vm: string; vc: string; blind?: boolean };
 
 export function practice(): Practice | null {
   try {
@@ -13,6 +15,11 @@ export function practice(): Practice | null {
   } catch {
     return null;
   }
+}
+
+/** A detective game runs in this tab: pages must not name the cause they read from the numbers. */
+export function detective(): boolean {
+  return !!practice()?.blind;
 }
 
 export function setPractice(p: Practice | null) {

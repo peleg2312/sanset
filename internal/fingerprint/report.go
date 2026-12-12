@@ -258,8 +258,8 @@ func (e *Engine) Detail(k Key, near int) (Detail, bool) {
 		d.Impact = 0
 	}
 	for i := 0; i < weekHours; i++ {
-		d.Profile = append(d.Profile, math.Round(r.Profile[i]*1e5)/1e5)
-		d.BaseProf = append(d.BaseProf, math.Round(r.BaseProf[i]*1e5)/1e5)
+		d.Profile = append(d.Profile, math.Round(float64(r.Profile[i])*1e5)/1e5)
+		d.BaseProf = append(d.BaseProf, math.Round(float64(r.BaseProf[i])*1e5)/1e5)
 	}
 	for _, z := range r.Days {
 		if math.IsNaN(z) || math.IsInf(z, 0) {

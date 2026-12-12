@@ -229,7 +229,8 @@ SELECT COALESCE(p.system || '/' || p.name, u.pm, u.na, u.naa),
   CASE WHEN u.nc > 1 THEN u.nc || ' OpenShift clusters' ELSE 'OpenShift and ESXi' END || ': PVs ' || u.pvs ||
   COALESCE('; datastore ' || u.ds, '') || COALESCE('; RDM of ' || u.rdm, ''),
   trim(COALESCE('lun:' || u.naa, '') || ' ' || u.ocp || COALESCE(' pflex:' || p.system, '') ||
-  COALESCE(' array:' || substr(u.pm, 1, instr(u.pm, ' ') - 1), '') || COALESCE(' ontap:' || substr(u.na, 1, instr(u.na, ' ') - 1), ''))
+  COALESCE(' array:' || substr(u.pm, 1, instr(u.pm, ' ') - 1), '') || COALESCE(' ontap:' || substr(u.na, 1, instr(u.na, ' ') - 1), '') ||
+  COALESCE(' pfvol:' || p.system || '/' || p.name, ''))
 FROM u LEFT JOIN pflex_volumes p ON p.id = u.pfv
 WHERE u.nc > 1 OR u.ds IS NOT NULL OR u.rdm IS NOT NULL`},
 	{ID: "pflex_unmapped_in_use", Area: "storage", Severity: "warn", needs: "pflex",

@@ -710,6 +710,7 @@ func buildHealth(in healthInputs) *healthSet {
 	var aria []string            // notes for every host
 	var as ariaStale             // an Aria marks only the hosts of the vCenters it reports
 	ariaNote := map[string]string{}
+	var allAria []string // every stale Aria, when their reach is not known: hosts of vCenters no vcenter source feeds
 	if in.fresh != nil {
 		as = in.fresh.ariaStale()
 		for _, a := range in.fresh.Sources {
@@ -718,8 +719,10 @@ func buildHealth(in healthInputs) *healthSet {
 			}
 			stale[a.Type+"/"+a.Name] = a.Note
 			switch {
-			case a.Type == "kuparashit" || a.Type == config.TypeAria && as.all:
+			case a.Type == "kuparashit":
 				aria = append(aria, a.Note)
+			case a.Type == config.TypeAria && as.all:
+				allAria = append(allAria, a.Note)
 			case a.Type == config.TypeAria:
 				ariaNote[a.Name] = a.Note
 			}
@@ -742,6 +745,9 @@ func buildHealth(in healthInputs) *healthSet {
 			}
 		case hkHost:
 			notes = append(notes, aria...)
+			if vc, _, _ := strings.Cut(o.Name, "/"); len(allAria) > 0 && as.covers(vc) {
+				notes = append(notes, allAria...)
+			}
 			if vc, _, _ := strings.Cut(o.Name, "/"); len(ariaNote) > 0 && as.covers(vc) {
 				if n := ariaNote[in.fresh.Aria[vc]]; n != "" {
 					notes = append(notes, n)

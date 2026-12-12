@@ -25,7 +25,7 @@ import { PathChanges } from "../components/ChangeList";
 import { OntapEvents } from "../components/OntapEvents";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
-import { practice } from "../practice";
+import { detective, practice } from "../practice";
 import { TeamNotes, notesQuery } from "../components/TeamNotes";
 import { LiveCheck } from "../components/LiveCheck";
 import { Select } from "../components/Select";
@@ -136,13 +136,14 @@ function layers(h: DeviceHealth, platform: Plat): Layer[] {
 }
 
 function Mark({ st, primary }: { st: St; primary?: boolean }) {
-  if (st === "crit" && !primary) return <b className="warn" style={{ whiteSpace: "nowrap" }}>◆ Also off</b>;
+  if (st === "crit" && !primary && !detective()) return <b className="warn" style={{ whiteSpace: "nowrap" }}>◆ Also off</b>; // detective game: which one is the cause stays hidden
   const c = st === "crit" ? "crit" : st === "warn" ? "warn" : undefined;
   return <b className={c} style={{ whiteSpace: "nowrap", color: st === "ok" ? "var(--ok)" : st === "none" ? "var(--muted)" : undefined }}>{st === "crit" ? "▲ " : st === "warn" ? "◆ " : st === "ok" ? "● " : ""}{st === "crit" && practice() ? "Off" : verdictText[st]}</b>;
 }
 
 function why(ls: Layer[], h: DeviceHealth, dev: string): string {
   const cause = ls.find((l) => l.primary);
+  if (cause && detective()) return "Detective game: SANset keeps its answer to itself. Compare each layer with its normal below and decide.";
   if (!cause) {
     // Without 3 days of history there is no normal to be within.
     if ((h.Groups ?? []).some((g) => g.Now != null && g.Normal == null)) return `Nothing is slow. The storage group's normal is not known yet: under 3 days of history.`;
@@ -341,7 +342,7 @@ function ObjLatency({ naa, platform, system }: { naa: string; platform: string; 
         <span className="note">{banded ? "Shaded: normal for this hour of the week" : "No hour-of-week normal yet (learning)"}</span>
         <RangePicker value={range} onChange={setRange} />
       </div>
-      <div className="pb"><LatencyChart vc="" name={d.ID ?? naa} range={range} query={objLatencyQ(naa, range)} lines={objLines} empty={`No samples for ${d.ID}`} defMarks={defs} /></div>
+      <div className="pb"><LatencyChart vc="" name={d.ID ?? naa} range={range} query={objLatencyQ(naa, range)} lines={objLines} empty={`No samples for ${d.ID}`} defMarks={defs} win={chartWindow(range)} /></div>
     </section>
   );
 }
@@ -530,7 +531,7 @@ function LunPageNow() {
   );
   return (
     <>
-      <Crumbs steps={[{ label: "LUNs", to: "/luns" }, ...(pm ? [{ label: arrayLabel(pm.Array), to: arrayHref(pm.Array, undefined, "powermax") }] : na ? [{ label: `NetApp ${na.Cluster}`, to: arrayHref(na.Cluster, undefined, "ontap") }] : pf ? [{ label: `PowerFlex ${pf.System}`, to: arrayHref(pf.System, undefined, "powerflex") }] : []), { label: pm ? `LUN ${pm.Device}` : pf ? `Volume ${pf.Name}` : na ? `LUN ${na.LUN}` : `LUN ${dev}` }]} />
+      <Crumbs steps={[{ label: "LUNs", to: "/luns" }, ...(pm ? [{ label: arrayLabel(pm.Array), to: arrayHref(pm.Array, undefined, "powermax") }] : na ? [{ label: `NetApp ${na.Cluster}`, to: arrayHref(na.Cluster, undefined, "ontap") }] : pf ? [{ label: `PowerFlex ${pf.System}`, to: arrayHref(pf.System, undefined, "powerflex") }] : d.VAST ? [{ label: `VAST ${d.VAST.Cluster}`, to: objLink("vast-cluster", { cluster: d.VAST.Cluster }) }] : []), { label: pm ? `LUN ${pm.Device}` : pf ? `Volume ${pf.Name}` : na ? `LUN ${na.LUN}` : d.VAST ? `Volume ${d.VAST.Name}` : `LUN ${dev}` }]} />
       {/* One object header on every object page (VM, host, LUN): title, actions on the title line, purpose, labelled fields. */}
       <header className="vmhead lunhead">
         <div className="vmtitle"><h1 className="st-title">{title}</h1></div>

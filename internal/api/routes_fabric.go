@@ -70,6 +70,9 @@ func (s *Server) fabricRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/impact/pairs", s.snap(s.impactPairs))
 	mux.HandleFunc("GET /api/impact", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
+		if k := q.Get("kind"); k == "portchannel" || k == "port-channel" {
+			q.Set("kind", "port") // a port-channel is a port of its switch (the UI asks kind=port)
+		}
 		if !slices.Contains(topology.ImpactKinds, q.Get("kind")) {
 			writeErr(w, http.StatusBadRequest, errors.New("kind must be one of "+strings.Join(topology.ImpactKinds, ", ")))
 			return
