@@ -938,6 +938,7 @@ func (e *Estate) mdsBase(i int) http.Handler {
 					e.mdsFaultCounterRow(rows[len(rows)-1], name, p.name, now)
 					e.hostFabRxWait(rows[len(rows)-1], i, p, now) // faults_hostfab.go
 					e.fabTimeoutDrops(rows[len(rows)-1], i, p, now)
+					e.mdsLinkCounters(rows[len(rows)-1], i, p, now) // faults_mds_link.go
 				}
 				body = map[string]any{"TABLE_interface": map[string]any{"ROW_interface": rows}}
 			case "show flogi database":
@@ -983,6 +984,11 @@ func (e *Estate) mdsBase(i int) http.Handler {
 						}}}}})
 				}
 				body = map[string]any{"TABLE_interface_trans": map[string]any{"ROW_interface_trans": rows}}
+			case mds.DIRLCommand: // faults_mds_link.go
+				var ok bool
+				if body, ok = e.mdsDIRLBody(i); !ok {
+					return nil, false
+				}
 			default:
 				var ok bool
 				if body, ok = e.mdsHardware(i, strings.TrimSpace(cmd), vsan, now); ok {
@@ -1791,6 +1797,9 @@ func (e *Estate) openShiftBase(idx int) http.Handler {
 		if w, thanosDone = e.ocpThanosFault3(w, idx); thanosDone {
 			return
 		}
+		if e.ocpNodeQuery(w, r, idx) { // node-exporter: node paths and latency (faults_ocp_nodes.go)
+			return
+		}
 		q := r.URL.Query().Get("query")
 		used := strings.Contains(q, "kubelet_volume_stats_used_bytes")
 		if !used && !strings.Contains(q, "kubelet_volume_stats_capacity_bytes") {
@@ -1837,8 +1846,10 @@ func (e *Estate) openShiftBase(idx int) http.Handler {
 				"spec":   map[string]any{"volumes": []any{map[string]any{"name": "d", "persistentVolumeClaim": map[string]any{"claimName": p.claim}}}},
 				"status": map[string]any{"phase": "Running"}})
 		}
+		e.ocpPodNodes(idx, items) // spec.nodeName (faults_ocp_nodes.go)
 		writeJSON(w, map[string]any{"kind": "PodList", "metadata": map[string]any{"continue": next}, "items": items})
 	})
+	mux.HandleFunc("GET /api/v1/nodes", e.ocpNodes(idx)) // faults_ocp_nodes.go
 	return e.ocpOAuth(idx, mux)
 }
 

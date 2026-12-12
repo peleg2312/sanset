@@ -64,6 +64,7 @@ func TestHealthChecks(t *testing.T) {
 			r.ID != "mds_port_monitor" && // nor switch config backups (TestDemoPortMonitorAudit)
 			r.ID != "zone_smart_no_role" && r.ID != "zone_smart_off" && !strings.HasPrefix(r.ID, "fcalias_") && // nor smart zoning or fcalias reads (TestSmartZoningChecks)
 			r.ID != "masked_not_zoned" && r.ID != "masked_one_fabric" && r.ID != "zoned_not_masked" && // nor masking (TestZoneMask)
+			!strings.HasPrefix(r.ID, "ocp_") && // nor OpenShift nodes (TestDemoPVDiagnosis)
 			!strings.HasPrefix(r.ID, "pmax_") && !strings.HasPrefix(r.ID, "pflex_") && // nor Unisphere masking or PowerFlex SDSs (checks_dell_test.go)
 			!strings.HasPrefix(r.ID, "ds_") && // nor vSphere datastore numbers (TestVSphereFacts)
 			!strings.HasPrefix(r.ID, "mp_") && !strings.HasPrefix(r.ID, "hba_mixed_") { // nor multipath records or HBA details (TestMultipathChecks, TestHBAInfo; hba_mixed_ucs: TestInteropHosts)

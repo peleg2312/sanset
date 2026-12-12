@@ -170,6 +170,9 @@ var baseFields = []Field{
 	f(config.TypeUnisphere, "replication", docRep, "volumeRdfTypes", "rdfTypes"),
 	f(config.TypeUnisphere, "replication", docRep, "totalTracks", "invalidTracks"),
 	f(config.TypeUnisphere, "replication", docRep, "numSnapVXSnapshots", "snapVXSnapshots"),
+	// SRDF/Metro witness and bias (docs/checks.md pmax_metro_*; names assumed, unisphere/metro.go).
+	f(config.TypeUnisphere, "replication", "docs/checks.md (Metro witness, assumed)", "witnessConfigured", "witness"),
+	f(config.TypeUnisphere, "replication", "docs/checks.md (Metro witness, assumed)", "biasEffective", "witnessEffective", "witnessProtectedPhysical", "witnessProtectedVirtual"),
 	f(config.TypeUnisphere, "performance-categories", "internal/sources/unisphere", "metric_instances.id"),
 
 	// PowerFlex.
@@ -187,6 +190,14 @@ var baseFields = []Field{
 	f(config.TypePowerFlex, "Sdc", docPF, "osType"),
 	f(config.TypePowerFlex, "Sdc", docPF, "mdmConnectionState"),
 	f(config.TypePowerFlex, "Device", "docs/diagnosis.md (5.x: nodeId)", "sdsId", "nodeId"),
+	// Pool settings and SDS maintenance type (powerflex/risk.go; docs/checks.md, docs/diagnosis.md).
+	f(config.TypePowerFlex, "StoragePool/instances", "docs/checks.md (pflex_rebuild_disabled)", "rebuildEnabled"),
+	f(config.TypePowerFlex, "StoragePool/instances", "docs/checks.md (pflex_rebalance_disabled)", "rebalanceEnabled"),
+	f(config.TypePowerFlex, "StoragePool/instances", "docs/diagnosis.md (pf-rebuild-unthrottled)", "rebuildIoPriorityPolicy"),
+	f(config.TypePowerFlex, "StoragePool/instances", "docs/diagnosis.md (pf-rebuild-unthrottled)", "rebalanceIoPriorityPolicy"),
+	f(config.TypePowerFlex, "StoragePool/instances", "docs/checks.md (pflex_pool_critical)", "capacityAlertCriticalThreshold", "capacityUsageState"),
+	f(config.TypePowerFlex, "Sds", "docs/diagnosis.md (pf-sds-maintenance)", "maintenanceType"),
+	f(config.TypePowerFlex, "querySelectedStatistics", "docs/checks.md (pflex_pool_critical)", "StoragePool.*.netCapacityInUseInKb"),
 	f(config.TypePowerFlex, "querySelectedStatistics", docPF, "Volume.*.userDataReadBwc.numOccured"),
 	f(config.TypePowerFlex, "querySelectedStatistics", docPF, "Volume.*.userDataWriteBwc.totalWeightInKb"),
 	f(config.TypePowerFlex, "querySelectedStatistics", docPF+" (latency weight in µs)", "Volume.*.userDataSdcReadLatency.totalWeightInKb"),

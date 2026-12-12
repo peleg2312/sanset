@@ -569,6 +569,9 @@ func (m *Metrics) series(name, q string) []gen {
 		}
 		return out
 	}
+	if g, ok := m.ocpNodeSeries(name); ok { // OpenShift node-side await (cases_ocp.go)
+		return g
+	}
 	if g, ok := m.vmConfSeries(name, q); ok { // VM configuration from vCenter (cases_vmconf.go)
 		return g
 	}
@@ -907,6 +910,9 @@ func (m *Metrics) series(name, q string) []gen {
 				return 0
 			}})
 		}
+	case "sanset_mds_port_link_resets_total", "sanset_mds_port_link_failures_total", "sanset_mds_port_fec_corrected_total",
+		"sanset_mds_port_fec_uncorrected_total", "sanset_mds_port_dirl_rate_percent":
+		out = append(out, m.linkSeries(name)...) // cases_linkfab.go
 	case "sanset_mds_sfp_rx_power_dbm", "sanset_mds_sfp_tx_power_dbm", "sanset_mds_sfp_temperature_celsius",
 		"sanset_mds_sfp_rx_power_warn_low_dbm", "sanset_mds_sfp_rx_power_alarm_low_dbm",
 		"sanset_mds_sfp_tx_power_warn_low_dbm", "sanset_mds_sfp_tx_power_alarm_low_dbm",

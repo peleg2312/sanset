@@ -94,11 +94,16 @@ var caseCoarse = map[string][]string{
 	"host-davg":          {"@array", "@fabric", "host-lun-one"},
 	"host-guest":         {"host-*"},
 	"fab-between":        {"fab-*", "fi-*"},
+	"fab-fec-degrading":  {"fab-crc"}, // FEC no longer corrects: the CRC finding says it (diagnose_linkfab.go)
 	// The same finding from two rules: counted once, under the more precise.
 	"pmax-fe-port":      {"port-one-of-n", "port-all-busy"},
 	"pf-degraded":       {"pf-rebuild"},
 	"fi-fault":          {"fi-uplink-down", "fi-port-errors"},
 	"host-peer-outlier": {"host-wide"},
+	// PowerFlex settings (diagnose_pflex_risk.go): the rebuild or rebalance
+	// that runs with no limit on its I/O is the same finding, said with why it hurts.
+	"pf-rebuild":   {"pf-rebuild-unthrottled"},
+	"pf-rebalance": {"pf-rebuild-unthrottled"},
 }
 
 // caseDeps: upstream -> downstream along the I/O path and inside the arrays.
@@ -147,6 +152,14 @@ var caseDeps = []struct {
 		"dropped or corrupt frames end in aborted I/Os"},
 	{[]string{"fab-slow-drain-host", "fab-rxwait-host", "host-hba-one", "fi-uplink-busy", "fi-pc-imbalance", "fi-uplink-down"}, []string{"fab-write-host-delay"}, "a congested or slow host side sends write data late"},
 	{[]string{"fab-timeout-drops", "fab-path-aborts", "fab-write-host-delay"}, []string{"host-queue", "host-kavg", "host-lun-one", "port-one-of-n"}, "I/O retried or waiting in the fabric fills the host's queues"},
+	// Link causes (diagnose_linkfab.go): credit loss recovers with a link
+	// reset; a degrading optic ends in resets; resets lose frames in flight;
+	// a slow-drain device makes DIRL slow the whole port.
+	{[]string{"fab-credit-loss", "fab-crc", "fab-fec-degrading"}, []string{"fab-link-reset"}, "the link is reset to recover from lost credits or bad bits"},
+	{[]string{"fab-link-reset", "fab-fec-degrading"}, []string{"fab-path-aborts", "fab-timeout-drops", "path-dead-events", "host-scsi-aborts"}, "frames lost on the link end in aborted I/Os"},
+	{[]string{"fab-slow-drain-host", "fab-slow-drain-array"}, []string{"fab-dirl-active"}, "the switch rate-limits the port of the slow device"},
+	{[]string{"fab-link-reset", "fab-fec-degrading", "fab-dirl-active"}, []string{"host-queue", "host-kavg", "host-lun-one", "port-one-of-n", "fab-write-host-delay"},
+		"I/O retried or held back on the link fills the host's queues"},
 	{[]string{"@fabric", "host-psp-not-rr"}, []string{"host-wide", "host-peer-outlier"}, "every VM behind that path waits, so the host stands out from its peers"},
 	// VM configuration (diagnose_vmconf.go).
 	{[]string{"host-vm-snapshot"}, []string{"host-queue", "host-kavg"}, "every I/O to a delta disk costs more in ESXi, so its queue fills"},
@@ -165,6 +178,13 @@ var caseDeps = []struct {
 	{[]string{"na-aggr-full"}, []string{"na-back-to-back-cp", "na-cp-*", "na-aggr", "na-disks-busy", "na-suspend", "na-disk"}, "with little free space each consistency point reads before it writes and runs long"},
 	{[]string{"pmax-srp-full"}, []string{"pmax-write-pending", "pmax-wp-limit", "pmax-sg-write-pending", "pmax-pool"}, "writes wait for the array to allocate space, so they pile up in cache"},
 	{[]string{"pf-sdc-disconnected"}, []string{"pf-sds-network", "pf-pool-load", "host-queue", "host-kavg"}, "I/O sent on a stale map fails and is retried"},
+	// OpenShift PVs (diagnose_ocp.go): a node with paths gone, no multipath or fenced explains its wait.
+	{[]string{"ocp-path-lost", "ocp-no-multipath", "ocp-node-fenced"}, []string{"ocp-node-over-device"}, "the node's I/O to the PV runs on fewer paths, or none"},
+	// PowerFlex settings and maintenance (diagnose_pflex_risk.go).
+	{[]string{"pf-volume-limit"}, []string{"host-queue", "host-kavg", "host-wide", "host-lun-one", "host-davg"}, "I/O held back at the cap waits in the host's queues"},
+	{[]string{"pf-rebuild-unthrottled"}, []string{"pf-disk", "pf-pool-load", "pf-sds-network", "pf-degraded"}, "the unthrottled rebuild keeps the disks and the SDS network busy"},
+	{[]string{"pf-sds-maintenance"}, []string{"pf-disk", "pf-pool-load", "pf-sds-network", "pf-rebalance", "pf-rebuild", "pf-degraded", "pf-rebuild-unthrottled"},
+		"the SDSs left carry the data of the one in maintenance and copy its changes back"},
 }
 
 // candLabels: the check a code rests on (the hop is the candidate's key).
@@ -188,6 +208,8 @@ var candLabels = map[string][]string{
 	// Fabric path causes (diagnose_fabpath.go).
 	"fab-timeout-drops": {"Timeout discards, last hour"}, "fab-path-aborts": {"Aborted or failed I/Os"},
 	"fab-write-host-delay": {"Write data wait on the host side"},
+	// Link causes (diagnose_linkfab.go).
+	"fab-link-reset": {"Link resets"}, "fab-fec-degrading": {"FEC corrected blocks"}, "fab-dirl-active": {"DIRL rate limit"},
 
 	"pmax-few-devices": {"Of which in the array"}, "host-queue-full": {"QUEUE FULL"},
 	"pf-rebuild": {"Rebuild traffic"}, "pf-degraded": {"Data not fully protected"}, "pf-rebalance": {"Rebalance traffic"},
@@ -212,6 +234,12 @@ var candLabels = map[string][]string{
 	// Array state (diagnose_arrays.go)
 	"na-takeover": {"Nodes' work it carries"}, "na-aggr-full": {"Aggregate space used"},
 	"pmax-srp-full": {"SRP space used"}, "pf-sdc-disconnected": {"Volumes behind a disconnected SDC"},
+	// OpenShift PVs (diagnose_ocp.go; evidence lines of the PV page)
+	"ocp-node-over-device": {"Node await"}, "ocp-path-lost": {"Paths on"}, "ocp-no-multipath": {"Multipath devices on"},
+	"ocp-node-fenced": {"Taint on"}, "ocp-attach-stale": {"Attached to"},
+	// PowerFlex settings and maintenance (diagnose_pflex_risk.go)
+	"pf-volume-limit": {"Share of its host limit"}, "pf-rebuild-unthrottled": {"Rebuild I/O priority", "Rebalance I/O priority"},
+	"pf-sds-maintenance": {"SDS in instant maintenance"},
 }
 
 // lowerIsWorse: checks where a drop is the problem (no "as high as normal" test).

@@ -42,6 +42,7 @@ names no volume: every volume of the SVM counts.
 | Kind | Problem | Severity |
 | --- | --- | --- |
 | SRDF | state not Synchronized, Consistent, ActiveActive or ActiveBias: Suspended, Split, Failed Over, Partitioned, TransIdle, Invalid, unknown | critical |
+| SRDF/Metro witness | ActiveBias stays healthy here; a Metro pair on bias with no witness, or with a witness set up but not protecting it, is a risk check (`pmax_metro_bias`, `pmax_metro_witness_lost`, docs/checks.md) | — |
 | SRDF | SyncInProg, R1 UpdInProg (catching up) | warning |
 | SRDF/A | lag over 2 minutes / over 10 minutes | warning / critical |
 | SnapMirror | ONTAP says unhealthy | critical |

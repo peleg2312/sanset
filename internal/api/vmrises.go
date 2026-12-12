@@ -367,6 +367,13 @@ func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topo
 					&usualReq{exprs: []string{x.usual}, useMax: true, scale: x.scale, floor: x.floor})
 			}
 		}
+		// Link resets, FEC and DIRL on the same port (vmrises_link.go).
+		for _, x := range s.linkRiseSeries(ctx, psel, win, start, end, step) {
+			if since, normal, now, ok := riseOf(x.pts, x.floor); ok {
+				add(LoadChange{What: p.Switch + " " + p.SwitchPort + " " + x.what, Kind: x.kind, Host: p.Fabric, Now: now, Normal: normal, Since: since},
+					&usualReq{exprs: []string{x.usual}, useMax: true, scale: x.scale, floor: x.floor})
+			}
+		}
 	}
 	// Settings that changed: QoS, host I/O limits, queue depth, the path.
 	for _, c := range s.vmConfigChanges(ctx, t, vm, start, end, step) {

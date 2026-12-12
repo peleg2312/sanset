@@ -194,6 +194,9 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		// troubled path, where no simulated game may run. In the 400-host
 		// game-day estate the second domain was the last such home.
 		third := min(5, n/3)
+		if n >= 20 { // the full estate: two more for the link cases on an FI's port-channel (cases_linkfab.go)
+			keep, third = keep+2, third+2
+		}
 		gameHome := e.gameHomeDoms(p.dom)
 		for _, d := range doms {
 			if len(p.fiResv) >= third && gameHome[d] {
@@ -355,6 +358,12 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		e.PFCaseVols[len(e.PFCaseVols)-1].ReadFlat = true
 		v.ReadFlat = true
 	}
+	// PowerFlex settings and maintenance (cases_pflex_risk.go): a volume at its
+	// host's mapping limit, a rebuild with no limit on its I/O, an SDS in
+	// instant maintenance (its pool moves to a domain of its own there).
+	pfCase("pf-volume-limit", "PowerFlex volume held at its mapping's IOPS limit for its host", PFPool{}, 6)
+	pfCase("pf-rebuild-unthrottled", "PowerFlex rebuild with its I/O priority left at unlimited", PFPool{RebuildMBs: 220, Deg: 300}, 7.5)
+	pfCase("pf-sds-maintenance", "PowerFlex SDS of the pool in instant maintenance", PFPool{}, 6)
 	// Per-SDC I/O limits (docs/powerflex.md "Volume limits per host"): the
 	// slow-volume case's host is capped at its usual IOPS (near limit
 	// on the VM page), the slow-disk case's host has room; the rest send no
@@ -373,8 +382,9 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 			}
 		}
 	}
-	pfLimit("pf-volume", 1, 10)
+	pfLimit("pf-volume", 10, 10) // room: since pf-volume-limit, a volume at its cap is that cause
 	pfLimit("pf-disk", 10, 10)
+	pfLimit("pf-volume-limit", 0.85, 10) // the volume runs at its cap
 	if len(pf.Volumes) > 0 {
 		e.Inputs.PowerFlex = append(e.Inputs.PowerFlex, pf)
 	}
@@ -666,6 +676,7 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 	// Array state (cases_arrays.go): a takeover, a full aggregate or SRP, an SDC cut off from the MDM.
 	p.arraysCases(pf, sdc, group, naCase)
 	p.fabPathCases() // timeout discards, path aborts, write data delay (cases_hostfab.go), after the combos so they keep their VMs
+	p.linkFabCases() // link resets, FEC, DIRL on an FI's port-channel (cases_linkfab.go)
 	return p.flowHot
 }
 

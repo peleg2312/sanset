@@ -84,3 +84,7 @@ A (SANset fixture/sim): `TABLE_tempinfo`, `tempmod`, `majthres`, `minthres`, `cu
 - 9.4: transceiver rows keyed `interface_sfp`. (HV) Earlier releases: unknown (no capture).
 - 9.4: show environment temperature keys `cur_temp/major_thres/minor_thres` under TABLE_temp_info. (HV)
 - Everything else above was the same in 8.5(1) and 9.4(x) references where both were readable.
+
+## Link resets, FEC, DIRL (round 2, 2026-12-12, A = assumed)
+- `show interface counters detailed`: OLS/NOS/LRR, link failure, sync/signal loss, FEC corrected/uncorrected keys are not documented per release (A). Matched loosely (`linkcounters.go`): 9.2 style `rx_ols`/`tx_lrr`/`link_failures`/`fec_corrected_blocks`; 9.4 style `input_ols`/`output_nos`/`rx_link_faliures`/`loss_of_sync`/`rx_fec_corrected_blks`. Check with `sanset probe`.
+- `show fpm ingress-rate-limit status` (8.5(1)+): `TABLE_interface_ingress_rate/ROW_interface_ingress_rate{interface, ingress_rate_perc "90.0000", ingress_type static|dynamic, prev_action, time}` + `dirl_configuration{recovery_rate_perc, reduction_rate_perc}` (V Cisco NX-API fpm page). Text form parsed too. Not asked below 8.5(1).

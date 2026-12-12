@@ -53,6 +53,10 @@ func TestCyclePVCStats(t *testing.T) {
 	var calls int
 	fail := false
 	th := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Query().Get("query"), "node_disk_") { // node paths and latency (nodedisk.go): their own test
+			w.Write([]byte(`{"status":"success","data":{"resultType":"vector","result":[]}}`))
+			return
+		}
 		calls++
 		if r.Header.Get("Authorization") != "Bearer thanos-token" || r.URL.Path != "/api/v1/query" {
 			w.WriteHeader(401)

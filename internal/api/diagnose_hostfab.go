@@ -171,6 +171,8 @@ func (s *Server) hostFabHops(ctx context.Context, t *topology.Snapshot, d *topol
 		s.neighbourChecks(t, d, fh, hop("array-port"), hf)
 	}
 	s.timeoutDropChecks(ctx, d, hop("host-port"), hop("array-port")) // last hour's timeout discards (diagnose_fabpath.go)
+	// Link resets, FEC, DIRL on the same ports and their members (diagnose_linkfab.go).
+	s.linkChecks(ctx, d, members, hop("host-port"), hop("array-port"))
 	if fh := hop("flows"); fh != nil {
 		s.pathErrorChecks(ctx, t, d, fh) // aborts per path, write data delay split (diagnose_fabpath.go)
 	}

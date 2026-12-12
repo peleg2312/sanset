@@ -126,6 +126,10 @@ type Estate struct {
 	hostBad map[string]float64
 	// slowHBA: the host whose vmhba3 is slow (vc/host, esxhosts.go SlowHBAHost).
 	slowHBA string
+	// PVScenarios names one OpenShift PV per PV cause (cases_ocp.go).
+	PVScenarios []PVScenario
+	// ocpNodeLats: node-side await of the PVs' devices (cases_ocp.go).
+	ocpNodeLats []ocpNodeLat
 }
 
 // FlowInfo is one initiator-to-target flow seen by SAN Analytics.
@@ -233,6 +237,9 @@ type PortInfo struct {
 	Surge                       float64 // traffic multiplier during the incident (0 = 1; portnorms.go)
 	Daily                       bool    // a daily backup around this time of day (portnorms.go)
 	Discards                    float64 // timeout discards per hour now (cases_hostfab.go)
+	// Link causes (cases_linkfab.go): resets an hour, FEC blocks corrected an
+	// hour now and usually, uncorrected an hour, DIRL rate % (0: not limited).
+	LinkResets, FECRate, FECNorm, FECBad, DIRL float64
 }
 
 // SRPInfo is one PowerMax pool for the capacity page.
@@ -804,6 +811,7 @@ func Build(sc Scale) *Estate {
 	}
 	// OpenShift after every VMware device, so their NAAs stay the same.
 	e.openShift(sc, newDev, group)
+	e.ocpNodeCases() // node paths, multipath, attachments and the PV causes (cases_ocp.go)
 	for _, inv := range invs {
 		e.Inputs.PowerMax = append(e.Inputs.PowerMax, inv)
 	}
@@ -868,6 +876,7 @@ func Build(sc Scale) *Estate {
 	e.portNormCases() // ports off their hour-of-week normal (portnorms.go)
 	e.nvmeCases()     // NVMe/TCP to PowerMax and NVMe/FC to ONTAP (nvme.go)
 	e.dellGapCases()  // masking, SRDF modes, PowerFlex MDM/SDS/disk states (dellgaps.go)
+	e.pfRiskCases()   // PowerFlex pool settings, SDS maintenance type, SRDF/Metro witness (cases_pflex_risk.go)
 	e.vsphereFacts()
 	e.dupFLOGICase() // one vHBA WWPN on two domains' port-channels (pcdup.go)
 	for _, a := range e.Arrays {
