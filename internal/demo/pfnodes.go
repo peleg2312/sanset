@@ -53,11 +53,30 @@ func (e *Estate) pfNodes() {
 			}
 			h := health[inv.System+"/"+p.Name]
 			inv.Pools[i].PDID, inv.Pools[i].SparePct = pd, 20
-			inv.Pools[i].Health = &powerflex.PoolHealth{RawBytes: 6 * diskKb * 1024, DegradedBytes: int64(h.Deg * (1 << 30)), RebuildBps: int64(h.RebuildMBs * (1 << 20))}
+			// Raw as the pool's usable capacity series says (metrics.go): two
+			// copies plus the 20% spare, one disk per SDS. A fixed 1 TiB disk
+			// showed "raw 6.0 TB" next to "used 110 of 184 TB".
+			raw := pfDemoRawBytes(inv.System, p.Name)
+			disk := raw / 6 / 1024
+			if raw <= 0 {
+				raw, disk = 6*diskKb*1024, diskKb
+			}
+			inv.Pools[i].Health = &powerflex.PoolHealth{RawBytes: raw, DegradedBytes: int64(h.Deg * (1 << 30)), RebuildBps: int64(h.RebuildMBs * (1 << 20))}
 			for s := 1; s <= 6; s++ {
 				inv.Devices = append(inv.Devices, powerflex.Device{ID: fmt.Sprintf("%s-%s-d%02d", inv.SystemID, p.ID, base+s), Name: "/dev/nvme0n1",
-					SDSID: fmt.Sprintf("%s-sds%02d", inv.SystemID, base+s), PoolID: p.ID, MaxKb: diskKb})
+					SDSID: fmt.Sprintf("%s-sds%02d", inv.SystemID, base+s), PoolID: p.ID, MaxKb: disk})
 			}
 		}
 	}
+}
+
+// pfDemoUsableBytes is a demo pool's usable capacity (the
+// sanset_powerflex_pool_capacity_bytes series), pfDemoRawBytes its raw: two
+// copies and a 20% spare.
+func pfDemoUsableBytes(system, pool string) float64 {
+	return (100 + 200*frac(system+pool)) * (1 << 40)
+}
+
+func pfDemoRawBytes(system, pool string) int64 {
+	return int64(pfDemoUsableBytes(system, pool) * 2 / 0.8)
 }
