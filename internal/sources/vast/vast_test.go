@@ -211,3 +211,25 @@ func TestDecodePage(t *testing.T) {
 		t.Fatal(items)
 	}
 }
+
+// An analytics answer with no prop_list: the columns are the metrics asked.
+func TestParseMonitorWithoutPropList(t *testing.T) {
+	asked := []string{"ProtoMetrics,proto_name=ProtoCommon,rd_iops", "ProtoMetrics,proto_name=ProtoCommon,rd_latency"}
+	for name, raw := range map[string]string{
+		"with object id": `{"data":[["2026-12-12T10:05:00Z","7",120,350]]}`,
+		"no object id":   `{"data":[["2026-12-12T10:05:00Z",120,350]]}`,
+		"with prop_list": `{"prop_list":["timestamp","object_id","` + asked[0] + `","` + asked[1] + `"],"data":[["2026-12-12T10:05:00Z","7",120,350]]}`,
+	} {
+		pts, _, err := parseMonitor([]byte(raw), asked...)
+		if err != nil || len(pts) != 1 {
+			t.Fatalf("%s: %v %v", name, pts, err)
+		}
+		p := pts[0]
+		if p.Values[asked[0]] != 120 || p.Values[asked[1]] != 350 {
+			t.Errorf("%s: values %v", name, p.Values)
+		}
+		if name != "no object id" && p.Object != "7" {
+			t.Errorf("%s: object %q", name, p.Object)
+		}
+	}
+}
