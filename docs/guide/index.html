@@ -35,7 +35,11 @@
     <li><a href="#menu">The menu</a></li>
     <li class="grp">How SANset works</li>
     <li><a href="#how">The parts</a></li>
-    <li><a href="#how-sources">What it reads, and how often</a></li>
+    <li><a href="#how-nodes">Three VMs, one Kubernetes cluster</a></li>
+    <li><a href="#how-down">When a node goes down</a></li>
+    <li><a href="#how-components">Every program SANset uses</a></li>
+    <li><a href="#how-sources">Every source: what it gives, versions, how often</a></li>
+    <li><a href="#how-gentle">Gentle on the sources, and no gaps</a></li>
     <li><a href="#how-state">Where your data lives</a></li>
     <li class="grp">For admins</li>
     <li><a href="#install">Install and open SANset</a></li>
@@ -293,6 +297,7 @@ accounts, and joins them into one picture. It never changes anything. Grafana ke
 
 <section>
 <h2>How SANset works</h2>
+<p class="gx-lead">What runs where, what it reads, and what happens when something fails.</p>
 
 <article class="gx-card" id="how">
 <h3>The parts</h3>
@@ -332,21 +337,133 @@ accounts, and joins them into one picture. It never changes anything. Grafana ke
 
 </article>
 
-<article class="gx-card" id="how-sources">
-<h3>What it reads, and how often</h3>
+<article class="gx-card" id="how-nodes">
+<h3>Three VMs, one Kubernetes cluster</h3>
+<div class="gx-text">
+<p>SANset runs on <b>3 RHEL 8 or 9 VMs</b>. The installer turns them into one small <b>Kubernetes</b> cluster with
+<b>k3s</b> (a compact, certified Kubernetes). Every VM is both a control-plane node (k3s server, with its own copy of
+the cluster database <b>etcd</b>) and a worker that runs SANset's pods. Nothing else is needed: no outside database,
+load balancer or registry. Every image comes in the install file.</p>
+<svg class="gd-diagram" viewBox="0 0 860 300" role="img" aria-label="Three nodes, each running k3s and etcd; the api runs on all three, the collector, VictoriaMetrics and vmagent on two, vmauth on two; the virtual IP sits on one node">
+<g font-family="Inter, sans-serif" font-size="12.5" fill="#1e1b2e">
+<rect x="300" y="8" width="260" height="34" rx="17" fill="#e8902a"/><text x="430" y="30" text-anchor="middle" fill="#fff" font-weight="600">Web address (VIP), kube-vip moves it</text>
+<g>
+<rect x="10" y="60" width="270" height="228" rx="12" fill="#fffdf9" stroke="#e3d8c9"/><text x="24" y="84" font-weight="600" font-size="14">Node 1 (VM)</text><text x="24" y="102" fill="#736d85" font-size="11.5">k3s server + etcd</text>
+<rect x="24" y="114" width="242" height="26" rx="6" fill="#1e1b2e"/><text x="34" y="132" fill="#fff">api (web app)</text>
+<rect x="24" y="146" width="242" height="26" rx="6" fill="#4b3a9c"/><text x="34" y="164" fill="#fff">collector (active)</text>
+<rect x="24" y="178" width="242" height="26" rx="6" fill="#efe6da"/><text x="34" y="196">VictoriaMetrics copy 1</text>
+<rect x="24" y="210" width="242" height="26" rx="6" fill="#efe6da"/><text x="34" y="228">vmagent 1</text>
+<rect x="24" y="242" width="242" height="26" rx="6" fill="#f8f3ec" stroke="#e3d8c9"/><text x="34" y="260">vmauth</text>
+</g>
+<g>
+<rect x="295" y="60" width="270" height="228" rx="12" fill="#fffdf9" stroke="#e3d8c9"/><text x="309" y="84" font-weight="600" font-size="14">Node 2 (VM)</text><text x="309" y="102" fill="#736d85" font-size="11.5">k3s server + etcd</text>
+<rect x="309" y="114" width="242" height="26" rx="6" fill="#1e1b2e"/><text x="319" y="132" fill="#fff">api (web app)</text>
+<rect x="309" y="146" width="242" height="26" rx="6" fill="#8b7fc4"/><text x="319" y="164" fill="#fff">collector (standby)</text>
+<rect x="309" y="178" width="242" height="26" rx="6" fill="#efe6da"/><text x="319" y="196">VictoriaMetrics copy 2</text>
+<rect x="309" y="210" width="242" height="26" rx="6" fill="#efe6da"/><text x="319" y="228">vmagent 2</text>
+<rect x="309" y="242" width="242" height="26" rx="6" fill="#f8f3ec" stroke="#e3d8c9"/><text x="319" y="260">vmauth</text>
+</g>
+<g>
+<rect x="580" y="60" width="270" height="228" rx="12" fill="#fffdf9" stroke="#e3d8c9"/><text x="594" y="84" font-weight="600" font-size="14">Node 3 (VM)</text><text x="594" y="102" fill="#736d85" font-size="11.5">k3s server + etcd</text>
+<rect x="594" y="114" width="242" height="26" rx="6" fill="#1e1b2e"/><text x="604" y="132" fill="#fff">api (web app)</text>
+<text x="604" y="164" fill="#736d85" font-size="11.5">room for the pods of a failed node</text>
+<text x="604" y="196" fill="#736d85" font-size="11.5">upgrade agent on every node</text>
+<text x="604" y="212" fill="#736d85" font-size="11.5">(systemd, outside Kubernetes)</text>
+</g>
+</g>
+</svg>
+<p>Pods of the same kind are kept on different nodes on purpose, so one VM going down never takes both copies of anything.
+Where exactly the standby pods land can differ from the picture.</p>
+<table>
+<tr><th>Part</th><th>Copies</th><th>What it does</th><th>Storage</th></tr>
+<tr><td><b>api</b></td><td>3, one per node</td><td>Serves the web app, the API, search, the MCP server for the team's AI brain. Holds a copy of topology.db and precomputes every page's first answer, so pages open fast.</td><td>Local copy of the topology</td></tr>
+<tr><td><b>collector</b></td><td>2, one active</td><td>Reads every source on schedule, builds topology.db, writes numbers. The two pods agree through a Kubernetes lease which one is active; the standby takes over in about 30 seconds.</td><td>20 GB each</td></tr>
+<tr><td><b>VictoriaMetrics</b></td><td>2</td><td>The numbers database. Each copy holds everything for one year.</td><td>300 GB each</td></tr>
+<tr><td><b>vmagent</b></td><td>2</td><td>Writes every number to both VictoriaMetrics copies. If one copy is down it queues on disk and catches up later.</td><td>40 GB queue each</td></tr>
+<tr><td><b>vmauth</b></td><td>2</td><td>The read door to VictoriaMetrics for SANset and Grafana, with sign-in; reads go to whichever copy answers.</td><td>none</td></tr>
+<tr><td><b>VictoriaLogs</b> (optional)</td><td>1</td><td>Receives syslog from switches and hosts, for the Events page.</td><td>own volume</td></tr>
+<tr><td><b>kube-vip</b></td><td>on each node</td><td>Holds the one web address (VIP) and moves it to a live node within seconds.</td><td>none</td></tr>
+<tr><td><b>upgrade agent</b></td><td>on each node</td><td>A small root service (systemd) that applies signed upgrade files and rolls back.</td><td>backups on the node</td></tr>
+</table>
+<p><b>Size:</b> each VM 16 vCPU, 32 GB RAM fully reserved, 600 GB on flash, DRS anti-affinity so the 3 VMs sit on
+different ESXi hosts, datastores on at least 2 arrays. SANset's 11 pods ask about 20 vCPU and 46 GB in total, so
+two nodes can carry everything.</p>
+</div>
+
+</article>
+
+<article class="gx-card" id="how-down">
+<h3>When a node goes down</h3>
 <div class="gx-text">
 <table>
-<tr><th>Source</th><th>How</th><th>How often</th></tr>
-<tr><td>vCenter</td><td>vSphere API, read-only role (or kuparashit exports)</td><td>Changes every 5 min, full read daily, 20-second VM numbers</td></tr>
-<tr><td>Aria</td><td>Aria API</td><td>Every 5 min, missed time refilled</td></tr>
-<tr><td>PowerMax</td><td>Unisphere 10.1+ REST</td><td>Inventory hourly, numbers every 5 min, refilled</td></tr>
-<tr><td>NetApp</td><td>Your Harvest database, or ONTAP / Unified Manager REST</td><td>Inventory hourly, numbers every 5 min</td></tr>
-<tr><td>PowerFlex, VAST</td><td>Gateway / VMS REST</td><td>Inventory hourly, numbers every 5 min</td></tr>
-<tr><td>MDS switches</td><td>NX-API, read-only user</td><td>Ports and errors every 5 min, zones hourly, configs daily</td></tr>
-<tr><td>UCS Central</td><td>XML API, read-only</td><td>Hourly, faults every 5 min</td></tr>
-<tr><td>OpenShift</td><td>Kubernetes API, read-only token</td><td>Hourly, and on change</td></tr>
+<tr><th>What fails</th><th>What happens</th></tr>
+<tr><td><b>One VM down</b></td><td>SANset keeps working. etcd still has 2 of 3, so the cluster stays healthy. The web address moves to a live node in seconds. 2 api pods keep serving. The standby collector takes over. All reads go to the surviving VictoriaMetrics copy, and vmagent queues the numbers for the missing copy until its node is back.</td></tr>
+<tr><td><b>The VM comes back</b></td><td>Its pods start again by themselves; the second VictoriaMetrics copy fills the missing time from the queue.</td></tr>
+<tr><td><b>A VM is lost for good</b></td><td>Build a new VM, run <code>install.sh node join</code>, and delete the old pod's volume claim: the copy restarts on the new node and fills from the other copy.</td></tr>
+<tr><td><b>Two VMs down</b></td><td>etcd loses its majority. Pods still running keep serving, but nothing can move until one VM is back.</td></tr>
+<tr><td><b>A source is down</b></td><td>Only that source's data goes stale; pages say so in one line. Its objects are kept as last seen, never shown as removed. When it is back, missed time is refilled where the source keeps history.</td></tr>
 </table>
-<p>Opening a page can ask a source for one live value; those reads are capped at 30 a minute per source. Numbers keep the source's own time, so a short outage leaves no gap.</p>
+<p>k3s also keeps an etcd snapshot every 6 hours for 7 days on each node.</p>
+</div>
+
+</article>
+
+<article class="gx-card" id="how-components">
+<h3>Every program SANset uses</h3>
+<div class="gx-text">
+<table>
+<tr><th>Program</th><th>Where</th><th>Why</th></tr>
+<tr><td><b>sanset</b> (one Go program)</td><td>Pods on the 3 nodes</td><td>Runs as <code>collector</code>, <code>api</code> or <code>probe</code> (a one-off read-only test of each source). The web app is built into it.</td></tr>
+<tr><td><b>k3s</b> with etcd, containerd, flannel</td><td>The 3 VMs</td><td>Kubernetes: starts, places and restarts the pods.</td></tr>
+<tr><td><b>Helm</b></td><td>Node 1</td><td>Installs and upgrades SANset as one package (the chart).</td></tr>
+<tr><td><b>kube-vip</b></td><td>The 3 VMs</td><td>The web address that moves between nodes.</td></tr>
+<tr><td><b>VictoriaMetrics, vmagent, vmauth</b></td><td>Pods</td><td>Store, write and read the numbers.</td></tr>
+<tr><td><b>VictoriaLogs</b> (optional)</td><td>Pod</td><td>Syslog events.</td></tr>
+<tr><td><b>Your Harvest</b></td><td>Your own VM</td><td>Polls the NetApp clusters. SANset only reads its database; it never installs or changes Harvest.</td></tr>
+<tr><td><b>Your Grafana</b></td><td>Your own server</td><td>Dashboards and alerts on SANset's numbers (a ready pack comes with the install).</td></tr>
+<tr><td><b>Active Directory</b></td><td>Your domain controllers</td><td>Sign-in: SANset checks the user and password with LDAP and that the user is in an allowed group.</td></tr>
+<tr><td><b>AI model gateway</b> (optional)</td><td>Your on-site model</td><td>Lets Ask SANset read free text. Without it everything else works.</td></tr>
+</table>
+</div>
+
+</article>
+
+<article class="gx-card" id="how-sources">
+<h3>Every source: what it gives, versions, how often</h3>
+<div class="gx-text">
+<p>Give SANset an address and a read-only account; it finds the kind and version by itself. Each kind of data comes
+from the best source that has it, never counted twice; the Sources page shows which source feeds what.</p>
+<table>
+<tr><th>Source</th><th>What SANset gets</th><th>Versions</th><th>How it reads</th><th>How often</th></tr>
+<tr><td><b>vCenter</b></td><td>VMs, ESXi hosts, clusters, datastores, HBA WWNs, every path and its state, RDMs, 20-second VM and host numbers, CPU</td><td>6.5 and newer (7, 8, 9)</td><td>vSphere API, read-only role</td><td>Changes every 5 min, full read daily</td></tr>
+<tr><td><b>kuparashit</b></td><td>The same inventory as exports, per vCenter (used when vCenter is not read directly)</td><td>Its JSON exports</td><td>Its API</td><td>Each new export</td></tr>
+<tr><td><b>Aria Operations</b></td><td>VM, host, HBA and LUN latency and IOPS (5-minute averages and peaks), DAVG/KAVG, CPU ready</td><td>vROps/Aria 8.6 to 8.18, VCF Operations 9</td><td>Suite API</td><td>Every 5 min; missed time refilled from Aria history</td></tr>
+<tr><td><b>Unisphere (PowerMax)</b></td><td>Arrays, storage groups, devices, masking views, ports, directors, SRP capacity, SRDF, per-device numbers</td><td>Unisphere 10.1 and newer (10.0 not supported)</td><td>REST, monitor role</td><td>Inventory hourly, numbers every 5 min, refilled</td></tr>
+<tr><td><b>NetApp</b></td><td>Clusters, SVMs, aggregates, volumes, LUNs, igroups, FC LIFs, QoS, headroom, events, numbers</td><td>ONTAP 9.8 and newer; Harvest REST or ZAPI templates</td><td>Your Harvest's database (read-only), or ONTAP / Unified Manager REST with a read-only user</td><td>Inventory hourly, numbers every 5 min</td></tr>
+<tr><td><b>PowerFlex</b></td><td>Systems, protection domains, pools, volumes, SDS, SDC mappings, rebuilds, numbers</td><td>3.6, 4.x, 5.x</td><td>Gateway REST, monitor user</td><td>Inventory hourly, numbers every 5 min</td></tr>
+<tr><td><b>VAST</b></td><td>Clusters, CNodes, views, block volumes and hosts, QoS, numbers</td><td>VMS REST API</td><td>Read-only user</td><td>Inventory hourly, numbers every 5 min</td></tr>
+<tr><td><b>Cisco MDS</b></td><td>Ports, logins, zones and aliases, port-channels, optics, errors, congestion (TxWait, credits), switch health, configs, SAN Analytics flows</td><td>NX-OS 8.4 to 9.4</td><td>NX-API, network-operator role</td><td>Ports every 5 min, zones hourly, configs daily</td></tr>
+<tr><td><b>UCS Central</b></td><td>Fabric interconnects, FC uplinks, SAN port-channels, vHBA pinning, faults</td><td>2.0 and newer</td><td>XML API, read-only</td><td>Hourly, faults every 5 min</td></tr>
+<tr><td><b>OpenShift</b></td><td>PVs, PVCs, CSI volumes (PowerMax, PowerFlex, NetApp Trident, VAST), nodes</td><td>OpenShift 4.x</td><td>Kubernetes API, read-only token</td><td>Hourly, and on change</td></tr>
+<tr><td><b>Active Directory</b></td><td>Sign-in and group check</td><td>Any AD</td><td>LDAPS or StartTLS</td><td>At each sign-in</td></tr>
+<tr><td><b>Syslog</b> (optional)</td><td>Switch and host log events</td><td>Any syslog</td><td>Devices send to SANset</td><td>As they arrive</td></tr>
+</table>
+<p>Before go-live, <code>sanset probe</code> runs one read-only pull per source and prints the time, objects, calls and any field it did not find.</p>
+</div>
+
+</article>
+
+<article class="gx-card" id="how-gentle">
+<h3>Gentle on the sources, and no gaps</h3>
+<div class="gx-text">
+<ul>
+<li><b>One reader per source.</b> Only the active collector talks to a source, with a fixed call budget and a deadline of 60% of the cycle. A cycle never overlaps itself.</li>
+<li><b>Spread out.</b> Sources are staggered inside each 5 minutes (Aria +30 s, Unisphere +60 s, switches 25 s apart).</li>
+<li><b>Slows down by itself.</b> A busy answer from a source (429 or 503) pauses it, then halves the rate, and halves again. A circuit breaker stops calling a source that keeps failing.</li>
+<li><b>Live reads are capped.</b> When a page asks a source for a live value, identical asks are joined, cached 30 seconds and capped at 30 a minute per source.</li>
+<li><b>Only what is used.</b> Object lists are cached hourly; 5-minute cycles fetch numbers for known objects only.</li>
+<li><b>No gaps.</b> Numbers carry the source's own time. Last values are written again every 5 minutes. After an outage, missed windows are refilled from Aria and Unisphere history; NetApp, MDS and PowerFlex counters cover the gap by themselves. A checker compares expected and stored samples every 5 minutes.</li>
+</ul>
 </div>
 
 </article>
@@ -355,12 +472,21 @@ accounts, and joins them into one picture. It never changes anything. Grafana ke
 <h3>Where your data lives</h3>
 <div class="gx-text">
 <table>
-<tr><td><b>Numbers</b></td><td>VictoriaMetrics on the 3 nodes, two copies, one year.</td></tr>
-<tr><td><b>Topology and 90 days of changes</b></td><td>topology.db, rebuilt by the collector, a copy in every api pod.</td></tr>
-<tr><td><b>Settings, incidents, notes</b></td><td>In the cluster; backed up before every upgrade.</td></tr>
-<tr><td><b>Passwords</b></td><td>Kubernetes Secrets. Never shown in the web app or logs.</td></tr>
+<tr><th>What</th><th>Where</th><th>Kept</th></tr>
+<tr><td><b>Numbers</b> (latency, IOPS, busy, errors, space)</td><td>VictoriaMetrics, two full copies on two nodes</td><td>1 year</td></tr>
+<tr><td><b>Topology</b> (who connects to what) and change history</td><td>topology.db, built by the active collector, copied with a checksum to every api pod</td><td>90 days of changes</td></tr>
+<tr><td><b>Settings</b> changed in the web app</td><td>A settings layer on top of the install config, in the cluster</td><td>Backed up before every upgrade</td></tr>
+<tr><td><b>Incidents, notes, team views, plans, migrations, games</b></td><td>SANset's own state in the cluster</td><td>Backed up and restored on upgrade and rollback</td></tr>
+<tr><td><b>Passwords and tokens</b></td><td>Kubernetes Secrets</td><td>Never shown in the web app or logs</td></tr>
+<tr><td><b>Cluster state</b></td><td>etcd on all 3 nodes</td><td>Snapshot every 6 hours, 7 days</td></tr>
 </table>
-<p>Slow means over the slow limit (5 ms by default) and well above the object's own normal for that hour of the week.</p>
+<h4>How SANset judges slow and normal</h4>
+<ul>
+<li><b>Slow</b> means over the slow limit (5 ms by default, Settings, Thresholds) and well above the object's own normal.</li>
+<li><b>Normal</b> is the object's own last 4 weeks, for the same hour of the week once there is enough history.</li>
+<li>PowerMax and NetApp measure latency inside the array. A slow array puts the cause in the array; a slow VM with a normal array puts it in the fabric or the host.</li>
+<li>A verdict names one cause, its confidence and who can fix it, lists other contributors, and says what SANset cannot see.</li>
+</ul>
 </div>
 
 </article>
@@ -373,14 +499,35 @@ accounts, and joins them into one picture. It never changes anything. Grafana ke
 <h3>Install and open SANset</h3>
 <p class="gx-when"><b>Use it when</b> you set SANset up on 3 new RHEL 8 or 9 VMs and want to open it.</p>
 <div class="gx-text">
+<h4>What you need first</h4>
+<ul>
+<li><b>3 VMs</b>, RHEL 8 or 9: 16 vCPU, 32 GB RAM fully reserved, 600 GB on flash, static IPs on one subnet, NTP, swap off, DRS anti-affinity. The <code>container-selinux</code> package from the RHEL ISO if SELinux is enforcing.</li>
+<li><b>One free IP</b> on the same subnet for the web address (the VIP).</li>
+<li><b>Read-only accounts</b> for each source (see the sources table), and the CA certificates of your sources and domain controllers.</li>
+<li><b>Two AD groups</b>: SANset users, and SANset admins who may change settings.</li>
+<li>Where your <b>Harvest</b> and <b>VictoriaMetrics</b> are, if SANset should read them.</li>
+</ul>
+<h4>What is in the install zip</h4>
+<p><code>sanset-install-&lt;version&gt;.zip</code> holds the signed bundle <code>sanset-bundle-&lt;version&gt;.tar.gz</code>
+(k3s, every container image, the Helm chart, Helm, kube-vip, the SANset program, the upgrade agent), this guide,
+<code>offline-install.md</code>, the release key and checksums. Nothing is downloaded during install.</p>
+<h4>Steps</h4>
 <ol class="gd-steps">
-<li>Copy <code>sanset-bundle-&lt;version&gt;.tar.gz</code> from the install zip to node 1 and unpack it. Nothing is downloaded.</li>
-<li>Fill in <code>cluster.env</code> (3 node IPs, the web address) and <code>site-values.yaml</code> (AD sign-in).</li>
-<li>Run <code>sudo ./install.sh check</code> on each node and fix every FAIL.</li>
-<li>Run <code>sudo ./install.sh cluster</code> on node 1. About 10 minutes later it prints <b>ALL GOOD</b> and the web address.</li>
-<li><b>Open SANset</b> in a browser at <code>http://&lt;VIP&gt;/</code>, the free address you put in <code>VIP</code> in cluster.env (<code>https://</code> if you gave a certificate). Sign in with your AD username and password.</li>
+<li>Copy the bundle to node 1 and unpack it: <code>tar xzf sanset-bundle-&lt;version&gt;.tar.gz &amp;&amp; cd sanset-bundle-&lt;version&gt;</code>.</li>
+<li>Fill in <code>cluster.env</code> (copy from <code>cluster.env.example</code>): <code>NODES</code> (the 3 node IPs), <code>VIP</code> (the web address), <code>VIP_INTERFACE</code> (network card), and how to reach nodes 2 and 3 (<code>JOIN=ssh</code>, or <code>JOIN=manual</code> to paste one line on each). Optional: <code>CREDENTIALS_DIR</code> (one file per source password), <code>CA_DIR</code>, <code>TLS_CERT</code>/<code>TLS_KEY</code> for https.</li>
+<li>Fill in <code>site-values.yaml</code> (copy from <code>site-values.example.yaml</code>): AD sign-in, and sources if you want (they can be added later in Settings).</li>
+<li>Run <code>sudo ./install.sh check</code> on each node and fix every FAIL (it only reads).</li>
+<li>Run <code>sudo ./install.sh cluster</code> on node 1. It prepares each node (firewall, sysctl, SELinux), installs k3s on node 1 and joins nodes 2 and 3, loads the images on every node, starts kube-vip, installs the upgrade agent, installs SANset with Helm, waits for every pod and prints <b>ALL GOOD</b> or what to look at. About 10 minutes. It is safe to run again.</li>
+<li><b>Open SANset</b> in a browser at <code>http://&lt;VIP&gt;/</code> (<code>https://</code> if you gave a certificate). Sign in with your AD username and password. If the VIP is not set up, any node's IP on port 30081 works.</li>
 </ol>
-<p class="gd-tip"><code>offline-install.md</code> in the zip lists known problems and fixes. <code>sudo ./install.sh support</code> collects logs.</p>
+<h4>After install</h4>
+<ul>
+<li><code>sudo ./install.sh status</code>: nodes, etcd, pods, volumes and the web check.</li>
+<li><code>sudo ./install.sh support</code>: one file with logs and state from all nodes, passwords cut out, to send for help.</li>
+<li><code>sudo ./install.sh node join</code>: add or replace a node later.</li>
+<li>Grafana: point it at vmauth on any node, port 30427, and import the Grafana pack.</li>
+</ul>
+<p class="gd-tip"><code>offline-install.md</code> in the zip lists every problem we know (SELinux, firewalld, clocks, certificates, NSX filters, disk) and its fix.</p>
 </div>
 
 </article>
@@ -405,9 +552,19 @@ accounts, and joins them into one picture. It never changes anything. Grafana ke
 <p class="gx-when"><b>Use it when</b> a new SANset version arrives.</p>
 <div class="gx-text">
 <ol class="gd-steps">
-<li>Open Settings, <b>Version and upgrades</b> and upload the signed file. Or on a node: <code>sudo sanset-upgrade apply &lt;file&gt;</code>.</li>
-<li>SANset checks the signature, backs up, and upgrades one node at a time with no downtime.</li>
-<li>If a health check fails it goes back by itself. To go back by hand: <code>sudo sanset-upgrade rollback</code>.</li>
+<li>Open Settings, <b>Version and upgrades</b> and upload the signed file (it goes in parts, so a big file survives a slow link). Or on any node: <code>sudo sanset-upgrade apply sanset-bundle-&lt;version&gt;.tar.gz</code>.</li>
+<li>Watch the steps on the same page, or <code>sudo sanset-upgrade status</code>.</li>
+<li>To go back by hand: <code>sudo sanset-upgrade rollback</code>.</li>
+</ol>
+<h4>What happens inside</h4>
+<ol class="gd-steps">
+<li><b>Verify</b>: the file's signature must match our release key, which each node trusts since install.</li>
+<li><b>Preflight</b>: cluster healthy, disk free, and the new version reads our current settings without error.</li>
+<li><b>Stage</b>: the new images are loaded on all 3 nodes before anything changes.</li>
+<li><b>Backup</b>: etcd snapshot, Helm values, settings, and SANset's own state (incidents, notes, plans, games).</li>
+<li><b>k3s</b>, if the bundle has a newer one: one node at a time, waiting for each to be Ready.</li>
+<li><b>SANset</b>: Helm rolls the pods one node at a time, so the web app stays up.</li>
+<li><b>Health</b>: pods ready, the web app answers, the collector reads. If anything fails it rolls back by itself and restores settings and state.</li>
 </ol>
 </div>
 <figure><a href="shots/settings-system.jpg"><img src="shots/settings-system.jpg" alt="Settings, Version and upgrades." loading="lazy"></a><figcaption>Settings, Version and upgrades.</figcaption></figure>
