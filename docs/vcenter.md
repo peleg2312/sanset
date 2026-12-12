@@ -186,6 +186,29 @@ source starts (Aria's object count drops); it settles by itself.
 Series: about 20 per powered-on VM (plus 4 per extra disk) and ~40 per host. A site read only by vCenter has ~0.9M
 VM series instead of Aria's ~0.5M; `per_disk: false` saves the per-disk ones.
 
+## vCenter 7, 8 and 9 (2026-12-12)
+
+Gilad's vCenters are mostly 7.0 and 8.0, moving to 9.0. The collector needs no setting per version:
+
+- **API version.** SANset reads `AboutInfo.apiVersion` before signing in and speaks that version (6.7.3, 7.0.3.0,
+  8.0.3.0, 9.0.0.0), capped at the newest the built-in govmomi knows (9.1.0.0 today). A newer vCenter (9.2+) is
+  asked in 9.1, which it still answers, so it never sends object types the decoder cannot read.
+- **Same calls on all.** `WaitForUpdatesEx`, `RetrievePropertiesEx`, `QueryPerf` (real-time, 20 s) and the property
+  paths SANset reads are the same in 7, 8 and 9 (SOAP / vim25 is still the full API in 9.0). Only `nvmeTopology`
+  (NVMe-oF controllers) is asked on 7.0+, never on 6.7.
+- **Counters by name.** Counter ids are read from `PerformanceManager.perfCounter` on each vCenter and matched by
+  name (`disk.totalReadLatency.average` ...), never hard-coded, so ids that differ between versions do not matter.
+- **Load advice is the same.** Real-time data comes from the hosts' memory on all three; 250 entities a call, one at a
+  time, no historical intervals.
+- **Sign-in.** Username and password through the session manager (SSO / LDAP or AD-over-LDAP identity source).
+  9.0 removed Integrated Windows Authentication (direct AD join); SANset never used it. Use a read-only role user.
+- **TLS.** 8.0 U3 and 9.0 have TLS profiles (`COMPATIBLE`, `NIST_2024`: TLS 1.2 with AES-GCM ECDHE suites, or 1.3).
+  SANset offers TLS 1.2 and 1.3 with those suites by default; `tls_legacy` only for old gear.
+- **Not used:** the VI/JSON API (8.0 U1+). It runs the same vpxd work as SOAP and 7.0 lacks it; SOAP with gzip
+  answers works on all three.
+- **Tested:** the fake vCenters answer as 8.0.3, 7.0.3, 6.7.0 and 9.0.0 in turn (full-scale test covers all four);
+  `TestSpeakVersion` checks the version cap.
+
 ## Simulator
 
 `sansim -vcenter` serves one lean SOAP fake per vCenter (same VM, host, datastore, NAA and WWPN names as the other
