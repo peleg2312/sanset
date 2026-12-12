@@ -65,26 +65,58 @@ func orName(a, b string) string {
 	return b
 }
 
-// qosDayHigh is a VM's highest 20-second IOPS of the day ending at t, for the
-// QoS planner's "max_over_time(...[1d])" reads: its usual peaks, plus, on VMs
-// outside the diagnosis cases, a one-off spike day (1 in 25), a lasting rise
-// (1 in 31) or drop (1 in 97) some days ago.
-func (m *Metrics) qosDayHigh(v VMInfo, t float64) float64 {
+// qosDay is the QoS planner's view of one demo VM on the day ending at t:
+// held = the level it held that day (its usual day high); max = its busiest
+// 20-second sample; at = when (unix seconds); p95 = the day's 95th
+// percentile of 5-minute IOPS; lat = its worst 5-minute latency (ms) and
+// latUsual its 95th percentile. VMs outside the diagnosis cases get one of:
+// a sustained far-out day (1 in 25, left out of the need), a lone spike (1 in
+// 23, a one-off peak), frequent bursts over the usual (1 in 41), a lasting
+// rise (1 in 31) or drop (1 in 97), a routine job at the same time each day
+// (1 in 19; half of them big), or a few high-latency days (1 in 37).
+type qosDay struct{ held, max, at, p95, lat, latUsual float64 }
+
+func (m *Metrics) qosDay(v VMInfo, t float64) qosDay {
 	day := int((m.now() - t + 3600) / 86400) // 0 = the last day
-	x := v.IOPS * (1.6 + 0.7*frac(v.Name+"dh"+strconv.Itoa(day)))
-	if v.Hot != 0 || v.IOPSx != 0 {
-		return x
+	ds := strconv.Itoa(day)
+	base := v.IOPS * (1.6 + 0.7*frac(v.Name+"dh"+ds))
+	d := qosDay{held: base, latUsual: 1 + 3*frac(v.Name+"lat")}
+	d.max = base * (1.05 + 0.25*frac(v.Name+"mx"+ds))
+	start := math.Ceil(t/86400)*86400 - 86400 // the UTC day the point covers
+	d.at = start + 86400*frac(v.Name+"at"+ds)
+	d.lat = d.latUsual * (1.2 + 0.4*frac(v.Name+"lt"+ds))
+	shift := 1.0
+	if v.Hot == 0 && v.IOPSx == 0 {
+		h := h32(v.Name + "plan")
+		switch {
+		case h%25 == 3 && day == int(h/25%26)+1:
+			d.held *= 4
+			d.max *= 4
+		case h%23 == 4 && day == int(h/23%20)+2:
+			d.max = base * 5 // under a minute: the held level does not move
+		case h%41 == 6 && frac(v.Name+"burst"+ds) < 0.45:
+			d.max = base * 2.4
+		case h%31 == 5 && day < int(h/31%10)+3:
+			shift = 2.3
+		case h%97 == 9 && day < int(h/97%8)+3:
+			shift = 0.4
+		case h%19 == 8:
+			if frac(v.Name+"run"+ds) < 0.85 {
+				mod := 60*(1+int(h/19%5)) + int(h/95%20) // 01:00-05:20
+				d.at = start + float64(60*(mod+int(6*frac(v.Name+"jit"+ds))))
+				if h%2 == 0 {
+					d.max = base * 2.6 // a big backup
+				}
+			}
+		}
+		if h%37 == 2 && (day == int(h/37%12)+1 || day == int(h/37%12)+4) {
+			d.lat = math.Max(25, 5*d.latUsual)
+		}
 	}
-	h := h32(v.Name + "plan")
-	switch {
-	case h%25 == 3 && day == int(h/25%26)+1:
-		x *= 4
-	case h%31 == 5 && day < int(h/31%10)+3:
-		x *= 2.3
-	case h%97 == 9 && day < int(h/97%8)+3:
-		x *= 0.4
-	}
-	return x
+	d.held *= shift
+	d.max *= shift
+	d.p95 = base * shift * 0.45
+	return d
 }
 
 func (m *Metrics) qosSeries(name, q string) ([]gen, bool) {
@@ -103,9 +135,44 @@ func (m *Metrics) qosSeries(name, q string) ([]gen, bool) {
 		if strings.HasSuffix(name, "_kbps_peak") {
 			kb = 20 // ~20 KB per I/O
 		}
+		pick := func(d qosDay) float64 { return share * kb * d.held } // quantile_over_time: the held level
+		switch {
+		case strings.Contains(q, "tmax_over_time"):
+			pick = func(d qosDay) float64 { return d.at }
+		case strings.Contains(q, "max_over_time("):
+			pick = func(d qosDay) float64 { return share * kb * d.max }
+		}
 		for _, v := range m.E.VMs {
 			v := v
-			out = append(out, gen{labels: map[string]string{"vm": v.Name, "vc": v.VC, "instance": m.sourceOf(v.VC)}, f: func(t float64) float64 { return share * kb * m.qosDayHigh(v, t) }})
+			out = append(out, gen{labels: map[string]string{"vm": v.Name, "vc": v.VC, "instance": m.sourceOf(v.VC)}, f: func(t float64) float64 { return pick(m.qosDay(v, t)) }})
+		}
+	case "sanset_vm_read_iops", "sanset_vm_write_iops", "sanset_vm_read_latency_ms", "sanset_vm_write_latency_ms":
+		lat := strings.Contains(name, "latency")
+		switch {
+		case !lat && strings.Contains(q, "quantile_over_time(0.95") && strings.Contains(q, "[1d]"):
+		case lat && strings.Contains(q, "max_over_time(") && strings.Contains(q, "[1d]"):
+		case lat && strings.Contains(q, "quantile_over_time(0.95") && strings.Contains(q, "[720h]"): // the QoS planner's 30-day usual latency
+		default:
+			return nil, false
+		}
+		share := 0.6
+		if strings.Contains(name, "_read_") {
+			share = 0.4
+		}
+		for _, v := range m.E.VMs {
+			v := v
+			f := func(t float64) float64 { return share * m.qosDay(v, t).p95 }
+			if lat {
+				usual := strings.Contains(q, "[720h]")
+				f = func(t float64) float64 {
+					d := m.qosDay(v, t)
+					if usual {
+						return d.latUsual
+					}
+					return d.lat
+				}
+			}
+			out = append(out, gen{labels: map[string]string{"vm": v.Name, "vc": v.VC, "instance": m.sourceOf(v.VC)}, f: f})
 		}
 	case "sanset_vm_disk_iops_limit":
 		for _, v := range m.E.VMs {

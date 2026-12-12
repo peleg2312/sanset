@@ -51,6 +51,7 @@ type pmaxDeep struct {
 	dgRT, dgNorm, dgPk                                                         map[string]float64 // array/disk group
 	rdfBusy, rdfSvc                                                            map[string]float64 // array/director
 	feKB                                                                       map[string]float64 // array/port
+	srpUsed, srpCap                                                            map[string]float64 // array/srp: space (diagnose_arrays.go)
 	async, lag                                                                 map[string]float64 // array/sg/rdfg, array/rdfg
 	devW, devR                                                                 map[string]float64 // array/device
 	devs                                                                       map[topology.GroupKey][]topology.DevSG
@@ -144,6 +145,7 @@ func (s *Server) pmaxDeepQueries(q *queries, t *topology.Snapshot, d *topology.V
 		}
 	}
 	q.run("max by (array) (max_over_time(sanset_powermax_array_system_wp_events"+as+"[15m]))", ak, &p.wpEv)
+	pmaxSRPSpaceQueries(q, p, as) // SRP space used (diagnose_arrays.go)
 	q.run("max by (array) (avg_over_time(sanset_powermax_array_system_max_wp_limit"+as+"[15m]))", ak, &p.wpLim)
 	q.run("max by (array) (avg_over_time(sanset_powermax_array_wp_count"+as+"[15m]))", ak, &p.wpCnt)
 	q.run(avg("sanset_powermax_be_director_percent_busy", as), ik, &p.beBusy)
@@ -196,6 +198,7 @@ func (p *pmaxDeep) apply(d *Diagnosis, all []DiagHop) []DiagHop {
 				for _, a := range p.arrays {
 					if it.Name == "SRP" && it.Sub == arrayName(a) {
 						it.Checks = append(it.Checks, p.cacheChecks(a)...)
+						it.Checks = append(it.Checks, p.srpSpaceChecks(a)...) // diagnose_arrays.go
 						it.Status = worst(it.Checks)
 					}
 				}

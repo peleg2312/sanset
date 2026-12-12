@@ -247,6 +247,8 @@ func (e *Estate) harvestBase(idx int) http.Handler {
 	body = e.ontapPollerFaultBody(idx, body)       // faults_ontap_perf.go
 	body = e.harvestReleaseBody(idx, body)         // faults_harvest3.go
 	body = e.harvestVserverBody(body)              // faults_harvest.go
+	// Array state faults: a full aggregate, HA alerts (faults_arrays.go).
+	body = e.harvestArrBody(idx, body)
 	victim := ontapDeleteVictim(idx, vols)
 	var mu sync.Mutex
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

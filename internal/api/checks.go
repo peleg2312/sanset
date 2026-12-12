@@ -108,6 +108,7 @@ func (s *Server) checks(w http.ResponseWriter, r *http.Request, t *topology.Snap
 	if err != nil {
 		return nil, err
 	}
+	resp = s.withHACheck(r.Context(), resp, now) // ONTAP HA pairs that cannot take over (hacheck.go)
 	resp = s.withNAVolCheck(t, resp, now) // NetApp LUN volumes nearly full (netapp_volfill.go)
 	out := checksInArea(s.withESXPathsCheck(r.Context(), s.withDriftCheck(r.Context(), resp, now), now), r.URL.Query().Get("area"))
 	if ids := r.URL.Query().Get("ids"); ids != "" { // only these checks, with their totals (counts.go)
@@ -236,6 +237,9 @@ func (s *Server) checkFindings(w http.ResponseWriter, r *http.Request, t *topolo
 	}
 	if id == esxPathsCheckID {
 		return s.esxPathsFindings(r)
+	}
+	if id == haCheckID {
+		return s.haFindings(r)
 	}
 	if id == naVolCheckID {
 		return s.naVolFindings(r, t)

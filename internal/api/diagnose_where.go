@@ -142,11 +142,31 @@ var caseWhere = map[string]string{
 
 	// Host and fabric depth (diagnose_hostfab.go)
 	"host-lun-qdepth":     whereHost,   // waits in ESXi's device queue, before the HBA
+	"host-vm-swap":        whereHost,   // the guest waits for its memory read back from the swap file (diagnose_vmconf.go)
+	"host-vm-snapshot":    whereHost,   // delta disks: VMFS sparse-file work in ESXi
+	"host-ds-full":        whereHost,   // VMFS out of room: ESXi pauses the VM
 	"host-lun-one":        whereSAN,    // one LUN slow below the host: its array object or its paths
 	"host-hba-one":        whereFabric, // one HBA's path: the HBA, its FI lane, its switch port
 	"fi-pc-imbalance":     whereFabric, // one member of the FI's port-channel carries the load
 	"fab-rxwait-host":     whereFabric, // the switch holds the FI's frames back (congestion spreading)
 	"fab-noisy-neighbour": whereFabric, // another host fills the array port
+
+	// ESXi log, host side (diagnose_esxlog.go)
+	"host-scsi-aborts":          whereSAN,  // commands time out below the host: the LUN, the array or the HBA's lane
+	"host-thinprov-space":       whereBack, // the array's thin pool is out of space
+	"host-vmfs-heartbeat":       whereSAN,  // heartbeat I/O to the LUN times out or miscompares, paths up
+	"host-reservation-conflict": whereHost, // another host holds the reservation; this one retries
+
+	// Array state (diagnose_arrays.go)
+	"na-takeover":         whereCPU,  // one node runs the HA pair's work: CPU, NVRAM, ports
+	"na-aggr-full":        whereBack, // WAFL hunts for free blocks, CPs run long
+	"pmax-srp-full":       whereBack, // the SRP allocates space while each write waits
+	"pf-sdc-disconnected": whereSAN,  // the host's SDC sends I/O on a stale map, retried below the host
+
+	// Fabric path causes (diagnose_fabpath.go)
+	"fab-timeout-drops":    whereFabric, // the switch drops frames past the timeout on a port of the path
+	"fab-path-aborts":      whereFabric, // I/Os aborted on one host-to-array path
+	"fab-write-host-delay": whereFabric, // the host side (HBA, FI) slow to send write data after XFER_RDY
 }
 
 var prefixWhere = []struct{ prefix, where string }{

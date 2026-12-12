@@ -659,6 +659,9 @@ func checkOf(pts []gamePoint, start time.Time, sc gameday.Scenario, g GameRun) g
 	if strings.Contains(sc.Cause, "events") || strings.HasPrefix(sc.Cause, "host-queue-full") || slices.Contains(sc.Accept, "path-dead-events") {
 		out.Pages = append(out.Pages, gamePage{"Events on " + g.Vars["host"], "/events?host=" + g.Vars["host"]})
 	}
+	if slices.Contains([]string{"host-scsi-aborts", "host-thinprov-space", "host-vmfs-heartbeat", "host-reservation-conflict"}, sc.Cause) { // ESXi log causes (diagnose_esxlog.go)
+		out.Pages = append(out.Pages, gamePage{"Events on " + g.Vars["host"], "/events?host=" + g.Vars["host"]})
+	}
 	if strings.HasPrefix(sc.Cause, "host-psp") {
 		out.Pages = append(out.Pages, gamePage{"Setup checks", "/checks"})
 	}

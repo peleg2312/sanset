@@ -61,3 +61,4 @@
 .qs-1l { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .qs-why .tag + .qs-1l { margin-top: 2px; }
 .qs-vms td, .qs-rows td { padding-top: 5px; padding-bottom: 5px; vertical-align: top; }
+.qs-dl { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }

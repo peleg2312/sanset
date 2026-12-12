@@ -99,6 +99,7 @@ func (a *analyticsSim) itlRead(cmd string, totals func(map[string]any, string, f
 		for l := 0; l < len(f.host.LUNs) && l < 64 && len(vals) < limit; l++ {
 			row := map[string]any{"port": f.port, "vsan": fmt.Sprint(a.vsan), "initiator_id": f.init, "target_id": f.tgt, "lun": fmt.Sprintf("%04x-0000-0000-0000", l+1)}
 			totals(row, f.init+f.tgt+fmt.Sprint(l), 0.05, f.hot && l%3 == 0, f.bad)
+			fabPathRow(row, f) // faults_hostfab.go
 			if len(want) > 0 {
 				for k := range row {
 					if !want[k] {

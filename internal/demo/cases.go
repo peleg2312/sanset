@@ -101,6 +101,7 @@ type picker struct {
 	fiResv   map[string]bool      // UCS domains kept for the fiFault cases
 	noisyTgt map[string]bool      // array ports (WWPN) a noisy neighbour fills: no later case is zoned to them
 	accept   func(v *VMInfo) bool // when set: one more test a VM must pass
+	skip     func(v *VMInfo) bool // when set: VMs a case may not take (cases_vmconf.go)
 }
 
 func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
@@ -655,9 +656,14 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		hostSlow(v, 7)
 	}
 	p.fiFault = false
+	p.esxLogCases()  // ESXi log, host side (cases_esxlog.go)
 	p.hostFabCases() // host and fabric depth (cases_hostfab.go), picked last
 	// Several causes at once, side effects and decoys (cases_combo.go), after all the rest.
 	p.comboCases(group, naCase)
+	p.vmConfCases() // VM configuration from vCenter: snapshot, disk IOPS limit, swapping, full datastore (cases_vmconf.go)
+	// Array state (cases_arrays.go): a takeover, a full aggregate or SRP, an SDC cut off from the MDM.
+	p.arraysCases(pf, sdc, group, naCase)
+	p.fabPathCases() // timeout discards, path aborts, write data delay (cases_hostfab.go), after the combos so they keep their VMs
 	return p.flowHot
 }
 
@@ -721,7 +727,7 @@ func (p *picker) pickIn(code, story, scope string, analytics bool, order []int, 
 		hk := v.VC + "/" + v.Host
 		gk := v.Array + "/" + v.Group
 		d := p.dom(v)
-		if p.fiResv[d] && !p.fiFault || p.accept != nil && !p.accept(v) {
+		if p.fiResv[d] && !p.fiFault || p.accept != nil && !p.accept(v) || p.skip != nil && p.skip(v) {
 			continue
 		}
 		oldArr := scope == "array" || p.usedArray[v.Array]

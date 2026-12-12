@@ -28,6 +28,8 @@ type simFlow struct {
 	hot       bool
 	w         float64 // IOPS weight (faults_hostfab.go); 0 is 1
 	bad       bool    // the degraded path (pathlatency.go): slow outside the array
+	aborts    bool    // fault fab-path-aborts: aborted I/Os on this path (faults_hostfab.go)
+	wdelay    bool    // fault fab-write-host-delay: the host slow to send write data (faults_hostfab.go)
 }
 
 type analyticsSim struct {
@@ -97,6 +99,7 @@ func (e *Estate) analytics(i, vsan int) *analyticsSim {
 				a.flows = append(a.flows, simFlow{port: pn, init: simFCID(hp), tgt: simFCID(tp), host: h, hot: hotSG[h.Name]})
 				a.flows[len(a.flows)-1].w = e.flowWeight(h)
 				a.flows[len(a.flows)-1].bad = e.degradedPath(h, f, len(a.flows)-1 > 0 && a.flows[len(a.flows)-2].init == simFCID(hp))
+				e.fabPathFlow(&a.flows[len(a.flows)-1], h, f, len(a.flows)-1 > 0 && a.flows[len(a.flows)-2].init == simFCID(hp))
 			}
 		}
 	}
@@ -153,6 +156,7 @@ func (a *analyticsSim) answer(cmd string, now int64) (string, bool) {
 		for _, f := range a.flows {
 			row := map[string]any{"port": f.port, "vsan": fmt.Sprint(a.vsan), "initiator_id": f.init, "target_id": f.tgt}
 			totals(row, f.init+f.tgt, max(f.w, 1), f.hot, f.bad)
+			fabPathRow(row, f) // faults_hostfab.go
 			add(row)
 		}
 	case "scsi_target_it_flow":
@@ -169,6 +173,7 @@ func (a *analyticsSim) answer(cmd string, now int64) (string, bool) {
 			for l := 0; l < len(f.host.LUNs) && l < 64; l++ {
 				row := map[string]any{"port": f.port, "vsan": m[2], "initiator_id": f.init, "target_id": f.tgt, "lun": fmt.Sprintf("%04x-0000-0000-0000", l+1)}
 				totals(row, f.init+f.tgt+fmt.Sprint(l), 0.05, f.hot && l%3 == 0, f.bad)
+				fabPathRow(row, f) // faults_hostfab.go
 				add(row)
 			}
 		}

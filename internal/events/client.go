@@ -38,6 +38,10 @@ var EventsFilter = []string{
 	"redundancy", "All Paths Down", ".apd.", "permanently inaccessible", "permanentloss", "Lost access to volume",
 	"%PMON", "port monitor", "portguard", "LINK_FAILURE", "Link failure", "loss of sync", "loss of signal", "IF_DOWN", "IF_ERRDIS",
 	"credit loss", "CREDIT_LOSS", "FPIN", "congestion notification", "%ZONE", "SDC disconnected",
+	// ESXi host-side causes (aborts, thin pool space, VMFS heartbeat, reservations): lines the
+	// words above miss (no "Failed: H:" or sense data in them).
+	"state in doubt", "Power-on Reset", "Cancelled from device layer", "D:0x18", "reservation conflict",
+	"thinprov", "space allocation failed", "ATS Miscompare", "HB at offset", "vmfs.heartbeat", "restored access to volume",
 }
 
 // Noise is failed commands every ESXi host logs all day and nobody acts on:

@@ -42,7 +42,13 @@ func (s *Server) logHop(d *topology.VMDetail, now time.Time) (DiagHop, bool) {
 		devs[strings.ToLower(n)] = true
 	}
 	var mine []events.Event
-	for _, e := range set.Pick(events.Filter{Host: d.Host, Src: events.SrcESXi}) {
+	hostEv := set.Pick(events.Filter{Host: d.Host, Src: events.SrcESXi})
+	hx := newEsxLogHost(hostEv, now.Add(-time.Hour)) // aborts, heartbeat and reservations (diagnose_esxlog.go)
+	dsNames := vmDatastoreNames(d)
+	for _, e := range hostEv {
+		if e = hx.prep(e); !esxLogMine(e, dsNames) {
+			continue
+		}
 		// Path events often name no device: they count for every device on the host.
 		if e.NAA == "" || devs[e.NAA] {
 			mine = append(mine, e)
@@ -61,6 +67,7 @@ func (s *Server) logHop(d *topology.VMDetail, now time.Time) (DiagHop, bool) {
 		naa                                          string
 		qfH, qfD, deadH, deadD, lost, senseH, senseD float64
 		code                                         string
+		x                                            esxLogAcc
 	}
 	idx := map[string]*acc{}
 	var order []*acc
@@ -103,6 +110,8 @@ func (s *Server) logHop(d *topology.VMDetail, now time.Time) (DiagHop, bool) {
 			if a.code == "" {
 				a.code = e.Code
 			}
+		case events.KAbort, events.KThinProv, events.KVMFSHB, events.KResvConflict:
+			a.x.add(e, recent)
 		}
 	}
 	var items []DiagItem
@@ -127,6 +136,11 @@ func (s *Server) logHop(d *topology.VMDetail, now time.Time) (DiagHop, bool) {
 			q.Set("naa", a.naa)
 		}
 		it := DiagItem{Name: a.name, Sub: sub, Link: "/events?" + q.Encode(), Checks: []Check{qf, dead, apd, sense}}
+		shared := 0
+		if a.x.resvD > 0 {
+			shared = s.rdmShared(d, a.naa)
+		}
+		it.Checks = append(it.Checks, a.x.checks(hx.abortWhere(), shared)...)
 		it.Status = worst(it.Checks)
 		items = append(items, it)
 		if len(items) == 8 {
@@ -167,6 +181,7 @@ func logVerdict(find func(k, label string, states ...string) (*DiagItem, *Check)
 			"Check how many hosts and LUNs share that array front-end port, and the port's queue limit.",
 			"Check the device queue depth (DQLEN) on the hosts sharing the port: too deep fills the array's queue.")
 	}
+	esxLogVerdict(find, slow, set) // aborts, thin pool, VMFS heartbeat, reservations (diagnose_esxlog.go)
 }
 
 func plural2(n int, one, many string) string {
