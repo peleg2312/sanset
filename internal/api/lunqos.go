@@ -77,21 +77,22 @@ func (s *Server) loadLunQoS(ctx context.Context, out *LunQoS) {
 			out.MisalignedNormal = one("max(" + by + "(quantile_over_time(0.5, lun_write_partial_blocks" + ls + "[7d])))")
 		},
 	}
+	// MB/s: read and write bytes each read on their own and added here, so the
+	// answer is the series' own unit (bytes/s) whatever lays over it.
+	var rdB, wrB *float64
 	switch out.On {
 	case "lun":
 		fns = append(fns,
 			func() {
 				out.IOPS = one("max(" + by + naOps(func(m string) string { return "avg_over_time(" + m + ls + "[15m])" }) + ")")
 			},
-			func() {
-				out.MBps = one("max(" + by + "(avg_over_time(lun_read_data" + ls + "[15m]) + avg_over_time(lun_write_data" + ls + "[15m]))) / 1048576")
-			})
+			func() { rdB = one("max(" + by + "(avg_over_time(lun_read_data" + ls + "[15m])))") },
+			func() { wrB = one("max(" + by + "(avg_over_time(lun_write_data" + ls + "[15m])))") })
 	case "volume":
 		fns = append(fns,
 			func() { out.IOPS = one("max(avg_over_time(volume_total_ops" + vs + "[15m]))") },
-			func() {
-				out.MBps = one("max(avg_over_time(volume_read_data" + vs + "[15m]) + avg_over_time(volume_write_data" + vs + "[15m])) / 1048576")
-			})
+			func() { rdB = one("max(avg_over_time(volume_read_data" + vs + "[15m]))") },
+			func() { wrB = one("max(avg_over_time(volume_write_data" + vs + "[15m]))") })
 	}
 	if out.On != "" {
 		fns = append(fns, func() {
@@ -99,6 +100,16 @@ func (s *Server) loadLunQoS(ctx context.Context, out *LunQoS) {
 		})
 	}
 	parallel(fns...)
+	if rdB != nil || wrB != nil {
+		var mb float64
+		for _, v := range []*float64{rdB, wrB} {
+			if v != nil {
+				mb += *v
+			}
+		}
+		mb /= 1 << 20
+		out.MBps = &mb
+	}
 	out.UsePct = qosUsePct(out.IOPS, out.MBps, out.MaxIOPS, out.MaxMBs)
 }
 

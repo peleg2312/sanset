@@ -20,7 +20,7 @@ var rootGames = []Scenario{
 		Cause: "na-throttle", Accept: []string{"na-neighbour", "na-lun-load"}, Where: "array",
 		Root: &Root{Kind: "volume-lun", Ask: "Which LUN in the volume uses up the shared limit, and which VM on it?"},
 		Fix:  "Give the busy LUN its own QoS policy (or move it to its own volume), so it stops eating the limit the volume's LUNs share.",
-		Explain: "The QoS policy pg_vol_shared sits on the volume {{na_volume}} (max 12,000 IOPS), so all its LUNs share one limit. {{root_vm}}, on another LUN in the volume ({{root}}), " +
+		Explain: "The QoS policy pg_vol_shared sits on the volume {{na_volume}} (max 20,000 IOPS), so all its LUNs share one limit. {{root_vm}}, on another LUN in the volume ({{root}}), " +
 			"started pushing about 9k IOPS more than usual and used up the shared limit: ONTAP now throttles every LUN in the volume, {{vm}}'s too. " +
 			"Naming the QoS policy is half the answer; the root is the LUN, and the VM, that use it up.",
 		Herrings: []string{herringCRC},
@@ -30,10 +30,12 @@ var rootGames = []Scenario{
 			{Metric: "qos_detail", Labels: map[string]string{"cluster": "{{na_cluster}}", "svm": "{{na_svm}}", "volume": "{{na_volume}}", "resource": "throttle"}, Value: 16, Add: true},
 			davg(18),
 			herring(port("sanset_mds_port_crc_errors_total", "{{other_switch}}", "{{other_port}}", 5), -3*time.Hour),
-			// the policy on the volume (no lun label: a volume workload), as Harvest's QoS templates show it
-			{Metric: "qos_workload_labels", Labels: map[string]string{"cluster": "{{na_cluster}}", "svm": "{{na_svm}}", "volume": "{{na_volume}}", "policy_group": "pg_vol_shared"}, Value: 1, Add: true},
-			{Metric: "qos_policy_fixed_labels", Labels: map[string]string{"cluster": "{{na_cluster}}", "policy_group": "pg_vol_shared", "max_throughput": "12000IOPS"}, Value: 1, Add: true},
-			{Metric: "qos_policy_fixed_max_throughput_iops", Labels: map[string]string{"cluster": "{{na_cluster}}", "policy_group": "pg_vol_shared"}, Value: 12000, Add: true},
+			// the policy on the volume (no lun label: a volume workload), as Harvest's QoS templates show it;
+			// it was there for days (From): the load rose into it, nobody set it now. Its max (20k) is about what the
+			// volume serves with the root's load added, so the volume reads at its limit (not over it) and stays the sum of its LUNs.
+			{Metric: "qos_workload_labels", Labels: map[string]string{"cluster": "{{na_cluster}}", "svm": "{{na_svm}}", "volume": "{{na_volume}}", "policy_group": "pg_vol_shared"}, Value: 1, Add: true, From: -7 * 24 * time.Hour},
+			{Metric: "qos_policy_fixed_labels", Labels: map[string]string{"cluster": "{{na_cluster}}", "policy_group": "pg_vol_shared", "max_throughput": "20000IOPS"}, Value: 1, Add: true, From: -7 * 24 * time.Hour},
+			{Metric: "qos_policy_fixed_max_throughput_iops", Labels: map[string]string{"cluster": "{{na_cluster}}", "policy_group": "pg_vol_shared"}, Value: 20000, Add: true, From: -7 * 24 * time.Hour},
 		},
 			rootLoad(3100, 6100, 8),
 			vmVolLatency(17, 18, 12),

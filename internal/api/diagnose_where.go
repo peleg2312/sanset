@@ -292,6 +292,9 @@ func evidenceLine(it DiagItem, c Check) string {
 	if c.Bad > 0 && c.Unit != "x" {
 		extra = append(extra, "limit "+valText(&c.Bad, unitWord(c.Unit)))
 	}
+	if c.Bad > 0 && c.Warn > 0 && c.Warn < c.Bad && c.Unit != "x" { // the step marks it from its warning level: both, so the two pages agree
+		extra[len(extra)-1] += ", warning from " + valText(&c.Warn, unitWord(c.Unit))
+	}
 	if c.Note != "" && len(c.Note) < 90 && !(c.Bad > 0 && strings.Contains(c.Note, "limit")) {
 		extra = append(extra, c.Note)
 	}

@@ -89,6 +89,9 @@ type Diagnosis struct {
 	naPorts map[string]naPortNums
 	// naLIFState: cluster/lif -> the LIF's live oper state (fc_lif_labels), for the tport step.
 	naLIFState map[string]string
+	// naCul, naDeep: the NetApp culprit reads and the inside-the-node reads, for the verdict (diagnose_ontap_culprit.go).
+	naCul  *naCul
+	naDeep *naDeep
 }
 
 // DiagVM is the VM's own latency.
@@ -1330,6 +1333,9 @@ func hopWhy(h *DiagHop, lead *DiagItem) string {
 			}
 			if c.State == "bad" || c.State == "warn" {
 				text := it.Name + ": " + strings.TrimLeft(shortLabel(c.Label)+" "+valText(c.Now, c.Unit), " ")
+				if c.Unit == "text" && c.Now == nil && c.Note != "" { // a text check's value is its note ("down"), not "unknown"
+					text = it.Name + ": " + shortLabel(c.Label) + " " + c.Note
+				}
 				if h.Key == "vm" {
 					text = shortLabel(c.Label) + " " + valText(c.Now, c.Unit)
 					if strings.HasPrefix(c.Label, "Other VMs") {

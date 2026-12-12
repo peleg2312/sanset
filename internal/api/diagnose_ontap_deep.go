@@ -378,12 +378,24 @@ func naDeepVerdict(d *Diagnosis, it *DiagItem, c *Check, find func(k, label stri
 	// Back end: one disk far busier than its peers.
 	if a, m := find("na-inside", "Busiest disk in the aggregate", "bad", "warn"); a != nil && strings.Contains(m.Note, "lags") && m.State == "bad" && fits("disk", "suspend") {
 		node := strings.TrimSpace(a.Sub[strings.LastIndex(a.Sub, "node ")+5:])
-		done("na-inside", "na-slow-disk", fmt.Sprintf("One disk in NetApp aggregate %s is slow: the busiest disk is at %s", a.Name, pctText(m.Now)),
+		title := fmt.Sprintf("One disk in NetApp aggregate %s is slow: the busiest disk is at %s", a.Name, pctText(m.Now))
+		disk, find1, fail := "", fmt.Sprintf("Find the disk: node run -node %s statit -b, wait 30 s, then node run -node %s statit -e (the disk with the high ut%%).", node, node), "<disk>"
+		if dt, ok := d.naDiskOf(a.Name); ok {
+			disk, fail = dt.disk, dt.disk
+			rg := ""
+			if dt.rg != "" {
+				rg = ", " + dt.rg
+			}
+			title = fmt.Sprintf("Disk %s in NetApp aggregate %s is slow: %s busy while its peers average %s", dt.disk, a.Name, pctText(&dt.busy), pctText(&dt.avg))
+			find1 = fmt.Sprintf("Confirm it on the node: node run -node %s statit -b, wait 30 s, then statit -e: disk %s%s has the high ut%%.", node, dt.disk, rg)
+		}
+		_ = disk
+		done("na-inside", "na-slow-disk", title,
 			lun+fmt.Sprintf("Inside the array the time goes to the disks of aggregate %s, and one disk is %s busy while the aggregate averages %s. RAID reads and writes whole stripes, so every I/O waits for the slowest disk; a disk far busier than its peers is usually failing (retries, media errors) before ONTAP fails it.",
 				a.Name, pctText(m.Now), pctText(findCheck(a, "Aggregate disk busy").Now)),
-			fmt.Sprintf("Find the disk: node run -node %s statit -b, wait 30 s, then node run -node %s statit -e (the disk with the high ut%%).", node, node),
+			find1,
 			"Check it: storage disk show -broken, and event log show -message-name disk.* for media errors.",
-			"If it is failing, fail it so ONTAP rebuilds on a spare (storage disk fail -disk <disk>), once a spare is there.")
+			"If it is failing, fail it so ONTAP rebuilds on a spare (storage disk fail -disk "+fail+"), once a spare is there, and replace it.")
 	}
 	// What loads the node: a SnapMirror transfer from this volume or aggregate.
 	stressed := func() bool {
@@ -412,8 +424,7 @@ func naDeepVerdict(d *Diagnosis, it *DiagItem, c *Check, find func(k, label stri
 			done("na-inside", "na-neighbour", fmt.Sprintf("Volume %s on the same NetApp aggregate is doing %s its usual IOPS", v.Name, strings.TrimSuffix(x.Note, " its normal, on the same aggregate")),
 				lun+fmt.Sprintf("Its own IOPS is normal, but volume %s (%s) is at %s against %s normally. Volumes on one aggregate share its disks and their node's CPU, so this LUN waits behind it: a noisy neighbour.",
 					v.Name, v.Sub, valText(x.Now, "iops"), valText(x.Normal, "iops")),
-				"Find the host or job behind volume "+v.Name+": qos statistics volume performance show -volume "+v.Name+" (or Harvest's volume dashboard).",
-				"If it keeps happening, cap it with a QoS maximum (qos policy-group create ... -max-throughput) or move it to another aggregate (volume move start).")
+				naNeighbourNext(d, v.Name)...)
 		}
 	}
 	// WAFL: back-to-back consistency points.
@@ -422,31 +433,45 @@ func naDeepVerdict(d *Diagnosis, it *DiagItem, c *Check, find func(k, label stri
 		if i := strings.Index(b.Note, "; "); i >= 0 {
 			var f float64
 			if _, err := fmt.Sscanf(b.Note[i+2:], "%f%%", &f); err == nil {
-				if f >= 50 {
-					why = fmt.Sprintf(" %.0f%% of each CP is spent flushing to the disks: the disks cannot keep up with the writes.", f)
-				} else {
+				disks := false
+				if _, dc := find("na-inside", "Aggregate disk busy", "bad", "warn"); dc != nil {
+					disks = true
+				}
+				switch {
+				case f >= 50 && disks:
+					why = fmt.Sprintf(" %.0f%% of each CP is spent flushing to the disks, and the disks are busy: they cannot keep up with the writes.", f)
+				case f >= 50:
+					why = fmt.Sprintf(" %.0f%% of each CP is spent flushing to disk, yet the aggregate's disks are not busy: NVRAM fills faster than any CP can drain it, so a large write stream, not slow disks, is the cause.", f)
+				default:
 					why = fmt.Sprintf(" Only %.0f%% of each CP is flushing to disk; the rest is write allocation, so the node's CPU or a full, fragmented aggregate slows the CP.", f)
 				}
 			}
 		}
-		done("na-inside", "na-back-to-back-cp", fmt.Sprintf("NetApp node %s runs back-to-back consistency points (%s of CPs)", n.Name, pctText(b.Now)),
-			lun+"ONTAP acknowledges a write once it is in NVRAM, then writes NVRAM to disk in a consistency point (CP). A back-to-back CP means the other half of NVRAM filled before the last CP finished, so new writes wait until the disks catch up."+why,
+		title, who, next := fmt.Sprintf("NetApp node %s runs back-to-back consistency points (%s of CPs)", n.Name, pctText(b.Now)), "", []string{
 			fmt.Sprintf("Watch it live: node run -node %s sysstat -x 1 (the CP ty column shows B or b).", n.Name),
-			"Spread the write load to another aggregate or the HA partner; keep the aggregate under 80-85% full.")
+			"Find the volumes whose writes grew on this node (Harvest volume write throughput) and spread them to another aggregate or the HA partner."}
+		if w := d.naCulFor("write MB/s", n.Name, ""); w != nil {
+			title = fmt.Sprintf("NetApp node %s runs back-to-back consistency points (%s of CPs): %s fills its NVRAM", n.Name, pctText(b.Now), w.who())
+			who = " The writer: " + w.text() + ". Few, large writes fill NVRAM as fast as many small ones, so it does not stand out by IOPS."
+			next = naWriterNext(w, n.Name)
+		}
+		done("na-inside", "na-back-to-back-cp", title,
+			lun+"ONTAP acknowledges a write once it is in NVRAM, then writes NVRAM to disk in a consistency point (CP). A back-to-back CP means the other half of NVRAM filled before the last CP finished, so new writes wait for that CP."+why+who,
+			next...)
 	}
 	// WAFL: NVLog-full CPs at twice their rate while the node is busy in CPs:
 	// writes come in faster than CPs finish. Writes only: CPs do not slow reads.
 	writes := !d.VM.SlowRead
 	if n, c := find("na-inside", "CPs started by a full NVLog", "bad"); n != nil && writes && fits("suspend", "disk", "nvlog") {
 		done("na-inside", "na-cp-nvlog-full", fmt.Sprintf("NetApp node %s takes in writes faster than its consistency points finish (NVLog-full CPs %s)", n.Name, valText(c.Now, "per minute")),
-			lun+"ONTAP logs each write in NVLog (NVRAM) and starts a consistency point (CP) when half of it fills or every 10 seconds. Now "+c.Note+". When writes fill one half before the CP of the other half is on disk, new writes wait: the write load, not a fault, is what the node cannot keep up with.",
+			naWriterWho(d, n.Name)+lun+"ONTAP logs each write in NVLog (NVRAM) and starts a consistency point (CP) when half of it fills or every 10 seconds. Now "+c.Note+". When writes fill one half before the CP of the other half is on disk, new writes wait: the write load, not a fault, is what the node cannot keep up with.",
 			fmt.Sprintf("Watch it live: node run -node %s sysstat -x 1 (CP ty: F = NVLog full, B = back to back).", n.Name),
 			"Find the volumes whose writes grew (Harvest volume write IOPS and throughput on this node) and spread them to the HA partner or another aggregate; a QoS maximum on a bulk writer protects the rest.")
 	}
 	// WAFL: deferred back-to-back CPs, one step before writes wait.
 	if n, b := find("na-inside", "Deferred back-to-back consistency points", "bad"); n != nil && writes && fits("suspend", "disk", "nvlog") {
 		done("na-inside", "na-cp-deferred-b2b", fmt.Sprintf("NetApp node %s runs deferred back-to-back consistency points (%s of CPs)", n.Name, pctText(b.Now)),
-			lun+"A deferred back-to-back CP is one ONTAP needed while the last was still writing to disk, and could hold back for a moment. CPs are running into each other: the disks or the node's CPU finish each CP late, and the step after this is real back-to-back CPs, where writes stop.",
+			naWriterWho(d, n.Name)+lun+"A deferred back-to-back CP is one ONTAP needed while the last was still writing to disk, and could hold back for a moment. CPs are running into each other: the disks or the node's CPU finish each CP late, and the step after this is real back-to-back CPs, where writes stop.",
 			fmt.Sprintf("Watch it live: node run -node %s sysstat -x 1 (the CP ty column shows b for deferred, B for back to back).", n.Name),
 			"Check the aggregate's disks and the node's CPU in the steps above; spread the write load to another aggregate or the HA partner.")
 	}
@@ -457,7 +482,7 @@ func naDeepVerdict(d *Diagnosis, it *DiagItem, c *Check, find func(k, label stri
 			norm = " against " + pctText(u.Normal) + " normally"
 		}
 		done("na-inside", "na-cp-time", fmt.Sprintf("NetApp node %s is in a consistency point %s of the time", n.Name, pctText(u.Now)),
-			lun+"Writing NVLog to disk (consistency points) takes "+pctText(u.Now)+" of the node's time"+norm+". With CPs running almost back to back there is no slack: any burst of writes makes the next CP wait for this one, and writes wait with it. Long CPs come from busy or slow disks, a busy CPU, or a full, fragmented aggregate.",
+			naWriterWho(d, n.Name)+lun+"Writing NVLog to disk (consistency points) takes "+pctText(u.Now)+" of the node's time"+norm+". With CPs running almost back to back there is no slack: any burst of writes makes the next CP wait for this one, and writes wait with it. Long CPs come from busy or slow disks, a busy CPU, or a full, fragmented aggregate.",
 			fmt.Sprintf("Watch it live: node run -node %s sysstat -x 1 (CP time and CP ty columns).", n.Name),
 			"Check the aggregate's disks and free space (keep it under 80-85% full) and the node's CPU in the steps above.")
 	}
@@ -487,14 +512,14 @@ func naDeepVerdict(d *Diagnosis, it *DiagItem, c *Check, find func(k, label stri
 				"Find the job that started with the slowdown (snapshot deletes, SnapMirror, volume moves).")
 		case "wafl":
 			done("na-inside", "na-cpu-wafl", fmt.Sprintf("NetApp node %s's CPU is busy in WAFL (%s)", n.Name, dom),
-				head+"WAFL is the file system under every LUN. Its exempt domain also runs the background scanners: deduplication, compression, compaction, snapshot deletion and free-space reclaim. Run in business hours, they take the CPU the LUNs need.",
-				"See which efficiency jobs run: volume efficiency show -fields state,progress (System Manager: Storage > Volumes > Storage efficiency).",
+				head+"WAFL is the file system under every LUN. Its exempt domain also runs the background scanners: deduplication, compression, compaction, snapshot deletion and free-space reclaim; when it grows several times its normal while the LUNs' own load does not, those scanners took the CPU. "+
+					"SANset does not read which volumes' efficiency jobs run or when they are scheduled (Harvest's default templates carry no efficiency state), so it cannot name the volume: the node is as deep as its numbers go.",
+				fmt.Sprintf("See which efficiency jobs run on node %s now and since when: volume efficiency show -fields node,state,progress,schedule,last-op-begin (System Manager: Storage > Volumes > Storage efficiency).", n.Name),
 				"Schedule them at night, or run them at background priority: volume efficiency policy modify -policy <p> -qos-policy background.")
 		case "protocol":
 			done("na-inside", "na-cpu-protocol", fmt.Sprintf("NetApp node %s's CPU is busy taking I/O in (%s)", n.Name, dom),
-				head+"The protocol domains handle every FC or iSCSI command before WAFL sees it. They grow with the number of commands, not their size: many small I/Os, many hosts or paths per LUN, or a storm of SCSI commands (reservations, rescans, path checks).",
-				"Find which hosts send the most commands (Harvest: FCP LIF and LUN IOPS on this node); a host rescanning or a cluster doing SCSI reservations shows here.",
-				"Spread LUNs to the HA partner; keep 8 paths or fewer per LUN (Selective LUN Map, portsets).")
+				head+"The protocol domains handle every FC or iSCSI command before WAFL sees it. They grow with the number of commands, not their size: many small I/Os, many hosts or paths per LUN, or a storm of SCSI commands (reservations, rescans, path checks)."+naChattyWho(d, n.Name),
+				naChattyNext(d, n.Name)...)
 		case "raid":
 			done("na-inside", "na-cpu-raid", fmt.Sprintf("NetApp node %s's CPU is busy in RAID and storage (%s)", n.Name, dom),
 				head+"The RAID and storage domains compute parity and drive the disks; they grow with back-end work: a reconstruction, a RAID scrub, disk firmware updates or a burst of writes.",
@@ -504,10 +529,20 @@ func naDeepVerdict(d *Diagnosis, it *DiagItem, c *Check, find func(k, label stri
 	}
 	// Back end: every disk of the aggregate busy.
 	if a, b := find("na-inside", "Aggregate disk busy", "bad"); a != nil && fits("disk", "suspend") {
-		done("na-inside", "na-disks-busy", fmt.Sprintf("NetApp aggregate %s's disks are busy: %s on average", a.Name, pctText(b.Now)),
-			lun+"Inside the array the time goes to the disks: every disk of the aggregate is working most of the time, so I/O queues at them. The aggregate is asked for more than its disks can do.",
-			"See which volumes drive it (Harvest volume IOPS on the aggregate) and move one to a quieter aggregate (volume move start, System Manager: Volumes > Move).",
-			"Look for a scrub, reconstruction or SnapMirror transfer on the aggregate.")
+		title, who, next := fmt.Sprintf("NetApp aggregate %s's disks are busy: %s on average", a.Name, pctText(b.Now)), "", []string{
+			"See which volumes drive it (the aggregate page lists its volumes and VMs, busiest first) and move one to a quieter aggregate (volume move start, System Manager: Volumes > Move).",
+			"Look for a scrub, reconstruction or SnapMirror transfer on the aggregate."}
+		if w := naDiskLoader(d, a.Name); w != nil {
+			title = fmt.Sprintf("NetApp aggregate %s's disks are busy (%s on average): %s loads them", a.Name, pctText(b.Now), w.who())
+			who = " Who loads them: " + w.text() + "."
+			next = []string{
+				fmt.Sprintf("Move LUN %s to a volume on a quieter aggregate (or move its volume: volume move start -vserver %s -volume %s -destination-aggregate <aggr>), or cap it with its own QoS policy (qos policy-group create ... -max-throughput <N>iops; lun modify -vserver %s -path /vol/%s/%s -qos-policy-group <new>).", w.lun, w.svm, w.volume, w.svm, w.volume, w.lun),
+				"Ask its owners what started then (a report, a scan, a restore).",
+			}
+		}
+		done("na-inside", "na-disks-busy", title,
+			naLunText(d, it, c)+"Inside the array the time goes to the disks: every disk of the aggregate is working most of the time, so I/O queues at them. The aggregate is asked for more than its disks can do."+who,
+			next...)
 	}
 	return hit
 }
