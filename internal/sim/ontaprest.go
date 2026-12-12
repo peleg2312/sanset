@@ -251,6 +251,7 @@ func (f *ontapFake) collection(p string, q url.Values, now time.Time) ([]any, bo
 		for _, n := range f.nodes() {
 			rec := map[string]any{"name": n, "uuid": simUUID("node/" + n), "model": "AFF-A800", "serial_number": "sim" + n, "state": "up",
 				"version": map[string]any{"full": "NetApp Release 9.14.1: sim"}}
+			rec["state"] = f.e.simNodeState(f.idx, f.cl, n) // the ontap-takeover fault (faults_arrays.go)
 			if stats {
 				c := f.counters("system:node", now)[n]
 				rec["statistics"] = map[string]any{"timestamp": now.UTC().Format(time.RFC3339), "status": "ok",

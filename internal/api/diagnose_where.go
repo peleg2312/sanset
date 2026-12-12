@@ -146,6 +146,12 @@ var caseWhere = map[string]string{
 	"fi-pc-imbalance":     whereFabric, // one member of the FI's port-channel carries the load
 	"fab-rxwait-host":     whereFabric, // the switch holds the FI's frames back (congestion spreading)
 	"fab-noisy-neighbour": whereFabric, // another host fills the array port
+
+	// Array state (diagnose_arrays.go)
+	"na-takeover":         whereCPU,  // one node runs the HA pair's work: CPU, NVRAM, ports
+	"na-aggr-full":        whereBack, // WAFL hunts for free blocks, CPs run long
+	"pmax-srp-full":       whereBack, // the SRP allocates space while each write waits
+	"pf-sdc-disconnected": whereSAN,  // the host's SDC sends I/O on a stale map, retried below the host
 }
 
 var prefixWhere = []struct{ prefix, where string }{

@@ -151,6 +151,9 @@ func (m *Metrics) query(q string, start, end float64, step time.Duration) []metr
 	if ser, ok := m.takeoverSeries(q, start, end, step); ok {
 		return ser // an unplanned ONTAP takeover (defchange.go)
 	}
+	if ser, ok := m.arraysSeries(q, start, end, step); ok {
+		return ser // the diagnosis' HA state read (cases_arrays.go)
+	}
 	name := reName.FindString(q)
 	if name == "" {
 		name = naDeepName(q) // node_cpu_*, wafl_* (cases_ontap_deep.go)
@@ -911,6 +914,9 @@ func (m *Metrics) series(name, q string) []gen {
 		}
 		for i, k := range keys {
 			u, total := used[k], used[k]*(1.4+0.4*frac(k.aggr+k.cluster))
+			if f := e.arrAggrFullOf(k.cluster, k.aggr); f > 0 { // the full aggregate case (cases_arrays.go)
+				total = u / f
+			}
 			perDay := 0.001 * total
 			if i == 0 {
 				perDay = 0.01 * total

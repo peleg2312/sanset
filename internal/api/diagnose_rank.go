@@ -141,6 +141,13 @@ var caseDeps = []struct {
 	{[]string{"host-lun-qdepth"}, []string{"host-kavg", "host-queue"}, "a small device queue makes I/O wait in ESXi"},
 	{[]string{"fi-uplink-down"}, []string{"fi-uplink-busy", "fi-pc-imbalance"}, "the uplinks left carry the load of the ones down"},
 	{[]string{"@fabric", "host-psp-not-rr"}, []string{"host-wide", "host-peer-outlier"}, "every VM behind that path waits, so the host stands out from its peers"},
+	// Array state (diagnose_arrays.go): a takeover, a full aggregate or SRP,
+	// an SDC cut off from the MDM explain what the busy-ness rules see.
+	{[]string{"na-takeover"}, []string{"na-node", "na-cpu-*", "na-back-to-back-cp", "na-cp-*", "na-suspend", "na-nvlog", "na-data", "na-frontend", "na-fcp-port", "na-indirect", "na-disks-busy", "na-aggr", "path-dead-events", "port-one-of-n"},
+		"one node carries both nodes' work, and the paths through the taken-over node are gone"},
+	{[]string{"na-aggr-full"}, []string{"na-back-to-back-cp", "na-cp-*", "na-aggr", "na-disks-busy", "na-suspend", "na-disk"}, "with little free space each consistency point reads before it writes and runs long"},
+	{[]string{"pmax-srp-full"}, []string{"pmax-write-pending", "pmax-wp-limit", "pmax-sg-write-pending", "pmax-pool"}, "writes wait for the array to allocate space, so they pile up in cache"},
+	{[]string{"pf-sdc-disconnected"}, []string{"pf-sds-network", "pf-pool-load", "host-queue", "host-kavg"}, "I/O sent on a stale map fails and is retried"},
 }
 
 // candLabels: the check a code rests on (the hop is the candidate's key).
@@ -173,6 +180,9 @@ var candLabels = map[string][]string{
 	"na-cpu-protocol": {"Busiest CPU domain"}, "na-cpu-raid": {"Busiest CPU domain"}, "na-disks-busy": {"Aggregate disk busy"},
 	"na-cp-nvlog-full": {"CPs started by a full NVLog", "Time in consistency points"}, "na-cp-deferred-b2b": {"Deferred back-to-back"},
 	"na-cp-time": {"Time in consistency points"},
+	// Array state (diagnose_arrays.go)
+	"na-takeover": {"Nodes' work it carries"}, "na-aggr-full": {"Aggregate space used"},
+	"pmax-srp-full": {"SRP space used"}, "pf-sdc-disconnected": {"Volumes behind a disconnected SDC"},
 }
 
 // lowerIsWorse: checks where a drop is the problem (no "as high as normal" test).
