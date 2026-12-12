@@ -147,6 +147,12 @@ var caseWhere = map[string]string{
 	"fab-rxwait-host":     whereFabric, // the switch holds the FI's frames back (congestion spreading)
 	"fab-noisy-neighbour": whereFabric, // another host fills the array port
 
+	// Array state (diagnose_arrays.go)
+	"na-takeover":         whereCPU,  // one node runs the HA pair's work: CPU, NVRAM, ports
+	"na-aggr-full":        whereBack, // WAFL hunts for free blocks, CPs run long
+	"pmax-srp-full":       whereBack, // the SRP allocates space while each write waits
+	"pf-sdc-disconnected": whereSAN,  // the host's SDC sends I/O on a stale map, retried below the host
+
 	// Fabric path causes (diagnose_fabpath.go)
 	"fab-timeout-drops":    whereFabric, // the switch drops frames past the timeout on a port of the path
 	"fab-path-aborts":      whereFabric, // I/Os aborted on one host-to-array path

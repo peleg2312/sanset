@@ -43,6 +43,7 @@ Page: **Health checks** (`/checks`). API: `GET /api/checks?area=`,
 | pflex_unmapped_in_use | warning | PowerFlex volume ESXi uses (datastore, RDM, or hosts see it) that PowerFlex maps to no SDC (needs PowerFlex) |
 | source_field_drift | critical | a source's answers dropped or retyped a field SANset reads (read from the collector's sampled answers, not the topology; docs/drift.md) |
 | mds_port_monitor | warning | MDS switch and port type with a critical or warning port-monitor audit finding: no policy, a slow-drain counter missing or ×2 looser, portguard errordisable, slowport-monitor off (read from the config backups; [port-monitor.md](port-monitor.md)) |
+| na_ha_no_takeover | critical | NetApp node its HA partner cannot take over (HA interconnect down, NVRAM log not synchronized, failover off): if it fails, its LUNs go offline. Read from Harvest's Health template (`health_ha_alerts{takeover_possible="false"}`, in the same VictoriaMetrics as the other Harvest series; SANset's own Harvest config does not poll Health, a site's stock Harvest does); nothing found without it (internal/api/hacheck.go) |
 
 Two owners is data corruption: neither side knows the other. A Released PV
 counts too (a Delete policy would remove the volume under the other owner).

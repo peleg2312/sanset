@@ -337,6 +337,9 @@ func (e *Estate) unisphereBase(idx int) http.Handler {
 			used += float64(d.SizeBytes)
 		}
 		tb := used / (1 << 40)
+		if e.simSRPFullJSON(w, a, tb) { // the unisphere-srp-full fault (faults_arrays.go)
+			return
+		}
 		writeJSON(w, map[string]any{"srpId": "SRP_1", "srp_capacity": map[string]any{"usable_used_tb": tb * 0.45, "usable_total_tb": tb * 0.8, "subscribed_total_tb": tb}})
 	})
 	// Per-device metrics: one device (on demand) or a range of device ids
@@ -1650,6 +1653,7 @@ func (e *Estate) pfESXiSDCs(idx int) []any {
 	for i, h := range e.PFESXi[idx] {
 		out = append(out, map[string]any{"id": PFESXiSDCID(idx, i), "name": h.Name, "sdcIp": fmt.Sprintf("10.3.%d.%d", idx, i+1),
 			"osType": "Esx", "mdmConnectionState": "Connected", "hostType": "SdcHost"})
+		out[len(out)-1].(map[string]any)["mdmConnectionState"] = e.simSDCState(idx, i) // faults_arrays.go
 	}
 	return out
 }

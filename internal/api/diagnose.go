@@ -941,6 +941,8 @@ func diagVerdict(d *Diagnosis) Verdict {
 		}
 		pmaxDeepFront(d, set)                       // director queues full, CPU not busy
 		pmaxDeepBack(d, resp, arraySlow, find, set) // back-end directors, compression, drives: before the pool
+		// SRP past 95%: writes wait for space (diagnose_arrays.go).
+		pmaxSRPFullVerdict(d, resp, arraySlow, find, set)
 		if it, c := find("pool", "Pool response", "bad"); it != nil {
 			set("pool", "pmax-pool", fmt.Sprintf("The array's back end is slow: pool response time %s", msText(c.Now)),
 				poolSlowText(it.Sub, c.Normal),

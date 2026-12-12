@@ -490,6 +490,8 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 	p.hostFabCases() // host and fabric depth (cases_hostfab.go), picked last
 	// Several causes at once, side effects and decoys (cases_combo.go), after all the rest.
 	p.comboCases(group, naCase)
+	// Array state (cases_arrays.go): a takeover, a full aggregate or SRP, an SDC cut off from the MDM.
+	p.arraysCases(pf, sdc, group, naCase)
 	p.fabPathCases() // timeout discards, path aborts, write data delay (cases_hostfab.go), after the combos so they keep their VMs
 	return p.flowHot
 }

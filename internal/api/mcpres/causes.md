@@ -15,6 +15,7 @@ normal array puts it in the fabric or the host.
 | `pmax-compression` | Back-end directors busy compressing and decompressing data | a group slow, back-end director bad and half or more of its requests compressed |
 | `pmax-be-director` | Back-end directors saturated: read misses and destaging wait | a group slow, back-end director bad (before the pool: more precise) |
 | `pmax-drives` | The drives answer slowly (failing drive, rebuild, full drives) | a group slow, a disk group's response time bad |
+| `pmax-srp-full` | The SRP is 95 % full or more: PowerMax allocates space while each new write waits (Dell KB 000190439); past the reserved capacity snapshots and XCOPY fail too | the group's writes slow, SRP space used (`sanset_powermax_srp_used_bytes / _capacity_bytes`) bad (warn 90 %); with several SRPs on the array the least full counts (the group's SRP is not in the topology); before the pool and write-pending rules, which it explains |
 | `pmax-pool` | Array back end (pool) slow | a group slow and the SRP bad |
 | `pmax-write-pending` | Array cache near its write-pending limit: writes held back | the group's writes slow, its reads normal, write pending bad |
 | `pmax-wp-limit` | The array hits its write-pending limit in bursts (the 15-minute % looks fine) | the group's writes slow, its reads normal, write-pending limit hits bad, write pending % not bad |
@@ -28,6 +29,7 @@ normal array puts it in the fabric or the host.
 | `pmax-group-load` | The group's own workload grew | the group slow with IOPS 1.8× normal |
 | `pmax-group` | The group alone is slow: snapshots, one hot LUN | the group slow and nothing else; adds "large I/O" when its average I/O is 64 KB or more |
 | `host-over-group` | The group is slow, but more of the VM's time is added before the array (guest, ESXi queue, fabric): host side named first, the group too | the group slow and the VM-minus-array gap bad and larger than the group's latency |
+| `pf-sdc-disconnected` | The VM's host's PowerFlex client (SDC) is disconnected from the MDM: it does I/O on its last map of the data, so after any SDS change (rebuild, rebalance, maintenance) I/O to moved data fails and is retried, and the next change can drop the datastore | VM slow, on a PowerFlex volume of that system, the host's SDC `mdmConnectionState` Disconnected (topology `pflex_sdcs.state`, hourly); first of the PowerFlex rules |
 | `pf-rebuild` | PowerFlex rebuilding after a failure | volume off normal, pool rebuild traffic bad |
 | `pf-degraded` | PowerFlex pool degraded, rebuild due | volume slow, unprotected data |
 | `pf-rebalance` | PowerFlex rebalancing | volume slow, rebalance traffic bad |
@@ -39,6 +41,8 @@ normal array puts it in the fabric or the host.
 | `vast-cluster` | The whole VAST cluster is slow (busy CNodes or DBoxes) | VAST volume slow and cluster write latency off normal |
 | `vast-volume` | VAST volume slow, cluster fine: view QoS or the NVMe/TCP network to the CNodes | VAST volume slow and nothing else |
 | `na-ems-space`, `na-ems-port`, `na-ems-lun`, `na-ems-aggregate`, `na-ems-disk` | ONTAP logged an EMS event on the LUN, its volume, aggregate or node: volume full, FC port or LIF down, LUN state change, aggregate fault, failed disk ([ems.md](ems.md)) | LUN slow, event error or worse, still active or cleared within the hour (checked before every other ONTAP rule) |
+| `na-takeover` | The LUN's node runs alone: its HA partner is taken over (or waits for giveback), or the LUN's own node is taken over and the partner serves it; one node carries both nodes' CPU, NVRAM and port load | LUN slow, the LUN's node or its partner (`node_labels{ha_partner}`) in state `taken_over`, `waiting_for_giveback` or `down`, or Harvest's `node_new_status` 0, in the last 20 min; before the inside-the-node rules, which it explains |
+| `na-aggr-full` | The aggregate is 90 % full or more: WAFL finds few free stripes, consistency points read before they write and run long, writes wait | LUN writes slow, `aggr_space_used / aggr_space_total` bad (warn 85 %), and writes wait in WAFL: top delay center suspend or disk, or back-to-back, deferred back-to-back or time in CPs warn, or the aggregate's headroom warn; top none, suspend, disk, data or nvlog; ahead of the CP, disk and aggregate headroom findings |
 | `na-fcp-port` | ONTAP FC target port out of command slots (queue full to the hosts) | LUN slow, port over its limit bad |
 | `na-misaligned` | Writes not aligned to 4 KB: read-modify-write | LUN slow, misaligned writes bad |
 | `na-fcp-link-errors` | Front end: the owning node's FC port has link errors (bad optic, cable or switch port); I/Os time out and are retried | LUN slow, port errors bad, no bad switch port on the path (the fabric rules name it), top delay center none, network or frontend |
