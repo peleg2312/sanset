@@ -27,6 +27,8 @@ type Check struct {
 	// "ocp" (an OpenShift cluster read), "pflex" (a PowerFlex system read).
 	sql   string
 	needs string
+	// run, when set, finds the rows in Go instead of sql (same row shape).
+	run func(w *writer, at string) [][3]string
 }
 
 // Checks lists every rule in display order.
@@ -154,6 +156,7 @@ GROUP BY m2.wwpn HAVING count(DISTINCT m.wwpn) > 64`},
     ' (' || (SELECT pp.array || ' ' || pp.port FROM pmax_ports pp WHERE pp.wwpn = l.wwpn LIMIT 1) || ')', ''),
   'wwpn:' || l.wwpn
 FROM fabric_logins l GROUP BY l.wwpn HAVING count(DISTINCT l.fabric) > 1`},
+	checkDupFLOGI, // same WWPN logged in on two ports of one fabric (checks_dupflogi.go)
 	{ID: "hba_speed_mismatch", Area: "hosts", Severity: "warn", needs: "fabric",
 		Title: "Host HBAs at different speeds",
 		Why:   "When one path runs slower than the other, round robin sends half the I/O down the slow one: the host gets the slow path's speed.",
@@ -314,6 +317,17 @@ func runChecks(w *writer, at string) {
 // findings runs one check and stores its rows.
 func (w *writer) findings(c Check, at string) {
 	if w.err != nil {
+		return
+	}
+	if c.run != nil {
+		got := c.run(w, at)
+		if w.err != nil {
+			w.err = fmt.Errorf("check %s: %w", c.ID, w.err)
+			return
+		}
+		for _, f := range got {
+			w.exec("INSERT OR IGNORE INTO check_findings(check_id, object, detail, refs, first_seen) VALUES(?,?,?,?,?)", c.ID, f[0], f[1], f[2], at)
+		}
 		return
 	}
 	rows, err := w.tx.QueryContext(w.ctx, w.checkSQL(c))

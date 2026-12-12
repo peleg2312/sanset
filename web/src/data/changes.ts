@@ -66,6 +66,7 @@ export const changeKinds: [string, string][] = [
   ["login", "Logins"], ["port", "Ports"], ["zone", "Zoning"], ["masking", "Masking"], ["sg", "Storage groups"], ["device", "Devices"],
   ["rdm", "RDMs"], ["datastore", "Datastores"], ["vm", "VMs"], ["host", "Hosts"], ["powerflex", "PowerFlex"], ["openshift", "OpenShift"],
   ["ucs", "UCS"], ["ems", "ONTAP events"], ["version", "Versions"], ["config", "Switch config"], ["problem", "Problems"], ["source", "Sources"],
+  ["portchannel", "Port-channels"],
 ];
 /** Where a change ref ("vm:vc/name", "lun:naa", "switch:x", ...) opens in the app, or "". */
 export function changeRefLink(ref: string): string {
