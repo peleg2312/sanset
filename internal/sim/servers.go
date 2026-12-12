@@ -1621,6 +1621,8 @@ func (e *Estate) powerFlexBase(idx int) http.Handler {
 					}
 					if lim, hot := e.PFQoSHot(idx, id); hot && s.Type == "Volume" && (p == "userDataReadBwc" || p == "userDataWriteBwc") {
 						n = int64(pfQoSHotIOPS(lim) * 5) // numSeconds 5
+					} else if s.Type == "Volume" && (p == "userDataReadBwc" || p == "userDataWriteBwc") {
+						n = int64(e.pfCoolIOPS(idx, id, float64(n)/5) * 5)
 					}
 					w := int64(8 + 400*noise(id, 0))
 					if reb && strings.Contains(p, "Latency") {
