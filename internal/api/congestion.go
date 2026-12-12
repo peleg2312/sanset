@@ -100,6 +100,7 @@ func blindCongestion(v *congestionResp) *congestionResp {
 	c.Ports = slices.Clone(v.Ports)
 	for i := range c.Ports {
 		c.Ports[i].Cause, c.Ports[i].Text = "", ""
+		c.Ports[i].Drainer = "" // the slow-drainer sentence is a verdict too (fidrain.go)
 	}
 	return &c
 }
