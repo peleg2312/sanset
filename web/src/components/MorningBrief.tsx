@@ -50,7 +50,7 @@ const brokeN = (b: Brief) => Math.max(b.BrokeN ?? 0, (b.Broke ?? []).filter((x) 
  */
 type BriefPart = [string, BriefItem[], string, Omit<Parameters<typeof Part>[0], "title" | "items" | "empty">?];
 
-function BriefGrid({ b }: { b: Brief }) {
+function BriefGrid({ b, full, onFull }: { b: Brief; full: boolean; onFull: () => void }) {
   const parts: BriefPart[] = [
     ["Slow storage", (b.Broke ?? []).slice(0, ROWS), "Nothing broke.", { time: "span", more: brokeN(b), link: "/#problems", linkText: "All open problems", two: true }],
     ["Stale sources", b.Stale ?? [], "Every source answered.", { time: "span", more: b.StaleN ?? b.Stale?.length, link: "/sources" }],
@@ -65,6 +65,14 @@ function BriefGrid({ b }: { b: Brief }) {
   // A part with a note (why the runway is not known) keeps its cell, so the note is not lost.
   const busy = parts.filter(([, items, , o]) => items.length > 0 || o?.note);
   const calm = parts.filter(([, items, empty, o]) => items.length === 0 && !o?.note && empty).map(([, , empty]) => empty);
+  // Calm (Dec 12, Gilad: "too much data"): one row of counts first; the item lists one click deeper.
+  if (!full) return (
+    <div className="br-counts">
+      {busy.map(([title, items, , o]) => <Link key={title} to={o?.link ?? "/report"}>{title} <b>{num(o?.more ?? items.length)}</b></Link>)}
+      <button type="button" className="linkish" onClick={onFull}>Show the lists</button>
+      <Link to="/report">Daily report</Link>
+    </div>
+  );
   return (
     <>
       {busy.length > 0 && <div className="br-grid">{busy.map(([title, items, empty, o]) => <Part key={title} title={title} items={items.slice(0, ROWS)} empty={empty} more={o?.more ?? items.length} {...o} />)}</div>}
@@ -82,13 +90,18 @@ export function headline(text: string, open?: number): string {
   if (open == null) return text;
   // Home's verdict right above already says how many problems are open: the brief line says only what is new.
   const rest = text.replace(/^[\d,]+ problems? open now[.,]?\s*/, "").replace(/^Quiet night: nothing broke\.\s*/, open ? "" : "Nothing broke overnight. ").trim();
-  return rest || (open ? "Nothing new since yesterday." : "Nothing broke overnight.");
+  if (!rest) return open ? "Nothing new since yesterday." : "Nothing broke overnight.";
+  // Two things at most on the line (Dec 12): the rest is one click away. "N root causes open now" repeats the verdict.
+  const said = rest.split(/(?<=\.)\s+/).filter((x) => !/open now\.?$/.test(x));
+  if (!said.length) return "Nothing new since yesterday.";
+  return said.length > 2 ? `${said.slice(0, 2).join(" ")} And ${said.length - 2} more.` : said.join(" ");
 }
 
 /** "Since yesterday": the morning brief, one line in Home's status band; opens to the full brief (remembered).
  * open: Home's count of open problems, said in the headline in place of the brief's own storage-only count. */
 export function MorningBrief({ open: openN }: { open?: number }) {
   const [open, setOpen] = useState(() => localStorage.getItem(KEY) === "1");
+  const [full, setFull] = useState(false);
   const q = useQuery({ queryKey: ["brief", 12], queryFn: ({ signal }) => api<Brief>("/api/brief?hours=12", signal), retry: false, refetchInterval: 300_000 });
   const b = q.data;
   const bad = b ? b.Todo.some((t) => t.Level === "crit") : false;
@@ -108,7 +121,7 @@ export function MorningBrief({ open: openN }: { open?: number }) {
             <h3>To do today</h3>
             <ol>{b.Todo.map((it, i) => <li key={i} className={it.Level}>{it.Link ? <Link to={it.Link}>{serialsShort(it.Text)}</Link> : serialsShort(it.Text)}</li>)}</ol>
           </div>
-          <BriefGrid b={b} />
+          <BriefGrid b={b} full={full} onFull={() => setFull(true)} />
           {(b.Muted ?? 0) > 0 && <p className="note br-pad">{num(b.Muted!)} problem{b.Muted === 1 ? "" : "s"} in maintenance or snoozed, not counted. <Link to="/checks">Windows</Link></p>}
           {b.Notes && b.Notes.length > 0 && <p className="note br-pad">Not read: {b.Notes.join("; ")}</p>}
         </div>

@@ -31,7 +31,40 @@ function ownerLine(d: PathLatency): string {
   return `${split}. Normal.`;
 }
 
+/** One VM's or host's paths, each read left to right as HBA → switch port → array port (Dec 12, Gilad: a clear
+ *  layout, full HBA details, colour only on the problem parts). The estate-wide Paths page keeps the wide table. */
+function PathChain({ rows }: { rows: PathLat[] }) {
+  return (
+    <table className="pl-table pl-chain">
+      <thead><tr><th>HBA</th><th aria-hidden="true" /><th>Switch port</th><th aria-hidden="true" /><th>Array port</th>
+        <th className="n" title="Exchange completion time: command to status">Total</th><th className="n" title="Data access latency: the array's part">In array</th><th className="n" title="Transfer, fabric and host side">On path</th><th className="n">IOPS</th><th /></tr></thead>
+      <tbody>
+        {rows.map((p) => {
+          const bad = p.Imbalanced || p.Verdict === "path";
+          const [vt, tone] = p.Imbalanced ? ["Slower than its other paths", "crit"] : verdict[p.Verdict] ?? [p.Verdict, "info"];
+          const ip = p.Initiator, tp = p.Target;
+          return (
+            <tr key={`${p.Fabric}|${ip.FCID}|${tp.FCID}`} className={bad ? "crit" : ""} title={`VSAN ${p.VSAN}; read ${ms(p.ReadMs)}, write ${ms(p.WriteMs)}${p.ErrorsPerMin ? `; ${n1(p.ErrorsPerMin)} errors a minute` : ""}`}>
+              <td><span className={`pl-fab ${p.Fabric === "B" ? "lane-b" : "lane-a"}`}>{p.Fabric}</span> <span className="mono pl-wwpn">{ip.WWPN}</span>{ip.Host ? <small className="muted"> {ip.Host.split(".")[0]}</small> : null}</td>
+              <td className="pl-arr" aria-hidden="true">→</td>
+              <td className="mono">{ip.Switch || p.Switch} {ip.Port}</td>
+              <td className="pl-arr" aria-hidden="true">→</td>
+              <td className="mono" title={tp.WWPN}>{tp.FEPort ? `${tp.Array} ${tp.FEPort}` : short(tp.WWPN)}{tp.Port ? <small className="muted"> via {tp.Switch} {tp.Port}</small> : null}</td>
+              <td className="n"><b>{ms(p.ECTMs)}</b></td>
+              <td className="n">{ms(p.DALMs)}</td>
+              <td className={`n${bad ? " pl-hot" : ""}`}>{ms(p.PathMs)}</td>
+              <td className="n">{n1(p.IOPS)}</td>
+              <td>{bad ? <span className={`tag ${tone}`}>{vt}</span> : <span className="muted">{p.Verdict === "array" ? "in the array" : vt}</span>}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
 export function PathRows({ rows, showHost }: { rows: PathLat[]; showHost?: boolean }) {
+  if (!showHost) return <PathChain rows={rows} />;
   return (
     <table className="pl-table">
       <thead><tr>
@@ -115,11 +148,11 @@ export function PathLatencyBlock(p: { vm?: string; host?: string; lun?: string; 
         <b>Per-path latency</b> ({d.Window}, SAN Analytics): {why ?? ownerLine(d)}
         {d.Note && d.ECTMs != null && !why ? <span className="muted"> {d.Note}</span> : null}
         {d.Errors?.length ? <span className="muted"> ({d.Errors.join("; ")})</span> : null}{" "}
-        {rows.length > 0 && <button type="button" className="link" aria-expanded={show} onClick={() => setOpen(!show)}>{show ? "hide paths" : `show ${rows.length} paths`}</button>}
+        {rows.length > 0 && <button type="button" className="btn xs pl-tog" aria-expanded={show} onClick={() => setOpen(!show)}>{show ? "Hide paths" : `Show ${rows.length} paths`}</button>}
       </div>
       {show && rows.length > 0 && <PathRows rows={rows} />}
       {show && (d.LUNs?.length ?? 0) > 0 && (
-        <p className="note pl-luns">Slowest LUNs on these paths: {d.LUNs!.slice(0, 8).map((l) => `LUN ${l.LUN} via ${l.Array || short(l.TargetWWPN)} ${ms(l.ECTMs)}`).join(", ")}</p>
+        <p className="note pl-luns">Slowest LUNs on these paths: {d.LUNs!.filter((l, i, a) => a.findIndex((x) => x.LUN === l.LUN && (x.Array || x.TargetWWPN) === (l.Array || l.TargetWWPN)) === i).slice(0, 5).map((l) => `LUN ${l.LUN} on ${l.Array || short(l.TargetWWPN)} ${ms(l.ECTMs)}`).join(", ")}</p>
       )}
     </section>
   );

@@ -6,7 +6,6 @@ import { Fragment, useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, enc, num, type FabricMapResp, type MapFILink, type MapLink, type MapSwitch } from "../api";
-import { fiHrefIn } from "../links";
 import { Failed, Loading } from "../components/Status";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
@@ -18,6 +17,7 @@ import { waitPct } from "./CongestionPage";
 import { Answer, type Tone } from "../components/Answer";
 import { Term } from "../components/Term";
 import { glossary } from "../glossary";
+import { fabricQ } from "../queries";
 
 // Fabric map (NDFC SAN "Topology"): every switch and ISL per site and fabric,
 // each ISL coloured by its state and load (docs/fabric-map.md). Read-only.
@@ -135,38 +135,6 @@ function GroupMap({ g, sel, pick, utilShown }: { g: Group; sel: string; pick: (k
   );
 }
 
-/** Each switch of a group with the FIs whose uplinks land on it (audit F137): at a site with no ISLs, this is the
- *  fabric. Each chip is one FI's port-channel (or uplink port): links up of all, busy, coloured by its state. */
-function FIUplinks({ g, utilShown }: { g: Group; utilShown: boolean }) {
-  if (!g.fis.length) return null;
-  return (
-    <div className="fm-fis" aria-label={`UCS FI uplinks into fabric ${g.fabric}${g.site ? ` at ${g.site}` : ""}`}>
-      {g.switches.map((s) => {
-        const mine = g.fis.filter((f) => f.Switch === s.Name).sort((a, b) => a.FI.localeCompare(b.FI, undefined, { numeric: true }));
-        if (!mine.length) return null;
-        return (
-          <div key={s.Name} className="fm-fis-row">
-            <Link className="fm-fis-sw mono" to={`/fabric/${enc(s.Name)}?tab=connected&grp=fi`}>{s.Name}</Link>
-            <span className="fm-fis-list">
-              {mine.map((f) => {
-                const title = `${f.FI} → ${f.Switch} ${f.Port}${f.Speed ? ` · ${f.Speed}` : ""} · ${f.LinksUp} of ${f.Links} uplinks up${utilShown ? ` · busy ${pct(f.Util)} · Rx ${rate(f.RxBps)} · Tx ${rate(f.TxBps)}` : ""}${f.Why ? ` · ${f.Why}` : ""}`;
-                return (
-                  <span key={`${f.FI}/${f.Port}`} className={`fm-fi lv-${f.Level}`} title={title}>
-                    <Link to={fiHrefIn(f.FI) || "/fabric/fi"}>{f.FI}</Link>
-                    <Link className="mono note" to={`/fabric/${enc(f.Switch)}?port=${enc(f.Port)}`}>{f.Port.replace(/^port-channel/, "PC")}</Link>
-                    <span className={f.LinksUp < f.Links ? "warn" : "note"}>{f.LinksUp}/{f.Links}</span>
-                    {utilShown && <b>{pct(f.Util)}</b>}
-                  </span>
-                );
-              })}
-            </span>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
 function LinkCard({ l, d, close }: { l: MapLink; d: FabricMapResp; close: () => void }) {
   const end = (sw: string, port: string, state: string) => (
     <div><small>{sw}</small><b><Link className="mono" to={`/fabric/${enc(sw)}?tab=isls&port=${enc(port)}`}>{port}</Link>{state && !/^up|trunking/i.test(state) && <span className="tag crit" style={{ marginLeft: 6 }}>{state}</span>}</b></div>
@@ -222,6 +190,7 @@ function MapAnswer({ d, probs, faults }: { d: FabricMapResp; probs: MapLink[]; f
 export function FabricMapPage() {
   const [u, set] = useUrlState({ isl: "", show: "", sort: "-busy" });
   const q = useQuery({ queryKey: ["fabric-map"], queryFn: ({ signal }) => api<FabricMapResp>("/api/fabric/map", signal), refetchInterval: 60_000 });
+  const fq = useQuery(fabricQ()); // UCS FIs: Gilad's MDS have no ISLs, their port-channels are uplinks to the FIs
   const d = q.data;
   const { sites } = useSite();
   const siteOrder = useMemo(() => sites.map((x) => x.Name), [sites]);
@@ -268,13 +237,24 @@ export function FabricMapPage() {
             <div className="ph"><h2><span className={g.fabric === "B" ? "lane-b" : "lane-a"}>Fabric {g.fabric}</span>{g.site && <span className="note"> · {g.site}</span>}</h2>
               <span className="note">{plural(g.switches.length, "switch", "switches")} · {plural(g.links.length, "ISL")}{g.links.some((l) => l.Level !== "ok") ? ` · ${num(g.links.filter((l) => l.Level !== "ok").length)} to look at` : ""}{g.fis.length ? ` · ${plural(new Set(g.fis.map((f) => f.FI)).size, "UCS FI")}` : ""}</span></div>
             {g.switches.length > 0 && <GroupMap g={g} sel={u.isl} pick={(k) => set({ isl: k })} utilShown={d.Metrics} />}
-            {g.links.length === 0 && <p className="note pad">{g.switches.length > 1 ? (g.fis.length ? "No ISLs between these switches: each FI is port-channelled to one switch (below)." : "No ISL read between these switches yet.") : "One switch: no ISLs inside this fabric."}</p>}
-            <FIUplinks g={g} utilShown={d.Metrics} />
+            {(() => {
+              const fis = (fq.data?.FIs ?? []).filter((f) => f.Side === g.fabric && (!g.site || (f.Site ?? "") === g.site));
+              if (!fis.length) return g.links.length === 0 && <p className="note pad">{g.switches.length > 1 ? "No ISL read between these switches yet." : "One switch: no ISLs inside this fabric."}</p>;
+              return (
+                <div className="fm-fis">
+                  <small>Uplinks to UCS fabric interconnects</small>
+                  <ul>{fis.map((f) => {
+                    const down = f.Uplinks - f.UplinksUp;
+                    return <li key={`${f.Domain}/${f.Side}`}><Link to={`/fabric/fi/${enc(f.Domain)}/${enc(f.Side)}`} title={`${f.Domain} FI-${f.Side}: ${f.UplinksUp} of ${f.Uplinks} uplinks up`}>{down > 0 && <span className="fz-sdot crit" aria-hidden="true" />}{f.Domain} <b>{f.UplinksUp}/{f.Uplinks}</b></Link></li>;
+                  })}</ul>
+                </div>
+              );
+            })()}
           </section>
         ))}
       </div>
 
-      <section className="pn" aria-labelledby="h-isls">
+      {(d.Links.length > 0 || d.Unmatched.length > 0) && <section className="pn" aria-labelledby="h-isls">
         <div className="ph"><h2 id="h-isls"><Term k="isl">ISLs</Term><span className="count">{num(rows.length)}</span></h2>
           <Chips label="Show" value={u.show} onChange={(v) => set({ show: v })} options={[{ value: "problems", label: "To look at", count: probs.length }]} /></div>
         {rows.length === 0 ? <p className="note pad">{u.show && d.Links.length ? "Every ISL is fine." : unreadIsl ? `No ISL read yet: ${num(unreadIsl)} ISL${unreadIsl === 1 ? "" : "s"} below, far end not read.` : d.Unmatched.length ? "No ISL with both ends read." : "No ISL ports: the switches link to UCS FIs, hosts and arrays only."}</p> : (
@@ -306,7 +286,7 @@ export function FabricMapPage() {
             </table>
           </div>
         )}
-      </section>
+      </section>}
 
       {d.Unmatched.length > 0 && (
         <section className="pn" aria-labelledby="h-unm">

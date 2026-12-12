@@ -37,7 +37,7 @@ Per source (Settings > Sources shows them; grey numbers are defaults; each sourc
 | UCS Central | 1 | 2 | UCS Manager: 32 web sessions per user; always log out |
 | kuparashit API | 1 | 1 | ours |
 | ONTAP REST (`ontap-rest`) | 1 | 4 | NetApp: the REST API shares the cluster management LIF with System Manager and Harvest; ONTAP answers 429/503 when busy (slow-down applies); `max_records` 1000, `return_timeout` 120 |
-| vCenter (direct) | 3 (one login, reused); 2 QueryPerf at once | 5 | VMware: `vpxd.stats.maxQueryMetrics` (default 256, -1 = unlimited) limits database (historical) queries; SANset asks real-time only, in batches of up to 500 entities / 8,000 metric ids (halved for the process after a call slower than 20 s), and drops to that limit if vCenter ever refuses a batch for its size; one session, never a login per call; gzip answers |
+| vCenter (direct) | 3 (one login, reused); 1 QueryPerf at a time | 5 | VMware: `vpxd.stats.maxQueryMetrics` (default 256, -1 = unlimited) limits database (historical) queries; SANset asks real-time only, in batches of up to 500 entities / 8,000 metric ids, one at a time (halved for the process after a call slower than 10 s or one that fails; a failed batch is split and re-asked, at most 8 a cycle); full inventory re-read weekly, and drops to that limit if vCenter ever refuses a batch for its size; one session, never a login per call; gzip answers |
 
 On top of the per-source caps:
 

@@ -54,3 +54,11 @@
 .top .theme-pick { display: flex; align-items: center; }
 .top .theme-pick .sel { height: 30px; min-width: 0; font-size: 13px; background: rgba(255, 255, 255, 0.12); color: #fff; border-color: rgba(255, 255, 255, 0.28); }
 .top .theme-pick .sel option { color: var(--ink, #1e1b2e); background: var(--panel, #fff); }
+/* Hand-set dark fixes (Dec 12). SVG text paints with fill, and the build's dark twins read "fill" as a shape and
+   give it the dark fill token: switch names on the fabric map went dark on dark. Text stays light here. */
+:root[data-theme="dark"] .fm-name { fill: var(--ink); }
+:root[data-theme="dark"] .fm-sub { fill: var(--muted); }
+:root[data-theme="dark"] .fm-tag text { fill: var(--ink-2); }
+:root[data-theme="dark"] .fm-node rect { fill: #211e2d; }
+/* The problems pill's dot: white on the red pill, not a dark hole. */
+:root[data-theme="dark"] .alerts:not(.calm)::before { background: #fff; box-shadow: 0 0 0 3px rgba(255,255,255,.25); }
