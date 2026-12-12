@@ -1,5 +1,5 @@
 import { PageTabs } from "../components/PageTabs";
-import { fiQ, hostPortsQ, hostQ } from "../queries";
+import { fiQ, hostAriaQ, hostPortsQ, hostQ } from "../queries";
 import { NvmePaths } from "../components/NvmePaths";
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
@@ -24,6 +24,7 @@ import { PathLatencyBlock } from "../components/PathLatency";
 import { Term } from "../components/Term";
 import { HostAnswer, hostStops } from "./HostAnswer";
 import { HostPathsCard } from "./HostPaths";
+import { BladeLinksCard } from "./HostBlade";
 import { PathIOCard } from "../components/PathIO";
 import { HostVMs } from "./HostVMs";
 import { congestionCauseText, objLink } from "../api";
@@ -146,6 +147,7 @@ function HostPageNow() {
   const fiqs = useQueries({ queries: fiKeys.map((k) => { const [dom, side] = k.split("\u0000"); return fiQ(dom, side); }) });
   const fiOf = (h: HBAHop) => fiqs[fiKeys.indexOf(`${h.UCSDomain}\u0000${h.FISide}`)]?.data;
   const tq = useQuery({ ...hostPortsQ(vc, name), enabled: !!q.data?.VMList?.length });
+  const aria = useQuery({ ...hostAriaQ(vc, name), enabled: !!q.data }); // HBA balance and host CPU for the answer (same cache as the Paths tab)
   if (q.isPending) return <HostSkeleton name={name} />;
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
@@ -232,12 +234,13 @@ function HostPageNow() {
       <StaleNote types={["mds"]} switches={hops.map((h) => h.Switch).filter(Boolean)} />
       <HostAnswer name={d.Name} known={knownFabric} hbas={hops.length} working={working.length} fabrics={[...fabrics].sort()} lost={lost}
         unknown={unknownHBAs.length} unknownWhy={unknownHBAs[0]?.hop.LoginUnknown ?? ""} blind={blind} used={d.UsedLUNs} luns={d.LUNs} vms={vms.length} fcVMs={fcVMs} broken={broken.map((x) => x.short)}
-        ports={states.filter((x) => x.hop.Switch).map((x) => portHealth(x.hop, oq.data, cq.data, fq.data))} portsRead={!!(oq.data && cq.data)} issues={issues.length} />
+        ports={states.filter((x) => x.hop.Switch).map((x) => portHealth(x.hop, oq.data, cq.data, fq.data))} portsRead={!!(oq.data && cq.data)} issues={issues.length}
+        hbaLoad={aria.data?.HBAImbalance} cpu={aria.data?.CPUUsage} cpuNormal={aria.data?.CPUUsageNormal} />
       <PathStrip label="This host's storage path, simply" stops={hostStops(d.Name, d.FI, hops.map((h) => ({ fabric: h.Fabric, ok: hbaState(h).ok, sw: h.Switch, unknown: hbaState(h).unknown })), arrays.map((a) => ({ name: a.Name, label: arrayName(a), luns: a.LUNs, platform: a.Platform })), blind)} />
       <HostPerf vc={d.VC} name={d.Name} />
       <PageTabs label="About this host" first={broken.length || blind ? "paths" : "vms"} tabs={[
         { key: "vms", label: "VMs and datastores", ids: ["h-vms"], node: <>
-          <HostVMs vc={d.VC} vms={vms} />
+          <HostVMs vc={d.VC} host={d.Name} vms={vms} />
         <section className="pn" aria-labelledby="h-vms">
           <div className="ph"><h2 id="h-vms">Datastores of its VMs</h2><span className="note">its VMs grouped by datastore</span></div>
           <div className="scroll">
@@ -312,6 +315,7 @@ function HostPageNow() {
             </div>
           )}
         </section>
+      <BladeLinksCard vc={d.VC} name={d.Name} enabled={(d.Fabric ?? []).some((f) => f.UCSDomain && f.Server)} />
       <TargetPorts ports={tq.data?.Ports} notes={tq.data?.Notes} />
       <PathLatencyBlock host={`${d.VC}/${d.Name}`} />
       <HostPathsCard vc={d.VC} name={d.Name} />

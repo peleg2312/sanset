@@ -185,6 +185,10 @@ type TopPort struct {
 	Util, UtilPeak               float64 // 0-1, average and peak; 0 when the speed is unknown
 	TxWaitPct                    float64 // % of the window the port waited for credits
 	CRC                          float64 // CRC errors in the window
+	// Member: the port-channel this port is a member of ("" when none). A
+	// member has no login of its own: what it connects to is its channel's
+	// (Link, Kind, FI, Hosts copied from it; UX audit F132).
+	Member string `json:",omitempty"`
 }
 
 type topSet struct {
@@ -205,8 +209,13 @@ type TopPortsResp struct {
 	// PortsRead: ports with any traffic number in the window (all kinds, fabrics, sites). 0 means
 	// nothing was read from the switches yet: "not read", not "no busy port".
 	PortsRead int
-	Errors    []string
-	At        time.Time
+	// SwitchPorts is the fabric pages' one port universe (UX audit F136): the
+	// physical ports of the polled switches (port-channels left out), as on
+	// /fabric, the switch page and Switch inventory, with the site and fabric
+	// filters. Channels: rows of Total that are port-channels, not ports.
+	SwitchPorts, Channels int
+	Errors                []string
+	At                    time.Time
 }
 
 var topWindows = map[string]time.Duration{"1h": time.Hour, "24h": 24 * time.Hour}
@@ -307,7 +316,35 @@ func (s *Server) loadTopPorts(ctx context.Context, t *topology.Snapshot, win str
 		return nil, errs[0]
 	}
 	out.Ports = topRows(pi.ports, pi.extra, vals, topWindows[win])
+	if pcs, err := t.PortChannels(ctx); err == nil {
+		topMembers(out.Ports, pcs.MemberOf)
+	}
 	return out, nil
+}
+
+// topMembers marks each port-channel member with its channel and gives it
+// what the channel connects to (an FI, an ISL), so a busy FI uplink member
+// does not read "nothing logged in". Pure, for tests.
+func topMembers(ports []TopPort, memberOf map[string]string) {
+	at := make(map[string]int, len(ports))
+	for i, p := range ports {
+		at[p.Switch+"/"+p.Port] = i
+	}
+	for i := range ports {
+		p := &ports[i]
+		pc := memberOf[p.Switch+"/"+p.Port]
+		if pc == "" {
+			continue
+		}
+		p.Member = pc
+		if j, ok := at[p.Switch+"/"+pc]; ok && p.Host == "" && p.Array == "" {
+			c := ports[j]
+			p.Link, p.Kind, p.FI, p.Hosts = c.Link, c.Kind, c.FI, c.Hosts
+			if p.Attached == "" || strings.HasPrefix(p.Attached, "UCS FI ") {
+				p.Attached = c.Attached
+			}
+		}
+	}
 }
 
 // topKind maps the congestion page's port kind onto the top ports chips:
@@ -383,7 +420,13 @@ func topView(set *topSet, by, kind, win, fabric, q, site string, swSite map[stri
 	ql := strings.ToLower(q)
 	var rows []TopPort
 	for _, p := range set.Ports {
-		if site != "" && swSite[p.Switch] != site || fabric != "" && p.Fabric != fabric || topScore(p, by) <= 0 {
+		if site != "" && swSite[p.Switch] != site || fabric != "" && p.Fabric != fabric {
+			continue
+		}
+		if !isPortChannel(p.Port) {
+			out.SwitchPorts++
+		}
+		if topScore(p, by) <= 0 {
 			continue
 		}
 		if ql != "" && !strings.Contains(strings.ToLower(p.Switch+" "+p.Port+" "+p.Attached+" "+p.Host+" "+p.WWPN+" "+p.FI), ql) {
@@ -395,6 +438,9 @@ func topView(set *topSet, by, kind, win, fabric, q, site string, swSite map[stri
 		}
 		if kind == "all" || p.Kind == kind {
 			rows = append(rows, p)
+			if isPortChannel(p.Port) {
+				out.Channels++
+			}
 		}
 	}
 	sort.Slice(rows, func(i, j int) bool {
@@ -417,3 +463,6 @@ func topView(set *topSet, by, kind, win, fabric, q, site string, swSite map[stri
 	out.Ports = append(out.Ports, rows...)
 	return out
 }
+
+// isPortChannel: a logical port-channel interface, not a physical port.
+func isPortChannel(port string) bool { return strings.HasPrefix(strings.ToLower(port), "port-channel") }

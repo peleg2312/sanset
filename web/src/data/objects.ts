@@ -19,14 +19,18 @@ export type ObjCapacity = {
 };
 export type ObjCol = { Key: string; Label: string; Unit?: string; Title?: string; Agg?: "sum" | "max" | "none" };
 export type ObjCell = { Text?: string; Num?: number | null; Href?: string; Tone?: string; Hint?: string };
-export type ObjRow = { Cells: ObjCell[]; Tone?: string };
+export type ObjRow = { Cells: ObjCell[]; Tone?: string;
+  /** Rows nested under this one (a NetApp FC port's LIFs), drawn indented below it. */
+  Sub?: ObjRow[] };
 export type ObjTable = { Key: string; Title: string; Note?: string; Cols: ObjCol[]; Rows: ObjRow[] | null; Total: number; Open: boolean; More?: string; Tab?: string; Totals?: ObjCell[] };
 /** A line per member (LUN, volume, device, port, VM) of one metric (internal/api/obj_members.go). */
 export type ObjSeriesLine = { Name: string; Href?: string; Points: [number, number][]; Now: number; Avg: number; Peak: number };
 export type ObjSeriesSet = { Key: string; Title: string; Unit: string; Tab?: string; Note?: string; Lines: ObjSeriesLine[] | null; Others?: number };
 export type ObjPageResp = {
   Kind: string; KindLabel: string; Concept?: string; ConceptOf?: string; Name: string; Sub?: string; Up?: ObjLink[]; Verdict: ObjVerdict;
-  Facts?: ObjFact[]; Metrics?: ObjMetric[]; Problems?: ObjLine[]; Tables?: ObjTable[]; Actions?: ObjLink[]; Notes?: string[]; Series?: ObjSeriesSet[]; Range: string;
+  Facts?: ObjFact[]; Metrics?: ObjMetric[]; Problems?: ObjLine[]; Tables?: ObjTable[]; Actions?: ObjLink[]; Notes?: string[]; Series?: ObjSeriesSet[];
+  /** The range read ("6h0m0s"), or "fixed": the page reads fixed windows whatever the range (no range picker). */
+  Range: string;
   Capacity?: ObjCapacity;
   /** Its numbers come from a source past its stale limit (its array's Unisphere, its PowerFlex gateway). */
   Stale?: { Type: string; Source: string; Object: string; AgeSeconds?: number | null; Note: string; Reason?: string };

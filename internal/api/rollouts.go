@@ -149,6 +149,17 @@ func (s *Server) rolloutMetricEvents(ctx context.Context, t *topology.Snapshot, 
 	qs := []q{
 		{badchange.KindPath, "max by (instance, port) (changes(sanset_mds_port_up[1h])) > 0", port,
 			func(v float64) int { return int(math.Ceil(v / 2)) }}, // a flap is down and up
+		// ESXi's own active path count (Aria): a host link that drops and comes
+		// back changes it, also where the host has no switch port of its own
+		// (UCS vHBAs log in through the FI's port-channel, NPV).
+		{badchange.KindPath, "max by (vc, host) (changes(sanset_esx_paths_active[1h])) > 0",
+			func(l map[string]string) []string {
+				if l["host"] == "" {
+					return nil
+				}
+				return []string{"host:" + l["vc"] + "/" + l["host"]}
+			},
+			func(v float64) int { return int(math.Ceil(v / 2)) }},
 		{badchange.KindPort, "max by (instance, port) (" + counterInc("sanset_mds_port_crc_errors_total", "", "1h") + ") > 0", port, one},
 		{badchange.KindDrain, "max by (instance, port) (" + counterInc("sanset_mds_port_credit_loss_total", "", "1h") + ") > 0", port, one},
 		{badchange.KindLatency, fmt.Sprintf("max by (vc, vm) (max_over_time(sanset_vm_write_latency_ms[1h])) > %d", rolloutLatencyMs),

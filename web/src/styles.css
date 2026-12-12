@@ -335,6 +335,7 @@ a.tm.crit:hover { box-shadow: inset 3px 0 0 var(--critical), inset 0 0 0 2px var
 .pc { display: inline-flex; align-items: center; justify-content: center; width: 19px; height: 20px; border-radius: 3px; font-size: 10px; color: var(--ink-2); background: #ebe6ee; }
 .pc.busy { background: #f5dfb7; }
 .pc.drain { background: #e8a25c; color: var(--ink); }
+.pc.look { background: #fff; box-shadow: inset 0 0 0 1.5px var(--critical); color: var(--critical); }
 .pc.errors { background: var(--critical); color: #fff; }
 .pc.down { background: var(--ink); color: #fff; }
 .pc.nozone { background: #fff; box-shadow: inset 0 0 0 2px var(--warning); }
@@ -990,6 +991,8 @@ main h1, main h2, main h3, main small, main p, main .note, main .empty { overflo
 /* Game days banner (components/GameBanner.tsx) */
 .gd-bar { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 14px; margin-bottom: 10px; border-radius: 8px; background: var(--critical); color: #fff; font-size: 14px; }
 .gd-bar .btn { color: var(--ink); }
+.gd-bar-time { padding: 2px 8px; border-radius: 6px; background: #ffffff26; font-variant-numeric: tabular-nums; font-size: 13px; }
+.gd-bar-refused { font-weight: 600; }
 .gd-labnote { margin: 0 0 10px; padding: 6px 10px; border-radius: 8px; background: #fbf0dc; color: var(--ink); font-size: 13px; }
 
 /* Why is it slow: where the time goes (diagnose_where.go). The part the verdict names is red, the rest muted by place. */

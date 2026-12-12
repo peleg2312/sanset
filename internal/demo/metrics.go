@@ -1,6 +1,7 @@
 package demo
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -51,6 +52,17 @@ type Metrics struct {
 
 	pfVolsOnce sync.Once
 	pfVolsBy   map[string][]PFVolInfo // system/pool -> its OpenShift volumes (pfVolsOf)
+
+	pcOnce    sync.Once
+	pcMembers map[string][]PortInfo // switch/port-channel -> its member ports (pcMembersOf)
+
+	vmLoadOnce sync.Once
+	devVMs     map[string][]vmShare // array/device -> the VMs on it (vmLoad.go)
+	groupVMs   map[string][]vmShare // array/storage group -> the VMs on its devices
+
+	hostOnce sync.Once
+	hostVMs  map[string][]VMInfo // vc/host -> its VMs on FC (vmload.go)
+	flowHBA  map[string]hbaRef   // initiator FCID -> its HBA
 }
 
 type gen struct {
@@ -125,8 +137,78 @@ func (m *Metrics) QueryRange(_ context.Context, q string, start, end time.Time, 
 
 var reMinOffset = regexp.MustCompile(` offset (\d+)s\b`)
 
-// query is the answer to one range query: the matching series and their points.
+// query is the answer to one range query. A query wrapped whole in sum(...)
+// or max(...) is answered as one series, as VictoriaMetrics answers it: the
+// matching series folded per time (each point at the 4 decimals the answer
+// carries first, so the fold is what a caller adding up the series got).
+// Before, every matching series went out (10 MB of JSON for the sum of an
+// aggregate's 1,100 volumes) and the API folded them.
 func (m *Metrics) query(q string, start, end float64, step time.Duration) []metrics.Series {
+	ser := m.queryRaw(q, start, end, step)
+	op := outerAgg(q)
+	if op == "" || len(ser) == 0 || (op == "max" && len(ser) == 1) {
+		return ser
+	}
+	by := map[float64]float64{}
+	for _, x := range ser {
+		for _, p := range x.Points {
+			v, _ := strconv.ParseFloat(strconv.FormatFloat(p[1], 'f', 4, 64), 64)
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				continue
+			}
+			if old, ok := by[p[0]]; !ok {
+				by[p[0]] = v
+			} else if op == "sum" {
+				by[p[0]] = old + v
+			} else if v > old {
+				by[p[0]] = v
+			}
+		}
+	}
+	out := metrics.Series{Labels: map[string]string{}, Points: make([][2]float64, 0, len(by))}
+	for t, v := range by {
+		out.Points = append(out.Points, [2]float64{t, v})
+	}
+	sort.Slice(out.Points, func(i, j int) bool { return out.Points[i][0] < out.Points[j][0] })
+	return []metrics.Series{out}
+}
+
+// outerAgg is "sum" or "max" when q is one sum(...) or max(...) around all of it.
+func outerAgg(q string) string {
+	var op string
+	switch {
+	case strings.HasPrefix(q, "sum("):
+		op = "sum"
+	case strings.HasPrefix(q, "max("):
+		op = "max"
+	default:
+		return ""
+	}
+	depth := 0
+	for i := 3; i < len(q); i++ {
+		switch q[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				if i != len(q)-1 {
+					return ""
+				}
+				return op
+			}
+		case '"': // a quoted label value may hold parentheses
+			for i++; i < len(q) && q[i] != '"'; i++ {
+				if q[i] == '\\' {
+					i++
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func (m *Metrics) queryRaw(q string, start, end float64, step time.Duration) []metrics.Series {
 	if lat, rate, ok := weightedParts(q); ok {
 		return m.weighted(lat, rate, start, end, step) // a rate-weighted latency (weighted.go)
 	}
@@ -154,6 +236,9 @@ func (m *Metrics) query(q string, start, end float64, step time.Duration) []metr
 	name := reName.FindString(q)
 	if name == "" {
 		name = naDeepName(q) // node_cpu_*, wafl_* (cases_ontap_deep.go)
+	}
+	if name == "" {
+		name = gdDataName(q) // disk_*, fc_lif_labels (gddata.go)
 	}
 	if ser, ok := m.slowDrainHistory(name, q, start, end, step); ok {
 		return ser // slow-drain protection's 30-day reads (slowdrain.go)
@@ -459,6 +544,9 @@ func (m *Metrics) series(name, q string) []gen {
 	if g, ok := m.ucsSeries(name, q); ok { // UCS fabric interconnects (fi.go)
 		return g
 	}
+	if g, ok := m.gdDataSeries(name, q); ok { // game-day package D: host CPU, peer DQLEN, per-disk busy (gddata.go)
+		return g
+	}
 	if g, ok := m.esxSeries(name, q); ok { // ESXi hosts from Aria (esxhosts.go)
 		return g
 	}
@@ -708,45 +796,38 @@ func (m *Metrics) series(name, q string) []gen {
 	case "sanset_mds_port_utilization_ratio", "sanset_mds_port_crc_errors_total", "sanset_mds_port_up", "sanset_mds_port_txwait_total",
 		"sanset_mds_port_rxwait_total", "sanset_mds_port_tx_credit_zero_total", "sanset_mds_port_credit_loss_total", "sanset_mds_port_timeout_discards_total",
 		"sanset_mds_port_rx_bytes_per_second", "sanset_mds_port_tx_bytes_per_second":
+		members := m.pcMembersOf()
 		for _, p := range e.Ports {
 			p := p
+			ms := members[p.Switch+"/"+p.Port]
 			out = append(out, gen{labels: map[string]string{"instance": p.Switch, "fabric": p.Fabric, "port": p.Port}, counter: strings.HasSuffix(name, "_total"), f: func(t float64) float64 {
 				// TxWait above 10% is the demo's slow-drain incident; below it, a port near line rate all day.
 				tw := p.TxWait
 				if tw >= 0.1 {
 					tw *= m.ramp(t)
 				}
-				util := func() float64 {
-					u := p.Util * wobble(p.Switch+p.Port, t) * weekShape(t)
-					if p.Grow > 0 {
-						u *= 1 + (p.Grow-1)*m.ramp(t)
-					}
-					if p.Surge > 0 { // portnorms.go
-						u *= 1 + (p.Surge-1)*m.ramp(t)
-					}
-					if p.Daily {
-						u *= m.dailyBackup(t)
-					}
-					if p.Util >= 0.9 {
-						// The overloaded-port case must stay over the threshold at any hour,
-						// or the demo (and TestDemoDiagnosis) reads it as slow drain.
-						u = math.Max(u, p.Util-0.02)
-					}
-					return math.Min(0.99, u)
-				}
 				switch name {
 				case "sanset_mds_port_utilization_ratio":
-					return util()
+					if len(ms) > 0 { // a port-channel: its members' bytes over their line rate
+						tx, _ := pcBytes(ms, t, m)
+						if n := pcUp(ms); n > 0 {
+							return tx / (float64(n) * 3.2e9)
+						}
+						return 0
+					}
+					return portUtil(p, t, m)
 				case "sanset_mds_port_tx_bytes_per_second": // busy % is the busier direction of a 32G port (3.2 GB/s)
-					if p.Down {
-						return 0
+					if len(ms) > 0 {
+						tx, _ := pcBytes(ms, t, m)
+						return tx
 					}
-					return util() * 3.2e9
+					return portBytes(p, t, m, false)
 				case "sanset_mds_port_rx_bytes_per_second":
-					if p.Down {
-						return 0
+					if len(ms) > 0 {
+						_, rx := pcBytes(ms, t, m)
+						return rx
 					}
-					return util() * 3.2e9 * (0.35 + 0.3*frac(p.Switch+p.Port+"rx"))
+					return portBytes(p, t, m, true)
 				case "sanset_mds_port_crc_errors_total":
 					if t < 0 {
 						return 0
@@ -903,11 +984,11 @@ func (m *Metrics) series(name, q string) []gen {
 		// The OpenShift clusters' Trident FlexVols (100 GiB each): their aggregates
 		// too, or Capacity says Harvest gave no numbers for those clusters.
 		for _, n := range e.NANamespaces {
-			k := ag{n.Cluster, n.Cluster + "-01", "aggr1_01"}
+			k := ag{n.Cluster, n.Node(), n.Aggr()}
 			if _, ok := used[k]; !ok {
 				keys = append(keys, k)
 			}
-			used[k] += 100 << 30
+			used[k] += float64(cmp.Or(n.Size, 100<<30))
 		}
 		for i, k := range keys {
 			u, total := used[k], used[k]*(1.4+0.4*frac(k.aggr+k.cluster))
@@ -940,7 +1021,7 @@ func (m *Metrics) series(name, q string) []gen {
 				if ect {
 					return arr + fabric
 				}
-				ios := f.IOPS * wobble(f.Key+"i", t)
+				ios := m.flowIOPS(f, t) // its HBA's share (vmload.go)
 				read := strings.Contains(name, "read")
 				if read {
 					ios *= 0.6
@@ -970,6 +1051,12 @@ func (m *Metrics) series(name, q string) []gen {
 				l["version"] = SourceVersion(s.Type, s.Name)
 			}
 			out = append(out, gen{labels: l, f: func(t float64) float64 { return m.pull(s, name, t) }})
+		}
+		if name != "sanset_source_info" {
+			for _, s := range m.E.feedJobs() { // Harvest per ONTAP cluster, the kuparashit folder (sources_feeds.go)
+				s := s
+				out = append(out, gen{labels: map[string]string{"source": s.Type, "instance": s.Name}, f: func(t float64) float64 { return m.pull(s, name, t) }})
+			}
 		}
 	case "sanset_source_cert_expiry_timestamp":
 		// Every source on HTTPS; ucs-central's certificate ends in 20 days (docs/expiry.md).
@@ -1051,6 +1138,7 @@ func (m *Metrics) pull(s Source, name string, t float64) float64 {
 		"kuparashit": {14, 2600, 1, 600},
 		"powerflex":  {6, 1900, 2, 60},
 		"openshift":  {3, 3100, 4, 900},
+		"harvest":    {9, 2200, 0, 240},
 		"vcenter":    {8, 2900, 14, 25}, // docs/vcenter.md: 13-14 calls per vCenter per 5 min
 	}[s.Type]
 	switch name {
@@ -1199,9 +1287,9 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 				case "sanset_powerflex_pool_degraded_bytes":
 					return p.Deg * r * (1 << 30)
 				case "sanset_powerflex_pool_capacity_bytes":
-					return (100 + 200*frac(p.System+p.Name)) * (1 << 40)
+					return PFPoolUsableBytes(p.System, p.Name)
 				case "sanset_powerflex_pool_used_bytes":
-					return (0.4 + 0.4*frac(p.Name+p.System+"u")) * (100 + 200*frac(p.System+p.Name)) * (1 << 40)
+					return (0.4 + 0.4*frac(p.Name+p.System+"u")) * PFPoolUsableBytes(p.System, p.Name)
 				case "sanset_powerflex_pool_write_iops", "sanset_powerflex_pool_read_iops":
 					// The pool's user I/O is its volumes' (primaryRead/WriteBwc):
 					// the pool, system and array totals then agree.
@@ -1234,7 +1322,7 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 			}
 		}
 	case strings.HasPrefix(name, "namespace_"):
-		for _, n := range e.NANamespaces {
+		for _, n := range append(slices.Clip(e.NANamespaces), e.esxNS...) {
 			if n.Path == "" {
 				continue
 			}
@@ -1262,6 +1350,36 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 			})
 		}
 	case strings.HasPrefix(name, "lun_"):
+		if strings.Contains(q, "namespace_") && strings.Contains(q, "/vol/") {
+			// A read over LUNs "or" NVMe namespaces (api naBoth): this fake answers
+			// one metric per query, so the ESXi namespaces answer it here with the
+			// namespace_* numbers (namespace_ above), keyed like a LUN (WP8 F44).
+			for _, n := range e.esxNS {
+				n := n
+				lun := n.Path[strings.LastIndex(n.Path, "/")+1:]
+				add(map[string]string{"cluster": n.Cluster, "svm": n.SVM, "volume": n.Volume, "lun": lun, "path": n.Path}, func(t float64) float64 {
+					lat := n.Base * wobble(n.Path, t)
+					ops := n.IOPS * wobble(n.Path+"i", t)
+					switch {
+					case strings.Contains(name, "write_latency"):
+						return lat
+					case strings.Contains(name, "read_latency"):
+						return 0.7 * lat
+					case name == "lun_write_ops":
+						return 0.45 * ops
+					case name == "lun_read_ops":
+						return 0.55 * ops
+					case name == "lun_total_ops":
+						return ops
+					case name == "lun_write_data":
+						return 0.45 * ops * 32768
+					case name == "lun_read_data":
+						return 0.55 * ops * 32768
+					}
+					return math.NaN()
+				})
+			}
+		}
 		// The second cluster's LUNs (right-sizing and idle cases): ops and labels only.
 		for _, v := range e.NAVols {
 			if v.Cluster == naCluster || name != "lun_total_ops" && name != "lun_labels" && name != "lun_avg_write_latency" && name != "lun_avg_read_latency" &&
@@ -1380,6 +1498,9 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 			add(map[string]string{"cluster": v.Cluster, "svm": v.SVM, "volume": v.Volume, "aggr": v.Aggr, "node": v.Node, "type": v.Type,
 				"autosize_mode": v.AutosizeMode, "snapshot_policy": v.Policy, "antiRansomwareState": arpRaw(v)}, func(float64) float64 { return 1 })
 		}
+		for _, n := range e.tridentVols() {
+			add(map[string]string{"cluster": n.Cluster, "svm": n.SVM, "volume": n.Volume, "aggr": n.Aggr(), "node": n.Node(), "type": "rw"}, func(float64) float64 { return 1 })
+		}
 	case name == "volume_total_ops" || name == "volume_size_used":
 		for _, v := range e.NAVols {
 			v := v
@@ -1405,7 +1526,23 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 				return (200 + 2000*frac(v.Volume)) * wobble(v.Volume+"i", t)
 			})
 		}
+		// Trident FlexVols (OpenShift): their space used.
+		for _, n := range e.tridentVols() {
+			if name != "volume_size_used" {
+				break
+			}
+			n := n
+			add(map[string]string{"cluster": n.Cluster, "svm": n.SVM, "volume": n.Volume, "aggr": n.Aggr(), "node": n.Node()}, func(t float64) float64 {
+				return 0.55 * float64(n.Size) // volume_size_used (volume_total_ops: netapp_obj.go)
+			})
+		}
 	case strings.HasPrefix(name, "volume_"):
+		if name == "volume_size" { // Trident FlexVols: sized to their PV (WP8 F61)
+			for _, n := range e.tridentVols() {
+				x := float64(n.Size)
+				add(map[string]string{"cluster": n.Cluster, "svm": n.SVM, "volume": n.Volume, "aggr": n.Aggr(), "node": n.Node()}, func(float64) float64 { return x })
+			}
+		}
 		for _, v := range e.NAVols {
 			var x float64
 			switch name {
@@ -1453,6 +1590,9 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 			}
 			for j := range e.naSmartLIF[f] {
 				lifs = append(lifs, lif{fmt.Sprintf("lif_sz_%c%d", 'a'+f, j+1), naNodes[j%4], port})
+			}
+			for j := range e.naFabMore {
+				lifs = append(lifs, lif{fmt.Sprintf("lif_fc_%c%d", 'a'+f, 21+j), naNodes[2], port})
 			}
 		}
 		for _, l := range lifs {
@@ -1636,9 +1776,15 @@ func (m *Metrics) baselines() []gen {
 
 // pmaxGroupIOS is a storage group's host IOPS at t; its devices share it.
 func pmaxGroupIOS(m *Metrics, g GroupInfo, t float64) float64 {
+	return pmaxGroupBase(m, g, t) + m.groupVMIOPS(g, t)
+}
+
+// pmaxGroupBase is the group's I/O from what the demo does not model as
+// VMs (other hosts, replication, copies): the devices share it by weight.
+func pmaxGroupBase(m *Metrics, g GroupInfo, t float64) float64 {
 	ios := g.IOPS * wobble(g.Name+"io", t)
 	if g.IOPSx > 0 {
-		ios *= 1 + (g.IOPSx-1)*m.ramp(t+g.Lead)
+		ios *= groupRise(m, g, t)
 	}
 	if g.IOPSx == 0 {
 		// The routine week, for groups without a planted case: a case's
@@ -1646,6 +1792,14 @@ func pmaxGroupIOS(m *Metrics, g GroupInfo, t float64) float64 {
 		ios *= weekShape(t)
 	}
 	return ios
+}
+
+// groupRise is a group's own I/O rise at t (IOPSx, 1 when none).
+func groupRise(m *Metrics, g GroupInfo, t float64) float64 {
+	if g.IOPSx <= 0 {
+		return 1
+	}
+	return 1 + (g.IOPSx-1)*m.ramp(t+g.Lead)
 }
 
 // deviceSeries is the per-device PowerMax pull (docs/per-lun.md) for every
@@ -1697,13 +1851,15 @@ func (m *Metrics) deviceSeriesRaw(name string) []gen {
 					}
 					switch name {
 					case "sanset_powermax_device_io_rate":
-						return pmaxGroupIOS(m, g, t) * share
+						// Its share of the rest of the group's I/O, plus its own VMs'
+						// (never less than what the VMs on it do, vmload.go).
+						return pmaxGroupBase(m, g, t)*share + m.devVMIOPS(a.Array, v.ID, g, t)
 					case "sanset_powermax_device_host_mbs":
 						kb := 8 + 16*wobble(g.Name+"kb", t) // the group's I/O size: devices add up to its MB/s
 						if g.IOKB > 0 {
 							kb = g.IOKB
 						}
-						return pmaxGroupIOS(m, g, t) * share * kb / 1024
+						return (pmaxGroupBase(m, g, t)*share + m.devVMIOPS(a.Array, v.ID, g, t)) * kb / 1024
 					case "sanset_powermax_device_read_response_time":
 						return 0.6 * spread * (g.Base*wobble(k+"r", t) + g.Hot*m.ramp(t))
 					}

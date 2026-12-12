@@ -356,3 +356,17 @@ func TestProblemGroup(t *testing.T) {
 		t.Errorf("commas %s", c)
 	}
 }
+
+func TestEarlierRFC3339(t *testing.T) {
+	for _, c := range []struct{ a, b, want string }{
+		{"2026-12-11T21:14:00Z", "2026-12-06T08:00:00Z", "2026-12-06T08:00:00Z"},
+		{"2026-12-11T21:14:00Z", "2026-12-12T08:00:00Z", "2026-12-11T21:14:00Z"},
+		{"", "2026-12-06T08:00:00Z", "2026-12-06T08:00:00Z"},
+		{"2026-12-11T21:14:00Z", "", "2026-12-11T21:14:00Z"},
+		{"", "", ""},
+	} {
+		if got := earlierRFC3339(c.a, c.b); got != c.want {
+			t.Errorf("earlierRFC3339(%q, %q) = %q", c.a, c.b, got)
+		}
+	}
+}

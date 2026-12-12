@@ -19,6 +19,10 @@ import (
 type ESXPath struct {
 	Target string // array port WWPN
 	State  string // active, standby, dead, off
+	// HBA is ESXi's adapter name (vmhba2) and T its target number for this
+	// array port (vmhba2:C0:T1), -1 when the export does not say.
+	HBA string `json:",omitempty"`
+	T   int
 }
 
 // addESXPaths fills ESXPaths and the targets' PathState of FC rows whose
@@ -70,12 +74,21 @@ JOIN mp_its mi ON mi.mp = hl.mp JOIN hosts h ON h.id = hl.host_id JOIN vcenters 
 		byID[v] = k
 	}
 	nexus := map[hk][]kuparashit.ITNexus{}
-	err = s.eachIn(ctx, `SELECT host_id, idx, hba, hba_wwpn, target_wwpn FROM esx_its WHERE host_id IN (%s) ORDER BY host_id, idx`, ids, func(rs *sql.Rows) error {
+	tcol := "NULL" // a snapshot from before the target column
+	if s.hasColumn(ctx, "esx_its", "target") {
+		tcol = "target"
+	}
+	err = s.eachIn(ctx, `SELECT host_id, idx, hba, hba_wwpn, target_wwpn, `+tcol+` FROM esx_its WHERE host_id IN (%s) ORDER BY host_id, idx`, ids, func(rs *sql.Rows) error {
 		var id string
 		var idx int
 		var n kuparashit.ITNexus
-		if err := rs.Scan(&id, &idx, &n.HBA, &n.HBAWWPN, &n.TargetWWPN); err != nil {
+		var tn sql.NullInt64
+		if err := rs.Scan(&id, &idx, &n.HBA, &n.HBAWWPN, &n.TargetWWPN, &tn); err != nil {
 			return err
+		}
+		if tn.Valid {
+			t := int(tn.Int64)
+			n.Target = &t
 		}
 		k := byID[id]
 		l := nexus[k]
@@ -98,15 +111,26 @@ JOIN mp_its mi ON mi.mp = hl.mp JOIN hosts h ON h.id = hl.host_id JOIN vcenters 
 		r.ESXPathsRead = true
 		r.ESXPaths = nil
 		state := map[string]string{}
+		tnum := map[string]int{}
 		for _, p := range kuparashit.DecodeIT(it) {
 			if p.Index >= len(ns) || !strings.EqualFold(ns[p.Index].HBAWWPN, r.WWPN) {
 				continue
 			}
-			t := ns[p.Index].TargetWWPN
-			r.ESXPaths = append(r.ESXPaths, ESXPath{Target: t, State: p.State})
-			state[strings.ToLower(t)] = p.State
+			n := ns[p.Index]
+			e := ESXPath{Target: n.TargetWWPN, State: p.State, HBA: n.HBA, T: -1}
+			if n.Target != nil {
+				e.T = *n.Target
+				tnum[strings.ToLower(n.TargetWWPN)] = e.T
+			}
+			r.ESXPaths = append(r.ESXPaths, e)
+			state[strings.ToLower(n.TargetWWPN)] = p.State
 		}
 		useESXPaths(r, state)
+		for i := range r.Targets {
+			if t, ok := tnum[strings.ToLower(r.Targets[i].WWPN)]; ok {
+				r.Targets[i].ESXHBA, r.Targets[i].ESXT = ns0HBA(r.ESXPaths), &t
+			}
+		}
 	}
 	return nil
 }
@@ -140,4 +164,14 @@ func useESXPaths(r *PathRow, state map[string]string) {
 		}
 	}
 	r.Targets, r.Unmasked = keep, drop
+}
+
+// ns0HBA is the ESXi adapter name of a row's paths (one HBA per row).
+func ns0HBA(ps []ESXPath) string {
+	for _, p := range ps {
+		if p.HBA != "" {
+			return p.HBA
+		}
+	}
+	return ""
 }

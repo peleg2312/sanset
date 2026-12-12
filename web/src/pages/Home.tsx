@@ -238,6 +238,7 @@ function Problems({ rows: allRows, pending, noMetrics, inc, muted, canTriage, no
           {acked > 0 && <button type="button" className="tog" aria-pressed={unacked} onClick={() => setUnacked(!unacked)} title="Leave out problems someone acknowledged">Unacknowledged<small>{num(allRows.length - acked)}</small></button>}
         </span>
       </div>
+      {label?.How && rows.length > 0 && <p className="note hm-how">{label.How}</p>}
       {rows.length === 0 ? (pending ? <LoadingRows what="open problems" rows={TOP_ROWS} /> : <div className="empty">{noMetrics ? `No topology problems. Latency is unknown: ${apiDown(noMetrics) ? "SANset's API is not answering" : "metrics are not reachable"}.` : unacked ? "Every open problem is acknowledged." : noLat ? "No open problems in the topology. Latency is not read: no Aria, array or switch is configured." : "Nothing is off normal right now."}</div>) : (
         <>
           <div className="hm-list" tabIndex={0} aria-label="Open problems, worst first">

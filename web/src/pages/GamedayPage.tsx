@@ -1,6 +1,6 @@
 import "./storage.css";
 import "./gameday.css";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, postJSON, qs, enc, copyText, fmtDateTime, fmtTime, errorText, type GameHome, type GamePlan, type GameView, type GameCheck, type GameStep, type GameChoice, type GameScenario, type GameClue, type GamePoint, type Hit, type IncidentsResp } from "../api";
@@ -8,7 +8,9 @@ import { useUrlState } from "../components/urlState";
 import { Select } from "../components/Select";
 import { Purpose } from "../components/Purpose";
 import { ErrLine, Failed, Loading } from "../components/Status";
-import { practice, setPractice } from "../practice";
+import { clientId, practice, practiceHeaders, setPractice, type Practice } from "../practice";
+import { withSite } from "../site";
+import { busyAnswer, caseNo, clock, filterGroups, groupCauses, groupFixes, storyPreview, waitsForInventory, type Busy, type Group } from "../gdtext";
 import { LabMode } from "./GamedayLab";
 
 // Game days (docs/gamedays.md): practise storage problems, simulated (only this tab sees it) or for real on test
@@ -35,7 +37,7 @@ export function GamedayPage() {
   const home = useQuery({ queryKey: ["gameday"], queryFn: ({ signal }) => api<GameHome>("/api/gameday", signal), refetchInterval: 30_000 });
   if (home.isPending) return <Loading what="game days" />;
   if (home.isError) return <Failed error={home.error} onRetry={() => void home.refetch()} />;
-  const h = home.data;
+  const h = { ...home.data, runs: home.data.runs.filter(ownRun) };
   const active = h.runs.filter((r) => !r.run.end);
   const t = run ? "play" : tab || (active.length ? "mine" : "new");
   const mine = h.runs.filter((v) => v.run.player === h.user);
@@ -74,6 +76,74 @@ export function GamedayPage() {
   );
 }
 
+/** A run this tab may list: the API sends only the caller's own runs; one that names another tab's client id is not ours. */
+function ownRun(v: GameView): boolean {
+  const c = (v.run as { client?: string }).client;
+  return !c || c === clientId() || v.is_master;
+}
+
+/** What this tab remembers of the game it plays (the practice bar shows the case number and the clock). */
+function practiceOf(v: GameView): Practice {
+  return { id: v.run.id, title: v.title, vm: v.run.vm, vc: v.run.vc, no: caseNo(v.title), start: v.run.start, par: v.par, blind: v.run.blind };
+}
+
+/** POST a new game. A 409 keeps its whole answer: the game in the way, when the API names it. */
+class BusyError extends Error {
+  busy: Busy;
+  constructor(b: Busy) {
+    super(b.text);
+    this.busy = b;
+  }
+}
+async function startRun(body: unknown): Promise<GameView> {
+  const path = "/api/gameday/runs";
+  const r = await fetch(withSite(path), { method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json", ...practiceHeaders(path) }, body: JSON.stringify(body) });
+  if (r.status === 409) throw new BusyError(busyAnswer(await r.json().catch(() => ({})), (d) => fmtTime(d)));
+  if (r.ok) return r.json() as Promise<GameView>;
+  return postJSON<GameView>(path, body); // other errors: the API client's own words (one retry, as before)
+}
+
+/** Detective mode for the player: what SANset hides, what stays real, what is made up. */
+function DetectiveHelp({ open }: { open?: boolean }) {
+  return (
+    <details className="gd-detective" open={open}>
+      <summary>What Detective mode hides, and what is real</summary>
+      <ul>
+        <li><b>Hidden:</b> SANset's own verdict. No "the cause is…" on the VM page, no suspect step, no ranked candidates, no notes that explain a number (like "slow drain" or "reads miss the cache"), no health text that names the cause.</li>
+        <li><b>Shown, as always:</b> every number, chart, table, path, log line and setting on every page. You read them and decide.</li>
+        <li><b>Made up (simulated games):</b> the problem's numbers on the test objects and on what shares them (the same host, LUN, volume, pool or port). Everything else is the real estate, as it is now.</li>
+        <li><b>Only in this tab:</b> other tabs and other people see the normal SANset. Nothing is changed anywhere.</li>
+      </ul>
+    </details>
+  );
+}
+
+/** A list of choices in named groups, with a filter box: the cause list (by layer and platform) and the root's choices. */
+function PickList({ name, label, groups, value, onChange, filter }: { name: string; label: string; groups: Group<GameChoice>[]; value: string; onChange: (v: string) => void; filter?: boolean }) {
+  const [text, setText] = useState("");
+  const shown = filterGroups(groups, text);
+  const cur = groups.flatMap((g) => g.items).find((c) => c.value === value);
+  return (
+    <div className="gd-pick" role="radiogroup" aria-label={label}>
+      {filter && <input className="gd-pick-f" type="search" value={text} onChange={(e) => setText(e.target.value)} placeholder="Type to filter" aria-label={`Filter: ${label}`} />}
+      <div className="gd-pick-l">
+        {shown.map((g) => (
+          <div key={g.group} className="gd-pick-g">
+            {groups.length > 1 && <div className="gd-pick-h">{g.group}</div>}
+            {g.items.map((c) => (
+              <label key={c.value} className={value === c.value ? "on" : ""}>
+                <input type="radio" name={name} value={c.value} checked={value === c.value} onChange={() => onChange(c.value)} /><span>{c.label}</span>
+              </label>
+            ))}
+          </div>
+        ))}
+        {!shown.length && <p className="muted gd-small">Nothing matches “{text}”.</p>}
+      </div>
+      <p className="gd-pick-cur">{cur ? <>Picked: <b>{cur.label}</b></> : <span className="muted">Nothing picked yet</span>}</p>
+    </div>
+  );
+}
+
 /** Difficulty as three dots: one for easy, two for medium, three for hard. */
 function Level({ l }: { l: string }) {
   const n = l === "hard" ? 3 : l === "medium" ? 2 : 1;
@@ -104,6 +174,8 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
   const [typed, setTyped] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [blocked, setBlocked] = useState<Busy | null>(null);
+  const [waiting, setWaiting] = useState(false);
   const sc = scenario === "random" ? undefined : home.scenarios.find((s) => s.id === scenario);
   const fitsMode = (s: GameScenario) => (mode === "sim" ? s.has_sim : !!s.lab);
   useEffect(() => {
@@ -112,7 +184,7 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
   const varQs = Object.fromEntries(Object.entries(typed).map(([k, v]) => ["var." + k, v]));
   const plan = useQuery({
     queryKey: ["gameday-plan", scenario, vm, mode, naa, fabric, typed],
-    queryFn: ({ signal }) => api<GamePlan>(`/api/gameday/plan${qs({ scenario, vm, mode, naa, fabric, ...varQs })}`, signal),
+    queryFn: ({ signal }) => api<GamePlan>(`/api/gameday/plan${qs({ scenario, vm, mode, naa, fabric, ...varQs, ...(mode === "lab" ? { master: "1" } : {}) })}`, signal),
     enabled: !!vm && !!sc,
   });
   const p = plan.data;
@@ -120,20 +192,32 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
     setBusy(true);
     setErr("");
     try {
-      const v = await postJSON<GameView>("/api/gameday/runs", { scenario, level: lv, mode, vm, naa, fabric, vars: typed, player: forOther ? player.trim() : "", blind });
+      const v = await startRun({ scenario, level: lv, mode, vm, naa, fabric, vars: typed, player: forOther ? player.trim() : "", blind });
+      setBlocked(null);
+      setWaiting(false);
       void qc.invalidateQueries({ queryKey: ["gameday"] });
       if (v.run.mode === "sim" && !v.is_master) {
-        setPractice({ id: v.run.id, title: v.title, vm: v.run.vm, vc: v.run.vc });
+        setPractice(practiceOf(v));
         void qc.resetQueries(); // every page re-reads through the practice view
         nav(`/gameday?run=${enc(v.run.id)}`);
       }
       onStarted(v.run.id);
     } catch (e) {
-      setErr(errorText(e));
+      if (e instanceof BusyError) setBlocked(e.busy);
+      else setErr(errorText(e));
     } finally {
       setBusy(false);
     }
   };
+  // "Start mine when it ends": try again every 20 s while the other game runs (the API answers 409 until then).
+  const startRef = useRef(start);
+  useEffect(() => { startRef.current = start; });
+  const isBlocked = !!blocked;
+  useEffect(() => {
+    if (!waiting || !isBlocked) return;
+    const t = setInterval(() => void startRef.current(), 20_000);
+    return () => clearInterval(t);
+  }, [waiting, isBlocked]);
   const canStart = !!vm && (mode === "sim" || (p?.fits && !(p.missing ?? []).length)) && (!sc || !p || p.fits);
   const cards = home.scenarios.filter(fitsMode).filter((s) => !lv || s.level === lv);
   return (
@@ -177,7 +261,7 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
             {cards.map((s) => (
               <button key={s.id} type="button" className="gd-card" aria-pressed={scenario === s.id} onClick={() => setScenario(s.id)}>
                 <span className="gd-chead"><span className="gd-cno">{s.title.replace(/^Case\s*/, "")}</span><Level l={s.level} /></span>
-                <span className="gd-teaser">{s.story.replaceAll("{{vm}}", "the VM").replaceAll(/\{\{[a-z_]+\}\}/g, "…").replace(/^"|"$/g, "").replace(/^./, (c) => c.toUpperCase())}</span>
+                <span className="gd-teaser">{storyPreview(s.story)}</span>
                 <span className="gd-cfoot">{!(blind && mode === "sim") && s.platforms.map((x) => <span key={x} className="chip">{platText[x] ?? x}</span>)}<span className="muted">~{s.minutes} min</span></span>
               </button>
             ))}
@@ -198,6 +282,7 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
           </dl>
           <label className="gd-sw"><input type="checkbox" checked={blind} onChange={(e) => setBlind(e.target.checked)} /><span className="gd-knob" aria-hidden="true" />
             <span><b>Detective</b> <em>+20</em><small>SANset hides its own verdict: you read the evidence.</small></span></label>
+          {blind && <DetectiveHelp />}
           <label className="gd-sw"><input type="checkbox" checked={forOther} onChange={(e) => setForOther(e.target.checked)} /><span className="gd-knob" aria-hidden="true" />
             <span><b>Game master</b><small>Set it up for a colleague. Off: you play, as {home.user}.</small></span></label>
           {forOther && <>
@@ -208,8 +293,18 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
           {mode === "sim" && vm && sc && p && (p.fits ? <p className="gd-ready">Ready: the complaint will name {p.objects[0]}.</p> : <p className="gd-warn">{p.why}</p>)}
           {mode === "sim" && vm && sc && plan.isError && <ErrLine onRetry={() => void plan.refetch()}>{errorText(plan.error)}</ErrLine>}
           {err && <ErrLine>{err}</ErrLine>}
+          {blocked && (
+            <div className="gd-busy" role="status">
+              <p>{blocked.text}</p>
+              <div className="gd-row">
+                {blocked.run && <Link className="btn xs" to={`/gameday?run=${enc(blocked.run)}`}>Open that game</Link>}
+                <label className="gd-check"><input type="checkbox" checked={waiting} onChange={(e) => setWaiting(e.target.checked)} /> Start mine when it ends</label>
+              </div>
+              {waiting && <p className="muted gd-small">SANset tries again every 20 seconds while this page is open.</p>}
+            </div>
+          )}
           <button type="button" className="btn primary gd-start" disabled={!canStart || busy} onClick={() => void start()}>{busy ? "Starting…" : mode === "sim" ? "Start the game" : "Start: mark the practice window"}</button>
-          {mode === "lab" && <p className="muted gd-small">Start before the Do steps: SANset times its detection from here.</p>}
+          {mode === "lab" && <p className="muted gd-small">Start before the Do steps: SANset times its detection from here.{waitsForInventory(sc?.lab?.wait) && " This case shows only after SANset's next inventory read: start the clock after that sync, not when you make the change."}</p>}
         </div>
       </aside>
     </div>
@@ -288,6 +383,7 @@ function LabSteps({ lab, undoOnly }: { lab: { before?: GameStep[]; do?: GameStep
       {!undoOnly && <Steps title="Do: make the problem" steps={lab.do} />}
       <Steps title="Undo: put everything back" steps={lab.undo} />
       {!undoOnly && lab.wait && <p className="muted">{lab.wait}</p>}
+      {!undoOnly && waitsForInventory(lab.wait) && <p className="gd-note">Inventory case: SANset sees this change only after its next inventory sync. Start the clock (or tell the player to start looking) after that sync, not when you run the Do steps.</p>}
     </div>
   );
 }
@@ -328,6 +424,7 @@ function Play({ id, home }: { id: string; home: GameHome }) {
   const [where, setWhere] = useState("");
   const [fix, setFix] = useState("");
   const [root, setRoot] = useState("");
+  const [rootVM, setRootVM] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [stopping, setStopping] = useState(false);
@@ -357,7 +454,7 @@ function Play({ id, home }: { id: string; home: GameHome }) {
     }
   };
   const playView = () => {
-    setPractice({ id: r.id, title: v.title, vm: r.vm, vc: r.vc });
+    setPractice(practiceOf(v));
     void qc.resetQueries();
   };
   const secs = Math.max(0, ((over ? Date.parse(r.end!) : Date.now()) - Date.parse(r.start)) / 1000);
@@ -365,6 +462,7 @@ function Play({ id, home }: { id: string; home: GameHome }) {
   const used = (v.hints ?? []).length;
   const late = secs / 60 > v.par;
   const needRoot = !!v.root_ask && (r.roots ?? []).length > 0;
+  const causeList = groupCauses(home.causes);
   return (
     <div className={`gd-play${over ? " over" : ""}`}>
       <div className="gd-main">
@@ -375,14 +473,16 @@ function Play({ id, home }: { id: string; home: GameHome }) {
               <span className="gd-flabel">The ticket</span>
               <span className="gd-meta"><Level l={v.level} /><span className="chip">{r.mode === "sim" ? "Simulated" : "Real lab"}</span>{r.blind && <span className="chip">Detective</span>}<span className={`gd-pill ${statusKind(r)}`}>{statusOf(r)}</span></span>
             </div>
-            <div className={`gd-clock${late && !over ? " late" : ""}`} aria-label="time played">{Math.floor(secs / 60)}:{String(Math.floor(secs % 60)).padStart(2, "0")}<small>par {v.par} min</small></div>
+            <div className={`gd-clock${late && !over ? " late" : ""}`} aria-label={`time played ${clock(secs)}, par ${v.par} minutes`}><small className="gd-clock-l">{over ? "time played" : "elapsed"} (m:ss)</small>{clock(secs)}<small>par {v.par} min{!over && (late ? ` · ${Math.floor(secs / 60 - v.par)} min over` : ` · ${Math.ceil(v.par - secs / 60)} min left`)}</small></div>
           </div>
           <blockquote className="gd-quote">{v.story.replace(/^"|"$/g, "")}</blockquote>
+          {needRoot && !over && <p className="gd-small gd-answerwhat">You answer: the cause, where it is, the exact root ({(r.roots ?? []).length} choices){(r.root_vms ?? []).length > 0 ? ", and the VM behind that root" : ""}, and the fix.</p>}
           <p className="muted gd-small">Test objects: {r.objects.join(", ")} · started {fmtDateTime(new Date(r.start))}{r.master ? ` · set up by ${r.master} for ${r.player}` : ""}</p>
           {!over && (r.mode === "sim" || r.blind) && isPlayer && (
             mine ? <div className="gd-cta"><span>You are in the practice view (the red bar at the top).</span><Link className="btn primary sm" to={`/vms/${enc(r.vc)}/${enc(r.vm)}`}>Start at the VM page of {r.vm}</Link></div>
               : <div className="gd-cta"><span>{r.mode === "sim" ? "This tab then shows the simulated problem; other tabs stay normal." : "This tab then hides SANset's verdict; other tabs stay normal."}</span><button type="button" className="btn primary sm" onClick={playView}>Play in this tab</button></div>
           )}
+          {!over && r.blind && isPlayer && <DetectiveHelp />}
           {!over && r.mode === "lab" && (v.is_master || !r.master) && <LabMode id={r.id} over={false} />}
           {!over && r.mode === "lab" && (v.is_master || !r.master) && v.lab && (
             <details className="gd-labd" open={!r.master}>
@@ -413,21 +513,43 @@ function Play({ id, home }: { id: string; home: GameHome }) {
           {isPlayer && (
             <div className="pn gd-sheet">
               <h2>Your answer</h2>
-              <label className="gd-lbl">What is the cause?</label>
-              <Select label="Cause" value={cause} onChange={setCause} options={[{ value: "", label: "Pick the cause" }, ...home.causes.map((c: GameChoice) => ({ value: c.value, label: c.label }))]} search />
-              <label className="gd-lbl">Where is it?</label>
-              <Select label="Where" value={where} onChange={setWhere} options={[{ value: "", label: "Pick where" }, ...home.layers.map((c) => ({ value: c.value, label: c.label }))]} />
-              {needRoot && <>
-                <label className="gd-lbl">{v.root_ask}</label>
-                <Select label="The exact root" value={root} onChange={setRoot} options={[{ value: "", label: "Pick the exact root" }, ...(r.roots ?? []).map((c) => ({ value: c.value, label: c.label }))]} search />
-              </>}
-              <fieldset className="gd-fix"><legend className="gd-lbl">The fix</legend>
-                {v.fix_options.map((o) => (
-                  <label key={o.value} className={fix === o.value ? "on" : ""}><input type="radio" name="fix" value={o.value} checked={fix === o.value} onChange={() => setFix(o.value)} /><span>{o.label}</span></label>
-                ))}
-              </fieldset>
+              <ol className="gd-qs">
+                <li>
+                  <span className="gd-lbl">What is the cause?</span>
+                  <PickList name="cause" label="The cause" groups={causeList} value={cause} onChange={setCause} filter />
+                </li>
+                <li>
+                  <span className="gd-lbl">Where is it?</span>
+                  <Select label="Where" value={where} onChange={setWhere} options={[{ value: "", label: "Pick where" }, ...home.layers.map((c) => ({ value: c.value, label: c.label }))]} />
+                </li>
+                {needRoot && (
+                  <li className="gd-rootq">
+                    <span className="gd-lbl">The root: which one exactly?</span>
+                    <p className="gd-small gd-rootask">{v.root_ask && !v.root_ask.startsWith("Pick the exact root") ? v.root_ask : "The cause says what kind of problem it is. The root names the one object behind it: pick it from these."}{(r.root_vms ?? []).length > 0 ? " Then pick the VM behind it (second list below)." : ""} <span className="muted">({(r.roots ?? []).length} choices)</span></p>
+                    <PickList name="root" label="The exact root" groups={[{ group: "", items: r.roots ?? [] }]} value={root} onChange={setRoot} filter={(r.roots ?? []).length > 8} />
+                    {(r.root_vms ?? []).length > 0 && (
+                      <>
+                        <span className="gd-lbl">And the VM behind it?</span>
+                        <PickList name="root_vm" label="The VM behind the root" groups={[{ group: "", items: r.root_vms ?? [] }]} value={rootVM} onChange={setRootVM} />
+                      </>
+                    )}
+                  </li>
+                )}
+                <li>
+                  <fieldset className="gd-fix"><legend className="gd-lbl">The fix</legend>
+                    {groupFixes(v.fix_options).map((g) => (
+                      <div key={g.group} className="gd-fixg">
+                        <div className="gd-pick-h">{g.group}</div>
+                        {g.items.map((o) => (
+                          <label key={o.value} className={fix === o.value ? "on" : ""}><input type="radio" name="fix" value={o.value} checked={fix === o.value} onChange={() => setFix(o.value)} /><span>{o.label}</span></label>
+                        ))}
+                      </div>
+                    ))}
+                  </fieldset>
+                </li>
+              </ol>
               {err && <ErrLine>{err}</ErrLine>}
-              <button type="button" className="btn primary gd-start" disabled={busy || !cause || !where || !fix || (needRoot && !root)} onClick={() => void act("answer", { cause, where, fix, root })}>Solve: send my answer</button>
+              <button type="button" className="btn primary gd-start" disabled={busy || !cause || !where || !fix || (needRoot && !root) || (needRoot && (r.root_vms ?? []).length > 0 && !rootVM)} onClick={() => void act("answer", { cause, where, fix, root, root_vm: rootVM })}>Solve: send my answer</button>
               <button type="button" className="linkish gd-giveup" disabled={busy} onClick={() => void act("stop", { status: "gave-up" })}>Give up and show the answer</button>
             </div>
           )}
@@ -452,6 +574,22 @@ function Play({ id, home }: { id: string; home: GameHome }) {
 
 function Result({ v, home }: { v: GameView; home: GameHome }) {
   const r = v.run;
+  const qc = useQueryClient();
+  const nav = useNavigate();
+  const [again, setAgain] = useState("");
+  const playAgain = async () => {
+    setAgain("…");
+    try {
+      const nv = await startRun({ scenario: r.scenario, mode: "sim", vm: `${r.vc}/${r.vm}`, naa: r.naa ?? "", fabric: r.fabric ?? "", vars: {}, player: "", blind: !!r.blind });
+      void qc.invalidateQueries({ queryKey: ["gameday"] });
+      setPractice(practiceOf(nv));
+      void qc.resetQueries();
+      nav(`/gameday?run=${enc(nv.run.id)}`);
+      setAgain("");
+    } catch (e) {
+      setAgain(e instanceof BusyError ? e.busy.text : errorText(e));
+    }
+  };
   const ck = useQuery({ queryKey: ["gameday-check", r.id], queryFn: ({ signal }) => api<GameCheck>(`/api/gameday/runs/${enc(r.id)}/check`, signal), staleTime: 60_000 });
   const label = (list: GameChoice[], k?: string) => list.find((c) => c.value === k)?.label ?? k ?? "";
   const g = r.score;
@@ -475,7 +613,7 @@ function Result({ v, home }: { v: GameView; home: GameHome }) {
                 const half = l.includes(" close:");
                 return <li key={l} className={bad ? "bad" : half ? "half" : "ok"}><span className="mk">{bad ? "✕" : half ? "½" : "✓"}</span>{l}</li>;
               })}</ul>
-              {r.answer && <p className="muted gd-small">You said: {label(home.causes, r.answer.cause)} · {label(home.layers, r.answer.where)}{r.answer.root ? ` · ${r.answer.root}` : ""}</p>}
+              {r.answer && <p className="muted gd-small">You said: {label(home.causes, r.answer.cause)} · {label(home.layers, r.answer.where)}{r.answer.root ? ` · ${r.answer.root}` : ""}{r.answer.root_vm ? ` · ${r.answer.root_vm.replace(/^.*\//, "")}` : ""}</p>}
             </div>
           </div>
         ) : <h2>{statusText[r.status]}</h2>}
@@ -494,8 +632,14 @@ function Result({ v, home }: { v: GameView; home: GameHome }) {
           {(v.reveal.herrings ?? []).length > 0 && <p className="muted"><b>Red herring:</b> {v.reveal.herrings!.join(" ")}</p>}
           {(v.reveal.walkthrough ?? []).length > 0 && <>
             <h3>How to find it, step by step</h3>
-            <ol className="gd-trail">{v.reveal.walkthrough!.map((c, i) => <li key={i}><ClueStep c={c} /></li>)}</ol>
-            {r.mode === "sim" && <p className="muted gd-small">The simulated numbers are gone now. Start the same case again to follow these steps yourself.</p>}
+            {r.mode === "sim" && (
+              <div className="gd-simnote">
+                <p><b>The numbers in this case were simulated.</b> The game is over, so the &quot;Open it&quot; links show today&apos;s real numbers, not the problem. To follow these steps with the problem on the pages, play the case again on the same VM.</p>
+                <button type="button" className="btn sm" disabled={again === "…"} onClick={() => void playAgain()}>{again === "…" ? "Starting…" : "Play this case again"}</button>
+                {again && again !== "…" && <ErrLine>{again}</ErrLine>}
+              </div>
+            )}
+            <ol className="gd-trail">{v.reveal.walkthrough!.map((c, i) => <li key={i}><ClueStep c={c} note={r.mode === "sim" ? "real numbers now" : undefined} /></li>)}</ol>
           </>}
           {r.mode === "lab" && v.lab?.undo?.length ? <details className="gd-labd"><summary>Undo steps</summary><LabSteps lab={v.lab} undoOnly /></details> : null}
         </section>
@@ -611,10 +755,10 @@ function Replay() {
 }
 
 /** One clue: where to go (with a link when there is a page), what to read, what it tells. */
-function ClueStep({ c, onOpen }: { c: GameClue; onOpen?: () => void }) {
+function ClueStep({ c, onOpen, note }: { c: GameClue; onOpen?: () => void; note?: string }) {
   return (
     <div className="gd-clue">
-      <p>{c.do}{c.page && <> <Link to={c.page} onClick={onOpen}>Open it</Link></>}</p>
+      <p>{c.do}{c.page && <> <Link to={c.page} onClick={onOpen}>Open it</Link>{note && <small className="muted"> ({note})</small>}</>}</p>
       <p><b>Look at:</b> {c.look}</p>
       {c.means && <p className="muted"><b>It tells you:</b> {c.means}</p>}
     </div>

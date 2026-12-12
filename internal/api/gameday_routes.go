@@ -7,10 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"maps"
 	"math/rand/v2"
 	"net/http"
 	"reflect"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -71,8 +75,45 @@ func (s *Server) gamedayNotes(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"practice": notes})
 }
 
-func (s *Server) gamedayHome(w http.ResponseWriter, r *http.Request) {
+// clientHeader: a browser tab's own id (sessionStorage), sent with every
+// game day call. Without sign-in everyone is the same "anonymous" (or
+// "demo"): the tab id keeps their games apart (one simulated game per tab,
+// My games lists the tab's own runs, a practice view answers its own tab).
+const clientHeader = "X-SANset-Client"
+
+// gamePlayer is who plays: the signed-in user; without sign-in, the
+// anonymous user and the start of the tab's client id ("anonymous#3f2a9c1d",
+// GameRun.Client keeps the whole id); without
+// that header, the anonymous user alone (as before).
+func (s *Server) gamePlayer(r *http.Request) string {
 	user := s.requestUser(r)
+	if s.Auth != nil {
+		if _, ok := s.Auth.Session(r); ok {
+			return user
+		}
+	}
+	if c := cleanClientID(r.Header.Get(clientHeader)); c != "" {
+		return user + "#" + c[:min(len(c), 8)]
+	}
+	return user
+}
+
+// cleanClientID keeps letters, digits, - and _, at most 64 of them.
+func cleanClientID(c string) string {
+	var b strings.Builder
+	for _, ch := range c {
+		if b.Len() >= 64 {
+			break
+		}
+		if ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '-' || ch == '_' {
+			b.WriteRune(ch)
+		}
+	}
+	return b.String()
+}
+
+func (s *Server) gamedayHome(w http.ResponseWriter, r *http.Request) {
+	user := s.gamePlayer(r)
 	runs, err := s.games().runs(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
@@ -93,7 +134,49 @@ func (s *Server) gamedayHome(w http.ResponseWriter, r *http.Request) {
 			notes = append(notes, practiceNote{Player: g.Player, Objects: g.Objects, Start: g.Start})
 		}
 	}
-	writeJSON(w, map[string]any{"scenarios": sc, "layers": gameday.Layers, "causes": gameday.Causes, "runs": mine, "practice": notes, "user": user})
+	writeJSON(w, map[string]any{"scenarios": sc, "layers": gameday.Layers, "causes": causesByLayer(), "runs": mine, "practice": notes, "user": user})
+}
+
+// causeOut is a cause with the layer it belongs to (the page groups the
+// cause list by it).
+type causeOut struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+	Layer string `json:"layer,omitempty"`
+}
+
+// causesByLayer: every cause, with the layer of the scenarios that have it
+// as their cause (the commonest, the first in the catalogue on a tie).
+func causesByLayer() []causeOut {
+	n := map[string]map[string]int{}
+	order := map[string][]string{}
+	for _, x := range gameday.All() {
+		for _, c := range append([]string{x.Cause}, x.Accept...) {
+			if n[c] == nil {
+				n[c] = map[string]int{}
+			}
+			if n[c][x.Where] == 0 {
+				order[c] = append(order[c], x.Where)
+			}
+			n[c][x.Where]++
+			if c != x.Cause {
+				n[c][x.Where]-- // an accepted code only names a layer when nothing else does
+				n[c][x.Where+"\x00"]++
+			}
+		}
+	}
+	out := make([]causeOut, 0, len(gameday.Causes))
+	for _, c := range gameday.Causes {
+		o := causeOut{Value: c.Value, Label: c.Label}
+		best := -1
+		for _, l := range order[c.Value] {
+			if v := n[c.Value][l]*100 + n[c.Value][l+"\x00"]; v > best {
+				o.Layer, best = l, v
+			}
+		}
+		out = append(out, o)
+	}
+	return out
 }
 
 func vmArg(s string) (vc, name string, ok bool) {
@@ -118,7 +201,7 @@ func (s *Server) gamedayPlan(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, errors.New("unknown scenario"))
 		return
 	}
-	sc.HasSim = len(sc.Sim) > 0 || len(sc.Logs) > 0
+	sc.HasSim = sc.Simulated()
 	vc, name, ok := vmArg(q.Get("vm"))
 	if !ok {
 		writeErr(w, http.StatusBadRequest, errors.New("vm must be vc/name"))
@@ -131,14 +214,45 @@ func (s *Server) gamedayPlan(w http.ResponseWriter, r *http.Request) {
 		}
 		mode := cmp.Or(q.Get("mode"), "lab")
 		p := s.buildPlan(r.Context(), t, sc, d, q.Get("naa"), q.Get("fabric"), typedVars(r), mode)
-		if mode == "sim" { // the player may be the one asking: the values and test objects past the VM point at the answer
-			p.Vars = nil
-			p.Objects = slices.DeleteFunc(p.Objects, func(o string) bool {
-				return !strings.HasPrefix(o, "VM ") && !strings.HasPrefix(o, "host ")
-			})
+		// The commands, the values and the test objects past the VM name the
+		// answer: only a lab plan asked for on purpose (master=1, the setup
+		// screen of a lab game) gets them, and never while the caller plays
+		// a simulated game of this scenario.
+		if q.Get("master") != "1" || s.playsSim(r, sc.ID) {
+			stripPlan(p)
 		}
 		return p, nil
 	})(w, r)
+}
+
+// stripPlan leaves what a player may see: no commands, no values, the VM
+// and its host only.
+func stripPlan(p *gamePlan) {
+	p.Vars = nil
+	p.Missing = nil
+	if p.Lab != nil {
+		l := *p.Lab
+		l.Before, l.Do, l.Undo, l.Asks, l.Wait = nil, nil, nil, nil, ""
+		p.Lab = &l
+	}
+	p.Objects = slices.DeleteFunc(p.Objects, func(o string) bool {
+		return !strings.HasPrefix(o, "VM ") && !strings.HasPrefix(o, "host ")
+	})
+}
+
+// playsSim says whether the caller has a simulated game of scenario id running.
+func (s *Server) playsSim(r *http.Request, id string) bool {
+	runs, err := s.games().runs(r.Context())
+	if err != nil {
+		return true // unsure: say less
+	}
+	user := s.gamePlayer(r)
+	for _, g := range runs {
+		if g.End == nil && g.Mode == "sim" && g.Scenario == id && g.Player == user {
+			return true
+		}
+	}
+	return false
 }
 
 type startReq struct {
@@ -180,7 +294,7 @@ func (s *Server) gamedayStart(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, fmt.Errorf("no VM %s in %s", name, vc))
 		return
 	}
-	user := s.requestUser(r)
+	user := s.gamePlayer(r)
 	var sc gameday.Scenario
 	var plan *gamePlan
 	if req.Scenario == "random" || req.Scenario == "" {
@@ -212,25 +326,52 @@ func (s *Server) gamedayStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	vars := map[string]string{}
+	for k, x := range plan.simVars {
+		vars[k] = x
+	}
 	for _, v := range plan.Vars {
 		vars[v.Key] = v.Value
 	}
 	g := GameRun{ID: newPlanID(), Scenario: sc.ID, Mode: req.Mode, Player: user, VC: vc, VM: name, NAA: plan.NAA, Fabric: plan.Fabric,
 		Vars: vars, Objects: plan.Objects, Start: time.Now().Truncate(time.Second), Status: "running", Blind: req.Blind}
+	if strings.Contains(user, "#") {
+		g.Client = cleanClientID(r.Header.Get(clientHeader)) // the page lists its own tab's runs
+	}
 	if p := strings.TrimSpace(req.Player); p != "" && p != user {
 		g.Player, g.Master = p, user
 	}
 	if sc.Root != nil {
 		pickRoot(&g, sc.Root.Kind, plan.shares, strings.TrimSpace(req.Vars["root"]))
+		rootObjectVars(r.Context(), t, &g) // root_host, root_na_*, root_pmax_*, root_pf_* for rootLoad
+		// root_mate: the owner node's other LIF (a path-lif root is one of the two)
+		switch g.Vars["root"] {
+		case g.Vars["lif_owner_a"]:
+			g.Vars["root_mate"] = g.Vars["lif_owner_b"]
+		case g.Vars["lif_owner_b"]:
+			g.Vars["root_mate"] = g.Vars["lif_owner_a"]
+		default:
+			if sc.Root.Kind == "path-lif" {
+				g.Vars["root_mate"] = cmp.Or(g.Vars["lif_owner_b"], g.Vars["lif_owner_a"])
+			}
+		}
 	}
+	var blocking *GameRun
 	err = s.games().update(r.Context(), func(runs []GameRun) ([]GameRun, error) {
 		for _, x := range runs {
 			if x.End == nil && x.Player == g.Player && x.Mode == "sim" && g.Mode == "sim" {
+				blocking = &x
 				return nil, errors.New("a simulated game is already running for " + g.Player + ": stop it first")
 			}
 		}
 		return append(runs, g), nil
 	})
+	if blocking != nil { // say which game, so the page can offer to open or stop it
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(map[string]any{"Error": err.Error(), "run": blocking.ID, "start": blocking.Start,
+			"player": blocking.Player, "title": gameday.Codename(blocking.Scenario)})
+		return
+	}
 	if err != nil {
 		writeErr(w, http.StatusConflict, err)
 		return
@@ -240,7 +381,7 @@ func (s *Server) gamedayStart(w http.ResponseWriter, r *http.Request) {
 
 // gameFor finds a run the user plays or set up.
 func (s *Server) gameFor(r *http.Request) (GameRun, string, error) {
-	user := s.requestUser(r)
+	user := s.gamePlayer(r)
 	runs, err := s.games().runs(r.Context())
 	if err != nil {
 		return GameRun{}, user, err
@@ -465,10 +606,26 @@ func (s *Server) gamedayCheck(w http.ResponseWriter, r *http.Request) {
 	})(w, r)
 }
 
+// plainCode turns a diagnosis code into words when nothing better is known
+// ("host-over-group" -> "host over group"; "clean" -> "nothing wrong").
+func plainCode(k string) string {
+	switch k {
+	case "clean":
+		return "nothing wrong"
+	case "nodata":
+		return "no data"
+	}
+	return strings.ReplaceAll(k, "-", " ")
+}
+
 func checkOf(pts []gamePoint, start time.Time, sc gameday.Scenario, g GameRun) gameCheck {
 	out := gameCheck{Points: pts}
 	seen := map[string]int{}
+	title := map[string]string{} // a code the player's cause list does not have: SANset's own words for it
 	for _, p := range pts {
+		if k := cmp.Or(p.Case, p.State); title[k] == "" && p.Title != "" {
+			title[k] = p.Title
+		}
 		if p.Hit && out.FirstAt == nil {
 			at := p.At
 			out.FirstAt, out.Detected, out.Case = &at, true, p.Case
@@ -483,7 +640,11 @@ func checkOf(pts []gamePoint, start time.Time, sc gameday.Scenario, g GameRun) g
 	} else {
 		var got []string
 		for k, n := range seen {
-			got = append(got, fmt.Sprintf("%s (%d)", cmp.Or(gameday.CauseName(k), k), n))
+			name := gameday.CauseName(k)
+			if name == k { // an internal code (host-over-group, pmax-pool): never shown as such
+				name = cmp.Or(strings.TrimSuffix(title[k], "."), plainCode(k))
+			}
+			got = append(got, fmt.Sprintf("%s (%d time%s)", name, n, plural(n)))
 		}
 		slices.Sort(got)
 		out.Lines = append(out.Lines, "SANset did not name it. It said: "+strings.Join(got, ", ")+".")
@@ -606,6 +767,9 @@ type practiceEntry struct {
 	srv  *Server
 	h    http.Handler
 	used time.Time
+	// inv: the game's inventory overlay (gameday_inv.go), nil without one.
+	// Rebuilt when a new snapshot comes in, closed when the entry goes.
+	inv *Snapshots
 }
 
 const practiceMax = 6
@@ -613,6 +777,14 @@ const practiceMax = 6
 func (p *practiceSet) drop(id string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.remove(id)
+}
+
+// remove forgets a practice view (under mu) and closes its inventory overlay.
+func (p *practiceSet) remove(id string) {
+	if e := p.m[id]; e != nil {
+		closeGameSnaps(e.inv)
+	}
 	delete(p.m, id)
 }
 
@@ -627,8 +799,11 @@ func (p *practiceSet) entry(s *Server, g GameRun, sc gameday.Scenario) *practice
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if e := p.m[g.ID]; e != nil {
-		e.used = time.Now()
-		return e
+		if e.inv == nil || s.Snaps == nil || gameSnapsBase(e.inv) == snapSHA(s.Snaps) {
+			e.used = time.Now()
+			return e
+		}
+		p.remove(g.ID) // a new snapshot: lay the game's inventory over it
 	}
 	if p.m == nil {
 		p.m = map[string]*practiceEntry{}
@@ -640,7 +815,7 @@ func (p *practiceSet) entry(s *Server, g GameRun, sc gameday.Scenario) *practice
 				old = k
 			}
 		}
-		delete(p.m, old)
+		p.remove(old)
 	}
 	ps := &Server{}
 	sv, pv := reflect.ValueOf(s).Elem(), reflect.ValueOf(ps).Elem()
@@ -653,6 +828,7 @@ func (p *practiceSet) entry(s *Server, g GameRun, sc gameday.Scenario) *practice
 	if g.End != nil {
 		end = *g.End
 	}
+	var inv *Snapshots
 	if s.Metrics != nil && g.Mode == "sim" { // a lab game only hides the verdict: the numbers are the real ones
 		mc := *s.Metrics
 		ov := &gameday.Overlay{Rules: s.spreadGameRules(gameday.FillRules(sc.Sim, g.Vars), sc, g.Vars), Start: g.Start.Add(-gameday.SimLead), End: end}
@@ -662,21 +838,43 @@ func (p *practiceSet) entry(s *Server, g GameRun, sc gameday.Scenario) *practice
 	if len(sc.Logs) > 0 && g.Mode == "sim" {
 		var lines []gameday.LogLine
 		for _, l := range sc.Logs {
-			m, _ := gameday.Fill(l.Msg, g.Vars)
-			l.Msg = m
+			l.Msg, _ = gameday.Fill(l.Msg, g.Vars)
+			if l.Hosts != "" {
+				l.Hosts, _ = gameday.Fill(l.Hosts, g.Vars)
+				l.Hosts = strings.Join(slices.DeleteFunc(strings.Split(l.Hosts, ","), func(h string) bool { return strings.HasPrefix(strings.TrimSpace(h), "<") }), ",")
+			}
 			lines = append(lines, l)
 		}
 		ps.Events = &gameday.Events{Base: s.Events, Host: g.Vars["host"], Lines: lines, Start: g.Start.Add(-gameday.SimLead), End: end}
 	}
-	// Nothing that writes or runs in the background, and no sign-in of its own.
+	if g.Mode == "sim" && (len(sc.Inv) > 0 || len(sc.Changes) > 0) && s.Snaps != nil {
+		// Inventory facts (a zone member gone, dead paths, a port-channel
+		// member down, Changes rows): the practice view reads its own copy
+		// of the snapshot's views (gameday_inv.go). Unchanged on failure.
+		if snaps, err := s.gameSnaps(g, sc); err == nil {
+			ps.Snaps, inv = snaps, snaps
+		} else {
+			slog.Warn("game day: inventory overlay", "game", g.ID, "err", err)
+		}
+	}
+	// Nothing that writes or runs in the background, and no sign-in of its
+	// own. Incident memory stays, read only: practiceView refuses every
+	// change, and the pages' notes and similar incidents answer as usual
+	// (they answered 503 in a game).
 	ps.Auth, ps.UI, ps.MCP, ps.AI, ps.NewAI, ps.Brain = nil, nil, nil, nil, nil, nil
-	ps.Plans, ps.Incidents, ps.Memory, ps.Investigations, ps.Games = nil, nil, nil, nil, nil
+	ps.Plans, ps.Incidents, ps.Investigations, ps.Games = nil, nil, nil, nil
 	ps.gameBlind = g.Blind
 	ps.gameSim = g.Mode == "sim"
 	ps.Handler()
-	e := &practiceEntry{srv: ps, h: ps.siteFilter(ps.routes), used: time.Now()}
+	e := &practiceEntry{srv: ps, h: ps.siteFilter(ps.routes), used: time.Now(), inv: inv}
 	p.m[g.ID] = e
 	return e
+}
+
+// snapSHA is the live snapshot's identity ("" when none).
+func snapSHA(p *Snapshots) string {
+	sha, _ := p.Info()
+	return sha
 }
 
 // practiceView sends a player's requests that carry a running simulated
@@ -691,15 +889,22 @@ func (s *Server) practiceView(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		user := s.requestUser(r)
+		user := s.gamePlayer(r)
 		runs, err := s.games().runs(r.Context())
 		var g *GameRun
 		if err == nil {
 			for i := range runs {
-				if runs[i].ID == id && (runs[i].Mode == "sim" || runs[i].Blind) && runs[i].End == nil && runs[i].Player == user {
+				if runs[i].ID == id && (runs[i].Mode == "sim" || runs[i].Blind) && runs[i].End == nil {
 					g = &runs[i]
 				}
 			}
+		}
+		if g != nil && g.Player != user {
+			// Another player's game: say so, never answer with the normal
+			// numbers as if they were the game's.
+			w.Header().Set(practiceHeader, "other")
+			writeErr(w, http.StatusForbidden, fmt.Errorf("this game belongs to %s: open your own game, or stop the practice view", g.Player))
+			return
 		}
 		if g == nil {
 			w.Header().Set(practiceHeader, "ended")
@@ -741,7 +946,8 @@ func blinded(d *Diagnosis) *Diagnosis {
 			it := &c.Hops[i].Items[j]
 			it.Checks = slices.Clone(it.Checks)
 			for k := range it.Checks {
-				it.Checks[k].Note = ""
+				blindLimit(&it.Checks[k])
+				it.Checks[k].Note = blindNote(it.Checks[k])
 			}
 		}
 		if c.Hops[i].Status == "cause" {
@@ -754,20 +960,59 @@ func blinded(d *Diagnosis) *Diagnosis {
 	return &c
 }
 
-// spreadGameRules: a game whose cause sits in the storage (a QoS limit, a busy
-// aggregate, an I/O limit on the group) slows every VM on the game's device,
-// not only the player's VM. Without this the datastore's page showed the
-// device at 20 ms and every other VM on it at its usual 1 ms. The game's VM
-// rules are copied to the other VMs on the same device (at most 200).
+// blindLimit: a limit is a fact, not a verdict. In a detective game a
+// check that puts a limit next to the load against it ("scsi0:2 at 150
+// IOPS; the VM does 150 IOPS", "Load against its host I/O limit 100%")
+// answers the case in one cell: it keeps the limit only, with no state of
+// its own, and the load stays in its own cell (the step's IOPS).
+func blindLimit(c *Check) {
+	switch {
+	case strings.HasPrefix(c.Label, "Virtual disk IOPS limit"):
+		c.Note, _, _ = strings.Cut(c.Note, "; the VM does")
+		c.State = "ok"
+	case c.Label == "Load against its host I/O limit":
+		_, lim, ok := strings.Cut(c.Note, " of ")
+		if !ok {
+			lim = "set"
+		}
+		*c = Check{Label: "Host I/O limit (Unisphere)", Unit: "text", State: "ok", Note: lim}
+	}
+}
+
+// blindNote is what a detective game keeps of a check's note: the value of
+// a text check ("RR, IOPS 1000", "4 active", "64": the note is the value)
+// and the object a number belongs to ("port 0e", "device 04E53"), never
+// SANset's explanation after ": " ("one path carries all I/O", "hosts are
+// told to wait").
+func blindNote(c Check) string {
+	head, _, _ := strings.Cut(c.Note, ": ")
+	if c.Unit == "text" {
+		return head
+	}
+	return reNoteIdentity.FindString(head)
+}
+
+var reNoteIdentity = regexp.MustCompile(`\b(?:port|LIF|director|device|member|vmhba\d+|HBA|disk|SDS|zone|path|node|volume|LUN)\s+[\w./:-]*\w`)
+
+// spreadGameRules: a game's effect reaches what shares the saturated
+// resource (gameday.Scenario.Spread). Without it the datastore's page showed
+// the device at 20 ms and every other VM on it at its usual 1 ms, and a
+// "whole volume slows down" story had one slow LUN. For each scope:
+//   - the game VM's rules (sanset_vm_*: every one for the device scope, the
+//     latency ones at Value x Factor otherwise) are copied to the other VMs
+//     of the scope (at most spreadMaxVMs);
+//   - its ESXi per-LUN rules (sanset_esx_lun_*) to the scope's devices;
+//   - its object latency rules to the scope's other objects of that kind
+//     (lun_ on the volume's LUNs, volume_ on the aggregate's volumes,
+//     sanset_powermax_device_ on the group's devices, sanset_powerflex_volume_
+//     on the pool's volumes).
+//
+// Copies go before the game's own rules, so the game's own object keeps its
+// value. A scenario without Spread whose cause is in the array, back end or
+// array port spreads to its device (the old rule); others stay with the VM.
 func (s *Server) spreadGameRules(rules []gameday.Rule, sc gameday.Scenario, vars map[string]string) []gameday.Rule {
 	rules = s.spreadAggrVolRules(rules)
-	switch sc.Where {
-	case "array", "backend", "array-port":
-	default:
-		return rules // a host, switch, FI or guest cause stays with the player's VM
-	}
-	naa := vars["naa"]
-	if naa == "" || s.Snaps == nil {
+	if s.Snaps == nil {
 		return rules
 	}
 	ref, err := s.Snaps.Acquire()
@@ -775,27 +1020,490 @@ func (s *Server) spreadGameRules(rules []gameday.Rule, sc gameday.Scenario, vars
 		return rules
 	}
 	defer ref.Release()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	vms, err := vmsOnDevices(ctx, ref.Snap, []string{naa})
-	if err != nil {
-		return rules
+	rules = parentRules(ctx, ref.Snap, rules, vars, s.hbaWWPNs)
+	rules = append(lifDownRules(ctx, ref.Snap, rules, gameday.FillInv(sc.Inv, vars)), rules...)
+	spreads := sc.Spread
+	if len(spreads) == 0 {
+		switch sc.Where {
+		case "array", "backend", "array-port":
+			spreads = []gameday.Spread{{Scope: gameday.SpreadDevice}}
+		default:
+			return memberLabels(ctx, ref.Snap, rules, vars) // a host, switch, FI or guest cause stays with the player's VM
+		}
 	}
-	out := rules
-	n := 0
-	for _, r := range rules {
-		if r.Labels["vm"] != vars["vm"] || !strings.HasPrefix(r.Metric, "sanset_vm_") {
+	var copies []gameday.Rule
+	seenVM := map[string]bool{vars["vc"] + "/" + vars["vm"]: true}
+	for _, sp := range spreads {
+		got, err := spreadScopeOf(ctx, ref.Snap, sp.Scope, vars)
+		if err != nil {
 			continue
 		}
-		for _, v := range vms {
-			if v.Name == vars["vm"] && v.VC == vars["vc"] || n >= 200 {
+		copies = append(copies, cappedGroup(rules, got, sp.Scope, vars)...)
+		copies = append(copies, spreadCopies(rules, got, sp.Scope, cmp.Or(sp.Factor, 1), vars, seenVM)...)
+	}
+	return memberLabels(ctx, ref.Snap, append(copies, rules...), vars)
+}
+
+// parentRules keeps a parent's own numbers in line with its members'
+// (docs/gamedays.md "Overlay engine", parents follow their members):
+//   - an HBA rule on a whole host ({vc, host}: rootLoad's half on each HBA)
+//     becomes one rule per HBA (by WWPN) with the same value, so the host's
+//     "HBAs together" (a sum over its HBAs) carries it on every HBA, not once;
+//   - a PowerMax storage group's response time set by the game gets its
+//     device on the game's path at a little more (when the game sets none),
+//     and a device rule below the group's pulls the group down to it: a
+//     group's I/O-weighted time is never above every member's.
+func parentRules(ctx context.Context, t *topology.Snapshot, rules []gameday.Rule, vars map[string]string, hbaWWPNs func(ctx context.Context, vc, host string) []string) []gameday.Rule {
+	col := func(q string, args ...any) []string {
+		rows, err := t.Rows(ctx, q, args...)
+		if err != nil {
+			return nil
+		}
+		var o []string
+		for _, r := range rows {
+			for _, x := range r {
+				if x != nil && fmt.Sprint(x) != "" {
+					o = append(o, fmt.Sprint(x))
+				}
+			}
+		}
+		return o
+	}
+	wwpns := map[string][]string{}
+	var out []gameday.Rule
+	for _, r := range rules {
+		if !strings.HasPrefix(r.Metric, "sanset_esx_hba_") || r.Labels["host"] == "" || r.Labels["wwpn"] != "" || r.Labels["hba"] != "" || r.Add {
+			out = append(out, r)
+			continue
+		}
+		k := r.Labels["vc"] + "/" + r.Labels["host"]
+		ws, ok := wwpns[k]
+		if !ok {
+			if hbaWWPNs != nil {
+				ws = hbaWWPNs(ctx, r.Labels["vc"], r.Labels["host"]) // as the HBA series spell them
+			}
+			if len(ws) == 0 {
+				ws = col(`SELECT b.wwpn FROM hbas b JOIN hosts h ON h.id = b.host_id JOIN vcenters c ON c.id = h.vc_id WHERE c.name = ? AND h.name = ? ORDER BY b.wwpn`, r.Labels["vc"], r.Labels["host"])
+			}
+			wwpns[k] = ws
+		}
+		if len(ws) == 0 {
+			out = append(out, r)
+			continue
+		}
+		for _, w := range ws {
+			c := r
+			c.Labels = maps.Clone(r.Labels)
+			c.Labels["wwpn"] = w // each HBA reads the rule's value, as before (rootLoad: half on each)
+			out = append(out, c)
+		}
+	}
+	rules = out
+	// NetApp: an aggregate's disks busy on average: each of its disks about
+	// that busy (the per-disk table), unless the game sets disks itself
+	if !slices.ContainsFunc(rules, func(r gameday.Rule) bool { return r.Metric == "disk_busy" }) {
+		for _, r := range rules {
+			if r.Metric == "aggr_disk_busy" && !r.Plus && r.Factor == 0 && r.Labels["aggr"] != "" {
+				c := r
+				c.Metric, c.Jitter, c.Add, c.Query = "disk_busy", 0.08, false, nil
+				c.Labels = map[string]string{"cluster": r.Labels["cluster"], "aggr": r.Labels["aggr"]}
+				rules = append(rules, c)
+			}
+		}
+	}
+	// PowerMax: the group's response time and the device on the game's path
+	arr, sg := vars["pmax_array"], vars["pmax_sg"]
+	if arr == "" || sg == "" || vars["naa"] == "" {
+		return rules
+	}
+	dev := col(`SELECT dev_id FROM pmax_volumes WHERE array = ? AND naa = ? LIMIT 1`, arr, vars["naa"])
+	if len(dev) == 0 {
+		return rules
+	}
+	for _, side := range []string{"write", "read"} {
+		gm, dm := "sanset_powermax_storage_group_"+side+"_response_time", "sanset_powermax_device_"+side+"_response_time"
+		gi, di := -1, -1
+		for i, r := range rules {
+			switch {
+			case r.Metric == gm && r.Labels["array"] == arr && r.Labels["id"] == sg && !r.Plus && r.Factor == 0 && !r.Add:
+				gi = i
+			case r.Metric == dm && r.Labels["array"] == arr && r.Labels["device"] == dev[0] && !r.Plus && r.Factor == 0:
+				di = i
+			}
+		}
+		switch {
+		case gi < 0:
+		case di < 0:
+			g := rules[gi]
+			rules = append(rules, gameday.Rule{Metric: dm, Labels: map[string]string{"array": arr, "device": dev[0]}, Value: g.Value * 1.05, From: g.From, Until: g.Until})
+		case rules[di].Value < rules[gi].Value:
+			rules[gi].Value = rules[di].Value * 0.95
+		}
+	}
+	return rules
+}
+
+// lifDownRules: an FC LIF the game takes down (Inv lif-down) carries
+// nothing from when it went down (its fc_lif_labels down rule's From):
+// the node port under it reads idle when every LIF on that port is down,
+// and so does the MDS port it logged in on when every login there is a
+// down LIF (busy %, utilisation and bytes), so no page shows a down LIF
+// with traffic.
+func lifDownRules(ctx context.Context, t *topology.Snapshot, rules []gameday.Rule, inv []gameday.InvRule) []gameday.Rule {
+	type lif struct{ cluster, name, wwpn, node, port string }
+	var down []lif
+	from := map[string]time.Duration{}
+	for _, r := range rules {
+		if r.Metric == "fc_lif_labels" && r.Labels["state"] == "down" {
+			k := r.Labels["cluster"] + "/" + r.Labels["lif"]
+			if f, ok := from[k]; !ok || r.From < f {
+				from[k] = r.From
+			}
+		}
+	}
+	for _, x := range inv {
+		if x.Kind != gameday.InvLIFDown {
+			continue
+		}
+		rows, err := t.Rows(ctx, `SELECT lower(wwpn) AS wwpn, COALESCE(NULLIF(node, ''), home_node, '') AS node, COALESCE(NULLIF(port, ''), home_port, '') AS port
+ FROM ontap_lifs WHERE cluster = ? AND name = ?`, x.Args["cluster"], x.Args["lif"])
+		if err != nil || len(rows) == 0 {
+			continue
+		}
+		down = append(down, lif{x.Args["cluster"], x.Args["lif"], rowStr(rows[0], "wwpn"), rowStr(rows[0], "node"), rowStr(rows[0], "port")})
+	}
+	if len(down) == 0 {
+		return nil
+	}
+	isDown := map[string]bool{}
+	for _, l := range down {
+		isDown[l.wwpn] = true
+	}
+	var out []gameday.Rule
+	seen := map[string]bool{}
+	for _, l := range down {
+		f := from[l.cluster+"/"+l.name]
+		// the node port: idle when all its LIFs are down
+		if l.node != "" && l.port != "" && !seen["np "+l.cluster+l.node+l.port] {
+			seen["np "+l.cluster+l.node+l.port] = true
+			on, _ := t.Rows(ctx, `SELECT lower(wwpn) AS wwpn FROM ontap_lifs WHERE cluster = ? AND COALESCE(NULLIF(node, ''), home_node) = ? AND COALESCE(NULLIF(port, ''), home_port) = ?`, l.cluster, l.node, l.port)
+			if !slices.ContainsFunc(on, func(r map[string]any) bool { return !isDown[rowStr(r, "wwpn")] }) {
+				for _, m := range []string{"fcp_util_percent", "fcp_read_percent", "fcp_write_percent"} {
+					out = append(out, gameday.Rule{Metric: m, Labels: map[string]string{"cluster": l.cluster, "node": l.node, "port": l.port}, Value: 0.2, From: f})
+				}
+			}
+		}
+		// the MDS port it logged in on: idle when all its logins are down LIFs
+		at, _ := t.Rows(ctx, `SELECT switch, port FROM fabric_logins WHERE lower(wwpn) = ?`, l.wwpn)
+		for _, a := range at {
+			sw, pt := rowStr(a, "switch"), rowStr(a, "port")
+			if seen["mds "+sw+pt] {
 				continue
 			}
-			c := r
+			seen["mds "+sw+pt] = true
+			on, _ := t.Rows(ctx, `SELECT lower(wwpn) AS wwpn FROM fabric_logins WHERE switch = ? AND port = ?`, sw, pt)
+			if slices.ContainsFunc(on, func(r map[string]any) bool { return !isDown[rowStr(r, "wwpn")] }) {
+				continue
+			}
+			lb := map[string]string{"instance": sw, "port": pt} // the MDS series name the switch in instance
+			out = append(out,
+				gameday.Rule{Metric: "sanset_mds_port_utilization_ratio", Labels: lb, Value: 0.0005, From: f},
+				gameday.Rule{Metric: "sanset_mds_port_rx_bytes_per_second", Labels: lb, Value: 2000, From: f},
+				gameday.Rule{Metric: "sanset_mds_port_tx_bytes_per_second", Labels: lb, Value: 2000, From: f})
+		}
+	}
+	return out
+}
+
+// hbaWWPNs: the WWPNs of a host's HBA series, spelled as the source sends
+// them (the spelling differs by source), from the last hour.
+func (s *Server) hbaWWPNs(ctx context.Context, vc, host string) []string {
+	if s.Metrics == nil {
+		return nil
+	}
+	m, err := s.instant(ctx, `max by (wwpn) (last_over_time(sanset_esx_hba_read_iops{vc=`+promQ(vc)+`,host=`+promQ(host)+`}[1h]))`, func(l map[string]string) string { return l["wwpn"] })
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for w := range m {
+		if w != "" {
+			out = append(out, w)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// cappedGroup: a PowerMax group held at its host I/O limit (a host I/O
+// limit rule and the group's IOPS set under it) holds every device of the
+// group, and the VMs on them, back alike: their IOPS and MB/s go down to
+// the share the limit leaves after the loads the game adds (Plus) on its
+// devices, so the devices never sum to more than the capped group.
+func cappedGroup(rules []gameday.Rule, sc spreadScope, scope string, vars map[string]string) []gameday.Rule {
+	if scope != gameday.SpreadSG {
+		return nil
+	}
+	usual, _ := strconv.ParseFloat(vars["pmax_sg_iops"], 64)
+	limit, held, plus := 0.0, 0.0, 0.0
+	for _, r := range rules {
+		switch {
+		case r.Metric == "sanset_powermax_sg_host_io_limit_iops" && r.Labels["sg"] == vars["pmax_sg"]:
+			limit = r.Value
+		case r.Metric == "sanset_powermax_storage_group_host_ios" && r.Labels["id"] == vars["pmax_sg"] && !r.Plus && r.Factor == 0:
+			held = r.Value
+		case r.Metric == "sanset_powermax_device_io_rate" && r.Plus && r.Labels["array"] == vars["pmax_array"] && slices.Contains(sc.objs["device"], r.Labels["device"]):
+			plus += r.Value
+		}
+	}
+	if limit <= 0 || held <= 0 || usual <= 0 {
+		return nil
+	}
+	f := min(1, max(0.05, (held-plus)/usual))
+	if f >= 0.99 {
+		return nil
+	}
+	var out []gameday.Rule
+	if !slices.ContainsFunc(rules, func(r gameday.Rule) bool {
+		return r.Metric == "sanset_powermax_storage_group_host_mbs" && r.Factor != 0
+	}) {
+		out = append(out, gameday.Rule{Metric: "sanset_powermax_storage_group_host_mbs", Labels: map[string]string{"array": vars["pmax_array"], "id": vars["pmax_sg"]}, Factor: f})
+	}
+	for _, d := range sc.objs["device"] {
+		for _, m := range []string{"sanset_powermax_device_io_rate", "sanset_powermax_device_host_mbs"} {
+			out = append(out, gameday.Rule{Metric: m, Labels: map[string]string{"array": vars["pmax_array"], "device": d}, Factor: f})
+		}
+	}
+	for _, v := range sc.vms {
+		for _, m := range []string{"sanset_vm_read_iops", "sanset_vm_write_iops", "sanset_vm_read_kbps", "sanset_vm_write_kbps"} {
+			out = append(out, gameday.Rule{Metric: m, Labels: map[string]string{"vm": v.Name, "vc": v.VC}, Query: []string{`vm="` + v.Name + `"`}, Factor: f})
+		}
+	}
+	return out
+}
+
+// memberLabels gives a PowerFlex volume's rules its pool (the series
+// carry it): a read over the pool's volumes ({system, pool}) then holds
+// them (gameday aggCovers), so the pool's worst volume, its MB/s and its
+// I/O-weighted latency follow the volumes the game changes.
+func memberLabels(ctx context.Context, t *topology.Snapshot, rules []gameday.Rule, vars map[string]string) []gameday.Rule {
+	pool := map[string]string{} // system/volume -> pool
+	for i, r := range rules {
+		if !strings.HasPrefix(r.Metric, "sanset_powerflex_volume_") || r.Labels["volume"] == "" || r.Labels["pool"] != "" || r.Add {
+			continue
+		}
+		k := r.Labels["system"] + "/" + r.Labels["volume"]
+		p, ok := pool[k]
+		if !ok {
+			if rows, err := t.Rows(ctx, `SELECT pool FROM pflex_volumes WHERE system = ? AND name = ? LIMIT 1`, r.Labels["system"], r.Labels["volume"]); err == nil && len(rows) > 0 {
+				p = rowStr(rows[0], "pool")
+			}
+			pool[k] = p
+		}
+		if p != "" {
+			rules[i].Labels = maps.Clone(r.Labels)
+			rules[i].Labels["pool"] = p
+		}
+	}
+	return rules
+}
+
+const spreadMaxVMs = 800
+
+// spreadJitter: the neighbours a Spread slows differ by up to 12% from one
+// another (per object, fixed), not all at one synthetic 8.5 ms.
+const spreadJitter = 0.12
+
+// spreadScope is what one Spread scope reaches.
+type spreadScope struct {
+	vms  []objVM
+	naas []string
+	// objs: label -> the other objects of that kind ("lun", "volume", "device").
+	objs map[string][]string
+}
+
+func spreadScopeOf(ctx context.Context, t *topology.Snapshot, scope string, v map[string]string) (spreadScope, error) {
+	out := spreadScope{objs: map[string][]string{}}
+	col := func(q string, args ...any) []string {
+		rows, err := t.Rows(ctx, q, args...)
+		if err != nil {
+			return nil
+		}
+		var o []string
+		for _, r := range rows {
+			for _, x := range r {
+				if s := fmt.Sprint(x); s != "" && x != nil {
+					o = append(o, s)
+				}
+			}
+		}
+		return o
+	}
+	var hosts []string
+	switch scope {
+	case gameday.SpreadDevice:
+		out.naas = []string{v["naa"]}
+	case gameday.SpreadLUNSiblings, gameday.SpreadVolume:
+		out.naas = col(`SELECT l.naa FROM ontap_luns o JOIN luns l ON l.id = o.lun_id WHERE o.cluster = ? AND o.volume = ? ORDER BY l.naa LIMIT 300`, v["na_cluster"], v["na_volume"])
+		out.objs["lun"] = col(`SELECT name FROM ontap_luns WHERE cluster = ? AND volume = ? ORDER BY name LIMIT 300`, v["na_cluster"], v["na_volume"])
+	case gameday.SpreadAggr:
+		out.naas = col(`SELECT l.naa FROM ontap_volumes ov JOIN ontap_luns o ON o.cluster = ov.cluster AND o.svm = ov.svm AND o.volume = ov.name
+ JOIN luns l ON l.id = o.lun_id WHERE ov.cluster = ? AND ov.aggr = ? ORDER BY l.naa LIMIT 300`, v["na_cluster"], v["na_aggr"])
+		out.objs["volume"] = col(`SELECT DISTINCT name FROM ontap_volumes WHERE cluster = ? AND aggr = ? ORDER BY name LIMIT 300`, v["na_cluster"], v["na_aggr"])
+	case gameday.SpreadSG:
+		out.naas = col(`SELECT p.naa FROM pmax_vol_sgs g JOIN pmax_volumes p ON p.id = g.volume WHERE p.array = ? AND g.sg = ? AND p.naa IS NOT NULL ORDER BY p.dev_id LIMIT 300`, v["pmax_array"], v["pmax_sg"])
+		out.objs["device"] = col(`SELECT p.dev_id FROM pmax_vol_sgs g JOIN pmax_volumes p ON p.id = g.volume WHERE p.array = ? AND g.sg = ? ORDER BY p.dev_id LIMIT 300`, v["pmax_array"], v["pmax_sg"])
+		out.objs["device_of_naa"] = col(`SELECT dev_id FROM pmax_volumes WHERE array = ? AND naa = ? LIMIT 1`, v["pmax_array"], v["naa"])
+	case gameday.SpreadPool:
+		out.naas = col(`SELECT l.naa FROM pflex_volumes p JOIN luns l ON l.id = p.lun_id WHERE p.system = ? AND p.pool = ? ORDER BY l.naa LIMIT 300`, v["pf_system"], v["pf_pool"])
+		out.objs["volume"] = col(`SELECT name FROM pflex_volumes WHERE system = ? AND pool = ? ORDER BY name LIMIT 300`, v["pf_system"], v["pf_pool"])
+	case gameday.SpreadArray:
+		if v["pmax_array"] != "" {
+			out.naas = col(`SELECT naa FROM pmax_volumes WHERE array = ? AND naa IS NOT NULL ORDER BY dev_id LIMIT 300`, v["pmax_array"])
+		} else if v["na_cluster"] != "" {
+			out.naas = col(`SELECT l.naa FROM ontap_luns o JOIN luns l ON l.id = o.lun_id WHERE o.cluster = ? ORDER BY l.naa LIMIT 300`, v["na_cluster"])
+		}
+	case gameday.SpreadHost:
+		hosts = []string{v["host"]}
+	case gameday.SpreadFIPC:
+		dom, side, _ := strings.Cut(v["fi"], " ")
+		if dom == "" {
+			return out, errors.New("no FI")
+		}
+		hosts = col(`SELECT DISTINCT h.name FROM ucs_vhbas u JOIN hbas b ON b.wwpn = u.wwpn JOIN hosts h ON h.id = b.host_id
+ WHERE u.domain = ? AND u.fi = ? ORDER BY h.name LIMIT 64`, dom, side)
+	default:
+		return out, fmt.Errorf("unknown spread scope %q", scope)
+	}
+	if len(hosts) > 0 {
+		ph := strings.TrimSuffix(strings.Repeat("?,", len(hosts)), ",")
+		args := make([]any, len(hosts))
+		for i, h := range hosts {
+			args[i] = h
+		}
+		rows, err := t.Rows(ctx, `SELECT c.name AS vc, v.name AS vm, v.host_name AS host FROM vms v JOIN vcenters c ON c.id = v.vc_id
+ WHERE v.host_name IN (`+ph+`) ORDER BY v.host_name, v.name LIMIT 400`, args...)
+		if err != nil {
+			return out, err
+		}
+		for _, r := range rows {
+			out.vms = append(out.vms, objVM{VC: rowStr(r, "vc"), Name: rowStr(r, "vm"), Host: rowStr(r, "host")})
+		}
+		return out, nil
+	}
+	vms, err := vmsOnDevices(ctx, t, slices.DeleteFunc(slices.Clone(out.naas), func(n string) bool { return n == "" }))
+	out.vms = vms
+	return out, err
+}
+
+// isLatencyMetric: a latency or response time (what a shared resource
+// spreads), not a load.
+func isLatencyMetric(m string) bool {
+	return strings.Contains(m, "latency") || strings.Contains(m, "response_time") || strings.HasSuffix(m, "_ms")
+}
+
+// scaledRule is rule r at factor f: Value x f, a Factor rule's rise x f.
+func scaledRule(r gameday.Rule, f float64) gameday.Rule {
+	if f == 1 {
+		return r
+	}
+	if r.Factor != 0 {
+		r.Factor = 1 + (r.Factor-1)*f
+		return r
+	}
+	r.Value *= f
+	return r
+}
+
+func spreadCopies(rules []gameday.Rule, sc spreadScope, scope string, f float64, vars map[string]string, seenVM map[string]bool) []gameday.Rule {
+	var out []gameday.Rule
+	all := scope == gameday.SpreadDevice // the device: every VM rule, as the game VM's
+	n := 0
+	for _, v := range sc.vms {
+		k := v.VC + "/" + v.Name
+		if seenVM[k] || n >= spreadMaxVMs {
+			continue
+		}
+		seenVM[k] = true
+		n++
+		for _, r := range rules {
+			if r.Labels["vm"] != vars["vm"] || !strings.HasPrefix(r.Metric, "sanset_vm_") || !all && !isLatencyMetric(r.Metric) {
+				continue
+			}
+			c := scaledRule(r, f)
+			c.Jitter = spreadJitter
 			c.Query = []string{`vm="` + v.Name + `"`}
 			c.Labels = map[string]string{"vm": v.Name, "vc": v.VC}
 			out = append(out, c)
-			n++
+		}
+	}
+	for _, r := range rules {
+		// one device, or one host's own devices: no other device to copy to
+		if scope == gameday.SpreadDevice || scope == gameday.SpreadHost || !strings.HasPrefix(r.Metric, "sanset_esx_lun_") || !isLatencyMetric(r.Metric) {
+			continue
+		}
+		own := r.Labels["naa"]
+		if own == "" {
+			continue
+		}
+		for _, naa := range sc.naas {
+			if naa == own {
+				continue
+			}
+			c := scaledRule(r, f)
+			c.Jitter = spreadJitter
+			c.Labels = map[string]string{"naa": naa}
+			c.Query = nil
+			out = append(out, c)
+		}
+	}
+	// object rules: the same kind of object in the scope
+	objRule := func(r gameday.Rule, key, own string, others []string) {
+		for _, o := range others {
+			if o == own {
+				continue
+			}
+			c := scaledRule(r, f)
+			c.Jitter = spreadJitter
+			c.Labels = maps.Clone(r.Labels)
+			c.Labels[key] = o
+			c.Query = nil
+			for _, q := range r.Query {
+				if !strings.Contains(q, own) {
+					c.Query = append(c.Query, q)
+				}
+			}
+			out = append(out, c)
+		}
+	}
+	for _, r := range rules {
+		if !isLatencyMetric(r.Metric) || r.Add {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(r.Metric, "lun_") && r.Labels["lun"] != "" && r.Labels["lun"] == vars["na_lun"] && len(sc.objs["lun"]) > 0:
+			objRule(r, "lun", vars["na_lun"], sc.objs["lun"])
+		case strings.HasPrefix(r.Metric, "lun_") && r.Labels["lun"] != "" && r.Labels["lun"] == vars["na_lun"] && scope == gameday.SpreadAggr:
+			// the LUNs of the aggregate's other volumes (their pages and
+			// the aggregate's volume table read LUN latency by volume)
+			for _, o := range sc.objs["volume"] {
+				if o == vars["na_volume"] {
+					continue
+				}
+				c := scaledRule(r, f)
+				c.Jitter = spreadJitter
+				c.Labels = map[string]string{"cluster": r.Labels["cluster"], "volume": o}
+				c.Query = nil
+				out = append(out, c)
+			}
+		case strings.HasPrefix(r.Metric, "volume_") && scope == gameday.SpreadAggr && r.Labels["volume"] == vars["na_volume"] && r.Labels["volume"] != "":
+			objRule(r, "volume", vars["na_volume"], sc.objs["volume"])
+		case strings.HasPrefix(r.Metric, "sanset_powermax_device_") && len(sc.objs["device_of_naa"]) > 0 && r.Labels["device"] == sc.objs["device_of_naa"][0]:
+			objRule(r, "device", r.Labels["device"], sc.objs["device"])
+		case strings.HasPrefix(r.Metric, "sanset_powerflex_volume_") && scope == gameday.SpreadPool && r.Labels["volume"] == vars["pf_volume"] && r.Labels["volume"] != "":
+			objRule(r, "volume", vars["pf_volume"], sc.objs["volume"])
 		}
 	}
 	return out
@@ -840,6 +1548,7 @@ func (s *Server) spreadAggrVolRules(rules []gameday.Rule) []gameday.Rule {
 		}
 		for _, v := range vols[r.Labels["cluster"]+"/"+r.Labels["aggr"]] {
 			c := r
+			c.Jitter = spreadJitter
 			c.Labels = map[string]string{"cluster": r.Labels["cluster"], "volume": v}
 			c.Query = append(slices.Clone(r.Query), `volume="`+v+`"`) // one volume's own page
 			out = append(out, c)

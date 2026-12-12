@@ -8,6 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api, enc } from "../api";
 import { Failed, LoadingRows } from "./Status";
 import { objectHref } from "../links";
+import { windowLabel } from "../format";
 
 type State = "ok" | "warn" | "bad" | "nodata";
 type Head = { Used: number | null; Daily: number | null; LatMs: number | null; OptLatMs: number | null; LatPct: number | null; Conf: number | null; State: State; Note: string };
@@ -36,11 +37,11 @@ function HeadBar({ h }: { h: Head }) {
   const color = h.State === "bad" ? "var(--critical)" : h.State === "warn" ? "var(--warning)" : "var(--ink)";
   return (
     <span title={h.Note} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-      <span aria-hidden style={{ position: "relative", display: "inline-block", width: 90, height: 8, borderRadius: 4, background: "var(--line-2)" }}>
+      <span aria-hidden style={{ position: "relative", display: "inline-block", width: 60, flex: "none", height: 8, borderRadius: 4, background: "var(--line-2)" }}>
         <span style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: `${w}%`, borderRadius: 4, background: color, opacity: h.State === "ok" ? 0.35 : 1 }} />
         <span style={{ position: "absolute", left: `${(100 / 150) * 100}%`, top: -2, bottom: -2, width: 1, background: "var(--ink)" }} />
       </span>
-      <span className={tone(h.State)}>{pct(h.Used)}</span>
+      <span className={tone(h.State)} style={{ display: "inline-flex", flexDirection: "column", lineHeight: 1.15, whiteSpace: "nowrap" }}>{pct(h.Used)}<small className="muted" title={windowLabel("15m")}>{windowLabel("15m", true)}</small></span>
     </span>
   );
 }
@@ -53,7 +54,7 @@ function Lat({ h }: { h: Head }) {
 function Trend({ h }: { h: Head }) {
   if (h.Daily == null) return <span className="muted">–</span>;
   const trend = h.Daily >= 100, spike = (h.Used ?? 0) >= 85 && h.Daily < 85;
-  return <span title="ONTAP's daily moving average of the same ratio">{pct(h.Daily)} {trend ? <span className="crit">all day</span> : spike ? <span className="muted">spike</span> : null}</span>;
+  return <span title="ONTAP's daily moving average of the same ratio">{pct(h.Daily)} <small className="muted">{windowLabel("daily", true)}</small> {trend ? <span className="crit">all day</span> : spike ? <span className="muted">spike</span> : null}</span>;
 }
 
 function CPCell({ cp }: { cp?: CP }) {
@@ -99,7 +100,8 @@ export function NetAppPressure({ cluster, node, aggr }: { cluster?: string; node
       <div className="ph">
         <b>Headroom and consistency points{estate ? ": NetApp nodes and aggregates past or near their optimal point" : ""}</b>
         <span className="note">
-          100% = ONTAP's optimal point: past it, a little more work costs a lot more latency.
+          100% = ONTAP's optimal point: past it, a little more work costs a lot more latency. Headroom here is the
+          15-minute average; the Capacity page's Headroom tab shows the busiest daily p95 of 7 days, so the two differ.
           {estate && d.VMsBehind > 0 ? ` ${d.VMsBehind} VMs on a node or aggregate past it.` : ""}
         </span>
       </div>
@@ -111,7 +113,7 @@ export function NetAppPressure({ cluster, node, aggr }: { cluster?: string; node
         <table className="fixed">
           <thead><tr>
             {estate && <th>Cluster</th>}<th>Node</th>
-            <th title="CPU utilisation as a % of ONTAP's optimal point">CPU headroom used</th>
+            <th title="CPU utilisation as a % of ONTAP's optimal point, 15-minute average">CPU headroom used</th>
             <th title="Latency now / at the optimal point">Latency</th>
             <th title="Daily moving average: a spike or all day">Daily</th>
             <th title="Consistency points (CPs) per minute and their kinds">Consistency points</th>
@@ -137,7 +139,7 @@ export function NetAppPressure({ cluster, node, aggr }: { cluster?: string; node
         <table className="fixed">
           <thead><tr>
             {estate && <th>Cluster</th>}<th>Aggregate</th><th>Node</th>
-            <th title="Disk utilisation as a % of ONTAP's optimal point">Headroom used</th>
+            <th title="Aggregate headroom: its utilisation as a % of ONTAP's optimal point, 15-minute average. ONTAP's optimal point weighs latency too, so it can pass 100% while its disks read normal busy on the aggregate's page">Aggregate headroom used</th>
             <th title="Latency now / at the optimal point">Latency</th>
             <th title="Daily moving average: a spike or all day">Daily</th>
             <th className="n" title="VMs with a LUN on a volume of this aggregate">VMs</th>

@@ -73,11 +73,24 @@ func objPmaxSG(ctx context.Context, s *Server, t *topology.Snapshot, q url.Value
 		}
 	}
 	lsel := "{array=" + promQ(a) + ",sg=" + promQ(sg) + "}"
-	limIOPS, hasLimIOPS := s.instant1(ctx, "max(last_over_time(sanset_powermax_sg_host_io_limit_iops"+lsel+"[3h]))")
-	limMBs, hasLimMBs := s.instant1(ctx, "max(last_over_time(sanset_powermax_sg_host_io_limit_mbs"+lsel+"[3h]))")
+	var limIOPS, limMBs float64
+	var hasLimIOPS, hasLimMBs bool
+	var norms *latNorms
+	var up []ObjLink
+	parallel(
+		func() {
+			limIOPS, hasLimIOPS = s.instant1(ctx, "max(last_over_time(sanset_powermax_sg_host_io_limit_iops"+lsel+"[3h]))")
+		},
+		func() {
+			limMBs, hasLimMBs = s.instant1(ctx, "max(last_over_time(sanset_powermax_sg_host_io_limit_mbs"+lsel+"[3h]))")
+		},
+		func() { norms = s.latNormsOf(ctx) },
+		func() { up = s.pmaxUpSRP(ctx, a) },
+	)
 	th := lim()
 	specs := []metricSpec{
-		{Key: "wrt", Label: "Write response time", Unit: "ms", Group: "latency", Total: true, Q: "max(sanset_powermax_storage_group_write_response_time" + sel + ")", Warn: th.SlowMs, Bad: 4 * th.SlowMs},
+		{Key: "wrt", Label: "Write response time", Unit: "ms", Group: "latency", Total: true, Q: "max(sanset_powermax_storage_group_write_response_time" + sel + ")", Warn: th.SlowMs, Bad: 4 * th.SlowMs,
+			NormalOf: func(context.Context) (float64, string, bool) { v, ok := norms.get("sg", a, sg); return v, "", ok }},
 		{Key: "rrt", Label: "Read response time", Unit: "ms", Group: "latency", Total: true, Q: "max(sanset_powermax_storage_group_read_response_time" + sel + ")", Warn: th.SlowMs, Bad: 4 * th.SlowMs},
 		{Key: "ios", Label: "IOPS", Unit: "iops", Group: "iops", Q: "max(sanset_powermax_storage_group_host_ios" + sel + ")", Limit: limIOPS, LimitLabel: "host I/O limit"},
 		{Key: "mbs", Label: "Throughput", Unit: "MB/s", Group: "mbps", Total: true, Q: "max(sanset_powermax_storage_group_host_mbs" + sel + ")", Limit: limMBs, LimitLabel: "host I/O limit"},
@@ -89,8 +102,48 @@ func objPmaxSG(ctx context.Context, s *Server, t *topology.Snapshot, q url.Value
 		{Key: "paced", Label: "Write pacing delay", Unit: "ms", Group: "latency", Q: "max(sanset_powermax_storage_group_write_paced_delay" + sel + ")", Warn: 1, Bad: 5, Note: "SRDF/A or write pending pacing slows the group's writes"},
 	}
 	p := &ObjPage{Kind: "pmax-sg", KindLabel: "PowerMax storage group", Name: sg, Sub: fmt.Sprintf("On %s · %d devices", arrayName(a), len(devs))}
-	p.Up = s.pmaxUpSRP(ctx, a)
-	p.Metrics = s.objMetrics(ctx, specs, rng)
+	p.Up = up
+	metricsWait := s.objMetricsGo(ctx, specs, rng)
+	// Its devices' numbers, read beside the tiles (the array's devices when
+	// the group is big: thousands of series).
+	var dW, dR, dIO, dMB map[string]float64
+	var dION, dMBN map[string]float64 // 7-day medians (gd_pmax.go: vs normal, sorted by change)
+	devsWait := objGo(func() {
+		if len(devs) == 0 || s.Metrics == nil {
+			return
+		}
+		// Up to 600 devices are asked for by id; a bigger group reads the
+		// array's devices and keeps its own (the per-device pull is the
+		// array's busiest anyway), so its busiest still come first.
+		dsel := "{array=" + promQ(a) + "}"
+		if len(devs) <= 600 {
+			ids := make([]string, 0, len(devs))
+			for _, d := range devs {
+				ids = append(ids, rowStr(d, "dev_id"))
+			}
+			dsel = "{array=" + promQ(a) + ",device=~" + metricRE(ids) + "}"
+		}
+		parallel(
+			func() {
+				dW = s.instantBy(ctx, "max by (device) (avg_over_time(sanset_powermax_device_write_response_time"+dsel+"[15m]))", "device")
+			},
+			func() {
+				dIO = s.instantBy(ctx, "max by (device) (avg_over_time(sanset_powermax_device_io_rate"+dsel+"[15m]))", "device")
+			},
+			func() {
+				dR = s.instantBy(ctx, "max by (device) (avg_over_time(sanset_powermax_device_read_response_time"+dsel+"[15m]))", "device")
+			},
+			func() {
+				dMB = s.instantBy(ctx, "max by (device) (avg_over_time(sanset_powermax_device_host_mbs"+dsel+"[15m]))", "device")
+			},
+			func() {
+				dION = s.instantBy(ctx, "max by (device) (quantile_over_time(0.5, sanset_powermax_device_io_rate"+dsel+"[7d]))", "device")
+			},
+			func() {
+				dMBN = s.instantBy(ctx, "max by (device) (quantile_over_time(0.5, sanset_powermax_device_host_mbs"+dsel+"[7d]))", "device")
+			},
+		)
+	})
 	p.Actions = []ObjLink{{Name: "Its LUNs in the LUN list", Href: "/luns?" + url.Values{"group": {a + "/" + sg}}.Encode()}, {Name: "Array page", Href: arrHref(pmaxPlat, a)}}
 
 	// Facts: size, limit, replication, snapshots.
@@ -130,10 +183,16 @@ func objPmaxSG(ctx context.Context, s *Server, t *topology.Snapshot, q url.Value
 	level := s.pmaxSLOs(ctx, a)[sg]
 	if level != "" {
 		p.Facts = append(p.Facts, ObjFact{Label: "Service level", Value: pmaxSLOText(level), Title: "Set on the storage group; the expected time is Dell's published target for the level (about, without SCM drives)"})
-		if rt, ok := pmaxGroupRT(p.Metrics); ok {
-			if l := pmaxSLOLine(sg, level, rt); l != nil {
-				p.Problems = append(p.Problems, *l)
-			}
+	}
+	p.Metrics = metricsWait()
+	// Slow now by the array page's rule and THE normal (normal.go), and
+	// against its service level (UX audit F90): the words of the array
+	// page's health line, so both pages say the same.
+	if l, ok := s.pmaxSGLatLine(ctx, a, sg, norms); ok {
+		p.Problems = append(p.Problems, l)
+	} else if rt, ok := pmaxGroupRT(p.Metrics); ok && level != "" {
+		if l := pmaxSLOLine(sg, level, rt); l != nil {
+			p.Problems = append(p.Problems, *l)
 		}
 	}
 	if v, ok := s.instant1(ctx, "max(last_over_time(sanset_powermax_sg_snapshots"+lsel+"[3h]))"); ok {
@@ -179,25 +238,10 @@ func objPmaxSG(ctx context.Context, s *Server, t *topology.Snapshot, q url.Value
 	// Devices with their own numbers where the per-device pull is on.
 	tb := ObjTable{Key: "devices", Title: "Its devices", Open: len(devs) <= 40, Cols: []ObjCol{{Key: "dev", Label: "Device"}, {Key: "name", Label: "Name"},
 		{Key: "size", Label: "Size", Unit: "bytes"}, {Key: "hosts", Label: "Hosts", Unit: "count"}, {Key: "ds", Label: "Datastores", Unit: "count"}, {Key: "rdm", Label: "RDM VMs", Unit: "count"},
-		{Key: "wrt", Label: "Write ms", Unit: "ms"}, {Key: "rrt", Label: "Read ms", Unit: "ms"}, {Key: "io", Label: "IOPS", Unit: "iops"}, {Key: "mbs", Label: "MB/s", Unit: "MB/s"}}}
-	var dW, dR, dIO, dMB map[string]float64
-	if len(devs) > 0 && s.Metrics != nil {
-		// Up to 600 devices are asked for by id; a bigger group reads the
-		// array's devices and keeps its own (the per-device pull is the
-		// array's busiest anyway), so its busiest still come first.
-		dsel := "{array=" + promQ(a) + "}"
-		if len(devs) <= 600 {
-			ids := make([]string, 0, len(devs))
-			for _, d := range devs {
-				ids = append(ids, rowStr(d, "dev_id"))
-			}
-			dsel = "{array=" + promQ(a) + ",device=~" + metricRE(ids) + "}"
-		}
-		dW = s.instantBy(ctx, "max by (device) (avg_over_time(sanset_powermax_device_write_response_time"+dsel+"[15m]))", "device")
-		dIO = s.instantBy(ctx, "max by (device) (avg_over_time(sanset_powermax_device_io_rate"+dsel+"[15m]))", "device")
-		dR = s.instantBy(ctx, "max by (device) (avg_over_time(sanset_powermax_device_read_response_time"+dsel+"[15m]))", "device")
-		dMB = s.instantBy(ctx, "max by (device) (avg_over_time(sanset_powermax_device_host_mbs"+dsel+"[15m]))", "device")
-	}
+		{Key: "wrt", Label: "Write ms", Unit: "ms"}, {Key: "rrt", Label: "Read ms", Unit: "ms"}, {Key: "io", Label: "IOPS", Unit: "iops"}, {Key: "mbs", Label: "MB/s", Unit: "MB/s"},
+		{Key: "iox", Label: "IOPS vs normal", Unit: "x", Agg: "max", Title: "IOPS now (15 minutes) against the device's median of 7 days"},
+		{Key: "mbx", Label: "MB/s vs normal", Unit: "x", Agg: "max", Title: "MB/s now (15 minutes) against the device's median of 7 days"}}}
+	devsWait()
 	for _, d := range devs {
 		id := rowStr(d, "dev_id")
 		name := cText(id)
@@ -210,7 +254,7 @@ func objPmaxSG(ctx context.Context, s *Server, t *topology.Snapshot, q url.Value
 		mb, mok := dMB[id]
 		tb.Rows = append(tb.Rows, ObjRow{Cells: []ObjCell{name, cText(rowStr(d, "name")), cNum(rowFloat(d, "size")), cNum(rowFloat(d, "hosts")),
 			cNum(rowFloat(d, "ds")), cNum(rowFloat(d, "rdm")), optNum(w, wok, toneOver(w, th.SlowMs, 4*th.SlowMs)), optNum(r, rok, toneOver(r, th.SlowMs, 4*th.SlowMs)),
-			optNum(io, iok, ""), optNum(mb, mok, "")}})
+			optNum(io, iok, ""), optNum(mb, mok, ""), devXCell(dIO, dION, id, devRiseIOPS), devXCell(dMB, dMBN, id, devRiseMBs)}})
 	}
 	mine := 0
 	for _, d := range devs {
@@ -219,8 +263,9 @@ func objPmaxSG(ctx context.Context, s *Server, t *topology.Snapshot, q url.Value
 		}
 	}
 	if mine > 0 {
-		tb.Note = "Last 15 minutes, busiest first; devices with no numbers last. Read cache hits are counted per group by Unisphere, not per device: the group's figure is above."
-		tb.Rows = objTop(tb.Rows, 8, 0) // by IOPS, no-data rows last
+		tb.Note = "Last 15 minutes, the device that changed most against its normal first (IOPS or MB/s), then busiest; devices with no numbers last. Read cache hits are counted per group by Unisphere, not per device: the group's figure is above."
+		tb.Rows = objTop(tb.Rows, 8, 0)     // by IOPS, no-data rows last
+		tb.Rows = byChange(tb.Rows, 10, 11) // then the one that changed most first (a MB/s outlier is not on page 2)
 	} else {
 		tb.Note = "Per-device numbers are off (Settings > Sources > Per-device numbers); the group's numbers are above."
 	}
@@ -348,7 +393,11 @@ func (s *Server) pmaxGroupsTable(ctx context.Context, t *topology.Snapshot, a st
 		{Key: "x", Label: "vs its normal", Unit: "x"}, {Key: "wrt", Label: "Write ms", Unit: "ms"}, {Key: "lim", Label: "% time over I/O limit", Unit: "%"}, {Key: "devs", Label: "Devices", Unit: "count"},
 		{Key: "size", Label: "Provisioned", Unit: "bytes", Title: "The full size of its devices as hosts see them (thin: not space used). Adds up to the SRP's subscribed capacity."},
 		{Key: "alloc", Label: "Allocated", Unit: "bytes", Title: "Space its devices take in the SRP now"},
-		{Key: "slo", Label: "Service level"}}}
+		{Key: "slo", Label: "Service level"},
+		{Key: "wio", Label: "Writes/s", Unit: "iops", Title: "Host writes per second, 15 minutes"},
+		{Key: "wiox", Label: "Writes vs normal", Unit: "x", Agg: "max", Title: "Writes per second now against the group's median of 7 days"},
+		{Key: "wmb", Label: "Write MB/s", Unit: "MB/s", Title: "MB written per second, 15 minutes"},
+		{Key: "wmbx", Label: "Write MB/s vs normal", Unit: "x", Agg: "max", Title: "Write MB/s now against the group's median of 7 days: the group filling the cache with writes"}}}
 	slos := s.pmaxSLOs(ctx, a)
 	rows, _ := t.Rows(ctx, `SELECT g.sg, count(*) AS n, COALESCE(sum(v.size_bytes),0) AS size, sum(CASE WHEN v.alloc_bytes >= 0 THEN v.alloc_bytes END) AS alloc
  FROM pmax_vol_sgs g JOIN pmax_volumes v ON v.id = g.volume WHERE v.array = ? GROUP BY g.sg`, a)
@@ -357,6 +406,21 @@ func (s *Server) pmaxGroupsTable(ctx context.Context, t *topology.Snapshot, a st
 	ion := s.instantBy(ctx, "max by (id) (quantile_over_time(0.5, sanset_powermax_storage_group_host_ios"+asel+"[7d]))", "id")
 	wrt := s.instantBy(ctx, "max by (id) (avg_over_time(sanset_powermax_storage_group_write_response_time"+asel+"[15m]))", "id")
 	over := s.instantBy(ctx, "max by (id) (avg_over_time(sanset_powermax_storage_group_host_io_limit_percent_time_exceeded"+asel+"[15m]))", "id")
+	var wio, wion, wmb, wmbn map[string]float64 // writes and write MB/s against their normal (gd_pmax.go)
+	parallel(
+		func() {
+			wio = s.instantBy(ctx, "max by (id) (avg_over_time(sanset_powermax_storage_group_host_writes"+asel+"[15m]))", "id")
+		},
+		func() {
+			wion = s.instantBy(ctx, "max by (id) (quantile_over_time(0.5, sanset_powermax_storage_group_host_writes"+asel+"[7d]))", "id")
+		},
+		func() {
+			wmb = s.instantBy(ctx, "max by (id) (avg_over_time(sanset_powermax_storage_group_mb_written"+asel+"[15m]))", "id")
+		},
+		func() {
+			wmbn = s.instantBy(ctx, "max by (id) (quantile_over_time(0.5, sanset_powermax_storage_group_mb_written"+asel+"[7d]))", "id")
+		},
+	)
 	th := lim()
 	seen := map[string]bool{}
 	add := func(sg string, n, size float64, alloc ObjCell, inv bool) {
@@ -379,7 +443,8 @@ func (s *Server) pmaxGroupsTable(ctx context.Context, t *topology.Snapshot, a st
 			devs, sz = cNum(n), cNum(size)
 		}
 		tb.Rows = append(tb.Rows, ObjRow{Cells: []ObjCell{cLink(sg, objHref("pmax-sg", "array", a, "sg", sg)), optNum(v, ok, ""), x,
-			sloCell(w, wok, slos[sg], toneOver(w, th.SlowMs, 4*th.SlowMs)), optNum(o, ook && o > 0, toneOver(o, th.IOLimitWarn, th.IOLimitBad)), devs, sz, alloc, cText(slos[sg])}})
+			sloCell(w, wok, slos[sg], toneOver(w, th.SlowMs, 4*th.SlowMs)), optNum(o, ook && o > 0, toneOver(o, th.IOLimitWarn, th.IOLimitBad)), devs, sz, alloc, cText(slos[sg]),
+			optNum(wio[sg], hasKey(wio, sg), ""), devXCell(wio, wion, sg, devRiseIOPS), optNum(wmb[sg], hasKey(wmb, sg), ""), devXCell(wmb, wmbn, sg, devRiseMBs)}})
 	}
 	for _, r := range rows {
 		al := ObjCell{}
@@ -504,6 +569,14 @@ func objPmaxSRP(ctx context.Context, s *Server, t *topology.Snapshot, q url.Valu
 	if len(srps) > 1 {
 		tb.Note = "Every group on the array: which SRP a group draws from is not read."
 	}
+	// Its storage groups' problems roll up (UX audit F80): one slow group
+	// makes the pool worth a look, as it makes the array's health poor.
+	if l, _, ok := memberLatLine(a, s.pmaxGroupLats(ctx, a, nil, nil), "storage groups"); ok {
+		if len(srps) > 1 {
+			l.Text += " (groups of every SRP on the array: which SRP a group draws from is not read)"
+		}
+		p.Problems = append(p.Problems, l)
+	}
 	if line, ok := srpReconcile(cp, tb, len(srps)); ok {
 		p.Facts = append(p.Facts, line)
 	}
@@ -598,7 +671,11 @@ func objPmaxDirector(ctx context.Context, s *Server, t *topology.Snapshot, q url
 		gt := s.pmaxGroupsTable(ctx, t, a, only, "Storage groups served through it, busiest first")
 		objWholeNotShare(&gt, "group totals over all their ports", "io")
 		gt.Note = "Groups masked through a port group that holds one of its ports. IOPS is each group's whole load over all its ports, not its share of this director."
+		pmaxDirShare(ctx, t, a, dir, &gt) // who fills this director: each group's IOPS spread over its ports (gd_pmax.go)
 		p.Tables = append(p.Tables, gt)
+		if l, ok := s.servedLatLine(ctx, a, only, p.Metrics, "director"); ok {
+			p.Problems = append(p.Problems, l)
+		}
 	}
 	p.Actions = []ObjLink{{Name: "Array front end", Href: arrayTabHref(a, "frontend")}}
 	return p, nil
@@ -697,6 +774,12 @@ func objPmaxPort(ctx context.Context, s *Server, t *topology.Snapshot, q url.Val
 			objWholeNotShare(&gt, "group totals over all their ports", "io")
 			gt.Note = "IOPS is each group's whole load over all the ports it is masked through, not its share of this port."
 			p.Tables = append(p.Tables, gt)
+			if l, ok := s.servedLatLine(ctx, a, only, p.Metrics, "port"); ok {
+				p.Problems = append(p.Problems, l)
+			}
+			if tt, ok := s.portTopTalkers(ctx, t, a, only); ok { // who drives the load, by peak (gd_pmax.go)
+				p.Tables = append(p.Tables, tt)
+			}
 		}
 	}
 	// Hosts zoned with it.

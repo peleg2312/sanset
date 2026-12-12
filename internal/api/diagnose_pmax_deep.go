@@ -56,6 +56,10 @@ type pmaxDeep struct {
 	devs                                                                       map[topology.GroupKey][]topology.DevSG
 	own                                                                        map[string]bool // the VM's NAAs
 	arrays                                                                     []string
+
+	// IOPS against the host I/O limit and the busiest device (gd_pmax.go).
+	limIOPS, limMBs, sgIOPS, sgMBs map[string]float64 // array/sg
+	devIO, devMB                   map[string]float64 // array/device
 }
 
 // pmaxDeepQueries starts the reads (diagnose.go, beside the other PowerMax reads).
@@ -105,6 +109,7 @@ func (s *Server) pmaxDeepQueries(q *queries, t *topology.Snapshot, d *topology.V
 		q.run(avg(g+"xcopy_mb", gs), ik, &p.xc)
 		q.run(nrm(g+"xcopy_mb", gs), ik, &p.xcNorm)
 		q.run(avg(g+"compressed_percent", gs), ik, &p.cmp)
+		p.limitQueries(q, arr, sgs) // host I/O limit values and the group's IOPS and MB/s (diagnose_pmax_limit.go)
 		ss := fmt.Sprintf("{array=~%s,sg=~%s}", metricRE(arr), metricRE(uniq(sgs)))
 		q.run("max by (array, sg) (last_over_time(sanset_powermax_sg_snapshots"+ss+"[3h]))", func(l map[string]string) string { return l["array"] + "/" + l["sg"] }, &p.snaps)
 		q.run("max by (array, sg, rdf_group, mode) (last_over_time(sanset_powermax_srdf_state"+ss+"[2h]))", func(l map[string]string) string {
@@ -132,6 +137,8 @@ func (s *Server) pmaxDeepQueries(q *queries, t *topology.Snapshot, d *topology.V
 					dk := func(l map[string]string) string { return l["array"] + "/" + l["device"] }
 					q.run("max by (array, device) (avg_over_time(sanset_powermax_device_write_response_time"+ds+"[15m]))", dk, &p.devW)
 					q.run("max by (array, device) (avg_over_time(sanset_powermax_device_read_response_time"+ds+"[15m]))", dk, &p.devR)
+					q.run("max by (array, device) (avg_over_time(sanset_powermax_device_io_rate"+ds+"[15m]))", dk, &p.devIO)
+					q.run("max by (array, device) (avg_over_time(sanset_powermax_device_host_mbs"+ds+"[15m]))", dk, &p.devMB)
 				}
 			}
 		}
@@ -298,6 +305,12 @@ func (p *pmaxDeep) groupChecks(d *Diagnosis, a, g string, it *DiagItem) []Check 
 		}
 	}
 	if c, ok := p.hotDevice(d, a, g, it); ok {
+		out = append(out, c)
+	}
+	if c, ok := p.limitCheck(a, g); ok {
+		out = append(out, c)
+	}
+	if c, ok := p.busiestDevice(a, g); ok {
 		out = append(out, c)
 	}
 	return out

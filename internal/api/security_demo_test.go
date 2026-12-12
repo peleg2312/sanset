@@ -51,7 +51,8 @@ func TestDemoAdvisoriesAndRansomware(t *testing.T) {
 		lines[m.Rule.ID] = m.Line()
 	}
 	for id, want := range map[string]string{
-		"DSA-2026-123":            "6 of 24 PowerMax match DSA-2026-123 (fixed in 6079.225.0)",
+		// 25: the migration source array (demo.MigOldArray, 5978) has its version in the topology (WP8 one resolver).
+		"DSA-2026-123":            "6 of 25 PowerMax match DSA-2026-123 (fixed in 6079.225.0)",
 		"cisco-sa-mds-fcdos-2026": "4 of 12 MDS match",
 		"DSA-2026-160":            "1 of 2 PowerFlex match",
 		"NTAP-20261104-0001":      "of ",

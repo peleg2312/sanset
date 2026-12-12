@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -70,6 +71,38 @@ type Rule struct {
 	// this hour", an offset in seconds) see it too, so the page shows it as
 	// usual, not as a change.
 	Daily bool `json:"daily,omitempty"`
+
+	// How the value is laid over the base (the real number). At most one of
+	// Plus and Factor; neither: the series reads Value (the old behaviour).
+	// Use Plus and Factor to keep levels consistent: a LUN's extra 5k IOPS is
+	// Plus 5000 on the LUN, its volume, its aggregate and node, so parents
+	// stay >= the sum of their members and read + write = total.
+	//
+	// Plus: Value is added to the base (a load on top of the usual one).
+	Plus bool `json:"plus,omitempty"`
+	// Factor, when not 0: the base is multiplied by it (Value is ignored).
+	// lun_remote_ops Factor 0.7 on a LUN whose total stays as it is.
+	Factor float64 `json:"factor,omitempty"`
+	// From and Until: when the rule is on, as offsets from the overlay's
+	// start (the game's start minus SimLead). From 0: from the start;
+	// negative From: before it (a herring that began earlier); Until 0: to
+	// the end. A herring that rises at the same minute as the cause is a
+	// strong false pointer: give it another From.
+	From  time.Duration `json:"from,omitempty"`
+	Until time.Duration `json:"until,omitempty"`
+	// Drop removes the matching series' points while the rule is on (a
+	// series that stops: an SDS gone, a port that no longer reports).
+	Drop bool `json:"drop,omitempty"`
+	// Of, when set: Value is a multiple of the game var Of, a usual number
+	// SANset read at the start (pmax_sg_iops, pf_pool_wiops, vm_iops), so a
+	// load or a limit fits the group it lands on: Value 1.25, Of
+	// "pmax_sg_iops" is a limit a quarter over the group's usual IOPS.
+	// FillRules does the multiplication; a game without the var drops the rule.
+	Of string `json:"of,omitempty"`
+	// Jitter, when not 0: a set Value or a Factor differs a little per
+	// object (up to +-Jitter of it, fixed by the series' labels), so the
+	// neighbours a Spread slows do not all read the same 8.5 ms.
+	Jitter float64 `json:"jitter,omitempty"`
 }
 
 // LogLine is an ESXi log line a simulated game adds, every Every from the start.
@@ -80,6 +113,98 @@ type LogLine struct {
 	// Before: the lines begin this long before the game starts (a problem
 	// already going on when the player is called).
 	Before time.Duration `json:"before,omitempty"`
+	// Once: the line is logged one time only, Before the game's start (a
+	// burst: paths dying when a zone lost a member), not every Every.
+	Once bool `json:"once,omitempty"`
+	// Hosts: the ESXi hosts that log the line, comma-separated, {{vars}}
+	// allowed ("{{host}},{{root_host}}", or a var that fills to a list).
+	// Empty: the game's host (Events.Host), or every host of Events.Hosts.
+	Hosts string `json:"hosts,omitempty"`
+}
+
+// Spread scopes (Scenario.Spread): what else shares the saturated resource.
+const (
+	SpreadDevice      = "device"       // the other VMs on the game's device (naa)
+	SpreadLUNSiblings = "lun-siblings" // the other LUNs of the NetApp volume ({{na_volume}}) and their VMs
+	SpreadVolume      = "volume"       // same as lun-siblings (the volume is the shared thing)
+	SpreadAggr        = "aggr"         // every volume on {{na_aggr}}, their LUNs and VMs
+	SpreadSG          = "sg"           // every device of the PowerMax storage group {{pmax_sg}} and their VMs
+	SpreadPool        = "pool"         // every PowerFlex volume of {{pf_pool}} and their VMs
+	SpreadArray       = "array"        // devices of the whole array ({{pmax_array}} or {{na_cluster}}), capped
+	SpreadHost        = "host"         // the other VMs on {{host}}
+	SpreadFIPC        = "fi-pc"        // the VMs on the hosts behind the same FI ({{fi}}) port-channel
+)
+
+// SpreadScopes lists the scopes Spread takes.
+var SpreadScopes = []string{SpreadDevice, SpreadLUNSiblings, SpreadVolume, SpreadAggr, SpreadSG, SpreadPool, SpreadArray, SpreadHost, SpreadFIPC}
+
+// Spread says a game's effect reaches what shares the saturated resource:
+// the game VM's latency rules (sanset_vm_*latency*, Value x Factor; the
+// device scope copies every sanset_vm_ rule at full value) and its ESXi
+// per-LUN rules (sanset_esx_lun_*) go to the VMs and devices of Scope; the
+// object rules (lun_ latency on {{na_lun}}, volume_ latency on
+// {{na_volume}}, sanset_powermax_device_ on the game's device,
+// sanset_powerflex_volume_ on {{pf_volume}}) go to the scope's other
+// objects of the same kind. The copies go before the game's own rules, so
+// the game's own object keeps its value. Done in api spreadGameRules.
+type Spread struct {
+	Scope string `json:"scope"`
+	// Factor scales the copies: 0.5 = half the game VM's value (a Plus
+	// rule: half its delta; a Factor rule: half its rise). 0 means 1.
+	Factor float64 `json:"factor,omitempty"`
+}
+
+// Inventory overlay kinds (InvRule.Kind). Args per kind; every value may
+// hold {{vars}}. The practice view's topology reads (paths, zones, LUN
+// routes, multipathing, FI uplinks, LIFs, SDSs, Changes) see the change;
+// the real snapshot is never written (api gameday_inv.go: temporary views
+// over the read-only snapshot, per game).
+const (
+	// zone, wwpn: the member leaves the zone (every fabric's zone of that name).
+	InvZoneMemberRemoved = "zone-member-removed"
+	// host, hba (vmhba2) or wwpn, optional naa: the HBA's paths read dead
+	// (ESXi path counts and states; with naa only that device's).
+	InvPathDead = "path-dead"
+	// host, value (VMW_PSP_MRU, VMW_PSP_FIXED, VMW_PSP_RR), optional naa: the path policy.
+	InvPSP = "psp"
+	// host, value (16), optional naa: the device queue depth (DQLEN).
+	InvDQLEN = "dqlen"
+	// switch, member (fc1/28): the port-channel member is down (MDS member
+	// and port state, the FI uplink that logs in there, its logins).
+	InvPCMemberDown = "pc-member-down"
+	// cluster, lif, optional host: the FC LIF is down (its state, and the
+	// host's paths to it dead).
+	InvLIFDown = "lif-down"
+	// system, sds: the PowerFlex SDS reads disconnected.
+	InvSDSDown = "sds-down"
+	// system, sds (new name), like (an SDS to copy the protection domain
+	// and fault set from): an SDS is added.
+	InvSDSAdded = "sds-added"
+)
+
+// InvKinds lists the inventory overlay kinds.
+var InvKinds = []string{InvZoneMemberRemoved, InvPathDead, InvPSP, InvDQLEN, InvPCMemberDown, InvLIFDown, InvSDSDown, InvSDSAdded}
+
+// InvRule changes one inventory fact in a simulated game's practice view.
+type InvRule struct {
+	Kind string            `json:"kind"`
+	Args map[string]string `json:"args"`
+}
+
+// ChangeRow is a row a simulated game adds to the change history (the
+// Changes page, a VM's "Changes, 24 h", What changed). At: offset from the
+// overlay's start (the game's start minus SimLead), so 0 is when the
+// problem began. Kind is a topology change kind (zone, login, port, ucs,
+// powerflex, config, sg, ...). Object, Detail and Refs may hold {{vars}};
+// Refs are the objects it touches ("host:{{vc}}/{{host}}", "lun:{{naa}}",
+// "port:{{switch}}/{{port}}", "pflex:{{pf_system}}/...").
+type ChangeRow struct {
+	At     time.Duration `json:"at"`
+	Kind   string        `json:"kind"`
+	Action string        `json:"action"` // added | removed | changed
+	Object string        `json:"object"`
+	Detail string        `json:"detail"`
+	Refs   []string      `json:"refs,omitempty"`
 }
 
 // Scenario is one game.
@@ -107,13 +232,35 @@ type Scenario struct {
 	// Root, when set: the player must also name the exact thing behind the
 	// problem (which VM on the host, which LUN in the volume...). The game
 	// picks it at start among the VM's neighbours (vars root, root_vm,
-	// root_vc, root_naa, root_ds, root_container) and the Sim rules use them.
+	// root_vc, root_naa, root_ds, root_container, the kind's root_* extras
+	// and the root's objects, RootKinds) and the Sim rules use them.
 	Root *Root `json:"-"`
+	// NoRoot: why the case has no exact root to name (a setting the cause
+	// already names, a fault with one place only). Every scenario has a Root
+	// or a NoRoot (TestCatalogueRules).
+	NoRoot string `json:"-"`
+	// FixAt: where the fix is done, for grouping the fix choices: vm,
+	// fabric, netapp, pmax, pflex. Empty: from Where and Platforms (fixAt).
+	FixAt string `json:"-"`
 	// Herrings are the red herrings laid in, told at the end.
 	Herrings []string `json:"herrings,omitempty"`
-	// Simulated game. Empty Sim: no simulated version (Lab only).
+	// AcceptFull: other cause codes that earn full cause points when the
+	// root is named right (the rule is "cause = mechanism, root = who": a
+	// player who names the mechanism by another fair name and the right
+	// root has it). Without the root they count as Accept (near).
+	AcceptFull []string `json:"-"`
+	// Simulated game. Empty Sim, Logs and Inv: no simulated version (Lab only).
 	Sim  []Rule    `json:"-"`
 	Logs []LogLine `json:"-"`
+	// Spread: what else the game's effect reaches (scopes above). Empty: a
+	// cause in the array, back end or array port reaches the other VMs on
+	// the game's device (SpreadDevice); anything else stays with the VM.
+	Spread []Spread `json:"-"`
+	// Inv: inventory facts the game changes (a zone member gone, paths dead,
+	// a path policy, a port-channel member down, a LIF down, an SDS down).
+	Inv []InvRule `json:"-"`
+	// Changes: rows the game adds to the change history.
+	Changes []ChangeRow `json:"-"`
 	// Lab: nil when the test lab cannot make it (simulated only).
 	Lab *Lab `json:"lab,omitempty"`
 	// HasSim is set from Sim for the page.
@@ -121,11 +268,71 @@ type Scenario struct {
 }
 
 // Root is the exact thing the player names. Kind says where the game looks
-// for candidates (topology.GameShares): host-vm, volume-lun, sg-device,
-// pool-volume, own-disk.
+// for candidates (RootKinds; topology.GameShares).
 type Root struct {
 	Kind string `json:"kind"`
 	Ask  string `json:"ask"` // the question the player answers
+	// Also: other candidates (game vars, "{{lif_owner_b}}") that are the
+	// root just as well and earn full root points: the evidence cannot
+	// tell them apart (both owner LIFs down).
+	Also []string `json:"-"`
+}
+
+// RootKind is one Root.Kind: what the candidates are, the root_* vars the
+// game fills besides root (the object's name), root_vm/root_vc (a VM that
+// uses it), root_naa, root_ds, root_container and root_peer_1..7 (the other
+// objects offered), and an example.
+type RootKind struct {
+	Kind, Candidates, Vars, Example string
+	// VMStep: the player also names the VM behind the object (second root
+	// step, run.root_vms): the object alone earns part of the root points.
+	VMStep bool
+	// Min: fewest candidates for the case to fit a VM (3 when 0).
+	Min int
+}
+
+// RootKinds are the kinds Root.Kind takes. Every root also gets the root's
+// objects (api rootObjectVars, topology.GameRootVars): root_host (the root
+// VM's host), root_na_cluster/svm/volume/lun/node/aggr, root_pmax_array/dev/sg,
+// root_pf_system/pool/volume, for rootLoad.
+var RootKinds = []RootKind{
+	{Kind: "host-vm", Candidates: "the other VMs on the game VM's ESXi host", Example: `Root{Kind: "host-vm", Ask: "Which VM on the host fills its queues?"}`},
+	{Kind: "device-vm", Candidates: "the other VMs on the game's device (naa)", Example: `Root{Kind: "device-vm", Ask: "Which VM on the datastore sends the misaligned writes?"}`},
+	{Kind: "arrayport-vm", Candidates: "VMs on any host zoned to the game's array port ({{target_wwpn}})", Vars: "root_host", Example: `Root{Kind: "arrayport-vm", Ask: "Which VM sends the bursts to the array port?"}`},
+	{Kind: "volume-lun", Candidates: "the other LUNs in the game LUN's NetApp volume", VMStep: true, Example: `Root{Kind: "volume-lun", Ask: "Which LUN in the volume, and which VM on it?"}`},
+	{Kind: "aggr-volume", Candidates: "other volumes on the game volume's aggregate", Example: `Root{Kind: "aggr-volume", Ask: "Which volume on the aggregate?"}`},
+	{Kind: "node-port", Candidates: "the FC target ports of the cluster's nodes (where its LIFs sit); only the owner node's can be the root", Vars: "root_node, root_port",
+		Example: `Root{Kind: "node-port", Ask: "Which target port refuses commands?"}; Sim: Rule{Metric: "fcp_threshold_full", Labels: map[string]string{"node": "{{root_node}}", "port": "{{root_port}}"}, ...}`},
+	{Kind: "path-lif", Candidates: "the FC LIFs of the game's SVM; only the owner node's can be the root", Vars: "root_node, root_port, root_lif_wwpn",
+		Example: `Root{Kind: "path-lif", Ask: "Which LIF is down?"}; Inv: InvRule{Kind: InvLIFDown, Args: map[string]string{"cluster": "{{na_cluster}}", "lif": "{{root}}"}}`},
+	{Kind: "aggr-disk", Candidates: "the disks of the game's aggregate (Harvest disk_busy by disk, else 24 made-up shelf.bay names)", Vars: "root_aggr",
+		Example: `Root{Kind: "aggr-disk", Ask: "Which disk is slow?"}; Sim: rootAndPeers("disk_busy", "disk", naAggrLabels(), 93, 30)`},
+	{Kind: "node-volume-efficiency", Candidates: "the other volumes on the node that owns the game LUN", Vars: "root_svm, root_aggr", Min: 3,
+		Example: `Root{Kind: "node-volume-efficiency", Ask: "Which volume's efficiency job runs now?"}`},
+	{Kind: "sg-device", Candidates: "the other devices in the game device's PowerMax storage group", VMStep: true, Example: `Root{Kind: "sg-device", Ask: "Which device, and which VM on it?"}`},
+	{Kind: "array-sg", Candidates: "the other storage groups on the game's PowerMax array that a VM uses", Vars: "root_array", Example: `Root{Kind: "array-sg", Ask: "Which storage group floods the cache?"}`},
+	{Kind: "pool-volume", Candidates: "the other volumes in the game volume's PowerFlex pool", VMStep: true, Example: `Root{Kind: "pool-volume", Ask: "Which volume, and which VM on it?"}`},
+	{Kind: "sds", Candidates: "the SDSs of the protection domain under the game's pool", Vars: "root_pd", Example: `Root{Kind: "sds", Ask: "Which SDS failed?"}; Inv: InvRule{Kind: InvSDSDown, Args: map[string]string{"system": "{{pf_system}}", "sds": "{{root}}"}}`},
+	{Kind: "pc-member", Candidates: "the port-channel members on {{pc_switch}} (\"switch member\"); only the FI port-channel's members can be the root", Vars: "root_switch, root_channel, root_member",
+		Example: `Root{Kind: "pc-member", Ask: "Which member is down?"}; Inv: InvRule{Kind: InvPCMemberDown, Args: map[string]string{"switch": "{{root_switch}}", "member": "{{root_member}}"}}`},
+	{Kind: "zone-member", Candidates: "the zones that hold one of the game host's HBAs; only {{hba_wwpn}}'s zones can be the root", Vars: "root_fabric, root_member, root_vsan", Min: 2,
+		Example: `Root{Kind: "zone-member", Ask: "Which zone lost a member?"}; Inv: InvRule{Kind: InvZoneMemberRemoved, Args: map[string]string{"zone": "{{root}}", "wwpn": "{{root_member}}"}}`},
+	{Kind: "vmdk-limit", Candidates: "the game VM's own virtual disks as sanset_vm_disk_iops_limit names them, \"scsi0:N\" (its datastore device first; padded to 3 on that device until the per-VMDK inventory lands)", Vars: "root_disk_naa",
+		Example: `Root{Kind: "vmdk-limit", Ask: "Which virtual disk is capped?"}`},
+	{Kind: "own-disk", Candidates: "the game VM's own datastores and RDMs", Example: `Root{Kind: "own-disk", Ask: "Which of its disks?"}`},
+}
+
+// RootKindOf returns the kind's entry (ok false for an unknown kind).
+func RootKindOf(kind string) (RootKind, bool) {
+	for _, k := range RootKinds {
+		if k.Kind == kind {
+			if k.Min == 0 {
+				k.Min = 3
+			}
+			return k, true
+		}
+	}
+	return RootKind{}, false
 }
 
 // Codename is the name a game shows until it ends: no hint of the answer.
@@ -190,6 +397,7 @@ var Layers = []Choice{
 	{"array-port", "Array front end (target ports, LIFs, directors)"},
 	{"array", "The LUN, volume or storage group itself (QoS, its own I/O)"},
 	{"backend", "Array back end (aggregate, pool, disks, node)"},
+	{"ipnet", "IP storage network (PowerFlex SDS / iSCSI / NVMe-TCP links, NICs, MTU)"},
 }
 
 // Choice is a value and its words.
@@ -214,6 +422,7 @@ var Causes = []Choice{
 	{"host-psp-not-rr", "Multipathing not Round Robin: one path carries all I/O"},
 	{"host-queue", "VM queues more I/O than the disk takes (queue depth)"},
 	{"host-cpu", "VM waits for CPU"},
+	{"vm-iops-limit", "An IOPS limit on the VM's virtual disk"},
 	{"pmax-io-limit", "PowerMax host I/O limit on the storage group"},
 	{"pmax-fe-director", "PowerMax front-end director saturated"},
 	{"pf-rebuild", "PowerFlex rebuilding after a failure"},
@@ -245,7 +454,7 @@ func Get(id string) (Scenario, bool) {
 func All() []Scenario {
 	out := slices.Clone(catalogue)
 	for i := range out {
-		out[i].HasSim = len(out[i].Sim) > 0 || len(out[i].Logs) > 0
+		out[i].HasSim = out[i].Simulated()
 	}
 	return out
 }
@@ -311,6 +520,13 @@ next:
 			}
 			c.Labels[k] = f
 		}
+		if r.Of != "" {
+			x, err := strconv.ParseFloat(vars[r.Of], 64)
+			if err != nil || x <= 0 {
+				continue next
+			}
+			c.Value, c.Of = r.Value*x, ""
+		}
 		c.Query = nil
 		for _, q := range r.Query {
 			f, miss := Fill(q, vars)
@@ -318,6 +534,53 @@ next:
 				continue next
 			}
 			c.Query = append(c.Query, f)
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// Simulated says whether the scenario has a simulated version: numbers,
+// log lines or inventory facts to lay over the practice view.
+func (s Scenario) Simulated() bool {
+	return len(s.Sim) > 0 || len(s.Logs) > 0 || len(s.Inv) > 0 || len(s.Changes) > 0
+}
+
+// FillInv fills the inventory rules' args; a rule with a value missing is dropped.
+func FillInv(rules []InvRule, vars map[string]string) []InvRule {
+	var out []InvRule
+next:
+	for _, r := range rules {
+		c := InvRule{Kind: r.Kind, Args: map[string]string{}}
+		for k, v := range r.Args {
+			f, miss := Fill(v, vars)
+			if len(miss) > 0 {
+				continue next
+			}
+			c.Args[k] = f
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// FillChanges fills the change rows; a row with a value missing is dropped
+// (a ref with a value missing is left out).
+func FillChanges(rows []ChangeRow, vars map[string]string) []ChangeRow {
+	var out []ChangeRow
+	for _, r := range rows {
+		c := r
+		var m1, m2 []string
+		c.Object, m1 = Fill(r.Object, vars)
+		c.Detail, m2 = Fill(r.Detail, vars)
+		if len(m1)+len(m2) > 0 {
+			continue
+		}
+		c.Refs = nil
+		for _, ref := range r.Refs {
+			if f, miss := Fill(ref, vars); len(miss) == 0 {
+				c.Refs = append(c.Refs, f)
+			}
 		}
 		out = append(out, c)
 	}
@@ -351,6 +614,44 @@ func TestNames(names ...string) bool {
 		}
 	}
 	return false
+}
+
+// commonWords are words of a ticket that every storage text uses: a fix
+// that repeats them tells nothing (TicketWords leaves them out).
+var commonWords = map[string]bool{"array": true, "storage": true, "writes": true, "reads": true, "reading": true, "writing": true, "every": true,
+	"again": true, "another": true, "hours": true, "minutes": true, "speed": true, "throughput": true, "slower": true, "slowly": true,
+	"faster": true, "latency": true, "though": true, "because": true, "things": true, "nothing": true, "changed": true, "change": true,
+	"before": true, "about": true, "still": true, "since": true, "their": true, "there": true, "which": true, "where": true, "would": true,
+	"could": true, "should": true, "after": true, "other": true, "times": true, "while": true, "during": true, "server": true,
+	"network": true, "switch": true, "hosts": true, "disks": true, "volume": true, "volumes": true, "database": true, "machine": true}
+
+var ticketWordRE = regexp.MustCompile(`[a-z][a-z-]{5,}`)
+
+// TicketWords are the telling words of a ticket (story): six letters or
+// more, {{vars}} and common storage words left out ("maintenance",
+// "vmotion", "backup"). A fix choice that repeats one points at itself
+// (or, as a decoy, pulls the wrong way): fix texts never carry them.
+func TicketWords(story string) []string {
+	story = strings.ToLower(varRE.ReplaceAllString(story, ""))
+	var out []string
+	for _, w := range ticketWordRE.FindAllString(story, -1) {
+		w = strings.Trim(w, "-")
+		if len(w) >= 6 && !commonWords[w] && !slices.Contains(out, w) {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// RepeatsTicket returns the first ticket word text repeats ("" when none).
+func RepeatsTicket(story, text string) string {
+	l := strings.ToLower(text)
+	for _, w := range TicketWords(story) {
+		if regexp.MustCompile(`\b` + regexp.QuoteMeta(w) + `\b`).MatchString(l) {
+			return w
+		}
+	}
+	return ""
 }
 
 // VarNames lists the {{var}} names in s.

@@ -299,5 +299,40 @@ export function maxShort(kind: MaxKind | undefined): string {
 /** "1,240 IOPS · max 3,900": average and max; the max part left out when not known. */
 export function avgMaxText(avg: number | null | undefined, max: number | null | undefined, fmt: (n: number | null | undefined) => string, kind?: MaxKind, unit = ""): string {
   const a = `${fmt(avg)}${unit && known(avg) ? ` ${unit}` : ""}`;
-  return known(avg) && known(max) ? `${a} · ${maxShort(kind)} ${fmt(max)}` : a;
+  return maxAdds(avg, max, fmt) ? `${a} · ${maxShort(kind)} ${fmt(max)}` : a;
+}
+
+/** A max is worth showing only when it says more than the average beside it (UX audit F38): at a 5-min step
+ * over a 15-min window the max is often the average itself ("140 max 5m 140"), which looks like data but tells nothing. */
+export function maxAdds(avg: number | null | undefined, max: number | null | undefined, fmt?: (n: number) => string): boolean {
+  if (!known(avg) || !known(max)) return false;
+  if (max <= avg * 1.02) return false;
+  return !fmt || fmt(max) !== fmt(avg);
+}
+
+// Windows (UX audit F106): the same headroom read "111%" on Health, "120% of 85%" on Capacity and "115%" on the
+// node page because each page reads a different window. Every headroom (or busy) value says its window.
+
+/** The window a number was read over. */
+export type ValueWindow = "now" | "15m" | "range" | "p95-7d" | "daily";
+
+const windowWords: Record<ValueWindow, string> = {
+  now: "now",
+  "15m": "15-min avg",
+  range: "average over the range",
+  "p95-7d": "busiest daily p95, 7 days",
+  daily: "daily average",
+};
+
+const windowShort: Record<ValueWindow, string> = { now: "now", "15m": "15 min", range: "range avg", "p95-7d": "p95 7 d", daily: "daily" };
+
+/** "15-min avg", "busiest daily p95, 7 days": the label that goes beside a value read over w (short: for a narrow cell). */
+export function windowLabel(w: ValueWindow, short = false): string {
+  return short ? windowShort[w] : windowWords[w];
+}
+
+/** A headroom (% of the optimal point, or % busy) with its window: "124% (15-min avg)". */
+export function headroomText(v: number | null | undefined, w: ValueWindow): string {
+  if (v == null || !Number.isFinite(v)) return "–";
+  return `${v < 10 ? v.toFixed(1) : Math.round(v)}% (${windowWords[w]})`;
 }

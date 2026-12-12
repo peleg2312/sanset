@@ -33,15 +33,9 @@ func TestFIDemo(t *testing.T) {
 			}
 		}
 	}
-	got := map[string]string{}
-	for _, sc := range e.Scenarios {
-		if strings.HasPrefix(sc.Cause, "fi-") {
-			got[sc.Cause] = sc.VM
-		}
-	}
 	for _, c := range []string{"fi-uplink-down", "fi-uplink-busy", "fi-port-errors", "fi-fault"} {
-		if got[c] != "app-"+c {
-			t.Errorf("%s: VM %q", c, got[c])
+		if _, vm := e.ScenarioVM(c); vm == "" {
+			t.Errorf("%s: no VM", c)
 		}
 	}
 	down := 0

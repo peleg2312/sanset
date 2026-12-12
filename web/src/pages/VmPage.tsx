@@ -174,7 +174,8 @@ function VmPageNow() {
         vmSt={vmSt} top={critTop ? top : undefined} topLink={topLink} disks={disks} hbas={hbas.size} upHBAs={upHBAs.size} unknownHBAs={unknownHBAs} fabrics={fabrics}
         noSwitches={noSwitches} pathBad={!!pathBad} recent={recent} chgPending={chg.isPending} chgFrom={historyStart(chg.data?.From, 864e5)} issues={(d.Issues ?? []).length} problems={all.problems.filter((p) => !(p.at.startsWith("group:") || p.at.startsWith("fe:") || p.at === "host")).length} open={openTab} />
 
-      <PathStrip stops={vmStops(d, vc, disks, plats, fabrics, hbas.size, upHBAs.size, fc, dg.data, vmSt, hq.isPending || dg.isPending, () => openTab("path"))} />
+      <PathStrip stops={vmStops(d, vc, disks, plats, fabrics, hbas.size, upHBAs.size, fc, dg.data, vmSt, hq.isPending || dg.isPending, () => openTab("path"),
+        (a, g) => hq.data?.Groups?.find((x) => x.Array === a && x.Name === g)?.Devices)} />
       <TargetPorts ports={hops?.TargetPorts} notes={hops?.PortNotes} />
       <PathLatencyBlock vm={`${vc}/${name}`} vmMs={hops?.Write.Now} slowMs={slowLimit(hops)} names={disks.map((x) => ({ naa: x.naa, name: x.na?.LUN || devName(x), array: x.array || (x.na ? `NetApp ${x.na.Cluster}` : "") }))} />
 

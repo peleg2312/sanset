@@ -42,6 +42,9 @@ type Collector struct {
 	iv inventory
 	// Dir is the kuparashit folder; the export goes to Dir/vcenter/.
 	Dir string
+	// EventsDir is the inventory folder the topology build reads; the
+	// events go to EventsDir/vcevents/ (events.go). "": Dir.
+	EventsDir string
 	// KupVCs returns kuparashit's own vCenters (not ones a vCenter source
 	// wrote) with their host names, to name this vCenter the way the
 	// topology already does. nil: the address's host name is the name.
@@ -53,6 +56,7 @@ type Collector struct {
 
 	mu      sync.Mutex
 	inv     *Inventory
+	invAt   time.Time // when inv was read (events: values older than an event are its old values)
 	vc      string
 	lastEnd time.Time
 	refill  atomic.Pointer[time.Time]
@@ -114,6 +118,8 @@ type Result struct {
 	Newest  time.Time
 	// ExportWritten: the inventory file changed (the topology rebuilds).
 	ExportWritten bool
+	// Events: new vCenter events saved this cycle (events.go).
+	Events int
 }
 
 func (col *Collector) opt() config.VCenterOptions { return col.c.src.VCenter }
@@ -184,6 +190,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		return r, err
 	}
 
+	col.mu.Lock()
+	prevInv, prevAt := col.inv, col.invAt // before this sync: the old values a reconfiguration replaced
+	col.mu.Unlock()
 	inv, changed, ierr := col.iv.Sync(ctx, now)
 	if inv == nil {
 		if ierr == nil {
@@ -197,6 +206,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	ps, serr := col.setup(ctx)
 	vc := col.resolveVC(inv)
 	col.mu.Lock()
+	if inv != prevInv || col.invAt.IsZero() {
+		col.invAt = now
+	}
 	col.inv, col.vc = inv, vc
 	col.mu.Unlock()
 	if changed || col.exportVC != vc || col.exportSum == nil {
@@ -207,6 +219,17 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		r.ExportWritten = written
 	}
 	r.State = append(r.State, col.stateSamples(inv, vc, now)...)
+	if col.eventsOn() {
+		n, readTo, eerr := col.readEvents(ctx, now, vc, prevInv, prevAt, inv)
+		r.Events = n
+		if eerr != nil {
+			warns = append(warns, "vCenter events not read ("+eerr.Error()+"); the next cycle asks again from the last end")
+		}
+		if !readTo.IsZero() {
+			r.State = append(r.State, metrics.NewSample("sanset_vcenter_events_lag_seconds", now.Sub(readTo).Seconds(), now,
+				metrics.L("source", config.TypeVCenter), metrics.L("instance", src.Name)))
+		}
+	}
 
 	if serr != nil {
 		return finish(fmt.Errorf("performance counters: %w", serr))
@@ -598,6 +621,7 @@ func (col *Collector) stateSamples(inv *Inventory, vc string, now time.Time) []m
 		metrics.NewSample("sanset_vcenter_datastores", float64(len(inv.DS)), now, il, vl),
 		metrics.NewSample("sanset_vcenter_inventory_age_seconds", now.Sub(inv.FullAt).Seconds(), now, il, vl),
 	}
+	out = append(out, vmLimitSamples(inv, vc, inst, now)...)
 	for _, h := range inv.Hosts {
 		if !h.storageRead || h.Name == "" {
 			continue
@@ -877,6 +901,40 @@ func hostSamples(d entityData, ps *perfSetup, h *Host, vc, inst string, start, e
 			if a.n > 0 {
 				out = append(out, metrics.NewSample(name, round2(a.avg()), b, base...))
 			}
+		}
+	}
+	return out
+}
+
+// vmLimitSamples are the settings that cap a VM on purpose, only where set
+// (most VMs have none, so a few series): each virtual disk's IOPS limit
+// (sanset_vm_disk_iops_limit{disk="scsi0:1"}), the VM's CPU limit and
+// reservation in MHz and its vCPU count when it has either. Gauges from the
+// inventory, sent every cycle (no-gap rule 1).
+func vmLimitSamples(inv *Inventory, vc, inst string, now time.Time) []metrics.Sample {
+	var out []metrics.Sample
+	for _, v := range inv.VMs {
+		if v.Template || v.Name == "" {
+			continue
+		}
+		l := []metrics.Label{metrics.L("vc", vc), metrics.L("vm", v.Name), metrics.L("instance", inst)}
+		for _, d := range v.Disks {
+			if d.IOPSLimit > 0 {
+				disk := d.Instance
+				if disk == "" {
+					disk = fmt.Sprint(d.Key)
+				}
+				out = append(out, metrics.NewSample("sanset_vm_disk_iops_limit", float64(d.IOPSLimit), now, append(append([]metrics.Label{}, l...), metrics.L("disk", disk))...))
+			}
+		}
+		if v.CPULimitMHz > 0 || v.CPUReservMHz > 0 {
+			if v.CPULimitMHz > 0 {
+				out = append(out, metrics.NewSample("sanset_vm_cpu_limit_mhz", float64(v.CPULimitMHz), now, l...))
+			}
+			if v.CPUReservMHz > 0 {
+				out = append(out, metrics.NewSample("sanset_vm_cpu_reservation_mhz", float64(v.CPUReservMHz), now, l...))
+			}
+			out = append(out, metrics.NewSample("sanset_vm_vcpus", float64(v.NumCPU), now, l...))
 		}
 	}
 	return out

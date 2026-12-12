@@ -148,7 +148,7 @@ func (e *Estate) ontapInventory() {
 	for _, n := range e.NANamespaces {
 		if k := n.Cluster + "/" + n.SVM + "/" + n.Volume; n.Volume != "" && !seen[k] {
 			seen[k] = true
-			inv.Volumes = append(inv.Volumes, ontap.Volume{Cluster: n.Cluster, SVM: n.SVM, Name: n.Volume})
+			inv.Volumes = append(inv.Volumes, ontap.Volume{Cluster: n.Cluster, SVM: n.SVM, Name: n.Volume, Node: n.Node(), Aggr: n.Aggr(), Type: "rw", SizeBytes: n.Size})
 		}
 	}
 	// FC LIFs (Harvest fc_lif_labels): the ESXi cluster's LIFs, home on nodes
@@ -170,6 +170,10 @@ func (e *Estate) ontapInventory() {
 		for j, w := range e.naSmartLIF[f] {
 			inv.LIFs = append(inv.LIFs, ontap.LIF{Cluster: naCluster, SVM: naSVM, Name: fmt.Sprintf("lif_sz_%c%d", 'a'+f, j+1), WWPN: w,
 				HomeNode: naNodes[j%4], HomePort: port, State: "up"})
+		}
+		for j, pair := range e.naFabMore {
+			inv.LIFs = append(inv.LIFs, ontap.LIF{Cluster: naCluster, SVM: naSVM, Name: fmt.Sprintf("lif_fc_%c%d", 'a'+f, 21+j), WWPN: pair[f],
+				HomeNode: naNodes[2], HomePort: port, State: "up"})
 		}
 		if w := e.naFabLIF[f]; w != "" {
 			inv.LIFs = append(inv.LIFs, ontap.LIF{Cluster: naCluster, SVM: naSVM, Name: fmt.Sprintf("lif_fc_%c3", 'a'+f), WWPN: w,

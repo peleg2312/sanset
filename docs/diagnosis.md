@@ -140,6 +140,7 @@ normal array puts it in the fabric or the host.
 | `fi-uplink-busy` | FI uplinks near line rate: too many vHBAs pinned to them | utilisation bad (90 %), from UCS counters or the MDS port they land on |
 | `fi-port-errors` | Bit errors on an FI uplink: bad SFP or cable | UCS errors (CRC, discards, link failures) or MDS-end CRC errors, 10 or more in the last hour |
 | `fi-fault` | A major or critical UCS fault on an uplink of the lane, counters clean | an open major or critical fault on those ports |
+| `fi-server-link` | The blade side of the lane loses frames: VIC vHBA or IOM host port errors, a chassis link (IOM to FI server port) down or counting errors | 10 or more errors in the last hour on the VIC and IOM host port of the VM's blade, every link of the chassis to the FI down, or 10 or more errors on its FI server ports (UCS Manager counters; UCS Central 2.0+ gives states only). The MDS never sees this segment (docs/ucs.md) |
 | `fab-overload` | Port near line rate, frames queue for credits | TxWait off and utilisation bad (or utilisation bad alone) |
 | `fab-slow-drain-host` | Slow drain toward the host (FI uplink, HBAs) | TxWait off on a host-side port |
 | `fab-slow-drain-array` | Slow drain toward the array port | TxWait off on an array-side port |
@@ -158,6 +159,7 @@ normal array puts it in the fabric or the host.
 | `host-wide` | Many VMs on the host slow, SAN clean: host HBA, driver, queues | other VMs on the host slow |
 | `host-peer-outlier` | The host stands out from the other hosts on the same storage (docs/outliers.md): its HBAs, driver or paths to that array | the host's VMs on a storage group at 3x the other hosts' median, over 5 ms |
 | `host-queue` | The VM queues more I/O than its virtual disks take | outstanding I/O warn or bad |
+| `vm-iops-limit` | An IOPS limit on one of the VM's virtual disks (vCenter) holds its I/O back | the VM's IOPS at 90 % or more of a disk's limit (`sanset_vm_disk_iops_limit`); before the queue causes |
 | `host-cpu` | The VM waits for CPU | CPU ready warn or bad |
 | `host-guest` | Inside the host or guest, SAN clean | the VM slow and nothing above |
 
@@ -176,7 +178,7 @@ point the same way as the verdict show "Agrees". When the VM has HBA paths that
 are not logged in or not zoned, the verdict says it has no redundancy.
 
 NetApp over FC uses the same MDS fabric as PowerMax, so every `fab-*` cause
-applies to NetApp paths too (the demo has `app-na-fab-slow-drain`, slow drain on
+applies to NetApp paths too (the demo has the `na-fab-slow-drain` case, slow drain on
 the port facing an ONTAP LIF). ONTAP shows a fabric problem as time in its
 `network` delay center; when a switch port on the path is also off, the switch
 port is named instead.
@@ -470,51 +472,59 @@ step = the source's resolution when the range is 6 h or less. Each device is a c
 
 ## Demo VMs (`internal/demo`)
 
-One VM per cause. The original five keep their names; every other case is a VM
-renamed `app-<code>` (for example `app-na-throttle`, `app-pf-rebuild`,
-`app-fab-crc`), on a host, array or group no other case touches.
+One VM per cause. A case VM keeps its own name (`app-1373`, `exch-mbx240`, ...):
+nothing on the pages names the cause. The map from case to VM is private to the
+demo: `Estate.Scenarios` (VM, `Cause`, `Key`, story) and `Estate.ScenarioVM(key)`,
+which tests and the AI evaluation suite use. The case volumes and pools are
+numbered too (`vol_esx_31` and up, `SP_02` and up, `vol_etl_01`). The original
+five keep their names: ora-prod-db71, sql-prd-01, web-017, vdi-a-0014 and the
+slow-drain host's VM.
 
-| VM | Cause |
+| Case (`Scenario.Key`) | Cause |
 |---|---|
-| ora-prod-db71 | `pmax-fe-director` (RMAN backup on SG_ORA_RAC) |
-| sql-prd-01 | `pmax-io-limit` |
-| app-0420 | `fab-slow-drain-host` |
-| web-017 | `host-guest` |
-| app-pmax-group-large-io | `pmax-group` with 256 KB I/O (the large-I/O line) |
-| vdi-a-0014 | healthy, one HBA logged out (no redundancy) |
-| app-host-peer-outlier | `host-peer-outlier`: two VMs left on the host, both slow, the other hosts on the group fine |
-| app-na-fab-slow-drain | `fab-slow-drain-array` on a NetApp LIF port |
-| app-fi-uplink-down | `fi-uplink-down`: FI-B port-channel 20 on 6 of 8, two uplinks down, a major UCS fault, the 6 left at 82 % |
-| app-fi-uplink-busy | `fi-uplink-busy`: FI-A uplinks at 92-94 % |
-| app-fi-port-errors | `fi-port-errors`: 420 CRC errors an hour on one FI-B uplink |
-| app-fi-fault | `fi-fault`: a major UCS fault on one FI-A uplink, counters clean |
-| app-pmax-fe-queue, app-pmax-be-director, app-pmax-compression, app-pmax-drives, app-pmax-wp-limit, app-pmax-rdf-director | the array-wide PowerMax causes, each on an array of its own |
-| app-pmax-sg-write-pending, app-pmax-srdfa-pacing, app-pmax-xcopy, app-pmax-read-miss, app-pmax-hot-device | the group PowerMax causes; read-miss is slow on reads only, hot-device's slow device is the VM's own datastore device |
-| app-fi-pc-imbalance | `fi-pc-imbalance`: FI-B port-channel, one MDS member at about 80 %, the other seven at 11 % |
-| app-host-hba-one | `host-hba-one`: vmhba3 at 25x vmhba2 |
-| app-host-lun-qdepth | `host-lun-qdepth`: its datastore LUN at queue depth 16, QAVG 6 ms |
-| app-host-lun-one | `host-lun-one`: an RDM at 40 ms DAVG, its datastore 1-3 ms |
-| app-fab-rxwait-host | `fab-rxwait-host`: RxWait 12 % on the host's fabric A switch port |
-| app-fab-noisy-neighbour | `fab-noisy-neighbour`: another host at twice the IOPS of every other flow on the array port together; the VM's flows lose 5 ms |
-| app-&lt;code&gt; | every other code in the table above |
-| app-combo-xcopy-feq | cause `pmax-xcopy`; side effect `pmax-fe-queue` (FE director queues fill 8 min after the copies start) |
-| app-combo-drives | cause `pmax-drives`; side effects `pmax-be-director` (+6 min), `pmax-write-pending` (+10 min) |
-| app-combo-rdf-wp | cause `pmax-rdf-director` (SRDF/S, writes only); side effect `pmax-write-pending` (+8 min) |
-| app-combo-decoy-offpath | cause `pmax-group`; decoys `pmax-fe-port`, `pmax-fe-director`: a port of another director on the same array at +62 %, not on the VM's paths |
-| app-combo-fast-warning | `clean`: back-end directors at 88 % on its array, the VM at its normal; decoy `pmax-be-director` |
-| app-combo-array-hostq | cause `pmax-group`; side effect `host-queue` (outstanding I/O 96 piles up 4 min later) |
-| app-combo-iolimit-drain | cause `pmax-io-limit` (group 3.6 ms, host I/O limit 48 %); also `fab-slow-drain-host` (TxWait 8 % on the host's port), same start |
-| app-combo-na-disk-cp | cause `na-slow-disk`; side effect `na-back-to-back-cp` (+8 min), node ntap-01-21 |
-| app-combo-na-sm-wafl | cause `na-snapmirror-transfer`; side effect `na-cpu-wafl` (+6 min), node ntap-01-22 |
-| app-combo-na-neighbour | cause `na-neighbour` (vol_combo_batch +9,000 IOPS); side effect `na-disks-busy` (+5 min), node ntap-01-23 |
-| app-combo-na-disks-cp-head | cause `na-disks-busy` (every disk of aggr1_28 busy; its headroom past the optimal point agrees and folds into it); side effect `na-back-to-back-cp` (+8 min), node ntap-01-28 |
-| app-combo-cpu-naqos | cause `na-throttle` (QoS delay center 75 %); also `host-cpu` (CPU ready 14 %) |
-| app-combo-decoy-timing | cause `na-slow-disk`; decoy `na-cpu-wafl`: node CPU in WAFL busy all week (its normal as high as now), node ntap-01-24 |
+| pmax-fe-director | `pmax-fe-director` (ora-prod-db71: RMAN backup on SG_ORA_RAC) |
+| pmax-io-limit | `pmax-io-limit` (sql-prd-01) |
+| host-guest | `host-guest` (web-017) |
+| clean | healthy, one HBA logged out (vdi-a-0014, no redundancy) |
+| fab-slow-drain-host | `fab-slow-drain-host`: TxWait 17 % on every member of the FI's F port-channel toward the host (NPV: a UCS domain of its own) |
+| fab-credit-loss | `fab-credit-loss`: credit loss on one member of the FI's F port-channel |
+| fi-port-errors#mds | `fi-port-errors`: 420 CRC errors an hour at the MDS end of one FI uplink (Rx -11.6 dBm); in NPV that link is an FI uplink |
+| fab-rxwait-host | `fab-rxwait-host`: RxWait 12 % on every member of the FI's F port-channel |
+| fab-overload | `fab-overload`: the switch port facing a NetApp LIF pair of the case's own (lif_fc_a21/b21) at 95 % with TxWait |
+| fab-crc | `fab-crc`: 420 CRC errors on the switch port facing a NetApp LIF of the case's own (lif_fc_a22), Rx under its warning level |
+| pmax-group#large-io | `pmax-group` with 256 KB I/O (the large-I/O line) |
+| host-peer-outlier | `host-peer-outlier`: two VMs left on the host, both slow, the other hosts on the group fine |
+| na-fab-slow-drain | `fab-slow-drain-array` on a NetApp LIF port |
+| fi-uplink-down | `fi-uplink-down`: FI-B port-channel 20 on 6 of 8, two uplinks down, a major UCS fault, the 6 left at 82 % |
+| fi-uplink-busy | `fi-uplink-busy`: FI-A uplinks at 92-94 % |
+| fi-port-errors | `fi-port-errors`: 420 CRC errors an hour on one FI-B uplink, at the FI end |
+| fi-fault | `fi-fault`: a major UCS fault on one FI-A uplink, counters clean |
+| pmax-fe-queue, pmax-be-director, pmax-compression, pmax-drives, pmax-wp-limit, pmax-rdf-director | the array-wide PowerMax causes, each on an array of its own |
+| pmax-sg-write-pending, pmax-srdfa-pacing, pmax-xcopy, pmax-read-miss, pmax-hot-device | the group PowerMax causes; read-miss is slow on reads only, hot-device's slow device is the VM's own datastore device |
+| fi-pc-imbalance | `fi-pc-imbalance`: FI-B port-channel, one MDS member at about 80 %, the other seven at 11 % |
+| host-hba-one | `host-hba-one`: vmhba3 at 25x vmhba2 |
+| host-lun-qdepth | `host-lun-qdepth`: its datastore LUN at queue depth 16, QAVG 6 ms |
+| host-lun-one | `host-lun-one`: an RDM at 40 ms DAVG, its datastore 1-3 ms |
+| fab-noisy-neighbour | `fab-noisy-neighbour`: a VM on another host does enough I/O that its HBA's flow carries twice what every other flow on the array port does together; the VM's flows lose 5 ms |
+| &lt;code&gt; | every other code in the table above, with the same key |
+| combo-xcopy-feq | cause `pmax-xcopy`; side effect `pmax-fe-queue` (FE director queues fill 8 min after the copies start) |
+| combo-drives | cause `pmax-drives`; side effects `pmax-be-director` (+6 min), `pmax-write-pending` (+10 min) |
+| combo-rdf-wp | cause `pmax-rdf-director` (SRDF/S, writes only); side effect `pmax-write-pending` (+8 min) |
+| combo-decoy-offpath | cause `pmax-group`; decoys `pmax-fe-port`, `pmax-fe-director`: a port of another director on the same array at +62 %, not on the VM's paths |
+| combo-fast-warning | `clean`: back-end directors at 88 % on its array, the VM at its normal; decoy `pmax-be-director` |
+| combo-array-hostq | cause `pmax-group`; side effect `host-queue` (outstanding I/O 96 piles up 4 min later) |
+| combo-iolimit-drain | cause `pmax-io-limit` (group 3.6 ms, host I/O limit 48 %); also `fab-slow-drain-host` (TxWait 8 % on every member of the FI's port-channel), same start |
+| combo-na-disk-cp | cause `na-slow-disk`; side effect `na-back-to-back-cp` (+8 min), node ntap-01-21 |
+| combo-na-sm-wafl | cause `na-snapmirror-transfer`; side effect `na-cpu-wafl` (+6 min), node ntap-01-22 |
+| combo-na-neighbour | cause `na-neighbour` (vol_etl_03 +9,000 IOPS); side effect `na-disks-busy` (+5 min), node ntap-01-23 |
+| combo-na-disks-cp-head | cause `na-disks-busy` (every disk of aggr1_28 busy; its headroom past the optimal point agrees and folds into it); side effect `na-back-to-back-cp` (+8 min), node ntap-01-28 |
+| combo-cpu-naqos | cause `na-throttle` (QoS delay center 75 %); also `host-cpu` (CPU ready 14 %) |
+| combo-decoy-timing | cause `na-slow-disk`; decoy `na-cpu-wafl`: node CPU in WAFL busy all week (its normal as high as now), node ntap-01-24 |
 
 `internal/api/demo_test.go` (TestDemoDiagnosis) builds the demo at site scale
 (36,180 VMs) and checks every VM gets its cause.
 
-The `app-combo-*` VMs (internal/demo/cases_combo.go) are the ground truth for
+The combined cases (`Scenario.Combo`, internal/demo/cases_combo.go) are the ground truth for
 several causes at once and for side effects: `Scenario.Also` must be listed as
 contributors, `SideEffects` with Role `side-effect` and never as the case,
 `Decoys` never as the case or a contributor. A side effect's series rises minutes

@@ -37,6 +37,7 @@ import (
 	"github.com/peleg2312/sanset/internal/sources/ucs"
 	"github.com/peleg2312/sanset/internal/sources/unisphere"
 	"github.com/peleg2312/sanset/internal/sources/vast"
+	"github.com/peleg2312/sanset/internal/sources/vcenter/vcevents"
 )
 
 // SchemaVersion goes up on every incompatible schema change.
@@ -96,9 +97,11 @@ CREATE INDEX host_luns_host ON host_luns(host_id, lun_id);
 -- Real ESXi FC paths from a direct vCenter source (docs/vcenter.md): each host's HBA-to-array-port
 -- pairs (idx = position in the export's fc_paths), and per multipath profile the device's paths
 -- as "<idx><state letter>..." (A active, S standby, D dead, O off). Empty without a vCenter source;
--- an older snapshot has neither table (hasTable).
+-- an older snapshot has neither table (hasTable). target: ESXi's target number T of the pair on its HBA
+-- (vmhba2:C0:T1:L5), NULL when the export does not say (an older snapshot has no such column: hasColumn).
 CREATE TABLE esx_its (host_id INTEGER NOT NULL, idx INTEGER NOT NULL, hba TEXT NOT NULL, hba_wwpn TEXT NOT NULL,
   target_wwpn TEXT NOT NULL, target_wwnn TEXT NOT NULL, active INTEGER NOT NULL, standby INTEGER NOT NULL, dead INTEGER NOT NULL,
+  target INTEGER,
   PRIMARY KEY (host_id, idx)) WITHOUT ROWID;
 CREATE TABLE mp_its (mp INTEGER PRIMARY KEY, it TEXT NOT NULL);
 CREATE TABLE vm_rdms (vm_id INTEGER NOT NULL, lun_id INTEGER NOT NULL, PRIMARY KEY (vm_id, lun_id)) WITHOUT ROWID;
@@ -380,6 +383,10 @@ type Inputs struct {
 	// EMS are the saved ONTAP EMS events (Harvest). They go to the change
 	// history only and are not part of Key: a new event never forces a build.
 	EMS []ontap.Event
+	// VCEvents are the saved vCenter events of the vcenter sources
+	// (reconfigurations, vMotions). Change history only, not part of Key,
+	// like EMS: they show at the next build.
+	VCEvents []*vcevents.File
 	// MinQueueDepth is the device queue depth floor for the mp_queue_depth
 	// check (collector.min_queue_depth; 0 = DefaultMinQueueDepth).
 	MinQueueDepth int
@@ -453,6 +460,7 @@ func LoadInputs(dir string) (Inputs, error) {
 	if f, err := ontap.LoadEvents(dir); err == nil && f != nil {
 		in.EMS = f.Events
 	} // a broken events file only loses the events
+	in.VCEvents = vcevents.LoadAll(dir)
 	return in, nil
 }
 
@@ -467,6 +475,7 @@ func (in Inputs) Only(sources map[string]bool) Inputs {
 	out.OpenShift = keep(in.OpenShift, func(x *ocp.Inventory) string { return x.Cluster }, sources)
 	out.PowerMax = keep(in.PowerMax, func(x *unisphere.Inventory) string { return x.Source }, sources)
 	out.VAST = keep(in.VAST, func(x *vast.Inventory) string { return x.Name }, sources)
+	out.VCEvents = keep(in.VCEvents, func(x *vcevents.File) string { return x.Source }, sources)
 	out.UCS = keep(in.UCS, func(x *ucs.Inventory) string {
 		if x.Source != "" {
 			return x.Source
@@ -733,8 +742,12 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 				}
 			}
 			for i, it := range h.ITs {
-				w.exec("INSERT INTO esx_its(host_id,idx,hba,hba_wwpn,target_wwpn,target_wwnn,active,standby,dead) VALUES(?,?,?,?,?,?,?,?,?)",
-					id, i, it.HBA, it.HBAWWPN, it.TargetWWPN, it.TargetWWNN, it.Active, it.Standby, it.Dead)
+				var tn any // NULL: the export does not say
+				if it.Target != nil {
+					tn = *it.Target
+				}
+				w.exec("INSERT INTO esx_its(host_id,idx,hba,hba_wwpn,target_wwpn,target_wwnn,active,standby,dead,target) VALUES(?,?,?,?,?,?,?,?,?,?)",
+					id, i, it.HBA, it.HBAWWPN, it.TargetWWPN, it.TargetWWNN, it.Active, it.Standby, it.Dead, tn)
 			}
 			sees := make(map[int64]bool, len(h.LUNs))
 			for i, n := range h.LUNs {
@@ -909,7 +922,7 @@ WHERE wwpn NOT IN (SELECT wwpn FROM pmax_ports UNION SELECT wwpn FROM ontap_lifs
 		return st, err
 	}
 	tc := time.Now()
-	if st.Changes, err = recordChanges(ctx, db, prev, at, in.EMS); err != nil && prev != "" {
+	if st.Changes, err = recordChanges(ctx, db, prev, at, in.EMS, in.VCEvents); err != nil && prev != "" {
 		// The previous snapshot could not be compared (corrupt, odd schema):
 		// keep the new build and start the history from here.
 		slog.Warn("topology: change history not carried over", "err", err)
@@ -918,7 +931,7 @@ WHERE wwpn NOT IN (SELECT wwpn FROM pmax_ports UNION SELECT wwpn FROM ontap_lifs
 				return st, err
 			}
 		}
-		st.Changes, err = recordChanges(ctx, db, "", at, in.EMS)
+		st.Changes, err = recordChanges(ctx, db, "", at, in.EMS, in.VCEvents)
 	}
 	if err != nil {
 		return st, err

@@ -17,7 +17,7 @@ export type ArrayRow = {
   Used: number; Total: number; Pools: number; DaysLeft: number | null; SoonestPool?: string;
   /** Pools with under 7 days of history (or old numbers): no date, "no trend yet". */
   NoTrend?: number;
-  IOPS: number | null; Measured: number; Slow: number; Worst: string; WorstNow: number | null; WorstNormal: number | null; WorstRatio?: number;
+  IOPS: number | null; /** Groups or volumes: the list's "of N" and the array page's count (arrayUnits). */ UnitCount?: number; Measured: number; Slow: number; Worst: string; WorstNow: number | null; WorstNormal: number | null; WorstRatio?: number;
   Busy?: number | null; Queue?: number | null; Cause?: string;
   Score?: number; Color?: "good" | "fair" | "poor"; Top?: string; Issues?: number; Uncertain?: boolean;
   Repl: number; ReplCrit: number; ReplWarn: number;

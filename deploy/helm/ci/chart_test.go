@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -383,5 +384,55 @@ func TestHarvestScrapeNoStaleMarkers(t *testing.T) {
 	}
 	if !strings.Contains(job, "no_stale_markers: true") {
 		t.Errorf("harvest job without no_stale_markers: true:\n%s", job)
+	}
+}
+
+// Per-disk busy (harvest.diskPerDisk, default on): RestPerf polls SANset's
+// trimmed sanset_disk.yaml (export_data on, mounted in the poller), ZapiPerf
+// keeps the stock disk.yaml; off, RestPerf goes back to the stock template.
+// An older chart's values (no diskPerDisk key) keep what they name.
+func TestHarvestDiskPerDisk(t *testing.T) {
+	poller := []string{"--set", "harvest.enabled=true", "--set", "harvest.pollers[0].name=ontap01", "--set", "harvest.pollers[0].addr=ontap01.example.local"}
+	objects := func(out, collector string) string {
+		i := strings.Index(out, "  "+collector+"-sanset.yaml: |")
+		if i < 0 {
+			t.Fatalf("no %s-sanset.yaml", collector)
+		}
+		loc := regexp.MustCompile(`\n  [a-z]`).FindStringIndex(out[i+10:]) // next key of the ConfigMap
+		if loc == nil {
+			return out[i:]
+		}
+		return out[i : i+10+loc[0]]
+	}
+	out, err := render(t, "../sanset", poller...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rp := objects(out, "restperf"); !strings.Contains(rp, "Disk: sanset_disk.yaml") {
+		t.Errorf("restperf objects without sanset_disk.yaml:\n%s", rp)
+	}
+	if zp := objects(out, "zapiperf"); !strings.Contains(zp, "Disk: disk.yaml") {
+		t.Errorf("zapiperf must keep the stock disk.yaml:\n%s", zp)
+	}
+	for _, want := range []string{"  restperf-disk.yaml: |", "      - disk_busy_percent   => busy", "      - user_read_latency", "      - user_write_latency", "    export_data: true",
+		"mountPath: /opt/harvest/conf/restperf/9.12.0/sanset_disk.yaml, subPath: restperf-disk.yaml"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	// Only the counters SANset reads: no capacity, chains, cp_* or shelf objects.
+	i := strings.Index(out, "  restperf-disk.yaml: |")
+	tmpl := out[i : i+strings.Index(out[i:], "  restperf-sanset.yaml: |")]
+	for _, extra := range []string{"cp_read", "capacity", "user_read_chain", "io_queued", "fans", "- Disk:"} {
+		if strings.Contains(tmpl, extra) {
+			t.Errorf("sanset_disk.yaml asks %q", extra)
+		}
+	}
+	out, err = render(t, "../sanset", append(poller, "--set", "harvest.diskPerDisk=false")...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rp := objects(out, "restperf"); !strings.Contains(rp, "Disk: disk.yaml") || strings.Contains(rp, "sanset_disk.yaml") {
+		t.Errorf("diskPerDisk false: restperf objects\n%s", rp)
 	}
 }

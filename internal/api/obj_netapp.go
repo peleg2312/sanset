@@ -23,6 +23,7 @@ import (
 	"math"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -449,6 +450,9 @@ func objNetAppVolume(ctx context.Context, s *Server, t *topology.Snapshot, q url
 		pg := qos.Policies[qos.Volume]
 		add("QoS policy (on the volume)", qos.Volume, "", "")
 		add("QoS max", pg.maxText(), "", orStr(pg.MaxText, "qos_policy_fixed_max_throughput_*"))
+		if txt, tone, ok := qosUseText(p.Metrics, pg); ok {
+			add("QoS use", txt, tone, "The volume's IOPS and MB/s now (15 minutes) against its policy's max. A shared policy's max covers every volume in it together.")
+		}
 		if pg.MinIOPS > 0 || pg.MinMBs > 0 {
 			add("QoS min", (naQoSPolicy{MaxIOPS: pg.MinIOPS, MaxMBs: pg.MinMBs}).maxText(), "", "")
 		}
@@ -469,10 +473,13 @@ func objNetAppVolume(ctx context.Context, s *Server, t *topology.Snapshot, q url
 		lunNames = append(lunNames, l.Name)
 	}
 	lunIO, lunW, lunR := map[string]float64{}, map[string]float64{}, map[string]float64{}
+	var lunNorm map[string]float64
+	var lunRose map[string]time.Time
 	if len(lunNames) > 0 && s.Metrics != nil {
 		ls := naLUNSel([]string{cluster}, []string{volume}, lunNames)
 		by := "max by (" + naLUNBy + ") "
 		parallel(
+			func() { lunNorm, lunRose = s.naLUNNormRose(ctx, ls, rng) }, // vs normal and "Rose at" (obj_netapp_disks.go)
 			func() {
 				lunIO, _ = s.instantMax(ctx, by+naOps(func(m string) string { return "avg_over_time(" + m + ls + "[15m])" }), naLUNKey)
 			},
@@ -489,7 +496,8 @@ func objNetAppVolume(ctx context.Context, s *Server, t *topology.Snapshot, q url
 		Note: "IOPS and latency are each LUN's own (Harvest, 15-minute average).",
 		Cols: []ObjCol{{Key: "lun", Label: "LUN"}, {Key: "used", Label: "Used by"}, {Key: "size", Label: "Size", Unit: "bytes"},
 			{Key: "iops", Label: "IOPS", Unit: "iops"}, {Key: "w", Label: "Write latency", Unit: "ms"}, {Key: "r", Label: "Read latency", Unit: "ms"},
-			{Key: "qos", Label: "QoS"}}}
+			{Key: "qos", Label: "QoS"}, {Key: "x", Label: "IOPS vs normal", Unit: "x", Title: "IOPS now (15 minutes) against the LUN's median of 7 days"},
+			{Key: "rose", Label: "Rose at", Title: "The first 5 minutes in the window at 1.5 times its median or more (and at least 500 IOPS over it)"}}}
 	var naas []string
 	for _, l := range luns {
 		name := cText(l.Name)
@@ -533,10 +541,13 @@ func objNetAppVolume(ctx context.Context, s *Server, t *topology.Snapshot, q url
 					Href: "/luns/" + url.PathEscape(l.NAA), LinkText: "Open the LUN"})
 			}
 		}
-		row.Cells = append(row.Cells, qc)
+		row.Cells = append(row.Cells, qc, lunXCell(lunIO, lunNorm, lk(l.Name)), lunRoseCell(lunRose, lk(l.Name)))
 		lt.Rows = append(lt.Rows, row)
 	}
 	lt.Rows = objTop(lt.Rows, 3, 0)
+	if len(lunRose) == 0 { // an empty column is noise
+		lt = dropObjCol(lt, "rose")
+	}
 
 	// Problems from the numbers.
 	iops, thr, lat := metricOf(p.Metrics, "iops"), metricOf(p.Metrics, "throttle"), metricOf(p.Metrics, "lat")
@@ -592,6 +603,30 @@ func objNetAppVolume(ctx context.Context, s *Server, t *topology.Snapshot, q url
 	sort.SliceStable(p.Problems, func(i, j int) bool { return toneRank(p.Problems[i].Tone) < toneRank(p.Problems[j].Tone) })
 
 	p.Tables = append(p.Tables, lt)
+	// NVMe namespaces in it (Harvest namespace_labels, already exported) and
+	// the OpenShift claims on it (Trident): an NVMe volume has no LUN, and
+	// "LUNs: none" alone read as unused (WP8 F61).
+	if len(luns) == 0 {
+		nst := s.naVolumeNamespaces(ctx, cluster, svm, volume)
+		users := objOCPUsers(ctx, t, "p.ontap_volume = ?", volume)
+		if nst.Total > 0 || users.Total > 0 {
+			lt.Note = "No LUN: its storage is NVMe namespaces (below)."
+			if users.Total > 0 {
+				lt.Note = fmt.Sprintf("No LUN: its storage is NVMe namespaces or a Trident LUN used by %d OpenShift claims (Used by OpenShift).", users.Total)
+			}
+			lt.Open = false
+			p.Tables[len(p.Tables)-1] = lt
+		}
+		if nst.Total > 0 {
+			p.Tables = append(p.Tables, nst)
+		}
+		if users.Total > 0 {
+			p.Tables = append(p.Tables, users)
+			if len(users.Rows) > 0 {
+				p.Facts = append(p.Facts, ObjFact{Label: "Used by", Value: "OpenShift claim " + users.Rows[0].Cells[0].Text, Href: users.Rows[0].Cells[0].Href})
+			}
+		}
+	}
 	// Datastores on its LUNs.
 	dst := ObjTable{Key: "datastores", Title: "Datastores on it", Cols: []ObjCol{{Key: "ds", Label: "Datastore"}, {Key: "vc", Label: "vCenter"}, {Key: "lun", Label: "On LUN"}}}
 	for _, l := range luns {
@@ -711,7 +746,7 @@ func objNetAppAggr(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 	}
 	vsel := "{cluster=" + strconv.Quote(cluster) + ",volume=~" + metricRE(uniq(append([]string(nil), volNames...))) + "}"
 	specs := []metricSpec{
-		{Key: "headroom", Label: "Headroom used", Unit: "%", Group: "busy", Warn: 85, Bad: 100,
+		{Key: "headroom", Label: "Aggregate headroom used", Unit: "%", Group: "busy", Warn: 85, Bad: 100,
 			Q: "max(headroom_aggr_current_utilization" + al + ")", Of: "max(headroom_aggr_optimal_point_utilization" + al + ")", // % of the optimal point, as the node's
 			Note: "100% is the optimal point: past it latency climbs faster than throughput"},
 		{Key: "disk", Label: "Disk busy (average)", Unit: "%", Group: "busy", Warn: naDiskWarn, Bad: naDiskBad, Q: "max(aggr_disk_busy" + al + ")"},
@@ -725,7 +760,8 @@ func objNetAppAggr(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 		specs = append(specs,
 			metricSpec{Key: "iops", Label: "IOPS of its volumes", Unit: "iops", Group: "iops",
 				Q: "sum(max by (svm, vserver, volume) (volume_total_ops" + vsel + "))"},
-			metricSpec{Key: "lat", Label: "Worst volume latency", Unit: "ms", Group: "latency", Warn: 5, Bad: 20,
+			naWorstWriteSpec(s, cluster, vsel, nil),
+			metricSpec{Key: "lat", Label: "Worst volume latency (reads and writes)", Unit: "ms", Group: "latency", Warn: 5, Bad: 20,
 				Q: "max(volume_avg_latency" + vsel + ") / 1000"})
 		specs = append(specs, naTotalSpecs(vsel)...)
 	}
@@ -733,10 +769,11 @@ func objNetAppAggr(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 		nl := "{cluster=" + strconv.Quote(cluster) + ",node=" + strconv.Quote(node) + "}"
 		specs = append(specs,
 			metricSpec{Key: "cp", Label: "Time in consistency points (node)", Unit: "%", Group: "cp", Warn: 80, Bad: 95, Q: "max(wafl_total_cp_util" + nl + ")"},
-			metricSpec{Key: "b2b", Label: "Back-to-back CPs (node)", Unit: "count", Group: "b2b", Warn: 2, Bad: 10,
-				Q: `sum(wafl_cp_count{cluster=` + strconv.Quote(cluster) + `,node=` + strconv.Quote(node) + `,metric=~".*back_to_back.*"})`})
+			metricSpec{Key: "b2b", Label: "Back-to-back CPs (node, per minute)", Unit: "/min", Group: "b2b", Warn: 2, Bad: 10,
+				Note: "consistency points that started before the last one was on disk: writes wait",
+				Q:    `sum(wafl_cp_count{cluster=` + strconv.Quote(cluster) + `,node=` + strconv.Quote(node) + `,metric=~".*back_to_back.*"})`})
 	}
-	p.Metrics = s.objMetrics(ctx, specs, rng)
+	metricsWait := s.objMetricsGo(ctx, specs, rng) // read while the tables below load
 	p.Capacity = objCapacityOf(s.objCapPool("ontap", cluster, aggr))
 	if c := p.Capacity; c != nil && c.PerDay != nil {
 		p.Facts = append(p.Facts, ObjFact{Label: "Growth", Value: growthText(*c.PerDay, c.Window)})
@@ -755,11 +792,15 @@ func objNetAppAggr(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 	type vstat struct{ now, norm, lat float64 }
 	st := map[string]*vstat{}
 	rose := map[string]time.Time{}
+	var wlat map[string]float64 // svm/volume: write latency of its LUNs, the array page's series
 	if len(vols) > 0 && s.Metrics != nil {
 		key := func(l map[string]string) string { return orStr(l["svm"], l["vserver"]) + "/" + l["volume"] }
 		var now, norm, lat map[string]float64
 		end := evalAt(ctx)
 		parallel(
+			func() {
+				wlat, _ = s.instantMax(ctx, naWorstWriteQ(vsel, "15m"), key)
+			},
 			func() {
 				now, _ = s.instantMax(ctx, "max by (svm, vserver, volume) (avg_over_time(volume_total_ops"+vsel+"[15m]))", key)
 			},
@@ -794,10 +835,11 @@ func objNetAppAggr(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 			st[k] = &vstat{now: v, norm: norm[k], lat: lat[k]}
 		}
 	}
-	vt := ObjTable{Key: "volumes", Title: "Volumes on it, busiest first", Total: len(vols), Open: true,
+	vt := ObjTable{Key: "volumes", Title: "Volumes on it, slowest first", Total: len(vols), Open: true,
 		Note: "IOPS now (15 minutes) against each volume's normal (median of 7 days). A volume far over its normal that rose first is the likely noisy neighbour.",
 		Cols: []ObjCol{{Key: "vol", Label: "Volume"}, {Key: "svm", Label: "SVM"}, {Key: "iops", Label: "IOPS", Unit: "iops"},
-			{Key: "x", Label: "vs its normal", Unit: "x"}, {Key: "rose", Label: "Rose at"}, {Key: "lat", Label: "Latency", Unit: "ms"}}}
+			{Key: "x", Label: "vs its normal", Unit: "x"}, {Key: "rose", Label: "Rose at"}, {Key: "lat", Label: "Latency (reads and writes)", Unit: "ms"},
+			{Key: "wlat", Label: "Write latency", Unit: "ms", Title: "Its LUNs' write latency, 15-minute average: the number the array page lists volumes by"}}}
 	type noisy struct {
 		v naVolRow
 		x float64
@@ -807,8 +849,12 @@ func objNetAppAggr(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 	for _, v := range vols {
 		row := ObjRow{Cells: []ObjCell{cLink(v.Name, naVolHref(cluster, v.SVM, v.Name)), cLink(v.SVM, naSVMHref(cluster, v.SVM))}}
 		x := st[v.SVM+"/"+v.Name]
+		wc := ObjCell{}
+		if w, ok := wlat[v.SVM+"/"+v.Name]; ok {
+			wc = latCell(map[string]float64{"": w}, "")
+		}
 		if x == nil {
-			row.Cells = append(row.Cells, ObjCell{}, ObjCell{}, ObjCell{}, ObjCell{})
+			row.Cells = append(row.Cells, ObjCell{}, ObjCell{}, ObjCell{}, ObjCell{}, wc)
 		} else {
 			xc := ObjCell{}
 			if x.norm >= 1 {
@@ -825,11 +871,17 @@ func objNetAppAggr(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 			if at, ok := rose[v.SVM+"/"+v.Name]; ok {
 				rc = cText(at.Local().Format("15:04"))
 			}
-			row.Cells = append(row.Cells, cNum(x.now), xc, rc, latCell(map[string]float64{"": x.lat}, ""))
+			row.Cells = append(row.Cells, cNum(x.now), xc, rc, latCell(map[string]float64{"": x.lat}, ""), wc)
 		}
 		vt.Rows = append(vt.Rows, row)
 	}
-	vt.Rows = objTop(vt.Rows, 2, 0)
+	// Slowest first (UX audit F60): the verdict names the worst volume latency, so that volume is row one, not
+	// row 26 behind "Show all"; a noisy neighbour is still red, and the column sorts by IOPS on a click.
+	vt.Rows = objTop(objTop(vt.Rows, 2, 0), 5, 0)
+	// "Rose at" only when a volume rose in the window: an empty column is noise.
+	if len(rose) == 0 {
+		vt = dropObjCol(vt, "rose")
+	}
 	sort.Slice(suspects, func(i, j int) bool {
 		if suspects[i].t.IsZero() != suspects[j].t.IsZero() {
 			return !suspects[i].t.IsZero()
@@ -862,6 +914,7 @@ func objNetAppAggr(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 			defer func() { p.Tables = append(p.Tables, ltb) }()
 		}
 	}
+	p.Metrics = metricsWait()
 	var topVMs ObjTable
 	if vms, err := vmsOnDevices(ctx, t, naas); err == nil && len(vms) > 0 {
 		aio, aok := metricNow(p.Metrics, "iops")
@@ -871,7 +924,7 @@ func objNetAppAggr(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 	// Problems.
 	hd, disk, used := metricOf(p.Metrics, "headroom"), metricOf(p.Metrics, "disk"), metricOf(p.Metrics, "used")
 	if hd != nil && hd.Now != nil && (hd.Tone == "crit" || hd.Tone == "warn") {
-		p.Problems = append(p.Problems, ObjLine{Tone: hd.Tone, Text: fmt.Sprintf("%s is at %.0f%% of its optimal point: every volume on it waits longer", aggr, *hd.Now)})
+		p.Problems = append(p.Problems, ObjLine{Tone: hd.Tone, Text: fmt.Sprintf("Aggregate headroom is %.0f%% of its optimal point now: every volume on %s waits longer", *hd.Now, aggr)})
 	}
 	if disk != nil && disk.Now != nil && (disk.Tone == "crit" || disk.Tone == "warn") {
 		p.Problems = append(p.Problems, ObjLine{Tone: disk.Tone, Text: fmt.Sprintf("Its disks are %.0f%% busy on average", *disk.Now)})
@@ -879,6 +932,11 @@ func objNetAppAggr(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 	if used != nil && used.Now != nil && used.Limit != nil && (used.Tone == "crit" || used.Tone == "warn") {
 		p.Problems = append(p.Problems, ObjLine{Tone: used.Tone, Text: fmt.Sprintf("It is %.0f%% full", *used.Now / *used.Limit * 100)})
 	}
+	avgLat := map[string]float64{}
+	for k, x := range st {
+		avgLat[k] = x.lat
+	}
+	p.Problems = append(p.Problems, naAggrMoreLines(p.Metrics, cluster, aggr, node, avgLat, wlat)...)
 	for i, sp := range suspects {
 		if i >= 3 {
 			break
@@ -904,6 +962,11 @@ func objNetAppAggr(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 		p.Actions = append(p.Actions, ObjLink{Name: "Its node", Href: naNodeHref(cluster, node)})
 	}
 	p.Notes = []string{"Headroom, disk busy and consistency points come from Harvest's Headroom, Disk and WAFL objects; a Harvest without them leaves those numbers out."}
+	if dt, ok := s.naAggrDisks(ctx, cluster, aggr); ok {
+		p.Tables = append(p.Tables, dt)
+	} else {
+		p.Notes = append(p.Notes, "Which disk is busy: Harvest's Disk template does not export per-disk series (export_data: false), so only the aggregate's average and busiest-disk numbers show.")
+	}
 	p.Verdict = naVerdict(p, fmt.Sprintf("%s looks normal: under its optimal point, disks not busy, no volume far over its normal.", aggr))
 	return p, nil
 }
@@ -985,7 +1048,25 @@ func objNetAppNode(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 	}
 	// The node's own load: every volume it serves (Harvest's volume perf carries the node).
 	specs = append(specs, naTotalSpecs(nl)...)
-	p.Metrics = s.objMetrics(ctx, specs, rng)
+	metricsWait := s.objMetricsGo(ctx, specs, rng) // read while the tables below load
+	// The tables' numbers, read together.
+	var head, disk, util, errs, full map[string]float64
+	cl := "{cluster=" + strconv.Quote(cluster) + "}"
+	parallel(
+		func() { head = s.naHeadUsed(ctx, "aggr", cl, "aggr") },
+		func() {
+			disk, _ = s.instant(ctx, "max by (aggr) (avg_over_time(aggr_disk_busy"+cl+"[15m]))", func(l map[string]string) string { return l["aggr"] })
+		},
+		func() {
+			util, _ = s.instant(ctx, "max by (port) (avg_over_time(fcp_util_percent"+nl+"[15m]))", func(l map[string]string) string { return l["port"] })
+		},
+		func() {
+			errs, _ = s.instant(ctx, "sum by (port) (increase(fcp_invalid_crc"+nl+"[1h]) or increase(fcp_link_failure"+nl+"[1h]))", func(l map[string]string) string { return l["port"] })
+		},
+		func() {
+			full, _ = s.instant(ctx, "max by (port) (avg_over_time(fcp_threshold_full"+nl+"[15m]))", func(l map[string]string) string { return l["port"] })
+		},
+	)
 	for _, l := range s.objLabels(ctx, "last_over_time(node_labels"+nl+"[2h])") {
 		for _, k := range []string{"ha_partner", "partner", "model", "version", "serial", "location"} {
 			if v := l[k]; v != "" {
@@ -1002,8 +1083,6 @@ func objNetAppNode(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 	// Aggregates.
 	at := ObjTable{Key: "aggrs", Title: "Aggregates on it", Total: len(aggrs), Open: true,
 		Cols: []ObjCol{{Key: "aggr", Label: "Aggregate"}, {Key: "vols", Label: "Volumes", Unit: "count"}, {Key: "head", Label: "Headroom used", Unit: "%"}, {Key: "disk", Label: "Disk busy", Unit: "%"}}}
-	head := s.naHeadUsed(ctx, "aggr", "{cluster="+strconv.Quote(cluster)+"}", "aggr")
-	disk, _ := s.instant(ctx, "max by (aggr) (avg_over_time(aggr_disk_busy{cluster="+strconv.Quote(cluster)+"}[15m]))", func(l map[string]string) string { return l["aggr"] })
 	for _, r := range aggrs {
 		a := rowStr(r, "aggr")
 		if a == "" {
@@ -1030,6 +1109,12 @@ func objNetAppNode(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 		lifs, err := t.Rows(ctx, `SELECT name, svm, wwpn, COALESCE(home_node,'') AS home_node, COALESCE(home_port,'') AS home_port, COALESCE(state,'') AS state,
   COALESCE(node,'') AS node, COALESCE(port,'') AS port FROM ontap_lifs WHERE cluster = ? AND (home_node = ? OR node = ?) ORDER BY name`, cluster, node, node)
 		if err == nil {
+			liveState := s.naLIFStates(ctx, cluster) // Harvest's state every poll over the hourly topology
+			for _, r := range lifs {
+				if v, ok := liveState[cluster+"/"+rowStr(r, "svm")+"/"+rowStr(r, "name")]; ok {
+					r["state"] = v
+				}
+			}
 			lt := ObjTable{Key: "lifs", Title: "FC LIFs", Total: len(lifs), Open: true,
 				Cols: []ObjCol{{Key: "lif", Label: "LIF"}, {Key: "svm", Label: "SVM"}, {Key: "wwpn", Label: "WWPN"}, {Key: "state", Label: "State"}, {Key: "home", Label: "Home"}, {Key: "now", Label: "Now on"}}}
 			for _, r := range lifs {
@@ -1052,9 +1137,6 @@ func objNetAppNode(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 		}
 	}
 	// FC target ports: util and errors.
-	util, _ := s.instant(ctx, "max by (port) (avg_over_time(fcp_util_percent"+nl+"[15m]))", func(l map[string]string) string { return l["port"] })
-	errs, _ := s.instant(ctx, "sum by (port) (increase(fcp_invalid_crc"+nl+"[1h]) or increase(fcp_link_failure"+nl+"[1h]))", func(l map[string]string) string { return l["port"] })
-	full, _ := s.instant(ctx, "max by (port) (avg_over_time(fcp_threshold_full"+nl+"[15m]))", func(l map[string]string) string { return l["port"] })
 	if len(util)+len(errs) > 0 {
 		ports := map[string]bool{}
 		for k := range util {
@@ -1085,6 +1167,7 @@ func objNetAppNode(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 		}
 		p.Tables = append(p.Tables, pt)
 	}
+	p.Metrics = metricsWait()
 	sort.SliceStable(p.Problems, func(i, j int) bool { return toneRank(p.Problems[i].Tone) < toneRank(p.Problems[j].Tone) })
 	p.Verdict = naVerdict(p, fmt.Sprintf("%s looks normal: CPU, consistency points and FC ports within their usual.", node))
 	return p, nil
@@ -1107,30 +1190,52 @@ func objNetAppSVM(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 	p := &ObjPage{Kind: "netapp-svm", KindLabel: "NetApp SVM", Name: svm, Sub: "On NetApp " + cluster}
 	p.Up = []ObjLink{{Kind: "NetApp", Name: cluster, Href: naArrayHref(cluster)}}
 	sel := naExactSel(cluster, svm)
-	p.Metrics = s.objMetrics(ctx, []metricSpec{
+	metricsWait := s.objMetricsGo(ctx, []metricSpec{
 		{Key: "iops", Label: "IOPS of its volumes", Unit: "iops", Group: "iops", Q: "sum(max by (volume) (volume_total_ops" + sel + "))"},
-		{Key: "lat", Label: "Worst volume latency", Unit: "ms", Group: "latency", Warn: 5, Bad: 20, Q: "max(volume_avg_latency" + sel + ") / 1000"},
-	}, rng)
+		naWorstWriteSpec(s, cluster, sel, nil),
+		{Key: "lat", Label: "Worst volume latency (reads and writes)", Unit: "ms", Group: "latency", Warn: 5, Bad: 20, Q: "max(volume_avg_latency" + sel + ") / 1000"},
+	}, rng) // read while the tables below load
+	defer func() { p.Metrics = metricsWait() }()
 	var nluns int64
 	key := func(l map[string]string) string { return l["volume"] }
-	ops, _ := s.instantMax(ctx, "max by (volume) (avg_over_time(volume_total_ops"+sel+"[15m]))", key)
-	vt := ObjTable{Key: "volumes", Title: "Volumes", Total: len(vols), Open: true,
-		Cols: []ObjCol{{Key: "vol", Label: "Volume"}, {Key: "aggr", Label: "Aggregate"}, {Key: "node", Label: "Node"}, {Key: "luns", Label: "LUNs", Unit: "count"}, {Key: "size", Label: "Size", Unit: "bytes"}, {Key: "iops", Label: "IOPS", Unit: "iops"}}}
+	var ops, lat map[string]float64
+	parallel(
+		func() {
+			ops, _ = s.instantMax(ctx, "max by (volume) (avg_over_time(volume_total_ops"+sel+"[15m]))", key)
+		},
+		func() {
+			lat, _ = s.instantMax(ctx, "max by (volume) (avg_over_time(volume_avg_latency"+sel+"[15m])) / 1000", key)
+		},
+	)
+	vt := ObjTable{Key: "volumes", Title: "Volumes, slowest first", Total: len(vols), Open: true,
+		Cols: []ObjCol{{Key: "vol", Label: "Volume"}, {Key: "aggr", Label: "Aggregate"}, {Key: "node", Label: "Node"}, {Key: "luns", Label: "LUNs", Unit: "count"}, {Key: "size", Label: "Size", Unit: "bytes"}, {Key: "iops", Label: "IOPS", Unit: "iops"},
+			{Key: "lat", Label: "Latency (reads and writes)", Unit: "ms", Title: "15-minute average: the worst volume is the page's latency number"}}}
 	for _, r := range vols {
 		n, a, nd := rowStr(r, "name"), rowStr(r, "aggr"), rowStr(r, "node")
 		nluns += rowInt(r, "luns")
 		vt.Rows = append(vt.Rows, ObjRow{Cells: []ObjCell{cLink(n, naVolHref(cluster, svm, n)), cLink(a, naAggrHref(cluster, a)), cLink(nd, naNodeHref(cluster, nd)),
-			cNum(rowFloat(r, "luns")), cNum(rowFloat(r, "size")), cOpt(ops, n)}})
+			cNum(rowFloat(r, "luns")), cNum(rowFloat(r, "size")), cOpt(ops, n), latCell(lat, n)}})
 	}
-	vt.Rows = objTop(vt.Rows, 5, 0)
+	// Slowest first (UX audit F60), busiest first among volumes with no latency read.
+	vt.Rows = objTop(objTop(vt.Rows, 5, 0), 6, 0)
 	p.Facts = append(p.Facts, ObjFact{Label: "Volumes", Value: strconv.Itoa(len(vols))}, ObjFact{Label: "LUNs", Value: strconv.FormatInt(nluns, 10)})
 	if t.HasTable(ctx, "ontap_igroups") {
 		if r, err := t.Rows(ctx, `SELECT count(DISTINCT igroup) AS n FROM ontap_igroups WHERE cluster = ? AND svm = ?`, cluster, svm); err == nil && len(r) > 0 {
 			p.Facts = append(p.Facts, ObjFact{Label: "Initiator groups", Value: rowStr(r[0], "n")})
 		}
 	}
+	// An NVMe / Trident SVM has no LUN or igroup: say what uses it instead (WP8 F61).
+	if r, err := t.Rows(ctx, `SELECT count(*) AS n FROM ocp_pvs WHERE ontap_volume IN (SELECT name FROM ontap_volumes WHERE cluster = ? AND svm = ?)`, cluster, svm); err == nil && len(r) > 0 && rowInt(r[0], "n") > 0 {
+		p.Facts = append(p.Facts, ObjFact{Label: "OpenShift claims (Trident)", Value: rowStr(r[0], "n"), Title: "Its volumes are OpenShift PVs: NVMe namespaces or Trident LUNs, not ESXi LUNs"})
+	}
 	p.Tables = append(p.Tables, vt)
 	if lifs, err := t.Rows(ctx, `SELECT name, wwpn, COALESCE(home_node,'') AS home_node, COALESCE(state,'') AS state, COALESCE(node,'') AS node FROM ontap_lifs WHERE cluster = ? AND svm = ? ORDER BY name`, cluster, svm); err == nil {
+		liveState := s.naLIFStates(ctx, cluster)
+		for _, r := range lifs {
+			if v, ok := liveState[cluster+"/"+svm+"/"+rowStr(r, "name")]; ok {
+				r["state"] = v
+			}
+		}
 		lt := ObjTable{Key: "lifs", Title: "FC LIFs", Total: len(lifs), Cols: []ObjCol{{Key: "lif", Label: "LIF"}, {Key: "wwpn", Label: "WWPN"}, {Key: "state", Label: "State"}, {Key: "node", Label: "Node"}}}
 		for _, r := range lifs {
 			st := cText(rowStr(r, "state"))
@@ -1154,6 +1259,18 @@ func objNetAppSVM(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 			}
 			p.Tables = append(p.Tables, gt)
 		}
+	}
+	// The slowest volume by name, with a link (UX audit F60).
+	if s.Metrics != nil {
+		vkey := func(l map[string]string) string { return orStr(l["svm"], l["vserver"]) + "/" + l["volume"] }
+		var avg, wl map[string]float64
+		parallel(
+			func() {
+				avg, _ = s.instantMax(ctx, "max by (svm, vserver, volume) (avg_over_time(volume_avg_latency"+sel+"[15m])) / 1000", vkey)
+			},
+			func() { wl, _ = s.instantMax(ctx, naWorstWriteQ(sel, "15m"), vkey) })
+		p.Metrics = metricsWait()
+		p.Problems = append(p.Problems, naAggrMoreLines(p.Metrics, cluster, "", "", avg, wl)...)
 	}
 	p.Verdict = naVerdict(p, svm+" looks normal: its LIFs are up and no volume is slow.")
 	return p, nil
@@ -1229,4 +1346,147 @@ func (s *Server) naQoSContention(ctx context.Context, c contReq, out *contention
 	out.Title = "Not a neighbour: a QoS limit on " + on + " holds its I/O back"
 	out.Detail = fmt.Sprintf("No neighbour rose with it. ONTAP delays each I/O by %s on purpose to keep %s under its QoS maximum%s. The volume page shows its IOPS against the limit.",
 		fmtUnit(thr, "ms"), on, pol)
+}
+
+// naWorstWriteQ is the write latency of each volume of sel, ms: its LUNs'
+// (lun_avg_write_latency, the series the array page and the health score
+// judge ONTAP volumes by), one series per svm/volume. win "" is the raw
+// series (for a range), else its average over win.
+func naWorstWriteQ(sel, win string) string {
+	return "max by (cluster, svm, vserver, volume) (" + latAlt("lun_avg_write_latency", func(m string) string {
+		if win == "" {
+			return m + sel
+		}
+		return "avg_over_time(" + m + sel + "[" + win + "])"
+	}) + ") / 1000"
+}
+
+// naWorstWriteSpec is the "Worst volume write latency" tile of a set of
+// volumes (sel): the same series the array page lists them by (UX audit
+// F59: the tile said "latency" and read the average of reads and writes,
+// so it showed 6.3 ms beside volumes the array page listed at 7.8 ms
+// write), judged against the normal of the volume slowest now.
+func naWorstWriteSpec(s *Server, cluster, sel string, norms *latNorms) metricSpec {
+	sp := metricSpec{Key: "wlat_worst", Label: "Worst volume write latency", Unit: "ms", Group: "latency", Warn: 5, Bad: 20, Max: true,
+		Q: "max(" + naWorstWriteQ(sel, "") + ")"}
+	if s.Metrics != nil {
+		sp.NormalOf = func(ctx context.Context) (float64, string, bool) {
+			n := norms
+			if n == nil {
+				n = s.latNormsOf(ctx)
+			}
+			return s.worstNormal("ontap", naWorstWriteQ(sel, "15m"), func(map[string]string) string { return cluster },
+				func(l map[string]string) string { return orStr(l["svm"], l["vserver"]) + "/" + l["volume"] }, n)(ctx)
+		}
+	}
+	return sp
+}
+
+// naAggrMoreLines are an aggregate's problem lines beyond headroom, disks
+// and space (UX audit F60, F76, F104): the slowest volume by name with a
+// link (write latency, and the average of reads and writes when that one
+// is the toned tile), its node's consistency points with a link to the
+// node, and why headroom can be past the optimal point while the disks
+// are not busy. avgLat and wLat are per svm/volume, 15-minute averages.
+func naAggrMoreLines(ms []ObjMetric, cluster, aggr, node string, avgLat, wLat map[string]float64) []ObjLine {
+	var out []ObjLine
+	worst := func(m map[string]float64) (string, float64) {
+		k, v := "", -1.0
+		for x, y := range m {
+			if y > v || y == v && x < k {
+				k, v = x, y
+			}
+		}
+		return k, v
+	}
+	volLine := func(key, label string, lat map[string]float64) {
+		m := metricOf(ms, key)
+		if m == nil || m.Now == nil || (m.Tone != "crit" && m.Tone != "warn") {
+			return
+		}
+		k, v := worst(lat)
+		if k == "" {
+			return
+		}
+		svm, vol, _ := strings.Cut(k, "/")
+		l := ObjLine{Tone: m.Tone, Text: fmt.Sprintf("%s: %s %s", label, vol, fmtUnit(v, "ms")), Href: naVolHref(cluster, svm, vol), LinkText: "Open " + vol}
+		if m.Normal != nil && *m.Normal > 0 && key == "wlat_worst" {
+			l.Text += fmt.Sprintf(", %s its normal %s", ratioText(normRatio(v, *m.Normal)), msWords(*m.Normal))
+		}
+		out = append(out, l)
+	}
+	volLine("wlat_worst", "Slowest volume by write latency", wLat)
+	if w := metricOf(ms, "wlat_worst"); w == nil || (w.Tone != "crit" && w.Tone != "warn") {
+		volLine("lat", "Slowest volume by latency (reads and writes)", avgLat)
+	}
+	nodeHref, nodeLink := "", ""
+	if node != "" {
+		nodeHref, nodeLink = naNodeHref(cluster, node), "Open "+node
+	}
+	if m := metricOf(ms, "cp"); m != nil && m.Now != nil && (m.Tone == "crit" || m.Tone == "warn") {
+		out = append(out, ObjLine{Tone: m.Tone, Href: nodeHref, LinkText: nodeLink,
+			Text: fmt.Sprintf("Its node %s spends %.0f%% of the time in consistency points: writes to every aggregate on it wait", node, *m.Now)})
+	}
+	if m := metricOf(ms, "b2b"); m != nil && m.Now != nil && (m.Tone == "crit" || m.Tone == "warn") {
+		out = append(out, ObjLine{Tone: m.Tone, Href: nodeHref, LinkText: nodeLink,
+			Text: fmt.Sprintf("Its node %s writes back-to-back consistency points (%s a minute): a CP starts before the last is on disk, so writes wait for the disks", node, humanNum(*m.Now))})
+	}
+	hd, disk := metricOf(ms, "headroom"), metricOf(ms, "disk")
+	if hd != nil && hd.Now != nil && (hd.Tone == "crit" || hd.Tone == "warn") && disk != nil && disk.Now != nil && disk.Tone != "crit" && disk.Tone != "warn" {
+		out = append(out, ObjLine{Tone: "info",
+			Text: fmt.Sprintf("Headroom is past its optimal point while the disks are only %.0f%% busy: ONTAP places the optimal point where latency starts to climb, so %s is latency-bound (its own work, consistency points or its node), not short of disk time", *disk.Now, aggr)})
+	}
+	return out
+}
+
+// naVolumeNamespaces lists a volume's NVMe namespaces from Harvest's
+// namespace_labels (path, subsystem, state), with each one's IOPS now.
+func (s *Server) naVolumeNamespaces(ctx context.Context, cluster, svm, volume string) ObjTable {
+	tb := ObjTable{Key: "namespaces", Title: "NVMe namespaces in this volume", Open: true, Tab: "members",
+		Cols: []ObjCol{{Key: "path", Label: "Namespace"}, {Key: "subsystem", Label: "Subsystem"}, {Key: "state", Label: "State"}, {Key: "iops", Label: "IOPS", Unit: "iops"}}}
+	if s.Metrics == nil {
+		return tb
+	}
+	sel := naExactSel(cluster, svm, "volume="+strconv.Quote(volume))
+	key := func(l map[string]string) string { return l["path"] + "\x00" + l["subsystem"] + "\x00" + l["state"] }
+	labels, err := s.instant(ctx, "max by (path, subsystem, state) (last_over_time(namespace_labels"+sel+"[3h]))", key)
+	if err != nil || len(labels) == 0 {
+		return tb
+	}
+	ops, _ := s.instantAdd(ctx, func(l map[string]string) string { return l["path"] },
+		"max by (path) (avg_over_time(namespace_read_ops"+naExactSel(cluster, svm)+"[15m]))", "max by (path) (avg_over_time(namespace_write_ops"+naExactSel(cluster, svm)+"[15m]))")
+	keys := make([]string, 0, len(labels))
+	for k := range labels {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		f := strings.SplitN(k, "\x00", 3)
+		c := ObjCell{}
+		if v, ok := ops[f[0]]; ok {
+			c = cNum(v)
+		}
+		st := cText(f[2])
+		if f[2] != "" && !strings.EqualFold(f[2], "online") {
+			st.Tone = "crit"
+		}
+		tb.Rows = append(tb.Rows, ObjRow{Cells: []ObjCell{cText(f[0]), cText(f[1]), st, c}})
+	}
+	tb.Total = len(tb.Rows)
+	return tb
+}
+
+// dropObjCol takes a column out of a table, from its columns and every row.
+func dropObjCol(tb ObjTable, key string) ObjTable {
+	i := slices.IndexFunc(tb.Cols, func(c ObjCol) bool { return c.Key == key })
+	if i < 0 {
+		return tb
+	}
+	tb.Cols = slices.Delete(slices.Clone(tb.Cols), i, i+1)
+	for r := range tb.Rows {
+		if len(tb.Rows[r].Cells) > i {
+			tb.Rows[r].Cells = slices.Delete(tb.Rows[r].Cells, i, i+1)
+		}
+	}
+	return tb
 }

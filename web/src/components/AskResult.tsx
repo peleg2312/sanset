@@ -11,6 +11,7 @@ import { VM_WIDE_PX, vmColumns, vmNarrow, vmStatRef } from "../pages/VmList";
 import { lunColumns, lunNarrow, lunStatRef } from "../pages/LunList";
 import { pvColumns, pvStatRef } from "../pages/OcpPage";
 import { ReclaimObj, reclaimEvidence } from "../pages/ReclaimPage";
+import { fitAxis } from "../axis";
 
 function PinButton({ t }: { t: AskTable }) {
   const [on, setOn] = useState(() => loadPins().some((p) => p.API === t.API));
@@ -133,7 +134,7 @@ export function QueryChart({ c, height = 170 }: { c: AskChart; height?: number }
       cursor: { drag: { x: false, y: false } },
       axes: [
         { grid: { stroke: "#efe5d9", width: 1 }, font: "11px Inter, sans-serif" },
-        { label: c.Unit, grid: { stroke: "#efe5d9", width: 1 }, font: "11px Inter, sans-serif", size: 50 },
+        { label: c.Unit, grid: { stroke: "#efe5d9", width: 1 }, font: "11px Inter, sans-serif", size: fitAxis(50) },
       ],
       series: [{ value: (_u, v) => (v == null ? "" : fmtDateTime(new Date(v * 1000))) },
         ...c.Series.map((_, i) => ({ label: seriesName(c, i), stroke: colours[i % colours.length], width: i === 0 ? 1.75 : 1.25, spanGaps: false }))],

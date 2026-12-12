@@ -5,7 +5,8 @@ import "./fabricmap.css";
 import { Fragment, useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, enc, num, type FabricMapResp, type MapLink, type MapSwitch } from "../api";
+import { api, enc, num, type FabricMapResp, type MapFILink, type MapLink, type MapSwitch } from "../api";
+import { fiHrefIn } from "../links";
 import { Failed, Loading } from "../components/Status";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
@@ -27,20 +28,25 @@ const levelText: Record<string, string> = { ok: "Fine", warn: "Look at", bad: "B
 const hwFaults = (s: MapSwitch) => s.FanBad + s.PowerBad + s.TempHot;
 const linkKey = (l: MapLink) => `${l.A}/${l.APort}>${l.B}/${l.BPort}`;
 
-type Group = { key: string; site: string; fabric: string; switches: MapSwitch[]; links: MapLink[] };
+type Group = { key: string; site: string; fabric: string; switches: MapSwitch[]; links: MapLink[]; fis: MapFILink[] };
+const plural = (n: number, one: string, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;
 
 function groups(d: FabricMapResp, siteOrder: string[]): Group[] {
   const by = new Map<string, Group>();
   const key = (site: string, fabric: string) => `${site}|${fabric}`;
   for (const s of d.Switches) {
     const k = key(s.Site, s.Fabric);
-    if (!by.has(k)) by.set(k, { key: k, site: s.Site, fabric: s.Fabric, switches: [], links: [] });
+    if (!by.has(k)) by.set(k, { key: k, site: s.Site, fabric: s.Fabric, switches: [], links: [], fis: [] });
     by.get(k)!.switches.push(s);
   }
   const at = new Map(d.Switches.map((s) => [s.Name, key(s.Site, s.Fabric)]));
   for (const l of d.Links) {
     const k = at.get(l.A) ?? at.get(l.B);
     if (k && by.has(k)) by.get(k)!.links.push(l);
+  }
+  for (const f of d.FILinks ?? []) {
+    const k = at.get(f.Switch);
+    if (k && by.has(k)) by.get(k)!.fis.push(f);
   }
   // A link between two groups (cross-site ISL) is drawn in the first one's group only; the table lists all.
   // Sites in the site picker's order (Settings), then any other by name.
@@ -114,12 +120,50 @@ function GroupMap({ g, sel, pick, utilShown }: { g: Group; sel: string; pick: (k
             <rect x={-80} y={-30} width={160} height={60} rx={10} className={bad ? "bad" : undefined} />
             <text y={-10} textAnchor="middle" className="fm-name">{s.Name}</text>
             <text y={6} textAnchor="middle" className="fm-sub">{num(s.Hosts)} HBA{s.Hosts === 1 ? "" : "s"} · {num(s.Storage)} array port{s.Storage === 1 ? "" : "s"}</text>
-            {s.FIs > 0 && <text y={20} textAnchor="middle" className="fm-sub">{num(s.FIs)} FI uplink{s.FIs === 1 ? "" : "s"}</text>}
+            {(() => {
+              // The FIs whose uplinks land here and the ports (port-channels) they land on (audit F137).
+              const mine = g.fis.filter((f) => f.Switch === s.Name);
+              const nFI = new Set(mine.map((f) => f.FI)).size;
+              return nFI > 0 ? <text y={20} textAnchor="middle" className="fm-sub">{plural(nFI, "UCS FI")} · {plural(mine.length, "uplink port")}</text>
+                : s.FIs > 0 ? <text y={20} textAnchor="middle" className="fm-sub">{plural(s.FIs, "FI uplink port")}</text> : null;
+            })()}
             {bad > 0 && <circle cx={72} cy={-24} r={7} className="fm-fault"><title>{`${bad} hardware fault${bad === 1 ? "" : "s"}`}</title></circle>}
           </g>
         );
       })}
     </svg>
+  );
+}
+
+/** Each switch of a group with the FIs whose uplinks land on it (audit F137): at a site with no ISLs, this is the
+ *  fabric. Each chip is one FI's port-channel (or uplink port): links up of all, busy, coloured by its state. */
+function FIUplinks({ g, utilShown }: { g: Group; utilShown: boolean }) {
+  if (!g.fis.length) return null;
+  return (
+    <div className="fm-fis" aria-label={`UCS FI uplinks into fabric ${g.fabric}${g.site ? ` at ${g.site}` : ""}`}>
+      {g.switches.map((s) => {
+        const mine = g.fis.filter((f) => f.Switch === s.Name).sort((a, b) => a.FI.localeCompare(b.FI, undefined, { numeric: true }));
+        if (!mine.length) return null;
+        return (
+          <div key={s.Name} className="fm-fis-row">
+            <Link className="fm-fis-sw mono" to={`/fabric/${enc(s.Name)}?tab=connected&grp=fi`}>{s.Name}</Link>
+            <span className="fm-fis-list">
+              {mine.map((f) => {
+                const title = `${f.FI} → ${f.Switch} ${f.Port}${f.Speed ? ` · ${f.Speed}` : ""} · ${f.LinksUp} of ${f.Links} uplinks up${utilShown ? ` · busy ${pct(f.Util)} · Rx ${rate(f.RxBps)} · Tx ${rate(f.TxBps)}` : ""}${f.Why ? ` · ${f.Why}` : ""}`;
+                return (
+                  <span key={`${f.FI}/${f.Port}`} className={`fm-fi lv-${f.Level}`} title={title}>
+                    <Link to={fiHrefIn(f.FI) || "/fabric/fi"}>{f.FI}</Link>
+                    <Link className="mono note" to={`/fabric/${enc(f.Switch)}?port=${enc(f.Port)}`}>{f.Port.replace(/^port-channel/, "PC")}</Link>
+                    <span className={f.LinksUp < f.Links ? "warn" : "note"}>{f.LinksUp}/{f.Links}</span>
+                    {utilShown && <b>{pct(f.Util)}</b>}
+                  </span>
+                );
+              })}
+            </span>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -169,7 +213,7 @@ function MapAnswer({ d, probs, faults }: { d: FabricMapResp; probs: MapLink[]; f
     : <>All {num(d.Links.length)} links between switches are fine.</>;
   return (
     <Answer tone={tone} headline={headline} lines={[
-      { label: "What this shows", body: <>Each box is a SAN switch, each line an <Term k="isl">ISL</Term> (a cable between two switches). Fabric A and B are two separate networks: every server uses both, so one can fail.</> },
+      { label: "What this shows", body: <>Each box is a SAN switch, each line an <Term k="isl">ISL</Term> (a cable between two switches). Under each fabric, the UCS fabric interconnects whose uplinks (a <Term k="portchannel">port-channel</Term>) land on each switch. Fabric A and B are two separate networks: every server uses both, so one can fail.</> },
       ...(tone !== "ok" && tone !== "none" ? [{ label: "What to do", body: <>{probs.length ? (down || busy ? "Click a red line to see which ports. " : "Click an amber line to see why. ") : "Open the switch with the fault below. "}A down link, errors or a hardware fault is for the SAN network team; a busy link slows the servers behind it, so check <Link to="/top-ports">Top ports</Link> for who sends the traffic.</> }] : []),
     ]} />
   );
@@ -197,7 +241,7 @@ export function FabricMapPage() {
   // "every ISL fine" only when there are ISLs and each was read; unread far ends say so.
   const unreadIsl = d.Unmatched.filter((x) => x.Why === "peers not read").length;
   const sub = !d.Switches.length ? "no switches"
-    : [`${num(d.Switches.length)} switches`,
+    : [plural(d.Switches.length, "switch", "switches"),
       d.Links.length ? `${num(d.Links.length)} ISLs${probs.length ? `, ${num(probs.length)} to look at` : ", every one fine"}` : "",
       unreadIsl ? `${num(unreadIsl)} ISL${unreadIsl === 1 ? "" : "s"}, far end not read` : "",
       !d.Links.length && !d.Unmatched.length ? "no ISL ports" : ""].filter(Boolean).join(" · ");
@@ -222,9 +266,10 @@ export function FabricMapPage() {
         {gs.map((g) => (
           <section key={g.key} className={`pn fm-group ${g.fabric === "B" ? "fb" : "fa"}`} aria-label={`Fabric ${g.fabric}${g.site ? ` ${g.site}` : ""}`}>
             <div className="ph"><h2><span className={g.fabric === "B" ? "lane-b" : "lane-a"}>Fabric {g.fabric}</span>{g.site && <span className="note"> · {g.site}</span>}</h2>
-              <span className="note">{num(g.switches.length)} switches · {num(g.links.length)} ISLs{g.links.some((l) => l.Level !== "ok") ? ` · ${num(g.links.filter((l) => l.Level !== "ok").length)} to look at` : ""}</span></div>
+              <span className="note">{plural(g.switches.length, "switch", "switches")} · {plural(g.links.length, "ISL")}{g.links.some((l) => l.Level !== "ok") ? ` · ${num(g.links.filter((l) => l.Level !== "ok").length)} to look at` : ""}{g.fis.length ? ` · ${plural(new Set(g.fis.map((f) => f.FI)).size, "UCS FI")}` : ""}</span></div>
             {g.switches.length > 0 && <GroupMap g={g} sel={u.isl} pick={(k) => set({ isl: k })} utilShown={d.Metrics} />}
-            {g.links.length === 0 && <p className="note pad">{g.switches.length > 1 ? "No ISL read between these switches yet." : "One switch: no ISLs inside this fabric."}</p>}
+            {g.links.length === 0 && <p className="note pad">{g.switches.length > 1 ? (g.fis.length ? "No ISLs between these switches: each FI is port-channelled to one switch (below)." : "No ISL read between these switches yet.") : "One switch: no ISLs inside this fabric."}</p>}
+            <FIUplinks g={g} utilShown={d.Metrics} />
           </section>
         ))}
       </div>

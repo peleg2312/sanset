@@ -34,7 +34,7 @@ Queries: 4 to 8 `query_range` calls at the window's step, cached one minute per 
 
 The RMAN backup on SG_ORA_RAC starts 10 minutes before the Oracle groups slow down (`GroupInfo.Lead`):
 `/api/contention?kind=sg&array=000197900412&sg=SG_ORA_PROD` and VM `ora-prod-db71` show contention with
-SG_ORA_RAC first. `app-pmax-group-load` is self-inflicted.
+SG_ORA_RAC first. The `pmax-group-load` case's VM is self-inflicted.
 
 ## Not covered
 

@@ -158,6 +158,7 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 				_, vol, _ := strings.Cut(v.Pool, "/")
 				sel := fmt.Sprintf("{cluster=%q,volume=%q,lun=%q}", v.System, vol, v.Name) // no svm: the label may be vserver, and iomix puts __name__ in this one filter set
 				v.IOMix = naMix.load(try, "cluster, svm, volume, lun", sel, func(map[string]string) string { return "" })("")
+				s.naLunWhy(v, vol, try)
 			}
 		}
 	}
@@ -237,7 +238,8 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 				}
 				legs[k] = true
 				h.Paths = append(h.Paths, DevicePath{Host: p.Host, WWPN: p.WWPN, Fabric: p.Fabric, Switch: p.Switch, Port: p.SwitchPort, Zone: tg.Zone,
-					Target: tg.WWPN, TargetSwitch: tg.Switch, TargetPort: tg.SwitchPort, LoggedIn: p.Switch != "", Zoned: true, Sees: p.HostSeesLUN, ALUA: tg.ALUA})
+					Target: tg.WWPN, TargetSwitch: tg.Switch, TargetPort: tg.SwitchPort, LoggedIn: p.Switch != "" && !strings.EqualFold(tg.LIFState, "down"), // a down LIF is logged out
+					Zoned: true, Sees: p.HostSeesLUN, ALUA: tg.ALUA})
 			}
 		}
 		h.PathsFrom++
@@ -276,7 +278,8 @@ func (s *Server) loadDevice(ctx context.Context, t *topology.Snapshot, naa strin
 				}
 				legs[k] = true
 				h.Paths = append(h.Paths, DevicePath{Host: p.Host, WWPN: p.WWPN, Fabric: p.Fabric, Switch: p.Switch, Port: p.SwitchPort, Zone: tg.Zone,
-					Target: tg.WWPN, TargetSwitch: tg.Switch, TargetPort: tg.SwitchPort, LoggedIn: p.Switch != "", Zoned: true, Sees: true, NoVMs: true, ALUA: tg.ALUA})
+					Target: tg.WWPN, TargetSwitch: tg.Switch, TargetPort: tg.SwitchPort, LoggedIn: p.Switch != "" && !strings.EqualFold(tg.LIFState, "down"), // a down LIF is logged out
+					Zoned: true, Sees: true, NoVMs: true, ALUA: tg.ALUA})
 			}
 		}
 	}

@@ -1,0 +1,6 @@
+[
+ {"id": "sdc00000000000a1", "name": "esx-v1", "sdcIp": "10.0.1.11", "osType": "Esx", "mdmConnectionState": "Connected", "versionInfo": "R4_5.2100.0", "sdcApproved": true},
+ {"id": "sdc00000000000a2", "name": "esx-v2", "sdcIp": "10.0.1.12", "osType": "Esx", "mdmConnectionState": "Disconnected ", "softwareVersionInfo": "R3_6.700.0", "sdcApproved": true},
+ {"id": "sdc00000000000a3", "name": "ocp-w3", "sdcIps": ["10.0.1.13"], "osType": "Linux", "mdmConnectionState": "Connected", "installedSoftwareVersionInfo": "R4_6.0.200"},
+ {"id": "sdc00000000000a4", "name": "old-sdc", "sdcIp": "10.0.1.14", "osType": "Linux"}
+]

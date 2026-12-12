@@ -49,6 +49,8 @@ type Estate struct {
 	PFVols    []PFVolInfo // PowerFlex volumes (OpenShift CSI)
 	// NANamespaces are Trident ontap-san volumes (OpenShift): NVMe namespaces and a few LUNs.
 	NANamespaces []NANamespace
+	// esxNS: the ESXi NVMe datastores' namespaces (nvme.go), for Harvest's namespace_* series only.
+	esxNS []NANamespace
 	// SRPHot is extra pool response time during the incident, per array (ms).
 	SRPHot map[string]float64
 	// WPHot is the array cache share held by write pending during the incident (%, 0 = normal).
@@ -89,6 +91,7 @@ type Estate struct {
 	naLIFs     [2][]string            // ONTAP FC LIF WWPNs per fabric
 	naPortLIF  [2][2]string           // two more LIFs per fabric (lif_fc_x4, x5, home nodes 07 and 08) for the one-busy-port case alone
 	naFabLIF   [2]string              // one more LIF per fabric, for the NetApp fabric case alone
+	naFabMore  [][2]string            // LIF pairs of their own for the other array-side fabric cases (lif_fc_a21/b21 and up)
 	naSmartLIF [2][]string            // smart zoning case: 8 LIFs per fabric in one zone with the HBA, on its own switch
 	naSw       [2]string              // the switch per fabric the ONTAP LIFs log in on (that of the NA-SQL hosts)
 	naMoreLIF  [2][]string            // the LIFs of naLIFsAt not in naLIFs (lif_fc_x6 and up)
@@ -103,6 +106,19 @@ type Estate struct {
 	DegradedFlow int
 	// mig: the migration and decommission case (migration.go).
 	mig migState
+	// naCaseVol: an ONTAP case's code ("throttle") -> its volume's neutral name.
+	naCaseVol map[string]string
+	// permMembers: the port-channel members (or array ports) carrying the permanent faults (permanent.go).
+	permMembers []int
+	// idleNAA: devices a VM has but sends no I/O (idle.go): no VM load on them (vmload.go).
+	idleNAA map[string]bool
+	// The noisy-neighbour case's VM sends this much more down one flow
+	// (vc/vm, flow Key, HBA WWPN -> IOPS; vmload.go).
+	vmExtra, flowExtra, hbaExtra map[string]float64
+	// hostBad: vc/host -> seconds since it got the bad ESXi build (rollouts.go).
+	hostBad map[string]float64
+	// slowHBA: the host whose vmhba3 is slow (vc/host, esxhosts.go SlowHBAHost).
+	slowHBA string
 }
 
 // FlowInfo is one initiator-to-target flow seen by SAN Analytics.
@@ -162,6 +178,28 @@ type Scenario struct {
 	// Decoys: busy findings that are not the cause (off the path, or busy
 	// before the VM slowed); never the case nor a contributor (cases_combo.go).
 	Decoys []string
+	// Key is the case's own code ("na-throttle", "combo-drives",
+	// "pmax-group#large-io"): Cause can be shared by several cases.
+	Key string
+	// Combo: one of the combined cases (cases_combo.go).
+	Combo bool
+}
+
+// ScenarioVM is the VM of the case with this key (Scenario.Key, else its
+// Cause), "" when the estate has none. Tests and docs find case VMs by it:
+// the VMs keep their own neutral names.
+func (e *Estate) ScenarioVM(key string) (vc, vm string) {
+	for _, sc := range e.Scenarios {
+		if sc.Key == key {
+			return sc.VC, sc.VM
+		}
+	}
+	for _, sc := range e.Scenarios {
+		if sc.Cause == key {
+			return sc.VC, sc.VM
+		}
+	}
+	return "", ""
 }
 
 // PortInfo is one MDS port.
@@ -252,7 +290,7 @@ func Build(sc Scale) *Estate {
 	invs := make([]*unisphere.Inventory, 5)
 	arrIdx := map[string]*unisphere.ArrayInventory{}
 	for i := range invs {
-		invs[i] = &unisphere.Inventory{Source: fmt.Sprintf("unis%02d", i+1), Version: "10.1.0.6", Collected: time.Now()}
+		invs[i] = &unisphere.Inventory{Source: fmt.Sprintf("unis%02d", i+1), Version: SourceVersion("unisphere", ""), Collected: time.Now()}
 	}
 	for a, id := range e.Arrays {
 		invs[a%5].Arrays = append(invs[a%5].Arrays, unisphere.ArrayInventory{Array: id})
@@ -313,6 +351,14 @@ func Build(sc Scale) *Estate {
 		portOf[wwpn] = len(e.Ports) - 1
 		return p
 	}
+	// loginOn logs a WWPN in on a port that exists (an F port-channel: the
+	// FI uplinks' FLOGI and the vHBAs' FDISC, NPV).
+	loginOn := func(sw, port, wwpn string, vsan int) {
+		loginN[sw]++
+		fcid := fmt.Sprintf("0x%02x%04x", swDomain[sw], loginN[sw])
+		fcids[wwpn] = fcid
+		fab[sw].Logins = append(fab[sw].Logins, mds.Login{Port: port, VSAN: vsan, FCID: fcid, WWPN: wwpn})
+	}
 	type fePort struct{ wwpn, sw, port string }
 	arrayPorts := map[string][2][]fePort{} // array -> fabric -> ports
 	for a, id := range e.Arrays {
@@ -367,7 +413,7 @@ func Build(sc Scale) *Estate {
 		ai.Volumes = append(ai.Volumes, unisphere.Volume{ID: id, Name: name, NAA: naa, SizeBytes: size, SGs: []string{sg}})
 		return naa
 	}
-	e.pfInv = &powerflex.Inventory{Name: pfSystem, SystemID: pfSystemID, System: pfSystem, Version: "4.6.0", Collected: time.Now()}
+	e.pfInv = &powerflex.Inventory{Name: pfSystem, SystemID: pfSystemID, System: pfSystem, Version: SourceVersion("powerflex", pfSystem), Collected: time.Now()}
 	e.pfSDC = map[string]string{}
 	e.fab, e.swOf = fab, map[string]string{}
 	type naZone struct {
@@ -418,7 +464,7 @@ func Build(sc Scale) *Estate {
 	// UCS domains: up to 8 clusters each (fewer in a small estate, so its
 	// hosts still spread over its site's switches), never across sites (a new
 	// domain starts at a site's first cluster).
-	perDom := min(8, max(1, nClusters/12))
+	perDom := min(4, max(1, nClusters/12))
 	domN, domClusters, domSite := 0, 0, -1
 	siteDoms := map[int]int{}
 	clusterSeq := map[string]int{}
@@ -518,6 +564,8 @@ func Build(sc Scale) *Estate {
 					ucsDom[dom].Uplinks = append(ucsDom[dom].Uplinks, ucs.Uplink{FI: side, Port: fmt.Sprintf("1/%d", 24+p), State: "up", PortChannel: map[string]string{"A": "10", "B": "20"}[side]})
 				}
 			}
+			// Its FIs' F port-channels, before its hosts log in on them (fi.go).
+			e.fiDomain(dom, ucsDom[dom], swNames, nextPort, loginOn)
 		}
 		// Hosts.
 		var hosts []string
@@ -535,10 +583,13 @@ func Build(sc Scale) *Estate {
 				if name == faultHost && f == 1 {
 					continue
 				}
-				// The vHBA logs in on the switch its FI's port-channel lands on
-				// (NPV): every zone keeps initiator and target on one switch.
+				// NPV: the vHBA's FDISC comes in on its FI's F port-channel
+				// (no MDS port of its own), on the switch that port-channel
+				// lands on: every zone keeps initiator and target on one switch.
 				sw := e.fiSwitch(swNames[f], dom)
-				hp := login(sw, wwpn, 10+10*f)
+				hp := fmt.Sprintf("port-channel%d", 100+domNum(dom))
+				loginOn(sw, hp, wwpn, 10+10*f)
+				portOf[wwpn] = e.fiAt(dom, side).mdsPC
 				e.swOf[wwpn] = sw
 				// Fault: one HBA logged in but zoned nowhere.
 				if name == unzonedHost && f == 0 {
@@ -585,7 +636,7 @@ func Build(sc Scale) *Estate {
 				array = ""
 				key := vc + "/" + name
 				e.pfSDC[key] = fmt.Sprintf("%016x", h32(key))
-				e.pfInv.SDCs = append(e.pfInv.SDCs, powerflex.SDC{ID: e.pfSDC[key], Name: name, IP: fmt.Sprintf("10.40.%d.%d", h32(key)%250, h32(key+"i")%250), OS: "ESXi"})
+				e.pfInv.SDCs = append(e.pfInv.SDCs, powerflex.SDC{ID: e.pfSDC[key], Name: name, IP: fmt.Sprintf("10.40.%d.%d", h32(key)%250, h32(key+"i")%250), OS: "ESXi", State: "Connected", Version: sdcVersion(pfSystem)})
 			}
 			ex.ESX[name] = kuparashit.Host{PWWNs: wwpns, LUNs: append([]string(nil), clusterLUNs...), Cluster: cluster, FI: dom, VC: vc}
 			e.fiHosts[dom] = append(e.fiHosts[dom], vc+"/"+name)
@@ -611,17 +662,25 @@ func Build(sc Scale) *Estate {
 				if shareLeft == 0 {
 					k := w.rdmMin + int(h32(vmName)%uint32(w.rdmMax-w.rdmMin+1))
 					rdmSet = nil
+					// A set shared by several VMs is named after all of them
+					// (na-sql-01-03_rdm01): named after the first alone, the
+					// third VM's page read "na-sql-01_rdm01" as if it were another VM's disk.
+					share := 1 + int(h32(vmName+"s")%3)
+					setName := vmName
+					if last := min(i+share, n) - 1; last > i {
+						setName = vmName + "-" + strings.TrimPrefix(fmt.Sprintf(w.vmFmt, vmCount[w.vmPrefix]+last-i), w.vmPrefix)
+					}
 					for j := 0; j < k; j++ {
-						size, rname := int64(100+h32(vmName+fmt.Sprint(j))%900)<<30, fmt.Sprintf("%s_rdm%02d", vmName, j+1)
+						size, rname := int64(100+h32(vmName+fmt.Sprint(j))%900)<<30, fmt.Sprintf("%s_rdm%02d", setName, j+1)
 						if plat == "netapp" {
-							rdmSet = append(rdmSet, newNA(rname, size, "vol_"+strings.ToLower(vmName)+"_rdm"))
+							rdmSet = append(rdmSet, newNA(rname, size, "vol_"+strings.ToLower(setName)+"_rdm"))
 							continue
 						}
 						rsg := sg + "_RDM"
 						group(array, rsg)
 						rdmSet = append(rdmSet, newDev(array, rsg, size, rname))
 					}
-					shareLeft = 1 + int(h32(vmName+"s")%3)
+					shareLeft = share
 					// The new devices must be visible to every host in the cluster.
 					for _, hn := range hosts {
 						hh := ex.ESX[hn]
@@ -725,14 +784,7 @@ func Build(sc Scale) *Estate {
 	for _, n := range e.MDS {
 		fab[n].ISLsRead = true
 	}
-	// FI uplinks: an F port-channel per FI, after every other port (fi.go).
-	loginOn := func(sw, port, wwpn string, vsan int) {
-		loginN[sw]++
-		fcid := fmt.Sprintf("0x%02x%04x", swDomain[sw], loginN[sw])
-		fcids[wwpn] = fcid
-		fab[sw].Logins = append(fab[sw].Logins, mds.Login{Port: port, VSAN: vsan, FCID: fcid, WWPN: wwpn})
-	}
-	e.fiFabric(ucsDom, swNames, nextPort, loginOn)
+	fiPinned(ucsDom)
 	for _, n := range e.MDS {
 		if !analyticsSwitch(n) {
 			fab[n].AnalyticsNote = "SAN Analytics is not enabled (the switch refused the analytics query)"
@@ -747,6 +799,8 @@ func Build(sc Scale) *Estate {
 	}
 	e.hotspots(portOf)
 	e.fiCases(portOf)
+	e.permanentFaults() // the background port faults, off every case's FI (permanent.go)
+	e.slowHBA = e.pickSlowHBA()
 	e.pcMemberLoad()
 	e.versions(portOf)
 	e.netappVolumes()
@@ -830,9 +884,19 @@ func (e *Estate) hotspots(portOf map[string]int) {
 			e.FE[i].Hot = 50 + 15*frac(e.FE[i].ID)
 		}
 	}
+	fiPort := map[int]bool{} // the FIs' F port-channels and members: their load is the FI's (fiNormal)
+	for _, fi := range e.FIs {
+		fiPort[fi.mdsPC] = true
+		for _, u := range fi.Ports {
+			fiPort[u.mds] = true
+		}
+	}
 	for i := range e.Ports {
 		p := &e.Ports[i]
 		p.Util = 0.05 + 0.5*frac(p.Switch+p.Port)
+		if fiPort[i] {
+			continue
+		}
 		if frac(p.Switch+p.Port+"busy") > 0.985 {
 			p.Util = 0.72 + 0.2*frac(p.Port)
 		}
@@ -840,6 +904,7 @@ func (e *Estate) hotspots(portOf map[string]int) {
 			p.TxWait = 0.06 // near line rate: frames queue for credits
 		}
 	}
+	e.fiNormal()
 	vmIdx := map[string]int{}
 	for i, v := range e.VMs {
 		vmIdx[v.Name] = i
@@ -847,15 +912,6 @@ func (e *Estate) hotspots(portOf map[string]int) {
 	exp := map[string]*kuparashit.Export{}
 	for _, x := range e.Exports {
 		exp[x.VC] = x
-	}
-	// Flapping: the fault host's fabric A HBA (its B HBA is logged out) goes
-	// up and down: down 5 of the last 12 polls.
-	for _, x := range e.Exports {
-		for _, w := range x.ESX[faultHost].PWWNs {
-			if pi, ok := portOf[w]; ok && e.Ports[pi].Fabric == "A" {
-				e.Ports[pi].Flaps, e.Ports[pi].DownPolls = 8, 5
-			}
-		}
 	}
 	add := func(vm, cause, story string) *VMInfo {
 		i, ok := vmIdx[vm]
@@ -873,37 +929,6 @@ func (e *Estate) hotspots(portOf map[string]int) {
 			break
 		}
 	}
-	// Slow drain: the fabric A port of app-0420's host waits for credits; only
-	// the VMs on that host are slow and the array is fine.
-	if v := add("app-0420", "fab-slow-drain-host", "Slow drain on the switch port facing the host"); v != nil {
-		if x := exp[v.VC]; x != nil {
-			for _, w := range x.ESX[v.Host].PWWNs {
-				if pi, ok := portOf[w]; ok && e.Ports[pi].Fabric == "A" {
-					e.Ports[pi].TxWait, e.Ports[pi].CreditLoss = 0.17, 0
-					// The switch's buffers fill with frames for the slow host: it
-					// holds credits back from the array ports (victims,
-					// docs/congestion.md; no ISL to spread to on fabric A).
-					sw, n := e.Ports[pi].Switch, 0
-					for j := range e.Ports {
-						q := &e.Ports[j]
-						if q.Switch != sw {
-							continue
-						}
-						if strings.HasPrefix(q.Port, "fc9/") && n < 2 {
-							q.RxWait = 0.04
-							n++
-						}
-					}
-					break
-				}
-			}
-		}
-		for i := range e.VMs {
-			if e.VMs[i].VC == v.VC && e.VMs[i].Host == v.Host {
-				e.VMs[i].Hot = 6 + 3*frac(e.VMs[i].Name)
-			}
-		}
-	}
 	// Host or guest: one VM is slow and nothing on its SAN path is.
 	if v := add("web-017", "host-guest", "Delay inside the host or guest; the SAN is clean"); v != nil {
 		v.Hot = 11
@@ -914,15 +939,6 @@ func (e *Estate) hotspots(portOf map[string]int) {
 			p.RxDBm = -2.2 - 2.5*frac(p.Switch+p.Port+"rx")
 		}
 	}
-	if len(e.Ports) > 420 {
-		// Optics (docs/optics.md): port 211's Rx is under the warning level
-		// and the link has CRC errors; port 260's fibre is going (Rx falling
-		// all week, the first CRC errors); port 410 is falling with no errors yet.
-		e.Ports[211].CRC, e.Ports[211].RxDBm = 1284, -12.4
-		e.Ports[260].CRC, e.Ports[260].RxDBm, e.Ports[260].RxDrop = 37, -3.4, 4.6
-		e.Ports[410].RxDBm, e.Ports[410].RxDrop = -2.9, 3.4
-	}
-	e.wearingOptics()
 	// One VM per root cause the diagnosis tells apart.
 	flowHot := e.cases(portOf)
 	e.islCase(portOf)
@@ -937,10 +953,28 @@ func (e *Estate) hotspots(portOf map[string]int) {
 			bad[p.Switch+"|"+p.Port] = true
 		}
 	}
+	// A flow that loses time on its own (the random draw below) is a
+	// background fault: never on a case host's HBAs.
+	caseInit := map[string]bool{}
+	fcidOf := map[string]string{}
+	for _, inv := range e.Inputs.Fabric {
+		for _, l := range inv.Logins {
+			fcidOf[l.WWPN] = l.FCID
+		}
+	}
+	for _, sc := range e.Scenarios {
+		if i, ok := vmIdx[sc.VM]; ok && e.VMs[i].VC == sc.VC {
+			if x := exp[sc.VC]; x != nil {
+				for _, w := range x.ESX[e.VMs[i].Host].PWWNs {
+					caseInit[fcidOf[w]] = true
+				}
+			}
+		}
+	}
 	for i := range e.Flows {
 		f := &e.Flows[i]
 		f.Hot = max(gHot[f.Array+"/"+f.Group], gHot[f.Array+"/"+f.Group+"_RDM"])
-		if bad[f.Switch+"|"+f.Port] || frac(f.Key+"fab") > 0.996 {
+		if bad[f.Switch+"|"+f.Port] || frac(f.Key+"fab") > 0.996 && !caseInit[f.Init] {
 			f.FabricMs = 5 + 7*frac(f.Key+"fm")
 		}
 		if x, ok := flowHot[f.Init]; ok {
@@ -1019,33 +1053,6 @@ func datastore(naa string, size int64) kuparashit.Datastore {
 // warming up, and a port whose CRC errors grow week over week. -1: none.
 func (e *Estate) WearingPorts() (rxSlow, rxFast, tx, temp, crc int) {
 	return e.wear[0], e.wear[1], e.wear[2], e.wear[3], e.wear[4]
-}
-
-func (e *Estate) wearingOptics() {
-	e.wear = [5]int{-1, -1, -1, -1, -1}
-	if len(e.Ports) < 700 {
-		return
-	}
-	taken := map[int]bool{211: true, 260: true, 410: true}
-	for n, from := range []int{305, 350, 470, 520, 590} {
-		for i := from; i < len(e.Ports); i++ {
-			p := e.Ports[i]
-			if strings.HasPrefix(p.Port, "fc") && p.RxDBm != 0 && p.CRC == 0 && p.RxDrop == 0 && p.Util < 0.7 && !taken[i] {
-				e.wear[n], taken[i] = i, true
-				break
-			}
-		}
-		if e.wear[n] < 0 {
-			e.wear = [5]int{-1, -1, -1, -1, -1}
-			return
-		}
-	}
-	a, b, c, d, f := e.WearingPorts()
-	e.Ports[a].RxDBm, e.Ports[a].RxSlope = -8.4, 0.08 // warning (-11) in ~32 days
-	e.Ports[b].RxDBm, e.Ports[b].RxSlope = -9.3, 0.12 // warning in ~14 days, alarm (-15) in ~48
-	e.Ports[c].TxSlope = 0.05                         // Tx -5.6 now, warning (-7.2) in ~32 days
-	e.Ports[d].TempSlope = 0.25                       // 62 °C now, warning (70) in ~32 days
-	e.Ports[f].CRCRise = 60
 }
 
 // pmaxNAA is the NAA PowerMax gives device id of array (its serial, "53" and

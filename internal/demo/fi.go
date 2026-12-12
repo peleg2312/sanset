@@ -49,52 +49,169 @@ func fiUplinkWWPN(domN, side, port int) string {
 	return fmt.Sprintf("20:%02x:00:2a:6a:%02x:%02x:%02x", port, domN, 0xa+side, port)
 }
 
-// fiFabric fills the UCS side (speeds, port-channels, pinning, uplink
-// pWWNs) and the MDS side (an F port-channel per FI with 8 members, the
-// uplinks logged in on it). Runs after every other port is made, so they
-// keep their names, FCIDs and places in e.Ports.
-func (e *Estate) fiFabric(doms map[string]*ucs.Inventory, swNames [2][]string, nextPort func(sw string) string, loginOn func(sw, port, wwpn string, vsan int)) {
-	for n, dom := range sortedKeys(doms) {
-		inv := doms[dom]
-		inv.Circuits = true
-		k := n + 1 // ucs-dc8: port-channel108 on the MDS
-		fmt.Sscanf(dom, "ucs-dc%d", &k)
-		pcOf := map[string]string{"A": "10", "B": "20"}
-		for f, side := range []string{"A", "B"} {
-			sw := e.fiSwitch(swNames[f], dom) // where its vHBAs log in too
-			mi := e.fab[sw]
-			vsan := 10 + 10*f
-			pcName := fmt.Sprintf("port-channel%d", 100+k)
-			fi := FIInfo{Domain: dom, Side: side, PC: pcOf[side], Switch: sw, MDSPC: pcName}
-			ch := mds.PortChannel{Name: pcName}
-			mi.Ports = append(mi.Ports, mds.Port{Name: pcName, VSAN: vsan, State: "up", Mode: "F", Speed: fmt.Sprintf("%dG", 8*fiUplinkGbps)})
-			e.Ports = append(e.Ports, PortInfo{Switch: sw, Fabric: mi.Fabric, Port: pcName})
-			fi.mdsPC = len(e.Ports) - 1
-			for i := range inv.Uplinks {
-				u := &inv.Uplinks[i]
-				if u.FI != side {
-					continue
-				}
-				var pn int
-				fmt.Sscanf(u.Port, "1/%d", &pn)
-				u.Speed, u.MaxSpeed, u.Xcvr = fiUplinkGbps, fiUplinkGbps, "sfp"
-				u.WWPN = fiUplinkWWPN(k, f, pn)
-				mp := nextPort(sw)
-				mi.Ports = append(mi.Ports, mds.Port{Name: mp, VSAN: vsan, State: "up", Mode: "F", Speed: fmt.Sprintf("%dG", fiUplinkGbps)})
-				ch.Members = append(ch.Members, mds.PCMember{Port: mp, State: "up"})
-				e.Ports = append(e.Ports, PortInfo{Switch: sw, Fabric: mi.Fabric, Port: mp})
-				loginOn(sw, pcName, u.WWPN, vsan) // NPV: the uplink's NP port logs in on the F port-channel
-				fi.Ports = append(fi.Ports, FIPort{Port: u.Port, mds: len(e.Ports) - 1})
-			}
-			mi.PortChannels = append(mi.PortChannels, ch)
-			inv.PortChannels = append(inv.PortChannels, ucs.PortChannel{FI: side, ID: pcOf[side], Name: "san-pc-" + strings.ToLower(side),
-				State: "up", Speed: fiUplinkGbps * len(fi.Ports)})
-			e.FIs = append(e.FIs, fi)
+// fiDomain fills one domain's UCS side (speeds, port-channel, uplink
+// pWWNs) and MDS side (an F port-channel per FI with 8 members, the uplinks
+// logged in on it). Runs when the domain is made, before its hosts log in:
+// in NPV a vHBA has no MDS port of its own, its FDISC comes in on the FI's F
+// port-channel (as internal/sim/servers.go does). It returns the MDS
+// port-channel per side (index into e.Ports) for the hosts' logins.
+func (e *Estate) fiDomain(dom string, inv *ucs.Inventory, swNames [2][]string, nextPort func(sw string) string, loginOn func(sw, port, wwpn string, vsan int)) {
+	inv.Circuits = true
+	k := domNum(dom) // ucs-dc8: port-channel108 on the MDS
+	pcOf := map[string]string{"A": "10", "B": "20"}
+	for f, side := range []string{"A", "B"} {
+		sw := e.fiSwitch(swNames[f], dom) // where its vHBAs log in too
+		mi := e.fab[sw]
+		vsan := 10 + 10*f
+		pcName := fmt.Sprintf("port-channel%d", 100+k)
+		fi := FIInfo{Domain: dom, Side: side, PC: pcOf[side], Switch: sw, MDSPC: pcName}
+		ch := mds.PortChannel{Name: pcName}
+		mi.Ports = append(mi.Ports, mds.Port{Name: pcName, VSAN: vsan, State: "up", Mode: "F", Speed: fmt.Sprintf("%dG", 8*fiUplinkGbps)})
+		e.Ports = append(e.Ports, PortInfo{Switch: sw, Fabric: mi.Fabric, Port: pcName})
+		fi.mdsPC = len(e.Ports) - 1
+		if analyticsSwitch(sw) { // SAN Analytics on the F port-channel the hosts' flows cross
+			mi.AnalyticsPorts = append(mi.AnalyticsPorts, pcName)
 		}
+		for i := range inv.Uplinks {
+			u := &inv.Uplinks[i]
+			if u.FI != side {
+				continue
+			}
+			var pn int
+			fmt.Sscanf(u.Port, "1/%d", &pn)
+			u.Speed, u.MaxSpeed, u.Xcvr = fiUplinkGbps, fiUplinkGbps, "sfp"
+			u.WWPN = fiUplinkWWPN(k, f, pn)
+			mp := nextPort(sw)
+			mi.Ports = append(mi.Ports, mds.Port{Name: mp, VSAN: vsan, State: "up", Mode: "F", Speed: fmt.Sprintf("%dG", fiUplinkGbps)})
+			ch.Members = append(ch.Members, mds.PCMember{Port: mp, State: "up"})
+			e.Ports = append(e.Ports, PortInfo{Switch: sw, Fabric: mi.Fabric, Port: mp})
+			loginOn(sw, pcName, u.WWPN, vsan) // NPV: the uplink's NP port logs in on the F port-channel
+			fi.Ports = append(fi.Ports, FIPort{Port: u.Port, mds: len(e.Ports) - 1})
+		}
+		mi.PortChannels = append(mi.PortChannels, ch)
+		inv.PortChannels = append(inv.PortChannels, ucs.PortChannel{FI: side, ID: pcOf[side], Name: "san-pc-" + strings.ToLower(side),
+			State: "up", Speed: fiUplinkGbps * len(fi.Ports)})
+		e.FIs = append(e.FIs, fi)
+	}
+}
+
+// fiPinned pins every vHBA to its FI's port-channel (after the hosts are made).
+func fiPinned(doms map[string]*ucs.Inventory) {
+	pcOf := map[string]string{"A": "10", "B": "20"}
+	for _, inv := range doms {
 		for i := range inv.VHBAs {
 			inv.VHBAs[i].Pinned = "pc-" + pcOf[inv.VHBAs[i].FI]
 		}
 	}
+}
+
+// domNum is a domain's number (ucs-dc8: 8, its MDS port-channel108).
+func domNum(dom string) int {
+	k := 0
+	fmt.Sscanf(dom, "ucs-dc%d", &k)
+	return k
+}
+
+// fiAt is the FI of a domain's side ("A", "B"); nil when there is none.
+func (e *Estate) fiAt(dom, side string) *FIInfo {
+	for i := range e.FIs {
+		if e.FIs[i].Domain == dom && e.FIs[i].Side == side {
+			return &e.FIs[i]
+		}
+	}
+	return nil
+}
+
+// fiOfPort is the FI whose MDS port-channel is e.Ports[pi] (nil: none).
+func (e *Estate) fiOfPort(pi int) *FIInfo {
+	for i := range e.FIs {
+		if e.FIs[i].mdsPC == pi {
+			return &e.FIs[i]
+		}
+	}
+	return nil
+}
+
+// pcMembers are the MDS member ports (indexes into e.Ports) of the F
+// port-channel at e.Ports[pi]; nil when it is no FI port-channel. A fault
+// "on the host's switch port" lands on these in NPV: every host of the FI
+// shares them.
+func (e *Estate) pcMembers(pi int) []int {
+	fi := e.fiOfPort(pi)
+	if fi == nil {
+		return nil
+	}
+	out := make([]int, 0, len(fi.Ports))
+	for _, p := range fi.Ports {
+		out = append(out, p.mds)
+	}
+	return out
+}
+
+// onMembers plants a fault on the F port-channel at e.Ports[pi]: on every
+// member (all) or on the first, with the FI uplink at its other end; then
+// the port-channel's own numbers follow its members (pcAggregate). A port
+// that is no FI port-channel takes the fault itself.
+func (e *Estate) onMembers(pi int, all bool, f func(m *PortInfo, u *FIPort)) {
+	fi := e.fiOfPort(pi)
+	if fi == nil {
+		f(&e.Ports[pi], nil)
+		return
+	}
+	for j := range fi.Ports {
+		f(&e.Ports[fi.Ports[j].mds], &fi.Ports[j])
+		if !all {
+			break
+		}
+	}
+	e.pcAggregate(fi)
+}
+
+// pcAggregate sets an FI's MDS port-channel from its members, as NX-OS
+// counts a port-channel: errors and credit losses summed, the wait and busy
+// shares averaged over the members that are up. A member that flaps does
+// not take the port-channel down: its flaps stay on the member.
+func (e *Estate) pcAggregate(fi *FIInfo) {
+	pc := &e.Ports[fi.mdsPC]
+	var util, tx, rx float64
+	pc.CRC, pc.CreditLoss = 0, 0
+	n := 0
+	for _, p := range fi.Ports {
+		m := e.Ports[p.mds]
+		pc.CRC += m.CRC
+		pc.CreditLoss += m.CreditLoss
+		if m.Down {
+			continue
+		}
+		n++
+		util += m.Util
+		tx += m.TxWait
+		rx += m.RxWait
+	}
+	if n > 0 {
+		pc.Util, pc.TxWait, pc.RxWait = util/float64(n), tx/float64(n), rx/float64(n)
+	}
+}
+
+// portQuiet: the port (an F port-channel: with its members) at pi and its members carry no fault and
+// no heavy load (a picker's test for a host's switch-side hop).
+func (e *Estate) portQuiet(pi int) bool {
+	q := func(p PortInfo) bool {
+		return p.Util < 0.7 && p.CRC == 0 && p.TxWait == 0 && p.RxWait == 0 && p.CreditLoss == 0 && p.Flaps == 0 && !p.Down &&
+			p.CRCRise == 0 && p.RxDrop == 0 && p.RxSlope == 0 && p.Surge == 0 && !p.Daily
+	}
+	if !q(e.Ports[pi]) {
+		return false
+	}
+	for _, m := range e.pcMembers(pi) {
+		if !q(e.Ports[m]) {
+			return false
+		}
+	}
+	if fi := e.fiOfPort(pi); fi != nil && (len(fi.Faults) > 0 || fi.up() < len(fi.Ports)) {
+		return false
+	}
+	return true
 }
 
 // fiCases sets every FI's load and plants the FI diagnosis cases. Runs
@@ -103,15 +220,6 @@ func (e *Estate) fiFabric(doms map[string]*ucs.Inventory, swNames [2][]string, n
 func (e *Estate) fiCases(portOf map[string]int) {
 	if len(e.FIs) == 0 {
 		return
-	}
-	// Normal load: every uplink 15-45 % of 32G, its MDS member the same,
-	// the MDS port-channel their average.
-	for i := range e.FIs {
-		fi := &e.FIs[i]
-		for j := range fi.Ports {
-			fi.Ports[j].Util = 0.15 + 0.3*frac(fi.Domain+fi.Side+"fiu")
-		}
-		e.fiSync(fi)
 	}
 	// Domains no case touches: no scenario VM, and no host with a VM slow
 	// for a reason outside its array (its FI step would take the verdict).
@@ -142,7 +250,7 @@ func (e *Estate) fiCases(portOf map[string]int) {
 	}
 	var free []string
 	for _, dom := range sortedKeys(e.fiHosts) {
-		ok := true
+		ok := dom != e.faultHostDom() // its domain holds the permanent port faults (permanent.go)
 		for _, h := range e.fiHosts[dom] {
 			if busy[h] {
 				ok = false
@@ -167,16 +275,13 @@ func (e *Estate) fiCases(portOf map[string]int) {
 			}
 		}
 	}
-	quiet := func(pi int) bool {
-		pt := e.Ports[pi]
-		return pt.Util < 0.7 && pt.CRC == 0 && pt.TxWait == 0 && pt.CreditLoss == 0 && pt.Flaps == 0
-	}
+	quiet := e.portQuiet
 	vmsOn := map[string][]int{}
 	for i, v := range e.VMs {
 		vmsOn[v.VC+"/"+v.Host] = append(vmsOn[v.VC+"/"+v.Host], i)
 	}
 	// pickIn finds a general-purpose VM in the domain whose HBAs are logged
-	// in and zoned on quiet ports, on a normal array, and renames it.
+	// in and zoned on quiet ports, on a normal array (it keeps its name).
 	pickIn := func(dom, code, story string) *VMInfo {
 		for _, h := range e.fiHosts[dom] {
 			vc, host, _ := strings.Cut(h, "/")
@@ -204,12 +309,7 @@ func (e *Estate) fiCases(portOf map[string]int) {
 				if !candidate(v.Name) || v.RDMs > 0 || v.Hot > 0 || v.Array == "" || v.Array == e.Arrays[0] || gHot[v.Array+"/"+v.Group] {
 					continue
 				}
-				name := "app-" + code
-				x := exp[vc]
-				x.VMs[name] = x.VMs[v.Name]
-				delete(x.VMs, v.Name)
-				v.Name = name
-				e.Scenarios = append(e.Scenarios, Scenario{VC: v.VC, VM: name, Cause: code, Story: story})
+				e.Scenarios = append(e.Scenarios, Scenario{VC: v.VC, VM: v.Name, Cause: code, Story: story, Key: code})
 				// Every VM on the host is slow: its I/O shares the FI's uplinks.
 				for _, j := range vmsOn[h] {
 					e.VMs[j].Hot = 5.5 + 2*frac(e.VMs[j].Name+"fi")
@@ -258,7 +358,7 @@ func (e *Estate) fiCases(portOf map[string]int) {
 			for j := range fi.Ports {
 				fi.Ports[j].Util = 0.1
 			}
-			fi.Ports[0].Util = 0.7 // about 75-80 % on the MDS end: past the port limit, under "uplinks busy"; the other seven at 10 %
+			fi.Ports[0].Util = 0.78 // about 78 % at any hour on both ends (portUtil): past the port limit, under "uplinks busy"; the other seven at 10 %
 		}},
 	}
 	for _, c := range cases {
@@ -330,7 +430,26 @@ func (e *Estate) fiCases(portOf map[string]int) {
 					}
 				}
 			}
+			// The channel's speed is its members that are up (NX-OS: 6 x 32G = 192G).
+			for i := range mi.Ports {
+				if mi.Ports[i].Name == fi.MDSPC {
+					mi.Ports[i].Speed = fmt.Sprintf("%dG", fiUplinkGbps*fi.up())
+				}
+			}
 		}
+	}
+}
+
+// fiNormal sets every FI's normal load: every uplink 15-45 % of 32G, its
+// MDS member the same, the MDS port-channel their average. Runs before the
+// cases plant faults on the members (hotspots).
+func (e *Estate) fiNormal() {
+	for i := range e.FIs {
+		fi := &e.FIs[i]
+		for j := range fi.Ports {
+			fi.Ports[j].Util = 0.15 + 0.3*frac(fi.Domain+fi.Side+"fiu")
+		}
+		e.fiSync(fi)
 	}
 }
 
@@ -347,17 +466,11 @@ func (fi *FIInfo) up() int {
 // fiSync copies an FI's uplink loads to the MDS end: each member port as
 // its uplink, the port-channel the average over its members.
 func (e *Estate) fiSync(fi *FIInfo) {
-	sum := 0.0
 	for _, p := range fi.Ports {
 		m := &e.Ports[p.mds]
-		m.Util, m.TxWait, m.CRC, m.Down = p.Util, 0, 0, p.Down
-		sum += p.Util
+		m.Util, m.Down = p.Util, p.Down
 	}
-	pc := &e.Ports[fi.mdsPC]
-	pc.Util, pc.TxWait, pc.CRC = sum/float64(len(fi.Ports)), 0, 0
-	if n := fi.up(); n > 0 {
-		pc.Util = sum / float64(n) // the members that are up carry it
-	}
+	e.pcAggregate(fi)
 }
 
 // ucsSeries answers the fake UCS metrics (internal/sources/ucs live.go):
@@ -413,11 +526,9 @@ func (m *Metrics) ucsSeries(name, q string) ([]gen, bool) {
 				if p.Down {
 					return 0
 				}
-				u := p.Util
-				if u < 0.7 { // the planted busy uplinks stay over their mark at any hour
-					u *= wobble(fi.Domain+fi.Side+p.Port, t)
-				}
-				return u * fiUplinkGbps * 1e9 / 8
+				// The same link as its MDS member: the same load at every hour
+				// (growth, surges and the daily backup included).
+				return portUtil(e.Ports[p.mds], t, m) * fiUplinkGbps * 1e8 // 32G FC carries 3.2 GB/s, as the MDS end counts it
 			}
 			pcBytes = append(pcBytes, bytes)
 			switch name {

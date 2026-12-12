@@ -160,7 +160,8 @@ collector's `default.yaml` (a NAbox or stock Harvest polls it without changes).
 | `headroom_cpu_current_utilization`, `_optimal_point_utilization`, `_current_latency`, `_optimal_point_latency` (µs), `_optimal_point_confidence_factor` (0-3), `_ewma_hourly` / `_daily` / `_weekly` / `_monthly` (`metric` = `utilization`, `optimal_point_utilization`, `latency`, `optimal_point_latency`, `ops`, `optimal_point_ops`, ...) (`node`) | `resource_headroom_cpu.yaml` (Rest table `headroom_cpu`: `optimal_point.*`, `ewma.*` renamed with `_`) | on | on | - | node CPU against its optimal point, spike or trend |
 | `headroom_aggr_*` (same names; `aggr`, `disk_type`, `node`) | `resource_headroom_aggr.yaml` (Rest table `headroom_aggregate`, Headroom plugin) | on | on | - | aggregate against its optimal point |
 | `wafl_cp_phase_times` (`node`, `metric` `P2_FLUSH` or `cp_p2_flush`) | `wafl.yaml` | on | on | - | CP time flushing to disk vs write allocation |
-| `aggr_disk_busy`, `aggr_disk_max_busy` (`aggr`, `node`) | `disk.yaml` (`disk_busy_percent => busy`; ZAPI `disk_busy`) through the Aggregator and Max plugins; per-disk series are not exported (`export_data: false`) | on | on | - | aggregate disk busy, one slow disk (which disk: not exported) |
+| `aggr_disk_busy`, `aggr_disk_max_busy` (`aggr`, `node`) | `disk.yaml` (`disk_busy_percent => busy`; ZAPI `disk_busy`) through the Aggregator and Max plugins; per-disk series are not exported (`export_data: false`) | on | on | - | aggregate disk busy, one slow disk (which disk: the chart's `sanset_disk.yaml`, below) |
+| `disk_busy`, `disk_user_read_latency`, `disk_user_write_latency` (µs) (`disk`, `partition`, `node`, `raid_group`, `aggr`, `plex`, `raid`) | the chart's `sanset_disk.yaml` (RestPerf only), `export_data: true` | chart only | stock: not exported | - | the aggregate page's per-disk table (busy vs its 7-day median, RAID group, read/write latency) and "which disk is slow" |
 | `fcp_invalid_crc`, `fcp_invalid_transmission_word`, `fcp_link_failure`, `fcp_loss_of_sync`, `fcp_loss_of_signal` (`node`, `port`, `speed`) | `fcp.yaml` (delta per poll) | on | on | - | FC target port link errors |
 | `volume_total_ops` (`aggr`, `node`, `svm`, `volume`, `style`) | `Volume: KeyPerf:volume.yaml` in RestPerf and ZapiPerf default (main); `volume.yaml` in older releases | on | on | on | noisy neighbours on the aggregate |
 | `snapmirror_labels` (`relationship_status`, `source_cluster`, `source_vserver`, `source_volume`, ...) | Rest/ZAPI `snapmirror.yaml` (destination cluster) | Rest on | ZAPI on | - | transfer running now |
@@ -183,7 +184,9 @@ Checked and dropped:
 Templates: none new is needed. The chart's own Harvest (`harvest.perfObjects`) now turns on Harvest's stock
 `WAFL: wafl.yaml` and `Disk: disk.yaml` (RestPerf `conf/restperf/9.12.0`, ZapiPerf `conf/zapiperf/cdot/9.8.0`);
 `Node: system_node.yaml` and `FCP: fcp.yaml` were already on. The RestPerf Disk plugin makes extra hourly
-calls (`api/storage/disks`, aggregates, shelves) for its power and shelf metrics.
+calls (`api/storage/disks`, aggregates, shelves) for its power and shelf metrics. (2026-12-12: RestPerf now
+uses the chart's `sanset_disk.yaml` instead, with the per-disk series and without that plugin; see "Per-disk
+busy" below.)
 
 Simulator: sansim serves all of these on every ONTAP cluster (normal values) and plants one fault per cause
 with `-faults ontap-deep-<code>` on ntap-01-01 / aggr1_01 (`internal/sim/faults_ontap_deep.go`). No name differs
@@ -192,4 +195,31 @@ between the Harvest releases `-harvest-version` models.
 
 - RestPerf `conf/restperf/9.12.0/namespace.yaml` (read from NetApp's repo): `namespace_avg_read_latency`, `namespace_avg_write_latency`, `namespace_avg_other_latency` (µs), `namespace_read_ops`, `namespace_write_ops`, `namespace_other_ops`, `namespace_read_data`, `namespace_write_data`, `namespace_remote_*`; labels svm, volume, namespace, path (`/vol/<volume>/<namespace>`). No `namespace_total_ops`.
 - SANset reads them like `lun_*` (LUN list sort, LUN and device latency, "Why is it slow"): `average_` spellings and `namespace_total_ops` are accepted too (a guess for ZapiPerf and own templates; sansim `ontap-namespace-names`). The key is the path, so a template without the volume or namespace label still matches.
+- The chart's own Harvest turns it on as `Namespace: sanset_namespace.yaml` (RestPerf, mounted at `conf/restperf/9.12.0/`): Harvest's template trimmed to `read_ops`, `write_ops`, `read_data`, `write_data`, `average_read_latency => avg_read_latency`, `average_write_latency => avg_write_latency`, labels svm, volume, namespace, path. No other_ops, avg_other_latency or remote_* (SANset reads none). ZapiPerf clusters (9.8-9.11) keep the stock `namespace.yaml`. `harvest.namespacePerf: false` leaves the object out; load in docs/source-load.md.
 - Maintenance impact of an ONTAP node, and the LIF list of an array, use the LIF's current node (`ontap_lifs.node`), else its home node. The `hba_one_director` check still groups by home node.
+
+## Per-disk busy (2026-12-12, approved after the game-day review)
+
+Harvest's RestPerf `conf/restperf/9.12.0/disk.yaml` (read from Harvest main, the module version above) polls
+`api/cluster/counter/tables/disk:constituent` with 19 counters and `export_data: false`: only the Aggregator
+(`aggr_disk_busy`, ...) and Max (`aggr_disk_max_busy`) numbers leave Harvest, so "one disk of aggr1_01 is slow"
+had no answer for which disk. The chart now mounts its own trimmed copy, `sanset_disk.yaml`, at
+`conf/restperf/9.12.0/` and names it in `perfObjects.Disk`:
+
+- counters: `^^id => instance_uuid`, `^name => partition`, `^node.name => node`, `^physical_disk_name => disk`,
+  `^raid_group`, `disk_busy_percent => busy`, `user_read_latency`, `user_write_latency` (RestPerf adds each
+  counter's base, `base_for_disk_busy`, `user_read_block_count`, `user_write_block_count`, as it does for the stock
+  template);
+- plugins: `LabelAgent` (split `raid_group` into aggr, plex, raid; the stock `instance_uuid` regex), `Aggregator`
+  `aggr ...` and `Max` `aggr<>aggr_disk_max ...` (SANset reads only the aggregate numbers of those; the node,
+  plex and raid aggregations are left out), no `Disk` plugin (shelf fans, sensors, PSUs, power: SANset reads
+  none, and it made extra hourly calls);
+- `export_options.instance_keys`: aggr, disk, node, partition, raid_group; `export_data: true`.
+
+`internal/api` (`obj_netapp_disks.go`) reads `disk_busy`, `disk_user_read_latency`, `disk_user_write_latency`
+(µs, shown in ms) by `cluster`, `aggr`, `disk` and `raid_group`; the game days read `disk_busy` by disk, aggr and
+raid_group. Schedule from the chart's RestPerf collector: data 5 min, instance 1 h (`restSchedule`), counter
+schema 24 h, jitter 1 m. ZapiPerf clusters (9.8-9.11) keep the stock `disk.yaml` (aggregate numbers only, no
+per-disk table). `harvest.diskPerDisk: false` puts the stock `disk.yaml` back. A site's own Harvest (not the
+chart's) needs the same template, or `export_data: true` in its Disk template, for the table. Load in
+docs/source-load.md.

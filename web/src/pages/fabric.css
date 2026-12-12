@@ -50,6 +50,7 @@
 .fz button.pc:focus-visible { outline: 2px solid #e4572e; }
 .fz .pc.busy { background: #f5dfb7; color: var(--ink-2); }
 .fz .pc.drain { background: #e8a25c; color: var(--ink); }
+.fz .pc.look { background: #fff; box-shadow: inset 0 0 0 1.5px var(--critical); color: var(--critical); }
 .fz .pc.errors { background: var(--critical); color: #fff; }
 .fz .pc.down { background: var(--ink); color: #fff; }
 .fz .pc.flap { background: repeating-linear-gradient(90deg, var(--ink), var(--ink) 3px, var(--critical) 3px, var(--critical) 6px); color: #fff; }
@@ -628,6 +629,8 @@ details.imp-caveat p { margin: 4px 0 0; }
 .pl-t .n { text-align: right; font-variant-numeric: tabular-nums; }
 .pl-t tr.hot td { background: #fff4ef; font-weight: 600; }
 .pl-t tr.me td { background: #f3effa; }
+.pl-t tr.pl-tot td { font-weight: 600; border-top: 1px solid var(--ink-3, #b9aea0); border-bottom: 0; }
+.pl-t tr.pl-tot.muted td { font-weight: 400; color: #6a6175; }
 .pl-t .crit { color: var(--crit, #cf3f1c); font-weight: 600; }
 @media (max-width: 800px) { .pl-help { grid-template-columns: 1fr; } }
 .pl-chg { margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--line, #eee4d6); border-radius: 8px; }

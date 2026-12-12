@@ -3,6 +3,7 @@
 import "uplot/dist/uPlot.min.css";
 import { useEffect, useRef } from "react";
 import uPlot from "uplot";
+import { fitAxis } from "../axis";
 
 const HEIGHT = 140;
 const GRID = { stroke: "#efe5d9", width: 1 };
@@ -43,8 +44,8 @@ export function ChangeChart({ t }: { t: Timeline }) {
       bands: [{ series: [4, 5], fill: "rgba(30,27,46,.07)" }, { series: [6, 7], fill: "rgba(75,58,156,.12)" }],
       axes: [
         { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: 26, values: (_u: uPlot, s: number[]) => s.map(hhmm) },
-        { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: 64, values: (_u: uPlot, s: number[]) => s.map((v) => (v >= 1000 ? `${(v / 1000).toFixed(1)} GB/s` : `${Math.round(v)} MB/s`)) },
-        { scale: "pct", side: 1, stroke: "#6a6175", font: AXIS_FONT, grid: { show: false }, ticks: { show: false }, size: 36, values: (_u: uPlot, s: number[]) => s.map((v) => `${v}%`) },
+        { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: fitAxis(64), values: (_u: uPlot, s: number[]) => s.map((v) => (v >= 1000 ? `${(v / 1000).toFixed(1)} GB/s` : `${Math.round(v)} MB/s`)) },
+        { scale: "pct", side: 1, stroke: "#6a6175", font: AXIS_FONT, grid: { show: false }, ticks: { show: false }, size: fitAxis(36), values: (_u: uPlot, s: number[]) => s.map((v) => `${v}%`) },
       ],
       hooks: since ? { draw: [(u: uPlot) => {
         const cx = Math.round(u.valToPos(since, "x", true));

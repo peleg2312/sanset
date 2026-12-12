@@ -173,6 +173,7 @@ func TestHostSamples(t *testing.T) {
 		"sanset_esx_hba_write_latency_ms vmhba3 20:00:00:25:b5:0b:00:01",
 		"sanset_esx_hba_queue_ms vmhba2 ",
 		"sanset_esx_lun_kernel_latency_ms naa.60000970000197900123533030303431 ",
+		"sanset_esx_cpu_usage_pct  ", // host CPU usage, same call
 	} {
 		if !got[w] {
 			t.Errorf("missing %q in %v", w, got)

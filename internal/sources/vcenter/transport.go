@@ -31,6 +31,8 @@ var readOnly = map[string]bool{
 	"CreateFilter": true, "DestroyPropertyFilter": true, "WaitForUpdatesEx": true, "CancelWaitForUpdates": true,
 	"QueryPerf": true, "QueryPerfCounter": true, "QueryAvailablePerfMetric": true, "QueryPerfProviderSummary": true,
 	"QueryOptions": true,
+	// Events (events.go): a query, or a history collector of this session paged and dropped.
+	"QueryEvents": true, "CreateCollectorForEvents": true, "RewindCollector": true, "ReadNextEvents": true, "DestroyCollector": true,
 }
 
 // ErrNotReadOnly: a request for a method SANset never sends.

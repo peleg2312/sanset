@@ -11,3 +11,7 @@
 .fi-filter .ss-bar.solo { margin: 0; }
 .fi-notes { display: flex; flex-direction: column; gap: 2px; }
 .fi-notes p { margin: 0; }
+/* UCS domain page: its two FIs side by side. */
+.fi-dom { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
+.fi-dom > .pn { margin: 0; }
+.fi-tbl .sub { display: block; font-size: 12px; color: var(--muted); }

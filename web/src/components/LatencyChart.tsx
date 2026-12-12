@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ApiError, fmtDateTime, fmtDayMonth, iopsShort, ms, type Change, type Latency } from "../api";
 import { latencyQ } from "../queries";
 import { DefMarkNote, defMarkPlugin, type DefMark } from "./DefMarks";
+import { fitAxis } from "../axis";
 
 /** Metric, legend label, colour, width, dash. */
 export type ChartLine = [string, string, string, number, number[] | undefined];
@@ -297,7 +298,7 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
         axes: [
           { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: 30,
             values: (_u: uPlot, splits: number[]) => splits.map((t) => (multiDay ? (new Date(t * 1000).getHours() === 0 ? dayMon(t) : hhmm(t)) : hhmm(t))).map((l, i, a) => (i > 0 && l === a[i - 1] ? "" : l)) }, // a few minutes of data: no repeated "23:15"
-          { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: unit === "ms" ? 40 : 48, label: unit === "KB/s" ? "KB/s" : unit, labelSize: 14, labelFont: AXIS_FONT,
+          { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: fitAxis(unit === "ms" ? 40 : 48), label: unit === "KB/s" ? "KB/s" : unit, labelSize: 14, labelFont: AXIS_FONT,
             values: unit === "ms" ? undefined : (_u: uPlot, splits: number[]) => splits.map((v) => (unit === "%" ? `${Math.round(v * 10) / 10}` : iopsShort(v))) },
         ],
         hooks: { setCursor: [(u) => setHover(u.cursor.idx ?? null)] },

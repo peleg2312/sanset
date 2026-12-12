@@ -625,9 +625,17 @@ func (k hostKeys) statKeysFor(rows []hostRow, idx []int) []string {
 		}
 	}
 	keys = append(keys, k.depthKeys(naas)...)
+	keys = append(keys, hostCPUKey) // one key more in the same call: host CPU usage (host page, "limit vs contention")
 	sort.Strings(keys)
 	return keys
 }
+
+// hostCPUKey is the host's CPU usage, % (vSphere cpu.usage.average), read
+// in the same stats call as the HBA numbers: no call of its own.
+const (
+	hostCPUKey    = "cpu|usage_average"
+	hostCPUMetric = "sanset_esx_cpu_usage_pct"
+)
 
 // hostSamples turns a host stats answer into samples: HBA stats of FC
 // adapters (those with a WWN; every adapter when the host has no WWN read),
@@ -646,6 +654,10 @@ func (k hostKeys) hostSamples(rows []hostRow, byID map[string]int, in []Sample, 
 			continue
 		}
 		r := &rows[i]
+		if strings.EqualFold(s.Key, hostCPUKey) {
+			out = append(out, metrics.NewSample(hostCPUMetric, s.Value, s.Time, metrics.L("vc", r.vc), metrics.L("host", r.host), metrics.L("instance", instance)))
+			continue
+		}
 		g, inst, st := splitKey(s.Key)
 		gk := strings.ToLower(g + "|" + st)
 		if m, ok := hbaOf[gk]; ok {

@@ -1,0 +1,4 @@
+<configResolveClass cookie="c1" response="yes" classId="adaptorVnicStats"><outConfigs>
+<adaptorVnicStats dn="sys/chassis-1/blade-1/adaptor-1/host-fc-1/vnic-stats" bytesRx="5000000" bytesTx="7000000" errorsRx="31" errorsTx="0" droppedRx="4" droppedTx="0" packetsRx="1" packetsTx="1" timeCollected="2026-12-08T21:55:00.000"/>
+<adaptorVnicStats dn="sys/chassis-1/blade-1/adaptor-1/host-fc-2/vnic-stats" bytesRx="5100000" bytesTx="7100000" errorsRx="0" errorsTx="0" droppedRx="0" droppedTx="0" timeCollected="2026-12-08T21:55:00.000"/>
+</outConfigs></configResolveClass>

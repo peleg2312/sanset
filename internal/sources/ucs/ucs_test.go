@@ -117,7 +117,7 @@ func TestCycle(t *testing.T) {
 		t.Error("session not closed")
 	}
 	// fcErrStats is not in this fixture: asked at central-mgr and at the four other data managers once (classes.go).
-	if strings.Join(f.classes, ",") != "lsServer,vnicFc,fcPIo,fabricFcSanPcEp,fabricFcSanPc,dcxVc,fcStats,fcErrStats,faultInst" {
+	if strings.Join(f.classes, ",") != "lsServer,vnicFc,fcPIo,fabricFcSanPcEp,fabricFcSanPc,dcxVc,etherSwitchIntFIo,etherServerIntFIo,adaptorHostFcIf,fcStats,fcErrStats,faultInst,etherErrStats,etherTxStats,adaptorVnicStats" {
 		t.Errorf("classes %v", f.classes)
 	}
 	if u := inv.Uplinks[0]; u.Speed != 32 || u.MaxSpeed != 32 || u.Xcvr != "sfp" {
@@ -147,14 +147,14 @@ func TestCycle(t *testing.T) {
 	}
 	// Five minutes later: only the live read (counters and faults), one session.
 	f.classes, f.methods = nil, nil
-	if _, err := col.Cycle(context.Background(), time.Now().Add(5*time.Minute)); err != nil || strings.Join(f.classes, ",") != "fcStats,fcErrStats,faultInst" {
+	if _, err := col.Cycle(context.Background(), time.Now().Add(5*time.Minute)); err != nil || strings.Join(f.classes, ",") != "fcStats,fcErrStats,faultInst,etherErrStats,etherTxStats,adaptorVnicStats" {
 		t.Errorf("second cycle: %v %v", err, f.classes)
 	}
 	if f.logouts.Load() != 2 {
 		t.Error("second session not closed")
 	}
-	if !strings.Contains(f.bodies[len(f.bodies)-2], `<inFilter><wcard class="faultInst" property="dn" value="(switch-fc|fabric/san)/"/></inFilter>`) {
-		t.Errorf("fault filter %s", f.bodies[len(f.bodies)-2])
+	if !strings.Contains(f.bodies[len(f.bodies)-5], `<inFilter><wcard class="faultInst" property="dn" value="(switch-fc|fabric/san)/"/></inFilter>`) {
+		t.Errorf("fault filter %s", f.bodies[len(f.bodies)-5])
 	}
 }
 
@@ -225,7 +225,9 @@ func TestCentral(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(f.classes, ",") != "computeSystem,extpolClient,adaptorHostFcIf,fcPIo,fabricFcSanPcEp,fabricFcSanPc,dcxVc,fcStats,fcErrStats,fcErrStats,fcErrStats,fcErrStats,fcErrStats,faultInst" || f.logouts.Load() != 1 {
+	if strings.Join(f.classes, ",") != "computeSystem,extpolClient,adaptorHostFcIf,fcPIo,fabricFcSanPcEp,fabricFcSanPc,dcxVc,etherSwitchIntFIo,etherServerIntFIo,fcStats,fcErrStats,fcErrStats,fcErrStats,fcErrStats,fcErrStats,faultInst"+
+		// Central keeps no statistics: etherErrStats is asked at every data manager once (then remembered absent for an hour); the other two counter classes are not asked.
+		",etherErrStats,etherErrStats,etherErrStats,etherErrStats,etherErrStats" || f.logouts.Load() != 1 {
 		t.Errorf("classes %v", f.classes)
 	}
 	if len(r.Changed) != 3 {

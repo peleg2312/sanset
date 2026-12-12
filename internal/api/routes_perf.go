@@ -30,6 +30,7 @@ func (s *Server) perfRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/luns/{naa}/device-latency", s.deviceLatency)
 	mux.HandleFunc("GET /api/luns/{naa}/health", s.deviceHealth)
 	mux.HandleFunc("GET /api/luns/{naa}/load", s.lunPageLoad)
+	mux.HandleFunc("GET /api/luns/{naa}/netapp-qos", s.snap(s.lunQoS)) // NetApp LUN: QoS policy use and misaligned writes (lunqos.go)
 	mux.HandleFunc("GET /api/vmstats", s.vmStats)
 	mux.HandleFunc("GET /api/insights", s.insights)
 	mux.HandleFunc("GET /api/neighbours", s.neighbours)

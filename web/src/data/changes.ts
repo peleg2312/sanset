@@ -52,7 +52,7 @@ export type DriftItem = {
   Detail?: string; Since: string; Severity: "crit" | "warn" | "info"; Text: string;
 };
 /** Storage with no copy (/api/protection, docs/protection.md). */
-export type ProtGap = { Platform: string; System: string; Object: string; Bytes: number; Devices?: number; Backing?: string; Owner: string; OwnerBy: string; Why: string };
+export type ProtGap = { Platform: string; System: string; Object: string; Bytes: number; Devices?: number; Backing?: string; /** OpenShift PVs on this group or volume (counted with it). */ PVs?: number; Claims?: string; Owner: string; OwnerBy: string; Why: string };
 export type ProtResp = {
   Items: ProtGap[]; Total: number; Owners: { Owner: string; Gaps: number; Bytes: number }[];
   Counts: Record<string, { Checked: number; Gaps: number; Bytes: number }>; NotChecked: string[] | null; Errors?: string[]; At: string;
@@ -60,12 +60,14 @@ export type ProtResp = {
 export type CheckIgnore = { check: string; object: string; reason: string; by?: string; at?: string };
 export type Finding = { Check: string; Object: string; Detail: string; FirstSeen: string; Refs: string[] | null; Ignored?: CheckIgnore; Key?: string; Triage?: TriageState };
 /** One recorded change: it happened between Since and At (two topology builds). */
-export type Change = { ID: number; At: string; Since: string; Kind: string; Action: string; Object: string; Detail: string; Refs: string[] | null };
+export type Change = { ID: number; At: string; Since: string; Kind: string; Action: string; Object: string; Detail: string; Refs: string[] | null;
+  /** Refs (LUNs) no longer in the map: named without a link, never a "not found" page. */
+  Gone?: string[] };
 export type ChangePage = { Rows: Change[] | null; Total: number; Kinds: Record<string, number>; From: string };
 export const changeKinds: [string, string][] = [
   ["login", "Logins"], ["port", "Ports"], ["zone", "Zoning"], ["masking", "Masking"], ["sg", "Storage groups"], ["device", "Devices"],
   ["rdm", "RDMs"], ["datastore", "Datastores"], ["vm", "VMs"], ["host", "Hosts"], ["powerflex", "PowerFlex"], ["openshift", "OpenShift"],
-  ["ucs", "UCS"], ["ems", "ONTAP events"], ["version", "Versions"], ["config", "Switch config"], ["problem", "Problems"], ["source", "Sources"],
+  ["ucs", "UCS"], ["ems", "ONTAP events"], ["vcevent", "vCenter events"], ["version", "Versions"], ["config", "Switch config"], ["problem", "Problems"], ["source", "Sources"],
 ];
 /** Where a change ref ("vm:vc/name", "lun:naa", "switch:x", ...) opens in the app, or "". */
 export function changeRefLink(ref: string): string {

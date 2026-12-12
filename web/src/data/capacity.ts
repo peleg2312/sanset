@@ -17,7 +17,7 @@ export type Pool = {
 };
 export type GroupCap = {
   Platform: string; Array: string; Group: string; Devices: number; Bytes: number; Used: number | null; Growth: number | null;
-  Owner: string; OwnerBy: string; Owners: number;
+  Owner: string; OwnerBy: string; Owners: number; /** A shared group's owners as one ("ocp-prod-02 (358 namespaces)"). */ Shared?: string;
 };
 export type OwnerCap = { Owner: string; By: string; Bytes: number; Used: number | null; Growth: number | null; UsedOf: number; Groups: number; Devices: number };
 export type CapSummary = {

@@ -379,6 +379,7 @@ One entry per system read. Common keys first, then the per-type blocks.
 | `sources[].vcenter.per_disk` | false | Per-virtual-disk series for VMs with more than one disk (the VM page's chart shows the VM's 20 s numbers without them). |
 | `sources[].vcenter.export_every` | 15m | Shortest time between two writes of a changed inventory file. |
 | `sources[].vcenter.full_every` | 24h | Full inventory re-read (changes are read every cycle). |
+| `sources[].vcenter.events` | true | Read VM reconfigure and vMotion events (one `QueryEvents` per cycle, docs/vcenter.md "Events"); `false` turns it off for this vCenter. |
 | `sources[].unisphere` | | Unisphere for PowerMax. |
 | `sources[].unisphere.arrays` | every local array | |
 | `sources[].unisphere.categories` | `StorageGroup, FEPort, SRP, FEDirector` | |
@@ -406,6 +407,7 @@ One entry per system read. Common keys first, then the per-type blocks.
 | `sources[].ucs` | | UCS Central or Manager ([docs/ucs.md](ucs.md)). |
 | `sources[].ucs.mode` | `central` | Or `manager` (one source per domain). |
 | `sources[].ucs.endpoint` | `/xmlIM/central-mgr` (manager: `/nuova`) | |
+| `sources[].ucs.server_ports` | `true` | The blade side of each path: FI server ports, IOM ports, VIC vHBA counters (2 calls an hour, 3 per 5 min where the source keeps counters; docs/ucs.md). `false` skips them. |
 | `sources[].kuparashit` | | kuparashit HTTP API ([docs/kuparashit.md](kuparashit.md)). |
 | `sources[].kuparashit.token_header` | `Authorization` | |
 | `sources[].kuparashit.token_prefix` | `Bearer ` with Authorization, else none | `""` = no prefix. |

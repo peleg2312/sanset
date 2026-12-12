@@ -26,7 +26,16 @@ export type FIDetail = { Domain: string; Side: string; Site: string; Peer: strin
   /** UCS Central cannot see this domain now: the numbers are the last good read, kept since StaleSince. */
   Stale?: boolean; StaleReason?: string; StaleSince?: string;
   Uplinks: FIUplink[] | null; PortChannels: FIPortChannel[] | null; VHBAs: FIVHBA[] | null;
-  Numbers: Record<string, FIPortNumbers> | null; Faults: FIFault[] | null; StatsAvailable: boolean; Notes: string[] | null };
+  Numbers: Record<string, FIPortNumbers> | null; Faults: FIFault[] | null; StatsAvailable: boolean; Notes: string[] | null;
+  /** The FI's server ports (each the cable to one IOM fabric port of a chassis); ServerStats: their counters are known (UCS Manager), else states only. */
+  ServerPorts?: FIServerPort[] | null; ServerStats?: boolean };
+/** One FI server port: the link from the FI to IOM IOMPort of Chassis. Util 0..1 (busier direction, 15 min), Errors in the last hour at both ends. */
+export type FIServerPort = { Port: string; Chassis: string; IOM: string; IOMPort: string; Up: boolean; Speed: number; Util?: number; Errors?: number };
+/** The blade side of one vHBA (GET /api/hosts/{vc}/{name}/ucs-links): VIC counters, the IOM host port, the chassis' links to its FI. */
+export type BladeLink = { WWPN: string; Domain: string; Side: string; Server: string; Chassis?: string; IOM?: string; HostPort?: string; HostPortUp?: boolean;
+  HostPortErrors?: number; VHBAErrors?: number; VHBADropped?: number; VHBARxBps?: number; VHBATxBps?: number;
+  Links: number; LinksUp: number; LinkUtil?: number; LinkErrors?: number; StatsAvailable: boolean };
+export type HostBladeLinks = { Links: BladeLink[]; Notes?: string[] | null };
 /** The FI step of a VM's or host's SAN path (HopHealth.FIs). Util 0..1 and Errors (last hour) from UCS counters. */
 export type FIHealth = { Domain: string; Side: string; PortChannel?: string; Uplinks: string[] | null; Down: string[] | null;
   Faults: FIFault[] | null; Util: number | null; Errors: number | null;
@@ -133,8 +142,12 @@ export type TopPort = {
   Switch: string; Fabric: string; Port: string; Speed: string; Kind: "host" | "storage" | "isl" | "other"; Link: "host" | "array" | "isl" | "fi" | "core" | "unused" | "other";
   Attached: string; Host: string; Hosts: number; FI: string; WWPN: string; Array?: string; ArrayPort?: string;
   RxAvg: number; RxPeak: number; TxAvg: number; TxPeak: number; Util: number; UtilPeak: number; TxWaitPct: number; CRC: number;
+  /** The port-channel this port is a member of (its Link, FI and hosts are the channel's). */
+  Member?: string;
 };
 export type TopPortsResp = { PortsRead?: number;
+  /** The fabric pages' one port universe (physical switch ports, as /fabric and Switch inventory) and the port-channel rows of Total (UX audit F136). */
+  SwitchPorts?: number; Channels?: number;
   Ports: TopPort[]; Total: number; Kinds: Record<string, number>; By: "load" | "errors" | "txwait"; Kind: string; Window: "1h" | "24h"; Fabric: string;
   UtilWarn: number; UtilBad: number; TxWait: boolean; Errors: string[] | null; At: string;
 };
@@ -161,7 +174,7 @@ export type ZoneMember = DevWho & { Given: "pwwn" | "fwwn" | "fcid" | "interface
 export type SharedZone = { Fabric: string; Site: string; VSAN: number; Name: string; Shared: number; Members: number };
 export type ZoneDetail = ZoneRow & { List: ZoneMember[]; Shared: SharedZone[]; SharedTotal: number; RefsKnown: boolean };
 export type EndDevice = DevLogin & DevWho & { WWPN: string; Alias: string; Zones: number };
-export type DevicesSummary = { Devices: number; Kinds: Record<string, number>; Fabrics: Record<string, number>; NotZoned: number; Switches: string[] };
+export type DevicesSummary = { Devices: number; Kinds: Record<string, number>; Fabrics: Record<string, number>; NotZoned: number; /** FI uplinks in no zone (normal), apart from NotZoned. */ NotZonedFI?: number; Switches: string[] };
 export type DevicesResp = { Rows: EndDevice[]; Total: number; Summary: DevicesSummary };
 // Fabric map, switch hardware and inventory (/api/fabric/map, /api/fabric/{switch}/hardware, /api/fabric/inventory; docs/fabric-map.md).
 export type MapSwitch = {
@@ -175,7 +188,12 @@ export type MapLink = {
   Level: "ok" | "warn" | "bad" | "down"; Why: string;
 };
 export type MapISL = { Switch: string; Port: string; State: string; Speed: string; PeerName: string; PeerIP: string; PeerPort: string; PeerDomain: number; Why: string };
-export type FabricMapResp = { Known: boolean; Switches: MapSwitch[]; Links: MapLink[]; Unmatched: MapISL[]; Metrics: boolean; UtilWarn: number; UtilBad: number; Errors?: string[] | null; At: string };
+/** One UCS FI's uplinks landing on one MDS port (its F port-channel), with that port's load (a port-channel's: its links' sum). */
+export type MapFILink = {
+  FI: string; Site: string; Fabric: string; Switch: string; Port: string; Speed: string; Links: number; LinksUp: number;
+  RxBps: number; TxBps: number; Util: number; UtilPeak: number; CRC: number; TxWaitPct: number; Level: "ok" | "warn" | "bad" | "down"; Why: string;
+};
+export type FabricMapResp = { Known: boolean; Switches: MapSwitch[]; Links: MapLink[]; Unmatched: MapISL[]; FILinks?: MapFILink[] | null; Metrics: boolean; UtilWarn: number; UtilBad: number; Errors?: string[] | null; At: string };
 export type HWItem = { name: string; desc?: string; pid?: string; serial?: string };
 export type EnvItem = { name: string; model?: string; status: string; ok: boolean };
 export type HWTemp = { module?: string; sensor: string; celsius: number; major?: number; minor?: number; status?: string };

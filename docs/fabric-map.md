@@ -59,6 +59,14 @@ A link is "one-sided" when only one end lists it.
   `GET /api/fabric/inventory`.
 - `/fabric` headline and fabric cards now count switch health fails,
   hardware faults, ISLs, problem ports, optics and congestion, each a link.
+- UCS FI uplinks (UX audit F137, WP2): under each site and fabric, every switch
+  with the FIs whose uplinks land on it, one chip per FI port-channel (links up
+  of all, busy now, coloured like an ISL). `FILinks` in `GET /api/fabric/map`:
+  the FI uplinks' pWWNs joined to the MDS logins, load from the same instant
+  queries (a port-channel's counters are its members' sum). The switch box
+  counts UCS FIs and their uplink ports; the topology's FI uplink count is the
+  ports an FI uplink logs in on, or that two or more vHBAs share (one vHBA on a
+  port is a host's own login, which made "459 FI uplinks").
 
 ## Simulator
 

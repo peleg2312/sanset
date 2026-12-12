@@ -32,6 +32,13 @@ Every ISL port-channel has four 32G members on module 16 (`fc16/1-4` for port-ch
 Demo: the only ISLs are the pair mds-b-01/mds-b-02 (docs/demo.md); on its port-channel1 the first member runs
 at about 66% while the others are at 7%, seen from both ends (`Estate.PCUneven` names mds-b-02's). sansim: the same on port-channel1 of the first switch (`Estate.UnevenPortChannel`).
 
+## Counters and speed
+
+NX-OS reports a port-channel's counters as the sum of its members' and fills no speed on its row; the collector
+sets the speed to the sum of the members that are up (`fillPortChannelSpeed`). SANset reads the channel's own
+series for its chart and busy %, and sums physical ports only (never a channel and its members) for the switch,
+FI and fabric totals (docs/fabric-pages.md, Aggregates). The demo builds the channel's series from its members'.
+
 ## Assumptions to check on site
 
 `sanset probe` lists the keys in its field check (`mds:show port-channel database`) and notes the count of

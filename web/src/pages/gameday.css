@@ -224,3 +224,33 @@
 .gd-target { margin: 0; font-weight: 600; }
 .gd-calls { margin: 0; padding: 10px 12px; background: #1e1b2e; color: #f8f3ec; border-radius: 8px; font-size: 12.5px; white-space: pre-wrap; word-break: break-all; }
 .gd-mbtns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+
+/* The clock's unit; Detective mode explained; the game in the way */
+.gd-clock .gd-clock-l { margin: 0 0 4px; text-transform: uppercase; letter-spacing: .06em; font-size: 10.5px; }
+.gd-detective { margin: 6px 0 4px; font-size: 12.5px; color: var(--ink-2); }
+.gd-detective summary { cursor: pointer; font-weight: 600; color: var(--ink); }
+.gd-detective ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 4px; line-height: 1.45; }
+.gd-file .gd-detective { margin-top: 10px; padding: 8px 12px; border-radius: 10px; background: #f6f1ea; }
+.gd-busy { margin: 8px 0; padding: 10px 12px; border-left: 3px solid var(--warning); border-radius: 0 9px 9px 0; background: #fbf0dc; font-size: 13px; }
+.gd-busy p { margin: 0 0 6px; }
+
+/* The answer: numbered questions, grouped choices with a filter */
+.gd-qs { list-style: none; margin: 0; padding: 0; counter-reset: gdq; }
+.gd-qs > li { counter-increment: gdq; }
+.gd-qs > li > .gd-lbl::before, .gd-qs > li > fieldset > .gd-lbl::before { content: counter(gdq) ". "; }
+.gd-pick { display: flex; flex-direction: column; gap: 6px; }
+.gd-pick-f { min-height: 32px; padding: 0 10px; border: 1px solid #c9bcae; border-radius: 8px; font: 13px Inter, sans-serif; background: #fff; }
+.gd-pick-f:focus { outline: 2px solid #e4572e55; border-color: var(--sun-2); }
+.gd-pick-l { max-height: 260px; overflow: auto; border: 1px solid var(--line); border-radius: 9px; background: #fffdfa; padding: 4px 0; }
+.gd-pick-h { position: sticky; top: -4px; padding: 5px 10px 3px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); background: #f6f1ea; }
+.gd-fixg .gd-pick-h { position: static; background: none; padding: 6px 0 2px; }
+.gd-fixg { display: flex; flex-direction: column; gap: 6px; }
+.gd-pick-l label { display: grid; grid-template-columns: 16px 1fr; gap: 8px; align-items: start; padding: 5px 10px; font-size: 13px; line-height: 1.35; cursor: pointer; }
+.gd-pick-l label:hover { background: var(--sand-2); }
+.gd-pick-l label.on { background: #fff4ee; box-shadow: inset 3px 0 0 var(--sun-2); font-weight: 600; }
+.gd-pick-l input { margin: 2px 0 0; accent-color: var(--sun-2); }
+.gd-pick-cur { margin: 0; font-size: 12.5px; }
+.gd-rootq { margin-top: 6px; padding: 4px 10px 10px; border-radius: 10px; background: #fff4ee; border: 1px solid #f0cdb9; }
+.gd-rootask { margin: 0 0 6px; }
+.gd-simnote { margin: 4px 0 10px; padding: 10px 12px; border-left: 3px solid var(--warning); border-radius: 0 9px 9px 0; background: #fbf0dc; font-size: 13px; }
+.gd-simnote p { margin: 0 0 8px; }

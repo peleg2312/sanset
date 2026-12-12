@@ -28,7 +28,10 @@ import (
 // Property lists: only what SANset shows.
 var (
 	vmProps = []string{"name", "runtime.host", "runtime.powerState", "config.uuid", "config.instanceUuid", "config.template",
-		"config.hardware.device", "config.files.vmPathName", "summary.config.numCpu", "summary.config.memorySizeMB"}
+		"config.hardware.device", "config.files.vmPathName", "summary.config.numCpu", "summary.config.memorySizeMB",
+		// CPU limit and reservation: a VM held back by its own CPU limit (high ready, host not busy). Same
+		// PropertyCollector call (WaitForUpdatesEx); changes come as updates like the rest.
+		"config.cpuAllocation"}
 	hostProps = []string{"name", "parent", "runtime.connectionState", "runtime.inMaintenanceMode",
 		"config.product.version", "config.product.build"}
 	hostHeavyProps = []string{"config.storageDevice.hostBusAdapter", "config.storageDevice.scsiLun", "config.storageDevice.multipathInfo"}
@@ -56,6 +59,10 @@ type Disk struct {
 	RDM       string // the device of a raw device mapping (naa...), "" otherwise
 	LunUUID   string
 	CapKB     int64
+	// IOPSLimit is the disk's Storage I/O limit (storageIOAllocation.limit,
+	// IOPS); 0 when it has none (vSphere's -1). Read from the device list
+	// SANset already asks for.
+	IOPSLimit int64
 }
 
 // VM is one virtual machine.
@@ -69,6 +76,9 @@ type VM struct {
 	Disks                     []Disk
 	controllers               map[int32]string
 	devicesSeen, configMissed bool
+
+	// CPULimitMHz and CPUReservMHz (config.cpuAllocation): 0 when none (no limit is vSphere's -1).
+	CPULimitMHz, CPUReservMHz int64
 }
 
 // HBA is one FC adapter of a host.
@@ -89,6 +99,11 @@ type Path struct {
 	Name, State, Adapter string
 	TargetWWPN           string
 	TargetWWNN           string
+	// Target is ESXi's target number T of the path's runtime name
+	// (vmhba2:C0:T1:L5), read from the path's key or name; -1 when neither
+	// carries one. T is numbered per HBA, one per array port it reaches, so
+	// a log line's vmhbaN:C:T:L names exactly one array port.
+	Target int32
 	// Working: ESXi sends I/O down this path now ("Active (I/O)"). With
 	// ALUA only the optimized paths of the device are working; on an
 	// active/active array every active path is.
@@ -449,6 +464,19 @@ func (vm *VM) set(c types.PropertyChange) {
 		vm.NumCPU = int32(intOf(c.Val))
 	case "summary.config.memorySizeMB":
 		vm.MemMB = int32(intOf(c.Val))
+	case "config.cpuAllocation":
+		vm.CPULimitMHz, vm.CPUReservMHz = 0, 0
+		if del {
+			return
+		}
+		switch a := c.Val.(type) {
+		case types.ResourceAllocationInfo:
+			vm.CPULimitMHz, vm.CPUReservMHz = allocMHz(a.Limit), allocMHz(a.Reservation)
+		case *types.ResourceAllocationInfo:
+			if a != nil {
+				vm.CPULimitMHz, vm.CPUReservMHz = allocMHz(a.Limit), allocMHz(a.Reservation)
+			}
+		}
 	case "config.hardware.device":
 		vm.Disks, vm.devicesSeen = nil, true
 		if del {
@@ -502,6 +530,9 @@ func (vm *VM) setDevices(devs []types.BaseVirtualDevice) {
 			continue
 		}
 		x := Disk{Key: disk.Key, CapKB: disk.CapacityInKB}
+		if a := disk.StorageIOAllocation; a != nil {
+			x.IOPSLimit = allocMHz(a.Limit) // an IOPS count here; -1 or nil is no limit
+		}
 		if disk.UnitNumber != nil {
 			if p, ok := ctl[disk.ControllerKey]; ok {
 				x.Instance = fmt.Sprintf("%s:%d", p, *disk.UnitNumber)
@@ -656,7 +687,8 @@ func (h *Host) set(c types.PropertyChange, pathNames bool) {
 				m.SATP = intern(l.StorageArrayTypePolicy.Policy)
 			}
 			for _, p := range l.Path {
-				x := Path{State: intern(pathState(p.PathState, p.State)), Adapter: intern(p.Adapter), Working: p.IsWorkingPath != nil && *p.IsWorkingPath}
+				x := Path{State: intern(pathState(p.PathState, p.State)), Adapter: intern(p.Adapter), Working: p.IsWorkingPath != nil && *p.IsWorkingPath,
+					Target: targetNumber(p.Key, p.Name)}
 				_, tcp := p.Transport.(*types.HostTcpTargetTransport)
 				if pathNames || tcp { // NVMe/TCP: the name carries the target address (nvme.go)
 					x.Name = p.Name
@@ -669,6 +701,70 @@ func (h *Host) set(c types.PropertyChange, pathNames bool) {
 			h.MP = append(h.MP, m)
 		}
 	}
+}
+
+// targetNumber is T of the first "vmhbaN:C<c>:T<t>:L<l>" in the path's key
+// ("key-vim.host.MultipathInfo.Path-vmhba2:C0:T1:L5") or name (older ESXi
+// names paths by their runtime name; newer by fc.<wwnn>:<wwpn>-...); -1
+// when neither has one. No extra property: both come with multipathInfo.
+func targetNumber(key, name string) int32 {
+	for _, s := range [2]string{key, name} {
+		i := strings.Index(s, "vmhba")
+		for i >= 0 {
+			if t, ok := ctlTarget(s[i:]); ok {
+				return t
+			}
+			j := strings.Index(s[i+5:], "vmhba")
+			if j < 0 {
+				break
+			}
+			i += 5 + j
+		}
+	}
+	return -1
+}
+
+// ctlTarget reads T from "vmhbaN:C<c>:T<t>:L<l>" at the start of s.
+func ctlTarget(s string) (int32, bool) {
+	s = s[5:]
+	num := func(pre byte) (int64, bool) {
+		if len(s) == 0 || s[0] != pre {
+			return 0, false
+		}
+		s = s[1:]
+		n := 0
+		for n < len(s) && s[n] >= '0' && s[n] <= '9' {
+			n++
+		}
+		if n == 0 || n > 6 {
+			return 0, false
+		}
+		v, err := strconv.ParseInt(s[:n], 10, 32)
+		s = s[n:]
+		if len(s) > 0 && s[0] == ':' {
+			s = s[1:]
+		}
+		return v, err == nil
+	}
+	n := 0
+	for n < len(s) && s[n] >= '0' && s[n] <= '9' {
+		n++
+	}
+	if n == 0 || n >= len(s) || s[n] != ':' {
+		return 0, false
+	}
+	s = s[n+1:]
+	if _, ok := num('C'); !ok {
+		return 0, false
+	}
+	t, ok := num('T')
+	if !ok {
+		return 0, false
+	}
+	if _, ok := num('L'); !ok {
+		return 0, false
+	}
+	return int32(t), true
 }
 
 // pathState is ESXi's path state in SANset's words: active, standby, dead, off.
@@ -740,4 +836,13 @@ func apiAtLeast(v string, major int) bool {
 	m, _, _ := strings.Cut(strings.TrimSpace(v), ".")
 	n, err := strconv.Atoi(m)
 	return err == nil && n >= major
+}
+
+// allocMHz is a vSphere allocation value (limit or reservation): nil and -1
+// (unlimited) read as 0.
+func allocMHz(v *int64) int64 {
+	if v == nil || *v < 0 {
+		return 0
+	}
+	return *v
 }

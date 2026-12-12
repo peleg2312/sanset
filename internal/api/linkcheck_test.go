@@ -250,3 +250,72 @@ func apiPath(ui string) string {
 	}
 	return ""
 }
+
+// TestLinkCheckGoneLUN: Home and What changed name a LUN that a change
+// unpresented and the map no longer has (the demo's naa…0111533030304646).
+// Its change marks it Gone, so the UI names it without a link; every LUN a
+// change still links opens its page.
+func TestLinkCheckGoneLUN(t *testing.T) {
+	sc := demo.Scale{VCenters: 2, Hosts: 24, VMs: 200}
+	db := filepath.Join(t.TempDir(), "topology.db")
+	ctx := context.Background()
+	now := time.Now().Truncate(time.Minute)
+	// The build just before the masking cleanup three hours ago, then now.
+	var before func(*demo.Estate)
+	var at time.Time
+	for _, p := range demo.Past(now) {
+		if !p.At.After(now.Add(-3 * time.Hour)) {
+			before, at = p.Shape, p.At
+		}
+	}
+	if before == nil {
+		t.Fatal("the demo history has no build before the masking cleanup")
+	}
+	past := demo.Build(sc)
+	before(past)
+	past.Inputs.At = at
+	if _, err := topology.Build(ctx, db, past.Exports, past.Inputs); err != nil {
+		t.Fatal(err)
+	}
+	e := demo.Build(sc)
+	e.Inputs.At = now
+	if _, err := topology.Build(ctx, db, e.Exports, e.Inputs); err != nil {
+		t.Fatal(err)
+	}
+	snaps := &Snapshots{}
+	if err := snaps.LoadFile(db); err != nil {
+		t.Fatal(err)
+	}
+	h := (&Server{Snaps: snaps}).Handler()
+	const gone = "lun:naa.60000970000197900111533030304646"
+	var pg topology.ChangePage
+	if code := get(t, h, "/api/changes?since=24h&limit=200", &pg); code != 200 {
+		t.Fatalf("/api/changes: %d", code)
+	}
+	found := false
+	for _, c := range pg.Rows {
+		isGone := map[string]bool{}
+		for _, g := range c.Gone {
+			isGone[g] = true
+		}
+		if isGone[gone] {
+			found = true
+		}
+		for _, r := range c.Refs {
+			naa, ok := strings.CutPrefix(r, "lun:")
+			if !ok {
+				continue
+			}
+			code := get(t, h, "/api/luns/"+url.PathEscape(naa), nil)
+			switch {
+			case isGone[r] && code != 404:
+				t.Errorf("%s %s: %s is marked gone but its page answers %d", c.Kind, c.Action, r, code)
+			case !isGone[r] && (code == 404 || code == 400):
+				t.Errorf("broken link: %s %s links %s, which answers %d", c.Kind, c.Action, r, code)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("no change marks %s gone: %+v", gone, pg.Rows)
+	}
+}

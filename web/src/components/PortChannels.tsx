@@ -57,7 +57,7 @@ export function IslTable({ sw, list, known, isls, state, label, far, farOf, href
                 <tr className={hot(pc.Name, pc.State) || sick ? "hot" : undefined}>
                   <td className="mono"><Link to={href(pc.Name)}>{pc.Name}</Link></td>
                   <td>{pill(pc.Name, pc.State || byPort.get(pc.Name)?.State || "")}</td>
-                  <td>{pc.Speed || byPort.get(pc.Name)?.Speed || "–"}</td>
+                  <td title="A port-channel's speed is its links that are up times their speed; its traffic is their sum">{pc.Speed || byPort.get(pc.Name)?.Speed || "–"}{ms.length > 0 && ms[0].Speed ? <span className="note"> ({ms.length - down} × {ms[0].Speed})</span> : null}</td>
                   <td>
                     <button type="button" className="btn xs" aria-expanded={shown} onClick={() => setOpen({ ...open, [pc.Name]: !shown })}>
                       {ms.length} member{ms.length === 1 ? "" : "s"}{down ? `, ${down} down` : ""} <span className={`fz-chev${shown ? " on" : ""}`} />

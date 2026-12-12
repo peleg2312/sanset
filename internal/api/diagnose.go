@@ -83,6 +83,11 @@ type Diagnosis struct {
 	tsel          map[string]string // selectors for the timing range queries
 	ranked        []rankedCand      // the last ranking, for finishRigor
 	ipOnly        bool              // every disk goes over IP (PowerFlex SDC): no HBA, FI or SAN switch
+
+	// naPorts: cluster/node/port -> queue full and link errors (diagnose_platforms.go), for the tport step.
+	naPorts map[string]naPortNums
+	// naLIFState: cluster/lif -> the LIF's live oper state (fc_lif_labels), for the tport step.
+	naLIFState map[string]string
 }
 
 // DiagVM is the VM's own latency.
@@ -305,6 +310,11 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		if p.Switch != "" {
 			hostPorts[portKey{p.Switch, p.SwitchPort, p.Fabric}] = true
 			flapWhat[portKey{p.Switch, p.SwitchPort, p.Fabric}] = "HBA …" + tail(p.WWPN, 5)
+			// NPV: the FI's F port-channel stays up when one of its links
+			// flaps; the member port does.
+			for _, m := range p.SwitchPCMembers {
+				flapWhat[portKey{p.Switch, m, p.Fabric}] = "The FI uplink of HBA …" + tail(p.WWPN, 5)
+			}
 		} else if p.FabricPolled {
 			loggedOut++
 			outHBAs = append(outHBAs, p.WWPN)
@@ -1053,6 +1063,14 @@ func diagVerdict(d *Diagnosis) Verdict {
 
 	// 5. Host or guest: the VM is slow and the SAN is not.
 	if slow {
+		// An IOPS limit on one of its virtual disks (vCenter): ESXi holds the
+		// I/O over the limit back on purpose, the SAN answers fast.
+		if _, c := find("vm", "Virtual disk IOPS limit", "bad"); c != nil {
+			set("vm", "vm-iops-limit", "An IOPS limit on the VM's virtual disk holds it back: "+c.Note,
+				"vCenter caps one of its virtual disks (Limit - IOPs). ESXi holds every I/O over the limit back in its own scheduler, so the VM waits while the array and the fabric answer fast and sit nearly idle.",
+				"In vCenter: VM > Edit Settings > the disk > Limit - IOPs: raise it or set it to Unlimited (or check the storage policy that sets it).",
+				"Ask who set it and why (Events: Reconfigure VM).")
+		}
 		// Queue depth too small, one LUN of several, one HBA of several: before
 		// the general KAVG/DAVG causes they make precise (diagnose_hostfab.go).
 		hostFabHostVerdict(vmNow, find, set)

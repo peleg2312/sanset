@@ -292,7 +292,7 @@ func TestDiagAccuracy(t *testing.T) {
 	for _, sc := range e.Scenarios {
 		scen[sc.VC+"/"+sc.VM] = true
 		rows = append(rows, accTruth{VC: sc.VC, VM: sc.VM, Cause: sc.Cause, Also: sc.Also, SideEffects: sc.SideEffects,
-			Decoys: sc.Decoys, Combo: strings.HasPrefix(sc.VM, "app-combo-")})
+			Decoys: sc.Decoys, Combo: sc.Combo})
 	}
 	// A fixed sample of the other VMs: healthy when nothing makes them slow.
 	r := rand.New(rand.NewPCG(20261210, 1))

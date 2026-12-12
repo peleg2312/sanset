@@ -32,8 +32,13 @@ type PortLoad struct {
 	FI          string       `json:",omitempty"` // "domain/A" when a UCS FI's uplinks log in here
 	Hosts       []LoadHost   // busiest first
 	HostsTotal  int          // hosts logged in through the port (or its port-channel)
-	VMs         []LoadVM     // the busiest VMs of those hosts, both fabrics together
-	Notes       []string     `json:",omitempty"`
+	// HostsMBps, HostsIOPS: every host's HBA on the link together (not only
+	// the hosts listed); PortMBps: the link's own Rx + Tx from the switch, now.
+	HostsMBps *float64 `json:",omitempty"`
+	HostsIOPS *float64 `json:",omitempty"`
+	PortMBps  *float64 `json:",omitempty"`
+	VMs       []LoadVM // the busiest VMs on the link: their share on it first (UX audit F130)
+	Notes     []string `json:",omitempty"`
 	// What changed in the last hours: the port's busy % and TxWait, and the
 	// busiest VMs' MB/s, each with when it rose and its normal before.
 	Changes  []LoadChange  `json:",omitempty"`
@@ -74,6 +79,7 @@ type LoadTimeline struct {
 type PortMember struct {
 	Port, State, Speed string
 	Util, TxWait       *float64 `json:",omitempty"` // % now (15 min)
+	RxMBps, TxMBps     *float64 `json:",omitempty"` // now (15 min); the port-channel's are their sum
 }
 
 // LoadHost is one ESXi host logged in through the port.
@@ -86,7 +92,12 @@ type LoadHost struct {
 // LoadVM is one VM on those hosts.
 type LoadVM struct {
 	VC, VM, Host string
-	MBps, IOPS   float64
+	MBps, IOPS   float64 // the VM's total, all its paths on both fabrics
+	// PortMBps, PortIOPS: its share on this link, by its host's HBA on the
+	// link against all the host's HBAs; the VMs of a host never add up to
+	// more than that HBA. Nil when the host's HBA numbers are not read.
+	PortMBps *float64 `json:",omitempty"`
+	PortIOPS *float64 `json:",omitempty"`
 }
 
 const (
@@ -203,7 +214,15 @@ func (s *Server) loadPortLoad(ctx context.Context, t *topology.Snapshot, sw, por
 		sel := `{instance=` + pql(sw) + `,port=~` + metricRE(names) + `}`
 		util, _ := s.instant(ctx, "max by (instance, port) (avg_over_time(sanset_mds_port_utilization_ratio"+sel+"[15m]))", func(l map[string]string) string { return l["port"] })
 		tw, _ := s.instant(ctx, "max by (instance, port) (increase(sanset_mds_port_txwait_total"+sel+"[15m]))", func(l map[string]string) string { return l["port"] })
+		rx, _ := s.instant(ctx, "max by (instance, port) (avg_over_time(sanset_mds_port_rx_bytes_per_second"+sel+"[15m]))", func(l map[string]string) string { return l["port"] })
+		tx, _ := s.instant(ctx, "max by (instance, port) (avg_over_time(sanset_mds_port_tx_bytes_per_second"+sel+"[15m]))", func(l map[string]string) string { return l["port"] })
 		for i := range out.Members {
+			if v, ok := rx[out.Members[i].Port]; ok {
+				out.Members[i].RxMBps = fp(round2(v / 1e6))
+			}
+			if v, ok := tx[out.Members[i].Port]; ok {
+				out.Members[i].TxMBps = fp(round2(v / 1e6))
+			}
 			if v, ok := util[out.Members[i].Port]; ok {
 				x := round2(v * 100)
 				out.Members[i].Util = &x
@@ -212,6 +231,26 @@ func (s *Server) loadPortLoad(ctx context.Context, t *topology.Snapshot, sw, por
 				x := round2(min(v*2.5e-6/900*100, 100))
 				out.Members[i].TxWait = &x
 			}
+		}
+	}
+	// The link's own Rx + Tx (the port-channel's when the port is in one: its
+	// members' sum), for the totals row under the hosts.
+	{
+		link := port
+		if out.PortChannel != "" {
+			link = out.PortChannel
+		}
+		sel := `{instance=` + pql(sw) + `,port=` + pql(link) + `}`
+		var tot float64
+		var got bool
+		for _, m := range []string{"sanset_mds_port_rx_bytes_per_second", "sanset_mds_port_tx_bytes_per_second"} {
+			v, _ := s.instant(ctx, "max by (instance, port) (avg_over_time("+m+sel+"[15m]))", func(map[string]string) string { return "" })
+			if x, ok := v[""]; ok {
+				tot, got = tot+x, true
+			}
+		}
+		if got {
+			out.PortMBps = fp(round2(tot / 1e6))
 		}
 	}
 	// Each host's HBA on this fabric, by its WWPN (Aria or vCenter).
@@ -321,8 +360,35 @@ func (s *Server) loadPortLoad(ctx context.Context, t *topology.Snapshot, sw, por
 			k := vms[i].VC + "/" + vms[i].VM
 			vms[i].MBps, vms[i].IOPS = round2(mb[k]), round2(io[k])
 		}
-		slices.SortStableFunc(vms, func(a, b LoadVM) int { return cmp.Or(cmp.Compare(b.MBps, a.MBps), cmp.Compare(b.IOPS, a.IOPS)) })
+		s.vmPortShare(ctx, out.Hosts, vms)
+		on := func(v LoadVM) (float64, float64) {
+			if v.PortMBps != nil {
+				return *v.PortMBps, val(v.PortIOPS)
+			}
+			return v.MBps, v.IOPS
+		}
+		slices.SortStableFunc(vms, func(a, b LoadVM) int {
+			am, ai := on(a)
+			bm, bi := on(b)
+			return cmp.Or(cmp.Compare(bm, am), cmp.Compare(bi, ai))
+		})
 		out.VMs = vms[:min(len(vms), portLoadVMs)]
+	}
+	var hm, hi float64
+	var nm, ni int
+	for _, h := range out.Hosts {
+		if h.MBps != nil {
+			hm, nm = hm+*h.MBps, nm+1
+		}
+		if h.IOPS != nil {
+			hi, ni = hi+*h.IOPS, ni+1
+		}
+	}
+	if nm > 0 {
+		out.HostsMBps = fp(round2(hm))
+	}
+	if ni > 0 {
+		out.HostsIOPS = fp(round2(hi))
 	}
 	if len(out.Hosts) > portLoadHosts {
 		out.Hosts = out.Hosts[:portLoadHosts]
@@ -485,4 +551,86 @@ func riseOf(pts [][2]float64, floor float64) (since int64, normal, now float64, 
 		before = append(before, p[1])
 	}
 	return int64(pts[i][0]), round2(median(before)), now, true
+}
+
+// vmPortShare fills each VM's share on the link (UX audit F130): its MB/s
+// and IOPS times its host's HBA on the link over all the host's HBAs, then
+// scaled so a host's VMs never add up to more than that HBA carries. The
+// VM numbers from Aria are totals over every path of both fabrics.
+func (s *Server) vmPortShare(ctx context.Context, hosts []LoadHost, vms []LoadVM) {
+	type two struct{ mb, io float64 }
+	onLink := map[string]*two{}
+	var names []string
+	for _, h := range hosts {
+		k := h.VC + "/" + h.Host
+		if h.MBps == nil && h.IOPS == nil {
+			continue
+		}
+		if onLink[k] == nil {
+			onLink[k] = &two{}
+			names = append(names, h.Host)
+		}
+		onLink[k].mb += val0(h.MBps)
+		onLink[k].io += val0(h.IOPS)
+	}
+	if len(onLink) == 0 {
+		return
+	}
+	slices.Sort(names)
+	sel := `{host=~` + metricRE(slices.Compact(names)) + `}`
+	key := func(l map[string]string) string { return l["vc"] + "/" + l["host"] + "\x00" + l["hba"] }
+	all := map[string]*two{}
+	for _, m := range []struct {
+		name string
+		io   bool
+		sc   float64
+	}{{"sanset_esx_hba_read_kbps", false, 1.0 / 1024}, {"sanset_esx_hba_write_kbps", false, 1.0 / 1024}, {"sanset_esx_hba_read_iops", true, 1}, {"sanset_esx_hba_write_iops", true, 1}} {
+		vals, _ := s.instant(ctx, "max by (vc, host, hba) (last_over_time("+m.name+sel+"[15m]))", key)
+		for k, v := range vals {
+			h, _, _ := strings.Cut(k, "\x00")
+			if all[h] == nil {
+				all[h] = &two{}
+			}
+			if m.io {
+				all[h].io += v
+			} else {
+				all[h].mb += v * m.sc
+			}
+		}
+	}
+	share := func(on, of float64) float64 {
+		if of <= 0 {
+			return 0
+		}
+		return min(1, on/of)
+	}
+	sum := map[string]*two{}
+	for i := range vms {
+		k := vms[i].VC + "/" + vms[i].Host
+		l, a := onLink[k], all[k]
+		if l == nil || a == nil {
+			continue
+		}
+		vms[i].PortMBps = fp(vms[i].MBps * share(l.mb, a.mb))
+		vms[i].PortIOPS = fp(vms[i].IOPS * share(l.io, a.io))
+		if sum[k] == nil {
+			sum[k] = &two{}
+		}
+		sum[k].mb += *vms[i].PortMBps
+		sum[k].io += *vms[i].PortIOPS
+	}
+	for i := range vms {
+		k := vms[i].VC + "/" + vms[i].Host
+		if vms[i].PortMBps == nil {
+			continue
+		}
+		l, t := onLink[k], sum[k]
+		if t.mb > l.mb && t.mb > 0 {
+			*vms[i].PortMBps *= l.mb / t.mb
+		}
+		if t.io > l.io && t.io > 0 {
+			*vms[i].PortIOPS *= l.io / t.io
+		}
+		*vms[i].PortMBps, *vms[i].PortIOPS = round2(*vms[i].PortMBps), round2(*vms[i].PortIOPS)
+	}
 }

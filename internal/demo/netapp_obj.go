@@ -1,6 +1,7 @@
 package demo
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"strings"
@@ -129,6 +130,39 @@ func (m *Metrics) naObjSeries(name string) ([]gen, bool) {
 				return lat
 			case "volume_read_latency":
 				return 0.6 * lat
+			}
+			return math.NaN()
+		}})
+	}
+	// Trident FlexVols (OpenShift): a volume's I/O is its namespace's or LUN's
+	// (WP8 F61: the volume page had no numbers).
+	for _, n := range e.tridentVols() {
+		if strings.HasPrefix(name, "qos_") {
+			break
+		}
+		n := n
+		lb := map[string]string{"cluster": n.Cluster, "svm": n.SVM, "volume": n.Volume, "aggr": n.Aggr(), "node": n.Node()}
+		key := cmp.Or(n.Path, n.Volume)
+		out = append(out, gen{labels: lb, f: func(t float64) float64 {
+			ops := n.IOPS * wobble(key+"i", t)
+			lat := n.Base*wobble(key, t) + n.Hot*m.ramp(t)
+			switch name {
+			case "volume_total_ops":
+				return ops
+			case "volume_read_ops":
+				return 0.5 * ops
+			case "volume_write_ops":
+				return 0.5 * ops
+			case "volume_other_ops":
+				return 0.02 * ops
+			case "volume_read_data":
+				return 0.5 * ops * 16384
+			case "volume_write_data":
+				return 0.5 * ops * 8192
+			case "volume_avg_latency", "volume_write_latency":
+				return lat
+			case "volume_read_latency":
+				return 0.8 * lat
 			}
 			return math.NaN()
 		}})

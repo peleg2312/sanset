@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/logx"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/topology"
 )
@@ -125,6 +126,9 @@ type ObjCell struct {
 type ObjRow struct {
 	Cells []ObjCell
 	Tone  string `json:",omitempty"`
+	// Sub are rows nested under this one (a NetApp FC port's LIFs), drawn
+	// indented below it; sorting and filtering move them with their row.
+	Sub []ObjRow `json:",omitempty"`
 }
 
 // ObjTable is a list of related objects (LUNs in a volume, VMs on a datastore...).
@@ -201,10 +205,20 @@ func (s *Server) objRoutes(mux *http.ServeMux) {
 		// The snap wrapper gives 10 s; an object page runs a few dozen small queries.
 		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 		defer cancel()
+		// Identical queries are asked once, and answers kept briefly: a page
+		// shares a series between its tile, chart and table, a reload or the
+		// next page of the same object reads them again, and a normal (7 days
+		// ending hours ago) is read once in minutes (metrics.QueryCache).
+		ctx = metrics.WithQueryCache(ctx, &s.objQueries)
+		ctx = metrics.WithPartsParallel(ctx, 3) // a member chart's long name list, cut in parts
 		// at=<unix seconds>: the range ends then, not now (an incident's
 		// window, web/src/components/ObjTotals.tsx). Never in the future.
 		if at, err := strconv.ParseInt(q.Get("at"), 10, 64); err == nil && at > 0 && at < time.Now().Unix() {
 			ctx = withEvalAt(ctx, time.Unix(at, 0))
+		} else {
+			// One "now" for the whole page: its reads are of the same moment,
+			// and the same read asked twice (a tile and a table) is one query.
+			ctx = withEvalAt(ctx, time.Now())
 		}
 		p, err := b(ctx, s, t, q, rng)
 		if err != nil {
@@ -246,6 +260,47 @@ func blindObj(p *ObjPage) {
 	for i := range p.Metrics {
 		p.Metrics[i].Note = ""
 	}
+	// A table's "Why it is marked" column ("rebuilding", "headroom past the
+	// optimal point") is a reading too: its cells go, the numbers stay.
+	for i := range p.Tables {
+		tb := &p.Tables[i]
+		for c, col := range tb.Cols {
+			if col.Key != "why" {
+				continue
+			}
+			var clear func(rows []ObjRow)
+			clear = func(rows []ObjRow) {
+				for r := range rows {
+					if c < len(rows[r].Cells) {
+						rows[r].Cells[c].Text, rows[r].Cells[c].Hint = "", ""
+					}
+					clear(rows[r].Sub)
+				}
+			}
+			clear(tb.Rows)
+		}
+	}
+}
+
+// objGo runs f now, beside the caller, and returns a wait for it: a
+// builder starts its slow reads (the metrics tiles, a table's numbers)
+// first and reads SQLite and its other numbers meanwhile. A panic in f is
+// logged and ends f only.
+func objGo(f func()) (wait func()) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer logx.Recover("obj:go")
+		f()
+	}()
+	return func() { <-done }
+}
+
+// objMetricsGo is objMetrics started now; the returned func waits for it.
+func (s *Server) objMetricsGo(ctx context.Context, specs []metricSpec, rng time.Duration) func() []ObjMetric {
+	var res []ObjMetric
+	wait := objGo(func() { res = s.objMetrics(ctx, specs, rng) })
+	return func() []ObjMetric { wait(); return res }
 }
 
 // objHref is the UI address of an object page: /o/<kind>?k=v...
@@ -279,6 +334,13 @@ type metricSpec struct {
 	Of string
 	// Total: the object's own number, drawn in the Totals row (ObjMetric.Total).
 	Total bool
+	// NormalOf, when set, is the metric's normal instead of the median of
+	// the 7 days before the range: THE normal of a storage object's write
+	// latency (normal.go), so the page says the same "× its normal" as the
+	// array page and the health score. note says whose normal it is when
+	// that is not obvious ("of vol_x, the slowest volume now"); ok false
+	// leaves the metric with no normal (too young to have one).
+	NormalOf func(ctx context.Context) (v float64, note string, ok bool)
 }
 
 // wavgQ is the latency of a set of members weighted by their rate: the sum
@@ -334,7 +396,7 @@ func (s *Server) objMetrics(ctx context.Context, specs []metricSpec, rng time.Du
 					m.Peak, m.PeakAt = fp(peak), int64(at)
 				}
 			}
-			if have[i] && !sp.NoNormal {
+			if have[i] && !sp.NoNormal && (sp.NormalOf == nil || sp.Total) {
 				nend := end.Add(-rng)
 				if ns, err := s.objRange(ctx, sp, nend.Add(-7*24*time.Hour), nend, time.Hour); err == nil {
 					npts := merge(ns, sc)
@@ -344,6 +406,24 @@ func (s *Server) objMetrics(ctx context.Context, specs []metricSpec, rng time.Du
 							m.NormalLo, m.NormalHi = objQuantile(npts, 0.1), objQuantile(npts, 0.9)
 						}
 					}
+				}
+			}
+			if have[i] && !sp.NoNormal && sp.NormalOf != nil {
+				m.Normal = nil
+				if v, note, ok := sp.NormalOf(ctx); ok {
+					m.Normal = fp(v)
+					if note != "" {
+						sp.Note = joinNote(note, sp.Note)
+					}
+					// The usual range stays the 7 days' one, widened to hold the normal.
+					if m.NormalLo != nil && *m.NormalLo > v {
+						m.NormalLo = fp(v)
+					}
+					if m.NormalHi != nil && *m.NormalHi < v {
+						m.NormalHi = fp(v)
+					}
+				} else {
+					m.NormalLo, m.NormalHi = nil, nil
 				}
 			}
 			m.Tone, m.Note = metricTone(m, sp)
