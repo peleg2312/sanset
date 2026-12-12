@@ -593,3 +593,5 @@ td.rc-step { white-space: normal; }
 /* uxr objects: a "remove" pill (storage group, size floor) and Clear go after the controls, so with a pill on the
    bar wraps as controls on line one and pills on line two, not a lone Clear under the search box. */
 .lul-bar > .lul-pill { order: 2; }
+/* uxr objects: NVMe paths: "Hosts without NVMe redundancy" and "Subsystems" sat edge to edge. */
+.nv-page > .pn + .pn { margin-top: 14px; }

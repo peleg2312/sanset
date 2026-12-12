@@ -136,6 +136,9 @@ const hostColumns = [
   hostCol.display({ id: "esxi", header: "ESXi", size: 130, meta: { title: "ESXi release and build (from the vCenter export), and whether the host is near its LUN or path maximum" }, cell: (c) => esxiCell(c.row.original.ESXi) }),
   hostCol.accessor("VMs", { header: "VMs", size: 80, meta: { num: true }, cell: (c) => num(c.getValue() as number) }),
 ] as ColumnDef<HostListRow, unknown>[];
+// Under VM_WIDE_PX: the host name keeps its width ("esx0001.corp.local" was cut), the short columns give way.
+const hostNarrowSize: Record<string, number> = { name: 190, cluster: 112, vc: 124, paths: 96, FI: 120, HBAs: 56, LUNs: 76, esxi: 112, VMs: 56 };
+const hostNarrow = hostColumns.map((c) => { const w = hostNarrowSize[colKey(c as { id?: string; accessorKey?: string })]; return w ? { ...c, size: w } : c; });
 
 export type Cluster = { VC: string; Name: string; Hosts: number; VMs: number; Site?: string };
 
@@ -423,7 +426,7 @@ export function VmList() {
             key="hosts"
             queryKey={["hosts", f.q, f.vc, f.cluster, paths, sort]}
             url={hostUrl}
-            columns={hostColumns}
+            columns={isWide ? hostColumns : hostNarrow}
             sort={sort}
             onSort={(s) => set("sort", s)}
             sortable={{ name: "name", vc: "vc", cluster: "cluster", paths: "paths", FI: "fi", HBAs: "hbas", LUNs: "-luns", VMs: "-vms" }}

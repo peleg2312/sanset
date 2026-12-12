@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, enc, qs, type PathLat, type PathLatency } from "../api";
+import { api, arrayLabel, enc, qs, type PathLat, type PathLatency } from "../api";
 import "./pathlatency.css";
 
 // Per-path latency from MDS SAN Analytics (docs/path-latency.md): one line with the switch-side split
@@ -23,6 +23,9 @@ export function pathLatencyQ(p: { vm?: string; host?: string; lun?: string; wind
 }
 
 function ownerLine(d: PathLatency): string {
+  const idle = (d.Paths ?? []).filter((x) => x.Verdict === "idle").length;
+  // Paths listed but no time: say why ("No per-path numbers" sat beside "Show 3 paths").
+  if (d.ECTMs == null && !d.Note && idle > 0 && idle === (d.Paths ?? []).length) return `${idle === 1 ? "The measured path" : `All ${idle} measured paths`} carried no I/O in this window, so there is no time to show.`;
   if (d.ECTMs == null) return d.Note || "No per-path numbers.";
   const split = `Switch-side time ${ms(d.ECTMs)}: ${ms(d.DALMs)} in the array, ${ms(d.PathMs)} on the path`;
   if (d.Owner === "path" && d.Imbalanced > 0) return `${split}. ${d.Imbalanced === 1 ? "One path is" : `${d.Imbalanced} paths are`} much slower than the host's other paths to the same array: a path problem, not the array.`;
@@ -110,17 +113,21 @@ export type PathDiskName = { naa: string; name: string; array?: string };
  */
 export function vmPathLine(d: PathLatency, vmMs?: number | null, slowMs?: number, names?: PathDiskName[]): string | null {
   if (vmMs == null || slowMs == null || vmMs < slowMs || d.ECTMs == null || d.ECTMs >= slowMs || d.Owner === "path") return null;
-  const nm = (naa: string) => {
-    const x = names?.find((n) => n.naa.toLowerCase() === naa.toLowerCase());
-    return x ? `${x.name}${x.array ? ` on ${x.array}` : ""}` : `…${naa.slice(-8)}`;
+  const find = (naa: string) => names?.find((n) => n.naa.toLowerCase() === naa.toLowerCase());
+  const few = (xs: string[]) => (xs.length > 3 ? `${xs.slice(0, 3).join(", ")} and ${xs.length - 3} more` : xs.join(", "));
+  // The array once when every disk named is on it ("001A5, 001A6 and 26 more on PowerMax 000120000001"), not after each disk.
+  const list = (naas: string[]) => {
+    const arrays = new Set(naas.map((n) => find(n)?.array ?? ""));
+    const one = arrays.size === 1 ? [...arrays][0] : "";
+    const each = naas.map((n) => { const x = find(n); return x ? `${x.name}${x.array && !one ? ` on ${arrayLabel(x.array)}` : ""}` : `…${n.slice(-8)}`; });
+    return `${few(each)}${one ? ` on ${arrayLabel(one)}` : ""}`;
   };
-  const list = (xs: string[]) => (xs.length > 3 ? `${xs.slice(0, 3).join(", ")} and ${xs.length - 3} more` : xs.join(", "));
   const disks = d.Disks ?? [];
   const blind = disks.filter((x) => x.Covered === 0);
   const seen = disks.filter((x) => x.Covered > 0);
   if (blind.length) {
-    return `${ms(d.ECTMs)} on the paths of ${seen.length ? list(seen.map((x) => nm(x.NAA))) : "some of its disks"}, which is normal. `
-      + `The VM's ${ms(vmMs)} is not there: ${list(blind.map((x) => nm(x.NAA)))} ${blind.length === 1 ? "goes" : "go"} through switch ports without SAN Analytics, so ${blind.length === 1 ? "its" : "their"} time is not measured here. `
+    return `${ms(d.ECTMs)} on the paths of ${seen.length ? list(seen.map((x) => x.NAA)) : "some of its disks"}, which is normal. `
+      + `The VM's ${ms(vmMs)} is not there: ${list(blind.map((x) => x.NAA))} ${blind.length === 1 ? "goes" : "go"} through switch ports without SAN Analytics, so ${blind.length === 1 ? "its" : "their"} time is not measured here. `
       + `"Where the latency comes from" and "Why it is slow" below show where it goes.`;
   }
   // SAN Analytics times the exchange at the analytics port (usually the array side): frames held on a full or
@@ -152,7 +159,7 @@ export function PathLatencyBlock(p: { vm?: string; host?: string; lun?: string; 
       </div>
       {show && rows.length > 0 && <PathRows rows={rows} />}
       {show && (d.LUNs?.length ?? 0) > 0 && (
-        <p className="note pl-luns">Slowest LUNs on these paths: {d.LUNs!.filter((l, i, a) => a.findIndex((x) => x.LUN === l.LUN && (x.Array || x.TargetWWPN) === (l.Array || l.TargetWWPN)) === i).slice(0, 5).map((l) => `LUN ${l.LUN} on ${l.Array || short(l.TargetWWPN)} ${ms(l.ECTMs)}`).join(", ")}</p>
+        <p className="note pl-luns">Slowest LUNs on these paths: {d.LUNs!.filter((l, i, a) => a.findIndex((x) => x.LUN === l.LUN && (x.Array || x.TargetWWPN) === (l.Array || l.TargetWWPN)) === i).slice(0, 5).map((l) => `LUN ${l.LUN} on ${l.Array ? arrayLabel(l.Array) : short(l.TargetWWPN)} ${ms(l.ECTMs)}`).join(", ")}</p>
       )}
     </section>
   );
