@@ -48,9 +48,10 @@ type Client struct {
 	podSelOff atomic.Int64
 	// nodes: the last node list and when it was read: nodes change seldom,
 	// so they are listed once an hour, not every inventory read.
-	nodesMu sync.Mutex
-	nodes   []Node
-	nodesAt time.Time
+	nodesMu  sync.Mutex
+	nodes    []Node
+	nodesAt  time.Time
+	nodesErr bool // the last node list failed other than refused (kept nodes stay)
 }
 
 // New builds a client. The token is the source's password (file or env).
@@ -354,6 +355,12 @@ type nodeItem struct {
 	} `json:"status"`
 }
 
+// nodesKeepFor is how long the last good node list stands in for a node list
+// that keeps failing. Past it the nodes are dropped: after hours of failures
+// (token revoked, API gone) old nodes would match SDCs to nodes that may be
+// gone, forever.
+const nodesKeepFor = 6 * time.Hour
+
 // readNodes lists the nodes (paged). A refused list (403: no RBAC for
 // nodes) is a note, never a failed read.
 func (c *Client) readNodes(ctx context.Context, inv *Inventory, note func(string)) {
@@ -363,7 +370,19 @@ func (c *Client) readNodes(ctx context.Context, inv *Inventory, note func(string
 		inv.Nodes = c.nodes
 		return
 	}
-	defer func() { c.nodes, c.nodesAt = inv.Nodes, time.Now() }()
+	last := c.nodes
+	defer func() {
+		// A failed list (timeout, 503) keeps the nodes of the last good one
+		// and asks again next read: dropping them for an hour flipped the
+		// inventory hash twice and unmatched every SDC meanwhile. A refused
+		// list (403) with no earlier nodes is remembered as empty.
+		if len(inv.Nodes) == 0 && len(last) > 0 && c.nodesErr && time.Since(c.nodesAt) < nodesKeepFor {
+			inv.Nodes = last
+			return
+		}
+		c.nodes, c.nodesAt = inv.Nodes, time.Now()
+	}()
+	c.nodesErr = false
 	err := list(ctx, c, "/api/v1/nodes", "", func(it nodeItem) {
 		n := Node{Name: it.Metadata.Name}
 		for _, a := range it.Status.Addresses {
@@ -379,8 +398,11 @@ func (c *Client) readNodes(ctx context.Context, inv *Inventory, note func(string
 		}
 		inv.Nodes = append(inv.Nodes, n)
 	}, note)
+	if err != nil {
+		// A cut-off list is partial: never cached as the node list.
+		inv.Nodes, c.nodesErr = nil, !forbidden(err)
+	}
 	if err != nil && ctx.Err() == nil {
-		inv.Nodes = nil
 		note("nodes cannot be listed (" + httpx.Why(err) + "): PowerFlex SDCs on this cluster's nodes are not matched to nodes (RBAC: get/list nodes)")
 	}
 }
@@ -906,7 +928,10 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		r.Pull.Progress = 0
 	}
 	if col.inv != nil {
-		counts := map[string]int{}
+		// All four kinds every cycle, 0 included: a kind whose last PV was
+		// deleted must read 0, not stop (Grafana "no data", frozen count
+		// re-emitted until the TTL).
+		counts := map[string]int{"san_lun": 0, "powerflex": 0, "ontap_san": 0, "other": 0}
 		for _, pv := range col.inv.PVs {
 			kind := "other"
 			switch {
