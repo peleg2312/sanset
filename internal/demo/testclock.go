@@ -1,6 +1,9 @@
 package demo
 
-import "time"
+import (
+	"sync/atomic"
+	"time"
+)
 
 // The made-up curves (wobble, the routine day and week, hourly noise) read
 // the sample time. A test can pin them with PinClock so every run sees the
@@ -29,7 +32,30 @@ func st(t float64) float64 {
 	if t < 0 || clockRef == 0 {
 		return t
 	}
-	return clockRef - (wallSec() - t)
+	return clockRef - (wall() - t)
+}
+
+// heldWall is the wall clock the curves read while HoldClock holds it (0: the real one).
+var heldWall atomic.Int64
+
+// wall is the wall clock the curves and "now" read: the real one, or the
+// second HoldClock held.
+func wall() float64 {
+	if h := heldWall.Load(); h != 0 {
+		return float64(h)
+	}
+	return wallSec()
+}
+
+// HoldClock makes the curves read the wall clock as it is now until release
+// is called, so a test can compare two reads of the same window made seconds
+// apart: with the clock moving, a sample can cross into the next 5 minutes'
+// noise between them (PinClock keeps the curves on one moment of the week,
+// but they still follow the wall clock). Sample times stay real. Tests only;
+// not with tests that run beside it (t.Parallel).
+func HoldClock() (release func()) {
+	heldWall.Store(time.Now().Unix())
+	return func() { heldWall.Store(0) }
 }
 
 // localAt is sample time t as a local time for the routine day and week.

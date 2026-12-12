@@ -71,6 +71,7 @@ var speedCodes = map[string]struct {
 }{
 	"GET /api/system/upgrade/check":      {[]int{404}, "404 while upgrades from the UI are off (api.upgrade.enabled)"},
 	"GET /readyz":                        {[]int{503}, "503 until the first warm pass ended (a remote api may still be warming)"},
+	"GET /api/fingerprints":              {[]int{503}, "503 until the collector's first fingerprint run (its 15-minute job; a full-scale estate just started may not have run it)"},
 	"GET /api/me":                        {[]int{401}, "401 without a session when sign-in is on"},
 	"GET /api/gameday/runs/{id}/check":   {[]int{403}, "403 while the player's simulated game runs (SANset's answer shows at the end)"},
 	"GET /api/ai/activity":               {[]int{403}, "403 when the signed-in smoke user is not a SANset admin (full-scale run over HTTP)"},
@@ -91,11 +92,13 @@ var speedFills = map[string]string{
 	"GET /api/hosts/{vc}/{name}":                    "/api/hosts/{hvc}/{host}",
 	"GET /api/hosts/{vc}/{name}/aria-paths":         "/api/hosts/{hvc}/{host}/aria-paths",
 	"GET /api/hosts/{vc}/{name}/target-ports":       "/api/hosts/{hvc}/{host}/target-ports",
+	"GET /api/hosts/{vc}/{name}/ucs-links":          "/api/hosts/{hvc}/{host}/ucs-links",
 	"GET /api/luns/{naa}":                           "/api/luns/{naa}",
 	"GET /api/luns/{naa}/device-latency":            "/api/luns/{naa}/device-latency",
 	"GET /api/luns/{naa}/health":                    "/api/luns/{naa}/health",
 	"GET /api/luns/{naa}/latency":                   "/api/luns/{naa}/latency?range=6h",
 	"GET /api/luns/{naa}/load":                      "/api/luns/{naa}/load",
+	"GET /api/luns/{naa}/netapp-qos":                "/api/luns/{nalun}/netapp-qos",
 	"GET /api/arrays/{name}":                        "/api/arrays/{array}",
 	"GET /api/fabric/{switch}":                      "/api/fabric/{switch}",
 	"GET /api/fabric/{switch}/config":               "/api/fabric/{switch}/config",
@@ -312,6 +315,14 @@ func pickTargets(t testing.TB, get speedGetter) map[string]string {
 	set("naa", jstr(luns, "Rows", 0, "NAA"))
 	set("array", jstr(luns, "Rows", 0, "Array"))
 	set("sg", jstr(luns, "Rows", 0, "Group"))
+	if l, ok := jpath(ask("/api/arrays?platform=ontap"), "Arrays").([]any); ok { // a NetApp LUN (netapp-qos)
+		for _, a := range l {
+			if n, _ := jpath(a, "LUNs").(float64); n > 0 {
+				set("nalun", jstr(ask("/api/luns?platform=ontap&array="+url.QueryEscape(jstr(a, "Name"))+"&sort=-lat&offset=0&limit=1"), "Rows", 0, "NAA"))
+				break
+			}
+		}
+	}
 	fab := ask("/api/fabric")
 	set("switch", jstr(fab, "Switches", 0, "Name"))
 	set("fidomain", jstr(fab, "FIs", 0, "Domain"))
@@ -476,23 +487,38 @@ func demoSpeedServer(t testing.TB, sc demo.Scale) (*Server, http.Handler) {
 // estate (memory only), so their per-id routes have a target.
 func speedSeed(t testing.TB, h http.Handler, get speedGetter) {
 	t.Helper()
-	post := func(p string, body any) {
+	post := func(p string, body any) (int, string) {
 		b, _ := json.Marshal(body)
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, p, bytes.NewReader(b))
 		req.Header.Set("Content-Type", "application/json")
 		h.ServeHTTP(rec, req)
-		if rec.Code >= 300 {
-			t.Logf("seed %s: %d %.200s", p, rec.Code, rec.Body.String())
-		}
+		return rec.Code, rec.Body.String()
 	}
+	// A game refuses VMs that are no good for one (the demo's case VMs, a
+	// path that already shows a warning or fault): try VMs until one fits,
+	// the quiet ones (lowest latency) first, as a player picks a test VM.
 	var vms, inc any
-	_, b, _ := get("/api/vms?sort=-lat&offset=0&limit=1")
+	_, b, _ := get("/api/vms?sort=lat&offset=0&limit=50")
 	json.Unmarshal(b, &vms)
-	post("/api/gameday/runs", map[string]string{"mode": "sim", "scenario": "random", "vm": jstr(vms, "Rows", 0, "VC") + "/" + jstr(vms, "Rows", 0, "Name")})
+	rows, _ := jpath(vms, "Rows").([]any)
+	started, last := false, ""
+	for i := range rows {
+		code, body := post("/api/gameday/runs", map[string]string{"mode": "sim", "scenario": "random", "vm": jstr(rows[i], "VC") + "/" + jstr(rows[i], "Name")})
+		if code < 300 {
+			started = true
+			break
+		}
+		last = fmt.Sprintf("%d %.200s", code, body)
+	}
+	if !started {
+		t.Logf("seed /api/gameday/runs: no game fits any of %d VMs: %s", len(rows), last)
+	}
 	_, b, _ = get("/api/incidents")
 	json.Unmarshal(b, &inc)
-	post("/api/investigations", map[string]string{"Incident": jstr(inc, "Incidents", 0, "ID")})
+	if code, body := post("/api/investigations", map[string]string{"Incident": jstr(inc, "Incidents", 0, "ID")}); code >= 300 {
+		t.Logf("seed /api/investigations: %d %.200s", code, body)
+	}
 	for range 100 { // the investigation runs in the background
 		if _, b, _ := get("/api/investigations"); !bytes.Contains(b, []byte(`"running"`)) {
 			break

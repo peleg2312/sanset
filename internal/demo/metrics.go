@@ -416,7 +416,7 @@ func (m *Metrics) now() float64 {
 	if m.Now != nil {
 		return float64(m.Now().Unix())
 	}
-	return wallSec()
+	return wall()
 }
 
 // ramp is 0 before the incident and climbs to 1 over 6 minutes after it.
