@@ -245,4 +245,4 @@
 .vdc-worst { display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: baseline; margin: 0 0 6px; font-size: 13px; }
 .vdc-worst > b { font-family: Sora, Inter, sans-serif; font-weight: 600; }
 .vdc-worst small { color: var(--muted); }
-.vdc-worst .warn b { color: var(--critical-ink); }
+.vdc-worst .warn b { color: var(--ink); }
