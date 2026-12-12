@@ -83,6 +83,9 @@ type fakeVC struct {
 	hot     map[string]bool
 	planted map[string]string
 	now     func() time.Time
+
+	vmconf     map[string]string // planted VM name -> kind (faults_vmconf.go)
+	vmconfOnce sync.Once
 }
 
 // VCenter serves fake vCenter idx (vc<idx+1>).
@@ -142,6 +145,7 @@ var fakeCounters = []string{
 	"disk.deviceLatency.average", "disk.kernelLatency.average", "disk.queueLatency.average", "disk.totalLatency.average",
 	"storagePath.totalReadLatency.average", "storagePath.totalWriteLatency.average",
 	"storagePath.numberReadAveraged.average", "storagePath.numberWriteAveraged.average",
+	"mem.swapinRate.average",
 }
 
 var vimTypes = types.TypeFunc()
@@ -547,7 +551,8 @@ func (f *fakeVC) objects(want map[string][]string) []func() *types.ObjectUpdate 
 	}
 	for _, d := range f.ds {
 		id := f.dsID[d.Name]
-		cs := []types.PropertyChange{change("name", d.Name), change("summary.capacity", d.Size), change("summary.freeSpace", d.Size*3/10)}
+		cs := []types.PropertyChange{change("name", d.Name), change("summary.capacity", d.Size), change("summary.freeSpace", f.vmConfFree(d))}
+		cs = append(cs, change("summary.uncommitted", simUncommitted(d.Name, d.Size))) // thin overcommit (vsphere_facts.go)
 		parent := ref("Folder", "group-s4")
 		if pod := f.pods[d.Cluster]; pod != "" {
 			parent = ref("StoragePod", pod)
@@ -572,7 +577,7 @@ func (f *fakeVC) objects(want map[string][]string) []func() *types.ObjectUpdate 
 			}
 			cs = append(cs, change("summary.type", "VMFS"), change("summary.url", "ds:///vmfs/volumes/"+id+"/"),
 				change("info", &types.VmfsDatastoreInfo{DatastoreInfo: types.DatastoreInfo{Name: d.Name},
-					Vmfs: &types.HostVmfsVolume{HostFileSystemVolume: types.HostFileSystemVolume{Type: "VMFS", Name: d.Name, Capacity: d.Size}, Extent: pe}}))
+					Vmfs: simVmfs(d.Name, &types.HostVmfsVolume{HostFileSystemVolume: types.HostFileSystemVolume{Type: "VMFS", Name: d.Name, Capacity: d.Size}, Extent: pe})}))
 		}
 		enter(ref("Datastore", id), cs)
 	}
@@ -607,6 +612,7 @@ func (f *fakeVC) devices(v *VM) []types.BaseVirtualDevice {
 		out = append(out, &types.ParaVirtualSCSIController{VirtualSCSIController: types.VirtualSCSIController{
 			VirtualController: types.VirtualController{VirtualDevice: types.VirtualDevice{Key: int32(1000 + c)}, BusNumber: int32(c)}}})
 	}
+	simBusSharing(v, out)
 	slot := 0
 	disk := func(backing types.BaseVirtualDeviceBackingInfo, kb int64) {
 		lim := DiskIOPSLimit(v.Name, slot)
@@ -623,23 +629,25 @@ func (f *fakeVC) devices(v *VM) []types.BaseVirtualDevice {
 		if lim > 0 {
 			alloc.Shares = &types.SharesInfo{Shares: 2000, Level: types.SharesLevelHigh}
 		}
-		out = append(out, &types.VirtualDisk{VirtualDevice: types.VirtualDevice{Key: int32(2000 + slot), ControllerKey: int32(1000 + c), UnitNumber: &unit,
-			Backing: backing}, CapacityInKB: kb, StorageIOAllocation: alloc})
+		vd := &types.VirtualDisk{VirtualDevice: types.VirtualDevice{Key: int32(2000 + slot), ControllerKey: int32(1000 + c), UnitNumber: &unit,
+			Backing: backing}, CapacityInKB: kb, StorageIOAllocation: alloc}
+		f.vmConfDisk(v, vd) // snapshot chain or IOPS limit (faults_vmconf.go)
+		out = append(out, vd)
 	}
 	dsRef := func(name string) *types.ManagedObjectReference {
 		r := ref("Datastore", f.dsID[name])
 		return &r
 	}
-	disk(&types.VirtualDiskFlatVer2BackingInfo{VirtualDeviceFileBackingInfo: types.VirtualDeviceFileBackingInfo{FileName: "[" + v.Datastore + "] " + v.Name + "/" + v.Name + ".vmdk",
-		Datastore: dsRef(v.Datastore)}, DiskMode: "persistent"}, 80<<20)
+	disk(simFlat(v.Name, 0, &types.VirtualDiskFlatVer2BackingInfo{VirtualDeviceFileBackingInfo: types.VirtualDeviceFileBackingInfo{FileName: "[" + v.Datastore + "] " + v.Name + "/" + v.Name + ".vmdk",
+		Datastore: dsRef(v.Datastore)}, DiskMode: "persistent"}), 80<<20)
 	for i, d := range v.DataDS {
-		disk(&types.VirtualDiskFlatVer2BackingInfo{VirtualDeviceFileBackingInfo: types.VirtualDeviceFileBackingInfo{FileName: fmt.Sprintf("[%s] %s/%s_%d.vmdk", d, v.Name, v.Name, i+1),
-			Datastore: dsRef(d)}, DiskMode: "persistent"}, 200<<20)
+		disk(simFlat(v.Name, i+1, &types.VirtualDiskFlatVer2BackingInfo{VirtualDeviceFileBackingInfo: types.VirtualDeviceFileBackingInfo{FileName: fmt.Sprintf("[%s] %s/%s_%d.vmdk", d, v.Name, v.Name, i+1),
+			Datastore: dsRef(d)}, DiskMode: "persistent"}), 200<<20)
 	}
 	for i, n := range v.RDMs {
 		disk(&types.VirtualDiskRawDiskMappingVer1BackingInfo{VirtualDeviceFileBackingInfo: types.VirtualDeviceFileBackingInfo{
 			FileName: fmt.Sprintf("[%s] %s/%s_rdm%d.vmdk", v.Datastore, v.Name, v.Name, i+1), Datastore: dsRef(v.Datastore)},
-			LunUuid: lunUUID(n), DeviceName: "/vmfs/devices/disks/" + n, CompatibilityMode: "physicalMode"}, 100<<20)
+			LunUuid: lunUUID(n), DeviceName: "/vmfs/devices/disks/" + n, CompatibilityMode: simRDMMode(v.Name, i)}, 100<<20)
 	}
 	return out
 }
@@ -776,6 +784,7 @@ func (f *fakeVC) queryPerf(w http.ResponseWriter, q *types.QueryPerf) {
 		em := &types.PerfEntityMetricCSV{PerfEntityMetricBase: types.PerfEntityMetricBase{Entity: s.Entity}, SampleInfoCSV: info.String()}
 		var insts func(counter string) []string
 		hot := false
+		var vmv *VM
 		switch s.Entity.Type {
 		case "VirtualMachine":
 			i, ok := vmIdx[s.Entity.Value]
@@ -783,7 +792,8 @@ func (f *fakeVC) queryPerf(w http.ResponseWriter, q *types.QueryPerf) {
 				continue
 			}
 			v := f.vms[i]
-			hot = f.hot[AriaID(v)]
+			vmv = v
+			hot = f.hot[AriaID(v)] || f.vmConfHot(v)
 			disks := f.diskInstances(v)
 			insts = func(string) []string { return disks }
 		case "HostSystem":
@@ -812,7 +822,11 @@ func (f *fakeVC) queryPerf(w http.ResponseWriter, q *types.QueryPerf) {
 					if i > 0 {
 						vals.WriteByte(',')
 					}
-					vals.WriteString(strconv.FormatInt(fakeValue(cn, key, t, hot), 10))
+					x := fakeValue(cn, key, t, hot)
+					if vmv != nil {
+						x = f.vmConfValue(vmv, cn, x)
+					}
+					vals.WriteString(strconv.FormatInt(x, 10))
 				}
 				em.Value = append(em.Value, types.PerfMetricSeriesCSV{PerfMetricSeries: types.PerfMetricSeries{Id: types.PerfMetricId{CounterId: id.CounterId, Instance: inst}},
 					Value: vals.String()})
@@ -864,7 +878,7 @@ func fakeValue(counter, key string, t time.Time, hot bool) int64 {
 	case strings.HasSuffix(counter, "usage.average"):
 		return int64(1000 + 5000*r)
 	case strings.HasPrefix(counter, "mem."):
-		if strings.Contains(counter, "vmmemctl") || strings.Contains(counter, "swapped") {
+		if strings.Contains(counter, "vmmemctl") || strings.Contains(counter, "swap") {
 			return 0
 		}
 		return int64((1 + 3*r) * 1024 * 1024)

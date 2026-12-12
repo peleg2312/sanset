@@ -280,6 +280,8 @@ docs/mds-version-matrix.md (hunt notes).
 | show environment (9.4) | TABLE_temp_info/ROW_temp_info `cur_temp`, `major_thres`, `minor_thres`; `--` = no reading | thresholds unread; `--` read as 0 °C |
 | show topology | VSAN as `id` on ROW_topology_vsan | VSAN 0 on every ISL |
 | show zoneset active / show zone active | zoneset and zone named `name`, VSAN `vsan`; fcalias members (`fcalias_member_type`, `fcalias_wwn`, `fcalias_intf_fc`, `fcalias_dev_alias`); `intf_port_ch` an integer | zoneset name empty; an fcalias interface member's switch WWN taken as a pWWN |
+| show zoneset active (smart zoning) | role per member: text `init`/`initiator`/`target`/`both` after the member (an fcalias line's role is its members'); JSON `dev_type`/`devtype`/`device_type`/`role` on the member or its fcalias row: **check on site** (no real smart-zoned JSON seen) | roles dropped, fcalias names dropped |
+| show zone status (smart zoning) | text `smart-zoning: enabled` under each `VSAN:` block; JSON any key containing `smart_zoning`: **check on site** | not read (running-config `zone smart-zoning enable vsan N` stands in) |
 | show port-channel database | TABLE_port_channel_database, member `{port, state}`, members may be `fcip1` | fcip members dropped |
 | show interface (9.4) | `txwait`, `rxwait` (9.4(5)), `tx_credit_loss`, `tx_timeout_discards`, `tx_b2b_credit_to_zero` in plain show interface; `rx_invalid_crc` as a string | credit-to-zero unread |
 | show flogi database | `total_no_of_flogi` (text: `Total number of flogi = N.`) | not checked |

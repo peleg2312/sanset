@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -72,10 +73,15 @@ type Estate struct {
 	NAVols     []NAVol                        // every ONTAP volume Harvest reports (sizes for right-sizing)
 	ISLCase    [3]string                      // the busy ISL's switch, its greedy host and a slowed host (noisy neighbours)
 	islPair    [2]string                      // the demo's only ISL: between these two fabric B switches (neighbours.go)
+	npvDom     string                         // the UCS domain of the slow drainer behind its FI-A port-channel (npv.go)
+	NPVCase    NPVCase                        // its slow-drain vHBA behind the FI uplink (npv.go)
+	SmartCase  SmartCase                      // smart zoning and fcalias planted mistakes (smartzones.go)
 	PortNorm   PortNorm                       // ports planted off their hour-of-week normal (portnorms.go)
 	PCUneven   [3]string                      // the uneven port-channel: switch, port-channel, the member carrying the load (portchannel.go)
 	FIs        []FIInfo                       // UCS fabric interconnects: uplink loads, errors, faults (fi.go)
 	HostFab    map[string]*HostFabCase        // vc/host -> its host-side case's Aria numbers (cases_hostfab.go)
+	VMConf     map[string]*VMConfCase         // vc/vm -> its VM configuration case (cases_vmconf.go)
+	PathFault  map[string]PathFault           // initiator FCID -> aborts and write data delay on its paths (cases_hostfab.go)
 	ZoneMask   map[string]string              // zoned vs masked check -> planted "vc/host array[ fabric X]" (zonemask.go)
 	// Replication page: SRDF pairs, SnapMirror relationships, SnapVX counts.
 	SRDF      []SRDFInfo
@@ -88,6 +94,7 @@ type Estate struct {
 
 	pfInv      *powerflex.Inventory   // the ESXi PowerFlex system (datastores and case RDMs)
 	pfSDC      map[string]string      // vc/host -> SDC id
+	srpFull    map[string]bool        // arrays whose SRP the pmax-srp-full case fills (cases_arrays.go)
 	naLIFs     [2][]string            // ONTAP FC LIF WWPNs per fabric
 	naPortLIF  [2][2]string           // two more LIFs per fabric (lif_fc_x4, x5, home nodes 07 and 08) for the one-busy-port case alone
 	naFabLIF   [2]string              // one more LIF per fabric, for the NetApp fabric case alone
@@ -130,6 +137,7 @@ type FlowInfo struct {
 	Hot                  float64 // extra ms now, from the storage group
 	FabricMs             float64 // extra ms lost in the fabric (0 = none)
 	PathMs               float64 // extra ms on this path only, steady (the degraded path, pathlatency.go)
+	Drain                bool    // the slow-drain vHBA behind an FI uplink: slow ECT, I/Os held open (npv.go)
 	IOPS                 float64
 }
 
@@ -224,6 +232,7 @@ type PortInfo struct {
 	CRCRise                     float64 // CRC errors per hour now, grown from none 3 weeks ago
 	Surge                       float64 // traffic multiplier during the incident (0 = 1; portnorms.go)
 	Daily                       bool    // a daily backup around this time of day (portnorms.go)
+	Discards                    float64 // timeout discards per hour now (cases_hostfab.go)
 }
 
 // SRPInfo is one PowerMax pool for the capacity page.
@@ -776,6 +785,11 @@ func Build(sc Scale) *Estate {
 	// (neighbours.go, docs/demo.md): mds-b-01 and mds-b-02, joined by
 	// port-channel1 and port-channel2, "show topology" read on every switch.
 	e.islPair = [2]string{swNames[1][0], swNames[1][1]}
+	// maof has no ISLs, as at Gilad's site: with fn's hosts in the estate the
+	// pair is fn's fabric B switches (small test estates have no fn hosts).
+	if fnHosts := slices.Contains(slices.Collect(maps.Values(e.fiSite)), 1); fnHosts && len(swNames[1]) >= 5 {
+		e.islPair = [2]string{swNames[1][3], swNames[1][4]}
+	}
 	for j, n := range e.islPair {
 		peer := e.islPair[1-j]
 		for i := 1; i <= 2; i++ {
@@ -806,9 +820,11 @@ func Build(sc Scale) *Estate {
 	e.fiCases(portOf)
 	e.permanentFaults() // the background port faults, off every case's FI (permanent.go)
 	e.slowHBA = e.pickSlowHBA()
+	e.npvDrainCase() // a slow drainer behind one free domain's FI-A port-channel, picked last (npv.go)
 	e.pcMemberLoad()
 	e.versions(portOf)
 	e.netappVolumes()
+	e.netappHealthCases() // LUN volumes that fill, an overcommitted aggregate (netapp_health.go)
 	e.replication()
 	e.idleVolumes()
 	e.reclaimCases()
@@ -816,6 +832,7 @@ func Build(sc Scale) *Estate {
 	e.ontapInventory()
 	e.pmaxMasking()   // masking views, port and initiator groups (pmax_masking.go)
 	e.zoneMaskCases() // zoned vs masked health check cases (zonemask.go)
+	e.smartZones()    // smart zoning roles, fcalias names and their planted mistakes (smartzones.go)
 	e.emsCases()
 	e.fillMultipath()
 	e.Inputs.EMS = e.EMSEvents(time.Now())
@@ -823,12 +840,17 @@ func Build(sc Scale) *Estate {
 	e.finCase()
 	e.portNormCases() // ports off their hour-of-week normal (portnorms.go)
 	e.nvmeCases()     // NVMe/TCP to PowerMax and NVMe/FC to ONTAP (nvme.go)
-	e.dupFLOGICase()  // one vHBA WWPN on two domains' port-channels (pcdup.go)
+	e.dellGapCases()  // masking, SRDF modes, PowerFlex MDM/SDS/disk states (dellgaps.go)
+	e.vsphereFacts()
+	e.dupFLOGICase() // one vHBA WWPN on two domains' port-channels (pcdup.go)
 	for _, a := range e.Arrays {
 		t := float64(400+int(h32(a)%600)) * (1 << 40)
 		used := t * (0.45 + 0.45*frac(a+"u"))
 		e.SRPs = append(e.SRPs, SRPInfo{Array: a, Name: "SRP_1", Total: t, Used: used, Subscribed: used * (1.3 + frac(a+"s")), PerDay: t * 0.0008 * (0.2 + 2*frac(a+"g"))})
 	}
+	// The pmax-srp-full case's array (cases_arrays.go).
+	e.fillSRPs()
+
 	e.configs(time.Now()) // after the zones: the configs list them
 	e.Inputs.Sites = SiteRules()
 	return e

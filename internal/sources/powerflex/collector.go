@@ -219,6 +219,8 @@ type Inventory struct {
 	SDSs    []SDS    `json:"sdss,omitempty"`
 	// PDs: protection domains (best effort), for the SDS-down impact.
 	PDs []ProtectionDomain `json:"pds,omitempty"`
+	// MDM: the MDM cluster's state from the System object (nil = not read; mdm.go).
+	MDM *MDMCluster `json:"mdm,omitempty"`
 	// Problems: objects or values the gateway sent that SANset cannot read,
 	// one plain line each (left out or kept at the last known value). Logged
 	// by the collector and shown by the probe; not saved.
@@ -232,6 +234,9 @@ type Device struct {
 	SDSID  string `json:"sdsId"`
 	PoolID string `json:"storagePoolId"`
 	MaxKb  int64  `json:"maxCapacityInKb,omitempty"` // disk capacity (0 = not reported)
+	// ErrorState and State as the Device list sends them (NoError, Normal ...); "" = not sent.
+	ErrorState string `json:"errorState,omitempty"`
+	State      string `json:"deviceState,omitempty"`
 }
 
 // SDS is one PowerFlex storage server.
@@ -242,6 +247,10 @@ type SDS struct {
 	FaultSet string `json:"faultSetId,omitempty"`
 	State    string `json:"sdsState,omitempty"`           // Normal, RemovePending, ...
 	MDMConn  string `json:"mdmConnectionState,omitempty"` // Connected, Disconnected
+	// Maintenance: maintenanceState (NoMaintenance, SetMaintenanceInProgress,
+	// InMaintenance ...); Version: softwareVersionInfo. "" = not sent.
+	Maintenance string `json:"maintenanceState,omitempty"`
+	Version     string `json:"softwareVersionInfo,omitempty"`
 }
 
 // SDSStateBad says whether an SDS / 5.x storage node state is clearly bad.
@@ -355,6 +364,7 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 			Master struct {
 				VersionInfo string `json:"versionInfo"`
 			} `json:"master"`
+			wireMDM
 		} `json:"mdmCluster"`
 	}
 	if err := c.get(ctx, "/api/types/System/instances", &systems); err != nil {
@@ -369,6 +379,7 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 	s0 := systems[0]
 	inv.SystemID, inv.System, inv.Version = s0.ID, s0.Name, cmpOr(s0.Version, s0.MDMCluster.Master.VersionInfo)
 	inv.Gen2 = isGen2(s0.GenType, s0.MDMCluster.Master.VersionInfo, s0.Version)
+	inv.MDM = s0.MDMCluster.wireMDM.cluster(s0.MDMCluster.Master.VersionInfo) // same call, extra fields (mdm.go)
 	c.mu.Lock()
 	c.gen2 = inv.Gen2
 	c.mu.Unlock()
@@ -1019,6 +1030,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 			metrics.L("source", config.TypePowerFlex), metrics.L("instance", src.Name)),
 		metrics.NewSample("sanset_powerflex_volumes", float64(len(inv.Volumes)), now, base...),
 		metrics.NewSample("sanset_powerflex_sdcs", float64(len(inv.SDCs)), now, base...))
+	r.State = append(r.State, poolProvisioned(inv, now)...) // from the inventory's volumes, no call (mdm.go)
 	r.State = append(r.State, LimitSamples(inv, now)...)
 	return col.finish(r, t0, c0, errors.Join(errs...))
 }

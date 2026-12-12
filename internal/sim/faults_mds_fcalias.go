@@ -25,6 +25,7 @@ func (e *Estate) mdsFCAliasZoneset(body any) any {
 	var cp any
 	b, _ := json.Marshal(body)
 	_ = json.Unmarshal(b, &cp)
+	planted := false
 	for _, zs := range rows(cp, "zoneset_name") {
 		for _, z := range rows(zs, "zone_name") {
 			for _, m := range rows(z, "type") {
@@ -36,10 +37,26 @@ func (e *Estate) mdsFCAliasZoneset(body any) any {
 					delete(m, k)
 				}
 				m["type"], m["fcalias_name"], m["fcalias_vsan_id"] = "fcalias", fcaliasName(w), sv(z, "zone_vsan_id")
+				// Smart zoning roles (dev_type: check on site); one array
+				// port in the first zone is left without one (a planted mistake).
+				if role := simRole(w); role == "target" && !planted {
+					planted = true
+				} else {
+					m["dev_type"] = role
+				}
 			}
 		}
 	}
 	return cp
+}
+
+// simRole is a member's smart-zoning role: array ports (PowerMax 50:00:09:7x,
+// NetApp ..:00:a0:98:..) target, the rest init.
+func simRole(w string) string {
+	if strings.HasPrefix(w, "50:") || strings.Contains(w, ":00:a0:98:") {
+		return "target"
+	}
+	return "init"
 }
 
 // mdsFCAliasText prints "show fcalias" from the plain zoneset (ok false
@@ -62,5 +79,16 @@ func (e *Estate) mdsFCAliasText(cmd string, zoneset any) (string, bool) {
 			}
 		}
 	}
+	// Two planted mistakes: an fcalias no zone uses (its pWWN logs in
+	// nowhere) and an empty one.
+	vs := "10"
+	for _, zs := range rows(zoneset, "zoneset_name") {
+		for _, z := range rows(zs, "zone_name") {
+			vs = sv(z, "zone_vsan_id")
+			break
+		}
+		break
+	}
+	fmt.Fprintf(&b, "fcalias name FA_LEFTOVER vsan %s\n  pwwn 21:00:00:24:ff:99:99:99\n\nfcalias name FA_EMPTY vsan %s\n\n", vs, vs)
 	return b.String(), true
 }

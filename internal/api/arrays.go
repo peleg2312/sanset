@@ -134,6 +134,8 @@ type ArrayPage struct {
 	// PowerFlex system both "dc1-01", the same name at two sites), this one included.
 	// Empty when the name is unique.
 	Same []ArrayRef `json:",omitempty"`
+	// NetApp: disks, aggregate and RAID state, HA pairs and LUN volumes that fill (netapp_ha.go).
+	NetApp *NAArrayHealth `json:",omitempty"`
 }
 
 // ArrayRef names one array unambiguously: platform, name and site.
@@ -757,6 +759,9 @@ func (s *Server) array(w http.ResponseWriter, r *http.Request) {
 	}
 	if row.Platform == topology.PlatPowerMax {
 		pg.MaskingViews = arrayMaskingViews(ctx, t, row.Name)
+	}
+	if row.Platform == topology.PlatONTAP {
+		pg.NetApp = s.naArrayHealth(ctx, row.Name)
 	}
 	writeJSON(w, pg)
 }

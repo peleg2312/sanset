@@ -5,7 +5,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { createColumnHelper, type ColumnDef } from "@tanstack/react-table";
 import { slowListFilteredQ, slowListPath, slowListQ } from "../queries";
-import { api, arrayLabel, enc, fmtTime, ms, num, platformName, platformOf, qs, ratio, shortNAA, slowCount, type Estate, type HostRow, type Summary, type VMRow } from "../api";
+import { api, arrayLabel, enc, fmtTime, ms, num, platformName, platformOf, qs, ratio, shortNAA, slowCount, type Estate, type HostESXi, type HostRow, type Summary, type VMRow } from "../api";
 import { objLink } from "../api";
 import { PagedTable, rowStat, useFillTop, useWide } from "../components/PagedTable";
 import { FilterInput } from "../components/FilterInput";
@@ -83,6 +83,18 @@ const vmCols = (wide: boolean, aria: boolean, fabric: boolean) => {
 type HostPaths = { State: "ok" | "one" | "none" | "degraded" | "unknown"; LoggedIn: number; Up: number; Fabrics: string[] };
 type HostListRow = HostRow & { Paths?: HostPaths };
 
+/** The Hosts list's ESXi cell: release, build, and a LUN or path maximum note. */
+function esxiCell(x?: HostESXi | null) {
+  if (!x || !x.Release) return <span className="muted" title="The ESXi version is not in this vCenter's export">not read</span>;
+  const lim = `${num(x.LUNs)} of ${num(x.MaxLUNs)} LUNs, ${x.Paths == null ? "paths not read" : `${num(x.Paths)} of ${num(x.MaxPaths)} paths`}`;
+  return (
+    <span title={x.Build ? `${x.Release} build ${x.Build}` : x.Version}>
+      {x.Release}
+      {x.State !== "ok" ? <span className={`sub ${x.State === "over" ? "crit" : "warn"}`} title={lim}>{x.State === "over" ? "over the maximum" : "near the maximum"}</span> : x.Build && <span className="sub">build {x.Build}</span>}
+    </span>
+  );
+}
+
 /** One short word for a host's storage paths, with the plain-word reason in title=. Same rules as the host page. */
 function hostPathsCell(r: HostListRow) {
   const p = r.Paths;
@@ -117,6 +129,7 @@ const hostColumns = [
   hostCol.accessor("FI", { header: "Fabric interconnect", size: 170, meta: { title: "The UCS fabric interconnect pair the host's HBAs go through" }, cell: (c) => c.getValue() ? <span title="The UCS fabric interconnect pair the host's HBAs go through">{c.getValue()}</span> : <span className="muted">none</span> }),
   hostCol.accessor("HBAs", { header: "HBAs", size: 70, meta: { num: true, title: "Fibre Channel cards (host bus adapters): one per fabric is the minimum. Which are up: the Paths column" } }),
   hostCol.accessor("LUNs", { header: "LUNs seen", size: 100, meta: { num: true, title: "LUNs masked to the host: all it can reach. The host page says how many its VMs use" }, cell: (c) => num(c.getValue() as number) }),
+  hostCol.display({ id: "esxi", header: "ESXi", size: 130, meta: { title: "ESXi release and build (from the vCenter export), and whether the host is near its LUN or path maximum" }, cell: (c) => esxiCell(c.row.original.ESXi) }),
   hostCol.accessor("VMs", { header: "VMs", size: 80, meta: { num: true }, cell: (c) => num(c.getValue() as number) }),
 ] as ColumnDef<HostListRow, unknown>[];
 

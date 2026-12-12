@@ -230,8 +230,14 @@ func (m *Metrics) queryRaw(q string, start, end float64, step time.Duration) []m
 	if rolloutQuery(q) {
 		return out
 	}
+	if ser, ok := m.naHealthSeries(q, start, end, step); ok {
+		return ser // NetApp disks, aggregate and RAID state, takeover load, volumes that fill (netapp_health.go)
+	}
 	if ser, ok := m.takeoverSeries(q, start, end, step); ok {
 		return ser // an unplanned ONTAP takeover (defchange.go)
+	}
+	if ser, ok := m.arraysSeries(q, start, end, step); ok {
+		return ser // the diagnosis' HA state read (cases_arrays.go)
 	}
 	name := reName.FindString(q)
 	if name == "" {
@@ -534,6 +540,12 @@ func (m *Metrics) series(name, q string) []gen {
 			out = append(out, gen{labels: map[string]string{"vm": v.Name, "vc": v.VC, "instance": m.sourceOf(v.VC)}, f: func(t float64) float64 { return f(v, t) }})
 		}
 		return out
+	}
+	if g, ok := m.vmConfSeries(name, q); ok { // VM configuration from vCenter (cases_vmconf.go)
+		return g
+	}
+	if g, ok := m.dellGapSeries(name, q); ok { // alerts, SRP efficiency, PowerFlex provisioned, SL compliance (dellgaps.go)
+		return g
 	}
 	if g, ok := m.ontapDeepSeries(name, q); ok { // inside the ONTAP node (cases_ontap_deep.go)
 		return g
@@ -857,6 +869,9 @@ func (m *Metrics) series(name, q string) []gen {
 				case "sanset_mds_port_credit_loss_total":
 					return p.CreditLoss / 86400
 				case "sanset_mds_port_timeout_discards_total":
+					if p.Discards > 0 {
+						return p.Discards * m.ramp(t) / 3600
+					}
 					if tw >= 0.1 {
 						return 0.004
 					}
@@ -995,6 +1010,10 @@ func (m *Metrics) series(name, q string) []gen {
 		}
 		for i, k := range keys {
 			u, total := used[k], used[k]*(1.4+0.4*frac(k.aggr+k.cluster))
+			if f := e.arrAggrFullOf(k.cluster, k.aggr); f > 0 { // the full aggregate case (cases_arrays.go)
+				total = u / f
+			}
+			u, total = naAggrSpaceDemo(k.cluster, k.aggr, u, total) // the overcommitted aggregate (netapp_health.go)
 			perDay := 0.001 * total
 			if i == 0 {
 				perDay = 0.01 * total
@@ -1204,6 +1223,9 @@ func (m *Metrics) flowLatency(f FlowInfo, t float64) (arr, fabric float64) {
 	}
 	if t >= 0 {
 		fabric += f.PathMs // the degraded path: steady, not in its 7-day normal
+	}
+	if pf, ok := m.E.PathFault[f.Init+"|"+f.Tgt]; ok && t >= 0 {
+		fabric += pf.FabricMs * m.ramp(t) // a fabric path case (cases_hostfab.go)
 	}
 	return arr, fabric
 }

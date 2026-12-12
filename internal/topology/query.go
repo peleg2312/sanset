@@ -414,6 +414,9 @@ type HostPaths struct {
 type HostListRow struct {
 	HostRow
 	Paths HostPaths
+	// ESXi: release, build and config-max state (vsphere.go); nil = not read.
+	// Filled by the API (HostReleases), not by the list query.
+	ESXi *HostESXi
 }
 
 // hostPathsCTE computes every host's path health in one pass over hbas
@@ -534,6 +537,9 @@ type HostDetail struct {
 	// Arrays: the PowerMax arrays, NetApp clusters and PowerFlex systems
 	// behind the LUNs this host sees, most LUNs first.
 	Arrays []HostArray
+	// ESXi: release, build, and LUN and path counts against the ESXi
+	// configuration maximum (vsphere.go); nil = not read.
+	ESXi *HostESXi
 	// Degraded: the host already runs with a path down (degraded.go); nil when not, or not known.
 	Degraded *HostDegraded `json:",omitempty"`
 }

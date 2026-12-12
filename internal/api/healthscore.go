@@ -92,6 +92,9 @@ type HealthCategory struct {
 	Name   string
 	Score  int
 	Issues int
+	// NotRead: nothing of this category is read for the object (components
+	// of an array whose alerts SANset cannot read): not a clean 100.
+	NotRead bool `json:",omitempty"`
 }
 
 // HealthScore is one object's score.
@@ -224,6 +227,8 @@ type healthInputs struct {
 	capr     *capacityResp
 	neigh    *neighboursResp
 	napress  *naPressureResp // NetApp headroom and consistency points (netapp_pressure.go)
+	nabox    *naBox          // NetApp disks, aggregate and RAID state, takeover (netapp_box.go)
+	navol    *naVolFill      // NetApp LUN volumes that fill (netapp_volfill.go)
 	repl     *replSet
 	cong     *congestionResp
 	opt      *opticsResp
@@ -231,6 +236,7 @@ type healthInputs struct {
 	fab      *FabricHealth
 	fresh    *freshnessResp
 	notes    map[string][]string // kind -> what could not be read
+	dell     *dellHealthIn       // PowerMax alerts, PowerFlex MDM/SDS/disk states (dell_alerts.go)
 }
 
 type healthSet struct {
@@ -398,6 +404,8 @@ func buildHealth(in healthInputs) *healthSet {
 
 	// NetApp: nodes and aggregates past their optimal point, CP trouble (netapp_pressure.go).
 	naPressureDeductions(in.napress, add)
+	naBoxDeductions(in.nabox, add)
+	naVolDeductions(in.navol, add)
 
 	// Arrays: pools filling up (Capacity's trend line).
 	if in.capr != nil {
@@ -711,6 +719,8 @@ func buildHealth(in healthInputs) *healthSet {
 		}
 	}
 
+	dellDeductions(in, add) // PowerMax alerts, PowerFlex MDM, SDS maintenance, disk errors (dell_alerts.go)
+
 	// Stale data and unread inputs: uncertain, never lower.
 	stale := map[string]string{} // type/name -> note
 	var aria []string            // notes for every host
@@ -765,11 +775,15 @@ func buildHealth(in healthInputs) *healthSet {
 			}
 		}
 		notes = append(notes, in.notes[o.Kind]...)
+		if o.Kind == hkNetApp && in.nabox != nil {
+			notes = append(notes, naBoxNotes(in.nabox, o.Name)...)
+		}
 		if len(notes) > 0 {
 			o.Uncertain, o.Note = true, strings.Join(notes, "; ")
 		}
 		sort.SliceStable(o.Deductions, func(i, j int) bool { return o.Deductions[i].Points > o.Deductions[j].Points })
 		o.Score, o.Categories, o.Color, o.Worst = scoreObject(o.Deductions)
+		dellNotRead(in, o)
 		o.Issues = len(o.Deductions)
 		o.Top = topIssue(o.Deductions, o.Worst)
 		set.all = append(set.all, o)
@@ -875,6 +889,7 @@ func (s *Server) loadHealth(ctx context.Context, t *topology.Snapshot) (*healthS
 			note("fabric ports", err, hkSwitch, hkHost)
 		},
 	}
+	loads = append(loads, func() { in.dell = s.loadDellHealth(ctx, t) })
 	if s.Metrics == nil {
 		for _, k := range healthKinds {
 			in.notes[k.Kind] = append(in.notes[k.Kind], "metrics store not configured: only the topology's findings count")
@@ -921,6 +936,13 @@ func (s *Server) loadHealth(ctx context.Context, t *topology.Snapshot) (*healthS
 					return s.loadNAPressure(ctx, t)
 				})
 				note("NetApp headroom and consistency points", err, hkNetApp)
+			},
+			func() {
+				in.nabox = s.naBox(ctx)
+				if in.nabox == nil {
+					note("NetApp disks, aggregate and RAID state", errors.New("no answer"), hkNetApp)
+				}
+				in.navol = s.naVolFillFor(t)
 			},
 			func() {
 				var err error

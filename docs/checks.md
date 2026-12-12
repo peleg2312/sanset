@@ -26,6 +26,12 @@ Page: **Health checks** (`/checks`). API: `GET /api/checks?area=`,
 | masked_one_fabric | warning | masked devices zoned on one fabric only: the other fabric's HBA is masked but has no zone to their ports |
 | zoned_not_masked | note | host HBAs on a fabric zoned to an array whose masking holds none of them: leftover zone, or HBA missing from the initiator group |
 | zone_multi_initiator | note | zone with more than one host HBA (not single-initiator) |
+| zone_smart_no_role | warning | smart zoning on for the VSAN, roles used in it, but a member of the zone has no role: it acts as both (hosts zoned to each other). Not run until smart zoning per VSAN is read (show zone status or the running-config copy). zone_multi_initiator skips VSANs with smart zoning on |
+| zone_smart_role_wrong | warning | smart-zoning role does not match the device: a host HBA tagged target, or an array port tagged init |
+| zone_smart_off | warning | smart zoning off on a VSAN whose zones give roles (ignored) or hold several host HBAs |
+| fcalias_unused | note | fcalias in the fcalias database that no active zone uses (only on fabrics whose zoneset names its fcalias members) |
+| fcalias_dead_member | warning | fcalias pWWN with no FLOGI/FDISC on any polled switch (not run while a configured switch is unread) |
+| fcalias_empty | note | fcalias with no member |
 | zone_no_target | warning | zone with one member, or only initiators (ESXi HBAs, UCS vHBAs, PowerMax initiator group members) |
 | zone_member_offline | warning | zone member logged in nowhere |
 | array_port_fan_in | note | array port zoned with more than 64 host HBAs |
@@ -43,8 +49,25 @@ Page: **Health checks** (`/checks`). API: `GET /api/checks?area=`,
 | hba_mixed_ucs | note | UCS domain whose servers run more than one HBA driver or firmware for the same VIC model ([interop.md](interop.md); "no data" without HBA details) |
 | hba_mixed_cluster | warning | compute cluster whose hosts run more than one HBA driver or firmware for the same HBA model ([multipath.md](multipath.md); "no data" when the kuparashit export has no HBA details) |
 | pflex_unmapped_in_use | warning | PowerFlex volume ESXi uses (datastore, RDM, or hosts see it) that PowerFlex maps to no SDC (needs PowerFlex) |
+| pmax_pg_one_director | warning | PowerMax port group whose ports all sit on one front-end director: a director reboot drops every path of its views (needs masking read; [powermax-alerts.md](powermax-alerts.md)) |
+| pmax_pg_one_fabric | warning | PowerMax port group whose ports all log in to one fabric (needs masking read and the switches) |
+| pmax_ig_clusters | warning | PowerMax initiator group holding WWPNs of hosts in different ESXi clusters |
+| pmax_host_split_igs | warning | one ESXi host whose WWPNs sit in several initiator groups on one array |
+| pmax_sg_several_pgs | note | storage group in several masking views with different port groups |
+| pmax_sg_mixed_srdf | warning | storage group with SRDF groups in different modes (Synchronous and Asynchronous) |
+| pflex_pd_no_fault_sets | note | PowerFlex protection domain with 3+ SDSs and no fault sets |
+| pflex_spare_below_sds | critical | PowerFlex pool whose spare is below the raw capacity of its largest SDS: losing that SDS leaves data with one copy |
+| pflex_mixed_versions | note | PowerFlex system whose SDCs or MDMs run more than one version |
 | source_field_drift | critical | a source's answers dropped or retyped a field SANset reads (read from the collector's sampled answers, not the topology; docs/drift.md) |
+| ontap_lif_not_home | warning | NetApp FC LIF not on its home node or port (from `fc_lif_labels`; not checked without the current node) |
+| ontap_lunmap_not_owner | critical | NetApp LUN map whose reporting nodes leave out the node that holds the LUN's volume (ALUA has no optimized path after a move; needs `reporting_nodes`) |
+| ontap_lun_volume_full | critical | NetApp volume holding LUNs 90% used with no autosize room, or full within 7 days (API-side, docs/netapp-health.md) |
 | mds_port_monitor | warning | MDS switch and port type with a critical or warning port-monitor audit finding: no policy, a slow-drain counter missing or ×2 looser, portguard errordisable, slowport-monitor off (read from the config backups; [port-monitor.md](port-monitor.md)) |
+| na_ha_no_takeover | critical | NetApp node its HA partner cannot take over (HA interconnect down, NVRAM log not synchronized, failover off): if it fails, its LUNs go offline. Read from Harvest's Health template (`health_ha_alerts{takeover_possible="false"}`, in the same VictoriaMetrics as the other Harvest series; SANset's own Harvest config does not poll Health, a site's stock Harvest does); nothing found without it (internal/api/hacheck.go) |
+| ds_full, ds_filling | critical, warning | datastore used (as vSphere sees it: capacity minus free) at or over 95% / 85% (`collector.vsphere.*`; "not read" without a vCenter source; [vsphere-facts.md](vsphere-facts.md)) |
+| ds_overcommit | warning | thin overcommit: provisioned (capacity − free + uncommitted) over 150% of capacity |
+| esx_config_max_over, esx_config_max_near | critical, warning | ESXi host over / at 85% of its LUN (1,024) or path (4,096) maximum; 8.0 U3 and 9.0 values check on site |
+| ds_vmfs5, ds_unmap_off | warning | VMFS 5 datastore (no automatic UNMAP, gone in vSphere 9); automatic UNMAP priority none |
 
 Two owners is data corruption: neither side knows the other. A Released PV
 counts too (a Delete policy would remove the volume under the other owner).

@@ -72,6 +72,8 @@ export type CongestedPort = {
   TxWaitPct: number; RxWaitPct: number; Util: number; CreditLoss: number; Discards: number; TxWaitPeak: number;
   /** The array and its front-end port on an array link. */
   Array?: string; ArrayPort?: string;
+  /** On a UCS FI uplink (NPV): "likely slow drainer: esx-.. vHBA .. (why)", or why it is not known. */
+  Drainer?: string;
 };
 export type CongestionResp = { Ports: CongestedPort[]; Culprits: number; Victims: number; Spreading: number; RxWait: boolean; TxWaitWarn: number; UtilWarn: number; UtilBad: number; Errors: string[] | null; At: string;
   /** Switches with load but no TxWait readings (NX-OS 8.2): slow drain not measured there. */
@@ -90,6 +92,8 @@ export type SlowDrainOffender = {
   Array?: string; ArrayPort?: string; Windows: number; Days: number; CreditLoss: number; VMsOnSwitch: number; Score: number;
   SendsFPIN: SDVerdict; DIRL: SDVerdict; Portguard: SDVerdict; HostFPIN: SDVerdict; HostFPINWhy?: string; HostFPINLink?: string;
   Coverage: "protected" | "portguard" | "unprotected" | "unknown"; How: string; Shared?: boolean;
+  /** Behind a UCS FI uplink: the vHBA SAN Analytics points at as the slow drainer, or why it is not known. */
+  Drainer?: string;
 };
 export type SlowDrainRule = { Side: string; What: string; From: string; Verdict: string; Note: string; Link: string };
 export type SlowDrainFabric = { Fabric: string; Switches: number; WithDIRL: number; WithFPIN: number; WithPortguard: number; NoRelease: number; NoCopy: number; Offenders: number; Unprotected: number };
@@ -173,18 +177,20 @@ export type PortOffResp = {
   Unread?: string[] | null; Errors?: string[] | null; Anchor: string; At: string;
 };
 // Zones browser and end devices (/api/fabric/zones, /api/fabric/devices; docs/fabric-pages.md). Read-only.
-export type ZoneFlag = "member_offline" | "no_target" | "no_initiator" | "single_member" | "multi_initiator" | "unresolved";
-export type ZoneRow = { Fabric: string; Site: string; VSAN: number; Zoneset: string; Name: string; Members: number; Initiators: number; Targets: number; LoggedIn: number; Unresolved: number; Flags: ZoneFlag[] };
+export type ZoneFlag = "member_offline" | "no_target" | "no_initiator" | "single_member" | "multi_initiator" | "unresolved" | "no_role" | "wrong_role" | "roles_ignored";
+export type ZoneRow = { Fabric: string; Site: string; VSAN: number; Zoneset: string; Name: string; Members: number; Initiators: number; Targets: number; LoggedIn: number; Unresolved: number; Flags: ZoneFlag[];
+  /** Smart zoning on the zone's VSAN: "on", "off", "" not read. FCAliases: fcalias names its members were given by. */
+  Smart: "on" | "off" | ""; FCAliases: string[] | null; WithRole: number; NoRole: number; WrongRole: number };
 export type Zoneset = { Fabric: string; Site: string; VSAN: number; Name: string; Zones: number; Read: string };
 export type ZonesSummary = { Zones: number; Flags: Record<string, number>; Fabrics: Record<string, number>; VSANs: Record<string, number>; Zonesets: Zoneset[]; RefsKnown: boolean };
 export type ZonesResp = { Rows: ZoneRow[]; Total: number; Summary: ZonesSummary };
 /** What a WWPN is: ESXi host HBA, UCS vHBA, PowerMax or NetApp port, FI uplink, or unknown. */
 export type DevWho = { Kind: "host" | "storage" | "fi" | "unknown"; Initiator: boolean; VC?: string; Host?: string; HBA?: string; Server?: string; Platform?: string; Array?: string; ArrayPort?: string; FI?: string; FIPort?: string; Text: string };
 export type DevLogin = { Switch: string; Fabric: string; Site: string; Port: string; VSAN: number; FCID: string; Speed: string };
-export type ZoneMember = DevWho & { Given: "pwwn" | "fwwn" | "fcid" | "interface" | "device-alias"; GivenAs: string; Alias: string; WWPN: string; Logins: DevLogin[] | null; Zones: number };
+export type ZoneMember = DevWho & { Role: "" | "init" | "target" | "both"; FCAlias: string; Given: "pwwn" | "fwwn" | "fcid" | "interface" | "device-alias"; GivenAs: string; Alias: string; WWPN: string; Logins: DevLogin[] | null; Zones: number };
 export type SharedZone = { Fabric: string; Site: string; VSAN: number; Name: string; Shared: number; Members: number };
 export type ZoneDetail = ZoneRow & { List: ZoneMember[]; Shared: SharedZone[]; SharedTotal: number; RefsKnown: boolean };
-export type EndDevice = DevLogin & DevWho & { WWPN: string; Alias: string; Zones: number };
+export type EndDevice = DevLogin & DevWho & { WWPN: string; Alias: string; FCAlias: string; Zones: number };
 export type DevicesSummary = { Devices: number; Kinds: Record<string, number>; Fabrics: Record<string, number>; NotZoned: number; /** FI uplinks in no zone (normal), apart from NotZoned. */ NotZonedFI?: number; Switches: string[] };
 export type DevicesResp = { Rows: EndDevice[]; Total: number; Summary: DevicesSummary };
 // Fabric map, switch hardware and inventory (/api/fabric/map, /api/fabric/{switch}/hardware, /api/fabric/inventory; docs/fabric-map.md).

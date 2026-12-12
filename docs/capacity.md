@@ -8,6 +8,8 @@ One row per pool, read from VictoriaMetrics through vmauth:
 | PowerMax SRP | `sanset_powermax_srp_used_bytes` | `sanset_powermax_srp_capacity_bytes` | `sanset_powermax_srp_subscribed_bytes` | Unisphere collector, hourly with the inventory |
 | PowerFlex storage pool | `sanset_powerflex_pool_used_bytes` | `sanset_powerflex_pool_capacity_bytes` | not shown | PowerFlex collector |
 | ONTAP aggregate | `aggr_space_used` | `aggr_space_total` | not shown | Harvest (Rest collector, Aggregate object) |
+| ONTAP aggregate (subscribed) | | | sum of `volume_size` per aggregate, overcommit %, thick volumes, data reduction in `Thin` (docs/netapp-health.md) | Harvest or direct ONTAP REST |
+| VAST cluster (subscribed) | | | sum of `sanset_vast_volume_size_bytes`, `sanset_vast_data_reduction_ratio` | VAST collector |
 
 - The API reads the daily high (`max_over_time(...[1d])`, one point a day) over the window, fits a least-squares line
   and divides free space by the slope. The band is the slope's 95% interval. Fewer than 7 days or no growth: no date.
@@ -34,6 +36,7 @@ One row per pool, read from VictoriaMetrics through vmauth:
 - A platform the topology knows but with no pool metrics is not hidden: the page says "NetApp: no data from
   Harvest (aggr_space_used)" (`NoData` in the answer). Usual cause: Harvest's Aggregate template is off.
 - Front-end director headroom (and ports, ONTAP nodes, PowerFlex pools): the Performance headroom tab, docs/headroom.md.
+- Capacity search kinds `volume` (NetApp volumes holding LUNs that fill) and `quota` (VAST quotas at 85%+ of the hard limit): docs/netapp-health.md.
 
 ## Overview and search (`/capacity`, `GET /api/capacity/find`, `GET /api/capacity/overview`)
 The first tab. Totals (used, free, pools full soon, pools 90%+ used), **Filling soon** (pools that fill within the
@@ -46,18 +49,19 @@ capacity object, filtered, sorted and paged on the server (internal/api/capfind.
 | Pool (SRP, aggregate, PowerFlex pool) | usable | used | free, days until full at the trend |
 | Storage group | given (LUN sizes) | written (PowerMax) | 30-day growth |
 | Owner | given | written | 30-day growth |
-| Datastore | its size (kuparashit) | written on the array for its LUN (PowerMax, PowerFlex, NetApp `lun_size_used`) | none: vSphere free space is not in the export |
-| Datastore cluster | sum of its datastores | sum of written | none |
+| Datastore | its size | with a vCenter source: capacity minus vSphere's free space (`UsedBy` "vsphere"), the array's written number beside it (`ArrayUsed`), `Provisioned` and `Overcommit`; else written on the array for its LUN (PowerMax, PowerFlex, NetApp `lun_size_used`) | vSphere free; "–" (not read) without a vCenter source ([vsphere-facts.md](vsphere-facts.md)) |
+| Datastore cluster | sum of its datastores | vSphere's when every member has it, else sum of written | sum of vSphere free when every member has it |
 
 `find` takes `q` (every word must be in the name, array, vCenter, parent or NAA), `kind` (comma list),
 `platform`, `array`, `vc`, `parent` (datastore cluster, or a group's owner), `status` (`soon` with `warn`, `full`
-= 90%+, `growing`, `shrinking`), `window` (trend 30d/90d/180d), `sort` (`days` default, `pct`, `used`, `free`, `size`,
-`growth`, `holds`, `name`, `array`, `kind`; `-` reverses) and `offset`/`limit`. A search with no sort ranks exact and
+= 90%+, `growing`, `shrinking`, `overcommit` = datastores provisioned past `collector.vsphere.overcommit_pct`), `window` (trend 30d/90d/180d), `sort` (`days` default, `pct`, `used`, `free`, `size`,
+`growth`, `holds`, `name`, `array`, `kind`, `overcommit`; `-` reverses) and `offset`/`limit`. A search with no sort ranks exact and
 prefix name matches first. `Kinds` counts the matches per kind before the kind filter. The rows are built once a
 minute per window and snapshot; at full scale (13k rows) a page answers in 5 to 30 ms.
 
 Drill-down: array narrows the list to that array; pool opens its forecast (Pools tab); PowerMax group opens its LUNs;
-owner opens its groups; datastore opens its LUN; datastore cluster narrows the list to its datastores.
+owner opens its groups; datastore opens its datastore page (used, free, provisioned, VMFS, UNMAP); datastore cluster
+narrows the list to its datastores (the datastore page's breadcrumb links there too).
 
 ## By owner and by storage group (`/capacity?view=owners|groups`)
 `GET /api/capacity/summary`, `GET /api/capacity/owners?q=&sort=&offset=&limit=`,
@@ -157,3 +161,26 @@ For every ONTAP volume that holds LUNs (volumes without LUNs are skipped), the s
 - Rules from NetApp: keep a LUN 5-10% smaller than its volume (KB "recommended volume size relative to LUN size");
   snapshot reserve and fractional reserve per "Recommended volume and file or LUN configuration combinations".
 - 9 instant queries per answer, LUNs summed in Go; cached 1 minute. SANset changes nothing.
+
+## In Dell terms (array page Capacity tab, Capacity page; `GET /api/dell/capacity?array=`)
+
+No new call. Per PowerMax SRP and PowerFlex storage pool, and one total row per array or system:
+
+| Column | PowerMax SRP | PowerFlex pool |
+|---|---|---|
+| Usable, used, free | `sanset_powermax_srp_capacity_bytes`, `_used_bytes` | `sanset_powerflex_pool_capacity_bytes`, `_used_bytes` |
+| Allocated | `sanset_powermax_srp_allocated_bytes` (written by hosts) | provisioned by volumes |
+| Subscribed, overcommit % | `sanset_powermax_srp_subscribed_bytes` / usable | `sanset_powerflex_pool_subscribed_bytes` (sum of volume sizes from the hourly inventory, snapshots left out; also `_thin_provisioned_bytes`, `_thick_provisioned_bytes`) |
+| DRR, overall efficiency | `sanset_powermax_srp_drr`, `_efficiency_ratio` | not read |
+| Effective used % | `sanset_powermax_srp_effective_used_percent` | not read |
+| Snapshot space | `sanset_powermax_srp_snapshot_used_bytes`, `_snapshot_total_bytes` | not read (would need new pool statistics properties) |
+
+The SRP values come from the SRP read SANset already makes (`sloprovisioning/symmetrix/{id}/srp/{srp}`,
+hourly), block `srp_efficiency` / `srp_capacity` or top level. Key names differ by release, so several
+spellings are tried (`data_reduction_ratio_to_one`, `overall_efficiency_ratio_to_one`, `subscribed_allocated_tb`,
+`snapshot_modified_tb`, `total_snapshot_allocated_cap_gb`, `effective_used_capacity_percent`, ratios as `2.4:1` too).
+Check on site with `sanset probe`. Anything not sent is **not read** (null in JSON), never 0. The total's DRR is
+weighted by used space.
+
+Also fixed in this round: `Subscribed` is null (not 0) for platforms where it is not read (ONTAP), and
+a forecast over 10 years (a pool barely growing) is no date ("not growing"), not "full in 36502036084578 days".

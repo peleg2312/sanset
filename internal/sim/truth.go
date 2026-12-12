@@ -167,6 +167,9 @@ func (e *Estate) PlantedCauses() map[string]Planted {
 		hostAlso[e.Hosts[0].Name] = append(hostAlso[e.Hosts[0].Name], "host-queue-full")
 		hostAlso[e.Hosts[1].Name] = append(hostAlso[e.Hosts[1].Name], "path-dead-events")
 	}
+	for _, p := range e.esxLogPlants() { // ESXi log faults (faults_esxlog.go)
+		hostAlso[p.host] = append(hostAlso[p.host], p.fault)
+	}
 	if hk, ok := e.MPBadHosts()["mp_not_rr"]; ok {
 		_, h, _ := strings.Cut(hk, "/")
 		hostAlso[h] = append(hostAlso[h], "host-psp-not-rr")

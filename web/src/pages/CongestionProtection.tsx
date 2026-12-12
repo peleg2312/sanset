@@ -128,7 +128,7 @@ export function CongestionProtection() {
                 {d.Offenders.map((o) => (
                   <tr key={`${o.Switch}/${o.Port}`} title={o.How}>
                     <td className="mono"><Link to={`/fabric/${enc(o.Switch)}?port=${enc(o.Port)}`}>{o.Switch} {o.Port}</Link> <span className={o.Fabric === "B" ? "lane-b" : "lane-a"}>{o.Fabric}</span></td>
-                    <td className="cg-to" title={o.Attached}><Attached o={o} /></td>
+                    <td className="cg-to" title={o.Drainer ? `${o.Attached}: ${o.Drainer}` : o.Attached}><Attached o={o} />{o.Drainer && <span className={`sub${o.Drainer.startsWith("likely") ? " crit" : ""}`}>{o.Drainer}</span>}</td>
                     <td><span className={`tag ${covCls[o.Coverage]}`} title={`${covWhy[o.Coverage]}. ${o.How}`}>{covText[o.Coverage]}</span></td>
                     <td className="r">{num(o.Windows)}</td>
                     <td className="r">{num(o.Days)}</td>

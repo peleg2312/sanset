@@ -1196,6 +1196,7 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 		}
 		in.MinQueueDepth = c.cfg.Collector.MinQueueDepth
 		in.PortMonitor = c.cfg.Collector.PortMonitor
+		in.VSphere = topology.VSphereLimitsFrom(c.cfg.Collector.VSphere)
 		expectSources(&in, allSrcs)
 		key := in.Key()
 		for _, e := range ex {

@@ -198,6 +198,16 @@ type Zone struct {
 	// FCIDs is what inventories saved before Refs carried (fcid members
 	// only); still read, no longer written.
 	FCIDs []string `json:"fcids,omitempty"`
+	// Roles: the smart-zoning role of each pWWN member that has one
+	// ("init", "target" or "both"; zones_smart.go). A member with no entry
+	// was given no role. RolesRead: parsed by a release that keeps roles
+	// (false in inventories saved before: roles not known).
+	Roles     map[string]string `json:"roles,omitempty"`
+	RolesRead bool              `json:"roles_read,omitempty"`
+	// FCAliases: the fcalias members of the zone, name -> its pWWNs (from the
+	// zoneset's own expansion, or "show fcalias"). An fcalias whose pWWNs
+	// are not known has an empty list.
+	FCAliases map[string][]string `json:"fcaliases,omitempty"`
 }
 
 // MemberRef is a zone member given by something other than its pWWN.
@@ -218,6 +228,11 @@ type MemberRef struct {
 	// FCAlias: an fcalias member whose own members the zoneset did not
 	// list; the collector resolves it from "show fcalias" (ResolveFCAliases).
 	FCAlias string `json:"fcalias,omitempty"`
+	// Role: the member's smart-zoning role (init, target, both), "" when none.
+	Role string `json:"role,omitempty"`
+	// InFCAlias: the fcalias this member was listed under (a device-alias,
+	// fcid or interface inside an fcalias).
+	InFCAlias string `json:"in_fcalias,omitempty"`
 }
 
 // isZone: a zone row. Assumed layouts name it in zone_name; Cisco's MDS
@@ -320,10 +335,14 @@ func ParseZones(body any) []Zone {
 		z.Zoneset = str(first(nil, ctx, "zoneset_name", "zonesetname", "zoneset", "zs_name", "name"))
 		z.VSAN = intOf(first(o, ctx, "zone_vsan_id", "zoneset_vsan_id", "vsan_id", "vsan"))
 		seen := map[string]bool{}
-		walk(o, nil, func(m, _ map[string]any) {
+		z.RolesRead = true
+		walk(o, nil, func(m, ctx map[string]any) {
 			if isZone(m) {
 				return // the zone object itself: members are nested
 			}
+			// The fcalias a nested row belongs to, and the smart-zoning role
+			// (the member's own, else its fcalias row's).
+			fca, role := jsonFCAliasRole(m, ctx)
 			if m = memberRow(m); m == nil {
 				return // an fcalias row: its members are read on their own rows
 			}
@@ -341,6 +360,10 @@ func ParseZones(body any) []Zone {
 				} else {
 					ref.Domain = domainID(first(m, nil, "domain_id", "domain", "intf_domain_id", "domainid"))
 				}
+				ref.Role = role
+				if typ != "fcalias" {
+					ref.InFCAlias = fca
+				}
 				z.Unresolved++
 				z.Refs = append(z.Refs, ref)
 				return
@@ -357,16 +380,22 @@ func ParseZones(body any) []Zone {
 						seen[w] = true
 						z.Members = append(z.Members, w)
 					}
+					z.addRole(w, role)
+					z.addFCAlias(fca, w)
 					found = true
 				}
 			}
 			if !found && (m["type"] != nil || m["dev_alias"] != nil || m["fcid"] != nil) {
-				ref := MemberRef{FCID: fcidAny(first(m, nil, "fcid", "online_fcid"))}
+				ref := MemberRef{FCID: fcidAny(first(m, nil, "fcid", "online_fcid")), Role: role}
 				if typ == "device-alias" || (typ == "" && m["dev_alias"] != nil) {
 					ref.Alias = str(m["dev_alias"])
 				}
 				if typ == "fcalias" {
 					ref.FCAlias = str(first(m, nil, "fcalias_name", "name", "alias"))
+					z.addFCAlias(ref.FCAlias, "")
+				} else {
+					ref.InFCAlias = fca
+					z.addFCAlias(fca, "")
 				}
 				z.Unresolved++
 				z.Refs = append(z.Refs, ref)
@@ -820,18 +849,19 @@ func ParseZonesText(text string) []Zone {
 	}
 	seen := map[string]bool{}
 	pending := -1 // index in z.Refs of an fcalias line not followed by its members yet
+	fca, fcaRole, fcaIndent := "", "", 0
 	for _, ln := range strings.Split(strings.ReplaceAll(text, "\r", ""), "\n") {
 		if m := zsetLine.FindStringSubmatch(ln); m != nil {
-			pending = -1
+			pending, fca = -1, ""
 			done()
 			zoneset = m[1]
 			continue
 		}
 		if m := zoneLine.FindStringSubmatch(ln); m != nil {
-			pending = -1
+			pending, fca = -1, ""
 			done()
 			vs, _ := strconv.Atoi(m[2])
-			z = &Zone{Name: m[1], Zoneset: zoneset, VSAN: vs}
+			z = &Zone{Name: m[1], Zoneset: zoneset, VSAN: vs, RolesRead: true}
 			seen = map[string]bool{}
 			continue
 		}
@@ -839,18 +869,33 @@ func ParseZonesText(text string) []Zone {
 		if z == nil || t == "" {
 			continue
 		}
+		indent := len(ln) - len(strings.TrimLeft(ln, " *\t"))
+		role := lineRole(t)
 		if m := fcaliasLine.FindStringSubmatch(t); m != nil {
-			// An fcalias member: its members follow, indented, when the switch
-			// expands it; if none follows it is resolved from "show fcalias".
+			// An fcalias member: its members follow, indented deeper, when
+			// the switch expands it; if none follows it is resolved from
+			// "show fcalias". A role on the fcalias line is its members'.
 			z.Unresolved++
-			z.Refs = append(z.Refs, MemberRef{FCAlias: m[1]})
-			pending = len(z.Refs) - 1
+			z.Refs = append(z.Refs, MemberRef{FCAlias: m[1], Role: role})
+			z.addFCAlias(m[1], "")
+			pending, fca, fcaRole, fcaIndent = len(z.Refs)-1, m[1], role, indent
 			continue
+		}
+		inAlias := fca != "" && indent > fcaIndent
+		if !inAlias {
+			fca, pending = "", -1
 		}
 		if pending >= 0 { // the fcalias above is expanded here: its members count, not the alias
 			z.Refs = append(z.Refs[:pending], z.Refs[pending+1:]...)
 			z.Unresolved--
 			pending = -1
+		}
+		if role == "" && inAlias {
+			role = fcaRole
+		}
+		in := ""
+		if inAlias {
+			in = fca
 		}
 		online := ""
 		if m := fcidInLine.FindStringSubmatch(t); m != nil {
@@ -861,17 +906,19 @@ func ParseZonesText(text string) []Zone {
 			w, ok := looseWWN(pwwnInLine.FindStringSubmatch(t)[1])
 			if !ok {
 				z.Unresolved++
-				z.Refs = append(z.Refs, MemberRef{FCID: online})
+				z.Refs = append(z.Refs, MemberRef{FCID: online, Role: role, InFCAlias: in})
 				continue
 			}
 			if !seen[w] {
 				seen[w] = true
 				z.Members = append(z.Members, w)
 			}
+			z.addRole(w, role)
+			z.addFCAlias(in, w)
 		case intfInLine.MatchString(t):
 			m := intfInLine.FindStringSubmatch(t)
 			port := strings.ToLower(strings.ReplaceAll(m[1], " ", ""))
-			ref := MemberRef{Port: port, FCID: online}
+			ref := MemberRef{Port: port, FCID: online, Role: role, InFCAlias: in}
 			if w, ok := looseWWN(m[2]); ok {
 				ref.SWWN = w
 			}
@@ -880,13 +927,13 @@ func ParseZonesText(text string) []Zone {
 			z.Refs = append(z.Refs, ref)
 		case aliasLine.MatchString(t):
 			z.Unresolved++
-			z.Refs = append(z.Refs, MemberRef{Alias: aliasLine.FindStringSubmatch(t)[1], FCID: online})
+			z.Refs = append(z.Refs, MemberRef{Alias: aliasLine.FindStringSubmatch(t)[1], FCID: online, Role: role, InFCAlias: in})
 		case online != "" && strings.HasPrefix(strings.ToLower(t), "fcid"):
 			z.Unresolved++
-			z.Refs = append(z.Refs, MemberRef{FCID: online})
+			z.Refs = append(z.Refs, MemberRef{FCID: online, Role: role, InFCAlias: in})
 		case otherMember.MatchString(t):
 			z.Unresolved++
-			z.Refs = append(z.Refs, MemberRef{FCID: online})
+			z.Refs = append(z.Refs, MemberRef{FCID: online, Role: role, InFCAlias: in})
 		}
 	}
 	done()
@@ -1017,6 +1064,9 @@ func ParseFCAliases(text string) (pwwns map[string][]string, aliases map[string]
 			continue
 		}
 		t := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(ln), "*"))
+		if t != "" && ln[0] != ' ' && ln[0] != '\t' {
+			cur = "" // a new top-level block (a running-config copy holds zones and the rest too)
+		}
 		if cur == "" || t == "" {
 			continue
 		}
@@ -1065,10 +1115,12 @@ func ResolveFCAliases(zs []Zone, pwwns, aliases map[string][]string) {
 				if !slices.Contains(z.Members, w) {
 					z.Members = append(z.Members, w)
 				}
+				z.addRole(w, r.Role)
+				z.addFCAlias(r.FCAlias, w)
 			}
 			for _, a := range aliases[k] {
 				z.Unresolved++
-				keep = append(keep, MemberRef{Alias: a})
+				keep = append(keep, MemberRef{Alias: a, Role: r.Role, InFCAlias: r.FCAlias})
 			}
 		}
 		z.Refs = keep

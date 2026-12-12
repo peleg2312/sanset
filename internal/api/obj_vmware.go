@@ -220,7 +220,7 @@ func objDatastore(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 		p.Up = append(p.Up, ObjLink{Kind: "Cluster", Name: c, Href: objHref("vm-cluster", "vc", vc, "cluster", c)})
 	}
 	if dsc := rowStr(r, "dsc"); dsc != "" {
-		p.Up = append(p.Up, ObjLink{Kind: "Datastore cluster", Name: dsc})
+		p.Up = append(p.Up, ObjLink{Kind: "Datastore cluster", Name: dsc, Href: dsClusterHref(vc, dsc)})
 	}
 	kind := "VMFS"
 	if ns := rowStr(r, "not_san"); ns != "" {
@@ -235,6 +235,7 @@ func objDatastore(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 	if sz := rowFloat(r, "size"); sz > 0 {
 		p.Facts = append(p.Facts, ObjFact{Label: "Size", Value: objBytes(sz)})
 	}
+	dsSpaceFacts(ctx, t, p, id, rowFloat(r, "size"), rowStr(r, "naa"))
 	var head *topology.LUNDetail
 	for i, naa := range naas {
 		d, err := t.LUN(ctx, naa)
@@ -578,6 +579,7 @@ func objVMCluster(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 		nVMs += int(rowInt(r, "vms"))
 	}
 	p.Sub = fmt.Sprintf("%d ESXi hosts, %d VMs", len(rows), nVMs)
+	clusterReleaseFacts(ctx, t, p, vc, cl)
 	p.Actions = []ObjLink{{Name: "Hosts in the list", Href: "/vms?view=hosts&vc=" + url.QueryEscape(vc) + "&cluster=" + url.QueryEscape(cl)},
 		{Name: "Maintenance impact", Href: "/impact?kind=cluster&value=" + url.QueryEscape(vc+"/"+cl)}}
 	sel := "{vc=" + strconv.Quote(vc) + "}"

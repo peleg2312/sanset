@@ -1,0 +1,82 @@
+/* The guide's own look (the first SANset guide's: sand page, ink hero, purple steps). Used by the Guide page in
+   the app (pages/GuidePage.tsx, always light) and copied into the offline guide by docs/guide/build/standalone.cjs.
+   Everything sits under .gx so it never touches the app's pages. */
+.gx {
+  --gx-sand: #f8f3ec; --gx-sand2: #efe6da; --gx-card: #fffdf9; --gx-line: #e3d8c9;
+  --gx-ink: #1e1b2e; --gx-ink2: #4a4560; --gx-mute: #736d85; --gx-fa: #4b3a9c; --gx-fb: #e8902a;
+  display: grid; grid-template-columns: 280px minmax(0, 1fr); min-height: 100vh;
+  background: var(--gx-sand); color: var(--gx-ink); font: 16px/1.6 Inter, system-ui, sans-serif;
+}
+.gx h1, .gx h2, .gx h3 { font-family: Sora, Inter, sans-serif; line-height: 1.25; letter-spacing: -0.01em; color: var(--gx-ink); }
+.gx a { color: var(--gx-fa); }
+.gx code, .gx kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13.5px; background: var(--gx-sand2); padding: 1px 5px; border-radius: 4px; color: var(--gx-ink); }
+
+/* Contents */
+.gx-toc { position: sticky; top: 0; height: 100vh; overflow-y: auto; padding: 26px 18px 40px 24px; border-right: 1px solid var(--gx-line); font-size: 14px; }
+.gx-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; font: 700 22px Sora, sans-serif; color: var(--gx-ink) !important; text-decoration: none; }
+.gx-back { display: inline-block; margin-bottom: 14px; font-size: 13.5px; text-decoration: none; }
+.gx-back:hover { text-decoration: underline; }
+.gx-search { width: 100%; height: 36px; margin-bottom: 8px; padding: 0 12px; border: 1px solid var(--gx-line); border-radius: 8px; background: var(--gx-card); color: var(--gx-ink); font: inherit; font-size: 14px; }
+.gx-search:focus { outline: 2px solid var(--gx-fa); outline-offset: 1px; }
+.gx-toc ol { list-style: none; margin: 0; padding: 0; }
+.gx-toc li a { display: block; padding: 4px 8px; border-radius: 6px; color: var(--gx-ink2); text-decoration: none; }
+.gx-toc li a:hover, .gx-toc li a.on { background: var(--gx-sand2); color: var(--gx-ink); }
+.gx-toc .grp { margin-top: 14px; padding: 0 8px 2px; font-size: 11.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--gx-mute); }
+.gx-count { margin: 4px 8px; font-size: 13px; color: var(--gx-mute); }
+
+/* Page */
+.gx-main { padding: 36px 56px 120px; max-width: 1000px; }
+.gx-hero { background: var(--gx-ink); border-radius: 16px; padding: 36px 40px 32px; margin-bottom: 8px; }
+.gx-hero h1 { color: #fff; font-size: 38px; margin: 0 0 10px; }
+.gx-hero p { color: #d9d4e6; font-size: 18px; max-width: 720px; margin: 0; }
+.gx-path { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 22px; font-size: 13px; }
+.gx-path span { background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.18); padding: 4px 10px; border-radius: 999px; color: #fff; }
+.gx-path i { color: var(--gx-fb); font-style: normal; align-self: center; }
+.gx h2 { font-size: 26px; margin: 44px 0 4px; }
+.gx-lead { margin: 0 0 8px; color: var(--gx-ink2); }
+.gx-card { background: var(--gx-card); border: 1px solid var(--gx-line); border-radius: 14px; padding: 6px 26px 18px; margin: 14px 0; scroll-margin-top: 16px; transition: box-shadow .4s; }
+.gx-card.hit { box-shadow: 0 0 0 2px var(--gx-fb); }
+.gx-card h3 { font-size: 20px; margin: 18px 0 4px; }
+.gx-when { margin: 0 0 8px; font-size: 14.5px; color: var(--gx-ink); }
+.gx-when b { color: var(--gx-fa); }
+.gx-text { color: var(--gx-ink2); }
+.gx-text p, .gx-text li, .gx-text dd { color: var(--gx-ink2); }
+.gx-text b { color: var(--gx-ink); }
+.gx-text p { margin: 8px 0; }
+.gx-text ul { padding-left: 22px; margin: 8px 0; }
+.gx-text li { margin: 4px 0; }
+.gx-text table { border-collapse: collapse; width: 100%; margin: 10px 0; font-size: 14.5px; }
+.gx-text td, .gx-text th { text-align: left; vertical-align: top; padding: 7px 10px; border-bottom: 1px solid var(--gx-line); }
+.gx-text tr:last-child td { border-bottom: 0; }
+.gx-text td:first-child { white-space: nowrap; }
+.gd-steps { counter-reset: s; list-style: none; padding: 0; margin: 10px 0; }
+.gd-steps > li { counter-increment: s; position: relative; padding: 2px 0 8px 40px; }
+.gd-steps > li::before { content: counter(s); position: absolute; left: 0; top: 2px; width: 26px; height: 26px; border-radius: 50%; background: var(--gx-fa); color: #fff; font: 600 13px/26px Inter, sans-serif; text-align: center; }
+.gd-tip { margin: 8px 0 0 !important; padding: 9px 14px; border-radius: 10px; background: #efeaf8; font-size: 14.5px; }
+.gd-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; margin: 12px 0; }
+.gd-cards > div { background: var(--gx-sand); border: 1px solid var(--gx-line); border-radius: 12px; padding: 12px 14px; }
+.gd-cards b { display: block; margin-bottom: 4px; font-family: Sora, sans-serif; }
+.gd-cards span { display: block; font-size: 14px; line-height: 1.45; color: var(--gx-ink2); }
+.gd-faq dt { margin-top: 12px; font-weight: 600; color: var(--gx-ink); }
+.gd-faq dd { margin: 2px 0 0; }
+.gx figure { margin: 14px 0 4px; }
+.gx figure img { display: block; width: 100%; height: auto; max-height: 460px; object-fit: cover; object-position: top; border: 1px solid var(--gx-line); border-radius: 10px; background: #fff; }
+.gx figcaption { margin-top: 6px; font-size: 13.5px; color: var(--gx-mute); }
+.gx b.pg { border-bottom: 1px dotted var(--gx-mute); }
+.gx-none { padding: 20px 0; color: var(--gx-mute); }
+
+@media (max-width: 900px) {
+  .gx { grid-template-columns: 1fr; }
+  .gx-toc { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--gx-line); }
+  .gx-main { padding: 22px 16px 80px; }
+  .gx-hero { padding: 24px; }
+}
+@media print {
+  .gx { display: block; }
+  .gx-toc { display: none; }
+  .gx-main { max-width: none; padding: 0; }
+  .gx-card { break-inside: avoid; }
+}
+.gd-diagram { display: block; width: 100%; height: auto; margin: 10px 0 6px; background: var(--gx-sand); border: 1px solid var(--gx-line); border-radius: 12px; padding: 10px; box-sizing: border-box; }
+.gx-text table th { font-weight: 600; color: var(--gx-ink); background: var(--gx-sand2); }
+.gx-text h4 { margin: 16px 0 4px; font: 600 15px Sora, Inter, sans-serif; color: var(--gx-ink); }

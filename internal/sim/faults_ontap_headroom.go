@@ -77,6 +77,9 @@ func (e *Estate) ontapHeadroomPerf(idx int, vols []SimVol, now int64, line func(
 		if n == cl+"-01" && on(FaultONTAPHeadNode) {
 			cur = opt * (1.35 + 0.1*noise(cl+n+"hcpu", t))
 		}
+		if on(FaultNetAppHealth) && (n == cl+"-03" || n == cl+"-04") { // the HA pair that cannot carry a takeover (harvest_health.go)
+			cur = opt * (0.62 + 0.05*noise(cl+n+"hcpu", t))
+		}
 		headroomLines(line, "cpu", map[string]string{"datacenter": "sim", "cluster": cl, "node": n}, cur, opt, 350+100*noise(cl+n+"hlat", 0), daily)
 	}
 	as := make([]string, 0, len(aggrs))

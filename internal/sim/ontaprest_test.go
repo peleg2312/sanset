@@ -102,6 +102,11 @@ func seriesKey(name string, l map[string]string) string {
 			continue
 		case name == "volume_labels" && k == "state": // real Harvest has it; the fake does not
 			continue
+		// Labels the direct read adds that stock Harvest has not (docs/netapp-health.md), and disk labels it does not read.
+		case name == "aggr_labels" && (k == "state" || k == "type" || k == "raid_type" || k == "raid_status"),
+			name == "volume_labels" && k == "space_guarantee", name == "lun_labels" && k == "space_reserve",
+			name == "disk_labels" && (k == "state" || k == "aggr" || k == "model" || k == "failed"), name == "node_labels" && k == "healthy":
+			continue
 		case looseLIF && strings.HasPrefix(name, "fcp_lif_") && (k == "node" || k == "port"):
 			continue
 		}

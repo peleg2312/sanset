@@ -1,24 +1,21 @@
 package api
 
 // QoS tier planning (docs/qos.md): which IOPS limit tiers fit the VMs, and
-// which VMs go above them. The method follows the team's vm_io_analyze.py,
-// fed from what SANset already stores instead of a separate collector CSV:
+// which VMs go above them. It works like the team's vm_io_analyze.py (same
+// steps and numbers), fed from what SANset already stores, one point a day:
 //
-//   - A VM's day high = the highest of Aria's 20-second peaks that day
-//     (sanset_vm_{read,write}_iops_peak; read + write, never a peak added to
-//     an average: without peaks both sides are 5-minute averages).
-//   - Need = the highest NORMAL day high x headroom (1.5). A day far above the
-//     VM's usual range (Tukey far out on a log scale and over 2x the upper
-//     quartile) is left out. After a lasting level change (x1.8 for 2+ days)
-//     only the days since then count.
+//   - Day high = the level the VM held that day (2nd highest 5-minute window
+//     of Aria's 20-second peaks, read + write): a lone spike does not set it.
+//   - Need = the highest NORMAL day high x headroom (1.5). Tukey far-out days
+//     are left out; after a lasting level change (x1.8 on working days, 2+
+//     days) only the days since then count.
 //   - Idle (need < 50 IOPS and < 1 MB/s): left out of the tier maths, tier 1.
-//   - Tiers: the active needs split into k natural groups on a log scale
-//     (Jenks); each tier's limit = its busiest need / fill (0.8), rounded up
-//     to a round number; tier 1 at least 1,000. Each VM goes to the lowest
-//     tier where its need is under fill x the limit. limits= sets them by hand.
-//   - Exceptions: days over the tier's limit (often = 30% of days or more:
-//     check the tier), one-off peaks (2x the usual day high and 500+ IOPS),
-//     level changes, and a vCenter disk limit already below the VM's need.
+//   - Tiers: Jenks on log10 of the active needs; limit = busiest need / 0.8,
+//     rounded up; tier 1 at least 1,000. limits= sets them by hand.
+//   - Exceptions: substantial peaks, routine jobs (same time most days) over
+//     the limit, check tier (one-off days over the limit on 30%+ of days),
+//     high latency; plus SANset's: a vCenter disk limit below the need.
+//   - Outputs: the script's _tiers, _vms and _exceptions CSVs.
 //
 // io=32k counts like vSAN and ESXi 8.0 U3+ (mClock): an I/O over 32 KB is
 // several, estimated as max(IOPS, KB/s / 32).
@@ -33,17 +30,23 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
-// planVM is one VM's daily highs, oldest first (NaN = no data that day).
+// planVM is one VM's daily numbers, oldest first (NaN = no data that day).
 type planVM struct {
 	VC, Name, Cluster string
-	Systems           []string // platform|system of its storage
-	IO, KB            []float64
-	Avg               bool // day highs from 5-minute averages (no Aria peaks)
+	Systems           []string  // platform|system of its storage
+	IO, KB            []float64 // the day's high: the level held beyond its busiest 5-minute window
+	Max, MaxKB        []float64 // the day's busiest 20-second sample
+	TMax              []float64 // when that sample was (unix seconds)
+	P95               []float64 // the day's 95th percentile of 5-minute IOPS (the level-change test)
+	LatMax            []float64 // the day's worst 5-minute latency, ms
+	LatP95            float64   // the VM's usual latency: 95th percentile over 30 days (NaN = none)
+	Avg               bool      // day highs from 5-minute averages (no Aria peaks)
 }
 
 type planBase struct {
@@ -66,7 +69,8 @@ type QoSTier struct {
 	NeedMin     float64
 	NeedMax     float64
 	MBsMax      float64
-	Over        int // VMs over this limit on some day
+	Over        int // VMs over this limit on some day (one-off, not a routine job)
+	JobsOver    int // VMs whose routine job goes over this limit
 }
 
 // QoSPlanVM is one VM's row.
@@ -82,6 +86,7 @@ type QoSPlanVM struct {
 	Idle              bool
 	DaysOver          int
 	Days              int // days with data
+	Used              int // days the need is taken from (since a level change)
 	OutlierDays       int
 	Shift             string   `json:",omitempty"` // "up 2.3x since 4 Dec: 800 to 1,850 IOPS"
 	ShiftUp           bool     `json:",omitempty"`
@@ -91,11 +96,35 @@ type QoSPlanVM struct {
 	VCLimit           float64  `json:",omitempty"` // the tightest vCenter disk IOPS limit now
 	ArrayLimit        float64  `json:",omitempty"` // the tightest array limit it sits behind
 	ArrayLimitOn      string   `json:",omitempty"`
-	Looks             []string // over | shift | peak | tight | notier | thin
+	Looks             []string // over | routine | shift | peak | latency | tight | notier | thin
 	Avg               bool     `json:",omitempty"`
 	Why               string
 	Href              string
-	Days30            []float64 `json:",omitempty"` // the day highs, for the row's sparkline
+	Days30            []float64  `json:",omitempty"` // the day highs, for the row's sparkline
+	Routine           string     `json:",omitempty"` // "every day at 02:10": a job that sets its busiest moment
+	RoutineRuns       int        `json:",omitempty"`
+	RoutineOver       int        `json:",omitempty"` // runs over the tier limit: for the VM's owner
+	PeaksOver         int        `json:",omitempty"` // peaks over the tier limit
+	PeakTop           float64    `json:",omitempty"` // the biggest peak, IOPS
+	PeakX             float64    `json:",omitempty"` // ... x the usual day high
+	PeakDay           string     `json:",omitempty"`
+	LatDays           int        `json:",omitempty"` // days with high latency
+	LatTop            float64    `json:",omitempty"`
+	LatUsual          float64    `json:",omitempty"` // the VM's 95th percentile latency
+	Coverage          float64    // share of the window with data
+	Events            []QoSEvent `json:"-"` // for exceptions.csv
+}
+
+// QoSEvent is one exception day (the script's _exceptions.csv rows).
+type QoSEvent struct {
+	Kind         string // peak | routine | latency
+	Day          time.Time
+	Above        bool // over the tier limit
+	Job          string
+	Peak, PeakKB float64
+	XUsual       float64
+	XLimit       float64
+	Lat          float64
 }
 
 // QoSPlanGroup is a roll-up per vCenter, cluster or storage system.
@@ -129,11 +158,80 @@ type QoSPlanResp struct {
 	Days      int
 	Since     time.Time
 	Errors    []string
+	// When the unusual peaks happen (the script's heat map): per day of the
+	// window (HeatDays, oldest first) and local hour, the VMs whose peak or
+	// one-off day over the limit had its busiest moment then.
+	HeatDays []string
+	Heat     [][24]int
 }
 
 func (s *Server) qosPlanRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/qos/plan", s.snap(s.qosPlan))
 	mux.HandleFunc("GET /api/qos/plan.csv", s.qosPlanCSV) // every VM in scope with its tier
+	mux.HandleFunc("GET /api/qos/plan/points", s.snap(s.qosPlanPoints))
+}
+
+// QoSPoints is GET /api/qos/plan/points: every VM in scope as one point for
+// the tier editor (the script's dot plot), in columns to stay small at 36k.
+type QoSPoints struct {
+	Limits   []float64
+	Fill     float64
+	Manual   bool
+	VCs      []string
+	Clusters []string
+	Name     []string
+	VC       []int     // index in VCs
+	Cluster  []int     // index in Clusters (-1 = none)
+	Need     []float64 // IOPS
+	Max      []float64 // busiest sample in the window
+	Typical  []float64
+	Flags    []int // 1 idle, 2 needs a look, 4 routine job over the limit, 8 vCenter limit too low
+}
+
+func (s *Server) qosPlanPoints(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+	resp, err := s.qosPlanAll(w, r, t)
+	if err != nil {
+		return nil, err
+	}
+	o := &QoSPoints{Fill: resp.Settings["fill"], Manual: resp.Manual}
+	for _, x := range resp.Tiers {
+		o.Limits = append(o.Limits, x.Limit)
+	}
+	vcI, clI := map[string]int{}, map[string]int{}
+	idx := func(m map[string]int, list *[]string, k string) int {
+		if k == "" {
+			return -1
+		}
+		i, ok := m[k]
+		if !ok {
+			i = len(*list)
+			m[k] = i
+			*list = append(*list, k)
+		}
+		return i
+	}
+	n := len(resp.VMs)
+	o.Name, o.VC, o.Cluster = make([]string, n), make([]int, n), make([]int, n)
+	o.Need, o.Max, o.Typical, o.Flags = make([]float64, n), make([]float64, n), make([]float64, n), make([]int, n)
+	for i, v := range resp.VMs {
+		o.Name[i], o.VC[i], o.Cluster[i] = v.Name, idx(vcI, &o.VCs, v.VC), idx(clI, &o.Clusters, v.VC+"/"+v.Cluster)
+		o.Need[i], o.Max[i], o.Typical[i] = math.Round(v.Need), math.Round(v.Max), math.Round(v.Typical)
+		f := 0
+		if v.Idle {
+			f |= 1
+		}
+		if len(v.Looks) > 0 {
+			f |= 2
+		}
+		if v.RoutineOver > 0 {
+			f |= 4
+		}
+		if slices.Contains(v.Looks, "tight") {
+			f |= 8
+		}
+		o.Flags[i] = f
+	}
+	return o, nil
 }
 
 func (s *Server) qosPlanCSV(w http.ResponseWriter, r *http.Request) {
@@ -148,7 +246,7 @@ func (s *Server) qosPlanCSV(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	writePlanCSV(w, resp)
+	writePlanCSV(w, resp, r.URL.Query().Get("file"))
 }
 
 func fparam(v string, d, lo, hi float64) float64 {
@@ -168,7 +266,8 @@ func (s *Server) qosPlan(w http.ResponseWriter, r *http.Request, t *topology.Sna
 	}
 	q := r.URL.Query()
 	resp.listCut(q.Get("look"), q.Get("tier"), strings.ToLower(strings.TrimSpace(q.Get("q"))), q.Get("sort"), q.Get("desc") != "0",
-		int(fparam(q.Get("offset"), 0, 0, 1e7)), int(fparam(q.Get("limit"), 50, 1, 500)))
+		int(fparam(q.Get("offset"), 0, 0, 1e7)), int(fparam(q.Get("limit"), 50, 1, 500)),
+		fparam(q.Get("nmin"), 0, 0, 1e9), fparam(q.Get("nmax"), 0, 0, 1e9))
 	return resp, nil
 }
 
@@ -203,6 +302,8 @@ func (s *Server) qosPlanAll(w http.ResponseWriter, r *http.Request, t *topology.
 		days:     int(fparam(q.Get("days"), 30, 3, planMaxDays)),
 		io32k:    q.Get("io") == "32k",
 		tier1Min: fparam(q.Get("tier1"), 1000, 0, 1e6),
+		tzo:      int(fparam(q.Get("tzo"), 0, -840, 840)),
+		weekend:  weekendDays(q.Get("weekend")),
 	}
 	for _, x := range strings.Split(q.Get("limits"), ",") {
 		if f, err := strconv.ParseFloat(strings.TrimSpace(x), 64); err == nil && f > 0 {
@@ -241,6 +342,25 @@ type planCfg struct {
 	io32k          bool
 	tier1Min       float64
 	limits         []float64
+	tzo            int // the browser's getTimezoneOffset: minutes west of UTC
+	weekend        map[time.Weekday]bool
+}
+
+// weekendDays reads "fri,sat" (the script's default and SANset's); "none" = no weekend.
+func weekendDays(v string) map[time.Weekday]bool {
+	if strings.TrimSpace(v) == "" {
+		v = "fri,sat"
+	}
+	out := map[time.Weekday]bool{}
+	for _, d := range strings.Split(strings.ToLower(v), ",") {
+		d = strings.TrimSpace(d)
+		for wd := time.Sunday; wd <= time.Saturday; wd++ {
+			if len(d) >= 3 && strings.HasPrefix(strings.ToLower(wd.String()), d[:3]) {
+				out[wd] = true
+			}
+		}
+	}
+	return out
 }
 
 type planScope struct {
@@ -248,18 +368,23 @@ type planScope struct {
 	vcSite                    map[string]string
 }
 
-// loadPlanBase reads 30 days of day highs for every VM: two peak reads (or
-// two average reads), two throughput reads, one point per day.
+// loadPlanBase reads 30 days of daily numbers for every VM, one point a day:
+// the held day high and the busiest sample (and when) from Aria's 20-second
+// peaks, the daily 95th percentile of the 5-minute IOPS, and the latency.
 func (s *Server) loadPlanBase(ctx context.Context, t *topology.Snapshot) *planBase {
-	end := evalAt(ctx).Truncate(time.Hour)
+	// One point at each UTC midnight: point i holds the whole day before it
+	// (the script counts whole days; today's part-day waits for midnight).
+	end := evalAt(ctx).UTC().Truncate(24 * time.Hour)
 	start := end.Add(-time.Duration(planMaxDays-1) * 24 * time.Hour)
 	b := &planBase{days: planMaxDays, end: end}
-	read := func(metric string) map[string][]float64 {
-		// max_over_time(...[1d]) at one point a day: the highest sample of each day.
-		ser, err := s.Metrics.QueryRange(ctx, "max by (vc, vm) (max_over_time("+metric+"[1d]))", start, end, 24*time.Hour)
+	var mu sync.Mutex
+	read := func(q string) map[string][]float64 {
+		ser, err := s.Metrics.QueryRange(ctx, q, start, end, 24*time.Hour)
 		out := map[string][]float64{}
 		if err != nil {
-			b.errs = append(b.errs, metric+": "+err.Error())
+			mu.Lock()
+			b.errs = append(b.errs, q+": "+err.Error())
+			mu.Unlock()
 			return out
 		}
 		for _, x := range ser {
@@ -284,17 +409,55 @@ func (s *Server) loadPlanBase(ctx context.Context, t *topology.Snapshot) *planBa
 		}
 		return out
 	}
-	var rp, wp, ra, wa, rk, wk, rka, wka map[string][]float64
+	// held: the level the VM held beyond its busiest 5-minute window. The
+	// script's day high is the level held for 60 s in total (its 4th highest
+	// 20-second sample), so a lone short spike does not set it; a spike under a
+	// minute fills one 5-minute window (two at most), so the day's 2nd highest
+	// window peak (of 288) leaves it out the same way.
+	held := func(m string) string { return "max by (vc, vm) (quantile_over_time(0.9965, " + m + "[1d]))" }
+	top := func(m string) string { return "max by (vc, vm) (max_over_time(" + m + "[1d]))" }
+	when := func(m string) string { return "max by (vc, vm) (tmax_over_time(" + m + "[1d]))" }
+	var rp, wp, rk, wk, rpx, wpx, rkx, wkx, rt, wt, ra, wa, rka, wka, r95, w95, rl, wl map[string][]float64
+	var lp map[string]float64
 	parallel(
-		func() { rp = read("sanset_vm_read_iops_peak") },
-		func() { wp = read("sanset_vm_write_iops_peak") },
-		func() { ra = read("sanset_vm_read_iops") },
-		func() { wa = read("sanset_vm_write_iops") },
-		func() { rk = read("sanset_vm_read_kbps_peak") },
-		func() { wk = read("sanset_vm_write_kbps_peak") },
-		func() { rka = read("sanset_vm_read_kbps") },
-		func() { wka = read("sanset_vm_write_kbps") },
+		func() { rp = read(held("sanset_vm_read_iops_peak")) },
+		func() { wp = read(held("sanset_vm_write_iops_peak")) },
+		func() { rk = read(held("sanset_vm_read_kbps_peak")) },
+		func() { wk = read(held("sanset_vm_write_kbps_peak")) },
+		func() { rpx = read(top("sanset_vm_read_iops_peak")) },
+		func() { wpx = read(top("sanset_vm_write_iops_peak")) },
+		func() { rkx = read(top("sanset_vm_read_kbps_peak")) },
+		func() { wkx = read(top("sanset_vm_write_kbps_peak")) },
+		func() { rt = read(when("sanset_vm_read_iops_peak")) },
+		func() { wt = read(when("sanset_vm_write_iops_peak")) },
+		func() { r95 = read("max by (vc, vm) (quantile_over_time(0.95, sanset_vm_read_iops[1d]))") },
+		func() { w95 = read("max by (vc, vm) (quantile_over_time(0.95, sanset_vm_write_iops[1d]))") },
+		func() { rl = read(top("sanset_vm_read_latency_ms")) },
+		func() { wl = read(top("sanset_vm_write_latency_ms")) },
+		func() {
+			lp = map[string]float64{}
+			for _, m := range []string{"sanset_vm_read_latency_ms", "sanset_vm_write_latency_ms"} {
+				for _, x := range s.qvec(ctx, "max by (vc, vm) (quantile_over_time(0.95, "+m+"[720h]))") {
+					k := x.L["vc"] + "/" + x.L["vm"]
+					lp[k] = math.Max(lp[k], x.V)
+				}
+			}
+		},
 	)
+	// 5-minute averages, read only when some VM has no Aria peaks (vCenter
+	// direct without peaks, an Aria without the peak metrics).
+	nVM := int64(0)
+	if rows, err := t.Rows(ctx, `SELECT COUNT(*) AS n FROM vms`); err == nil && len(rows) == 1 {
+		nVM = rowInt(rows[0], "n")
+	}
+	if len(rp) == 0 || len(wp) == 0 || nVM > int64(min(len(rp), len(wp))) {
+		parallel(
+			func() { ra = read(top("sanset_vm_read_iops")) },
+			func() { wa = read(top("sanset_vm_write_iops")) },
+			func() { rka = read(top("sanset_vm_read_kbps")) },
+			func() { wka = read(top("sanset_vm_write_kbps")) },
+		)
+	}
 	sum := func(a, b []float64) []float64 {
 		if a == nil || b == nil {
 			return nil
@@ -302,6 +465,51 @@ func (s *Server) loadPlanBase(ctx context.Context, t *topology.Snapshot) *planBa
 		out := make([]float64, len(a))
 		for i := range a {
 			out[i] = a[i] + b[i] // NaN on either side stays NaN: never half a VM
+		}
+		return out
+	}
+	// worse: the higher of read and write (latency); NaN only when both are.
+	worse := func(a, b []float64) []float64 {
+		if a == nil {
+			return b
+		}
+		if b == nil {
+			return a
+		}
+		out := make([]float64, len(a))
+		for i := range a {
+			switch {
+			case math.IsNaN(a[i]):
+				out[i] = b[i]
+			case math.IsNaN(b[i]):
+				out[i] = a[i]
+			default:
+				out[i] = math.Max(a[i], b[i])
+			}
+		}
+		return out
+	}
+	// at: when the busier side peaked.
+	at := func(rx, wx, rt, wt []float64) []float64 {
+		if rt == nil && wt == nil {
+			return nil
+		}
+		out := make([]float64, planMaxDays)
+		for i := range out {
+			out[i] = math.NaN()
+			r, w := math.NaN(), math.NaN()
+			if rx != nil {
+				r = rx[i]
+			}
+			if wx != nil {
+				w = wx[i]
+			}
+			switch {
+			case wt != nil && !math.IsNaN(w) && (math.IsNaN(r) || w >= r):
+				out[i] = wt[i]
+			case rt != nil && !math.IsNaN(r):
+				out[i] = rt[i]
+			}
 		}
 		return out
 	}
@@ -346,13 +554,22 @@ SELECT DISTINCT c.name AS vc, v.name AS vm, 'vast|' || x.cluster AS sys FROM vl 
 		sort.Strings(v.Systems)
 		if io := sum(rp[k], wp[k]); io != nil {
 			v.IO, v.KB = io, sum(rk[k], wk[k])
+			v.Max, v.MaxKB = sum(rpx[k], wpx[k]), sum(rkx[k], wkx[k])
+			v.TMax = at(rpx[k], wpx[k], rt[k], wt[k])
 		} else if io := sum(ra[k], wa[k]); io != nil {
+			// 5-minute averages: no short spike to leave out, and no "when".
 			v.IO, v.KB, v.Avg = io, sum(rka[k], wka[k]), true
+			v.Max, v.MaxKB = v.IO, v.KB
 		} else {
 			continue // no numbers: not in the plan
 		}
 		if v.KB == nil {
 			v.KB = make([]float64, len(v.IO))
+		}
+		v.P95, v.LatMax = sum(r95[k], w95[k]), worse(rl[k], wl[k])
+		v.LatP95 = math.NaN()
+		if x, ok := lp[k]; ok && x > 0 {
+			v.LatP95 = x
 		}
 		b.vms = append(b.vms, v)
 	}
@@ -362,14 +579,41 @@ SELECT DISTINCT c.name AS vc, v.name AS vm, 'vast|' || x.cluster AS sys FROM vl 
 // planResult is one VM's analysis.
 type planResult struct {
 	vm                     *planVM
-	vals, kbs              []float64 // the window's day highs (NaN kept)
+	vals, kbs              []float64 // the window's held day highs (NaN kept)
+	maxs, maxKB            []float64 // the window's busiest samples
 	need, needKB, typ, max float64
+	typKB                  float64
 	from                   int // index in vals the need counts from
 	idle                   bool
 	outliers, days         int
+	used                   int // days the need is taken from
 	shift                  string
 	shiftUp                bool
-	peakDays               int
+	routine                *planRoutine
+	runs                   []bool // routine[i]: the day's busiest moment was a run of the routine job
+	mod                    []int  // local minute of the day of each day's busiest moment (-1 = not known)
+	peakDays               []int  // one-off peaks: over 2x the usual day high (and big), not routine
+	latDays                []int
+	latThr                 float64
+	day                    func(i int) time.Time // local midnight of window day i
+}
+
+// planRoutine is a job at the same time every day (or every week) that sets
+// the VM's busiest moment: a backup, a batch.
+type planRoutine struct {
+	Weekly bool
+	WD     time.Weekday
+	Mod    int // minute of the day, local
+	Runs   int
+	Of     int // days (weeks) it could have run
+}
+
+func (p *planRoutine) when() string {
+	at := fmt.Sprintf("%02d:%02d", p.Mod/60, p.Mod%60)
+	if p.Weekly {
+		return "every " + p.WD.String() + " at " + at
+	}
+	return "every day at " + at
 }
 
 func pctlF(sorted []float64, p float64) float64 {
@@ -444,7 +688,7 @@ func findShift(vals []float64) (k int, before, after float64, ok bool) {
 			av = append(av, vals[i])
 		}
 		b, a := math.Max(medianF(bv), 1), math.Max(medianF(av), 1)
-		if math.Max(a, b) < 100 {
+		if math.Max(a, b) < 50 { // script: min_iops / 2
 			continue
 		}
 		r := a / b
@@ -479,52 +723,211 @@ func findShift(vals []float64) (k int, before, after float64, ok bool) {
 func analyzeVM(v *planVM, cfg planCfg, end time.Time) planResult {
 	n := len(v.IO)
 	from := max(0, n-cfg.days)
-	r := planResult{vm: v, vals: make([]float64, n-from), kbs: make([]float64, n-from)}
-	for i := from; i < n; i++ {
-		io := v.IO[i]
-		kb := v.KB[i]
-		if cfg.io32k && !math.IsNaN(io) && !math.IsNaN(kb) {
-			io = math.Max(io, kb/32)
+	w := n - from
+	val := func(a []float64, j int) float64 {
+		if a == nil {
+			return math.NaN()
 		}
-		r.vals[i-from], r.kbs[i-from] = io, kb
+		return a[j]
 	}
-	if k, b, a, ok := findShift(r.vals); ok {
-		r.shiftUp = a > b
-		day := end.Add(-time.Duration(len(r.vals)-1-k) * 24 * time.Hour)
-		word := "down"
-		if r.shiftUp {
-			word = "up"
-			r.from = k // the need counts from the change on (a drop keeps the old days: they may come back)
+	conv := func(io, kb float64) float64 {
+		if cfg.io32k && !math.IsNaN(io) && !math.IsNaN(kb) {
+			return math.Max(io, kb/32)
 		}
-		r.shift = fmt.Sprintf("%s %.1fx since %s: %s to %s IOPS", word, math.Max(a/b, b/a), day.Format("2 Jan"), humanNum(b), humanNum(a))
+		return io
+	}
+	r := planResult{vm: v, vals: make([]float64, w), kbs: make([]float64, w), maxs: make([]float64, w), maxKB: make([]float64, w), runs: make([]bool, w)}
+	r.day = func(i int) time.Time { return end.Add(-time.Duration(w-i) * 24 * time.Hour) } // the (UTC) day point i covers
+	mod := make([]int, w)                                                                  // local minute of the day of the busiest sample; -1 = not known
+	p95 := make([]float64, w)
+	for i := 0; i < w; i++ {
+		j := from + i
+		r.vals[i], r.kbs[i] = conv(v.IO[j], v.KB[j]), v.KB[j]
+		r.maxs[i], r.maxKB[i] = conv(val(v.Max, j), val(v.MaxKB, j)), val(v.MaxKB, j)
+		if math.IsNaN(r.maxs[i]) || r.maxs[i] < r.vals[i] {
+			r.maxs[i] = r.vals[i]
+		}
+		if math.IsNaN(r.maxKB[i]) || r.maxKB[i] < r.kbs[i] {
+			r.maxKB[i] = r.kbs[i]
+		}
+		mod[i] = -1
+		if t := val(v.TMax, j); !math.IsNaN(t) && t > 0 {
+			lt := time.Unix(int64(t), 0).UTC().Add(-time.Duration(cfg.tzo) * time.Minute)
+			mod[i] = lt.Hour()*60 + lt.Minute()
+		}
+		p95[i] = val(v.P95, j)
+	}
+	r.mod = mod
+	// Level change (script find_shift): the daily 95th percentile on working
+	// days only, so a quiet weekend is never a change; the day highs when the
+	// percentile is not stored.
+	sv := p95
+	if !slices.ContainsFunc(p95, func(x float64) bool { return !math.IsNaN(x) }) {
+		sv = r.vals
+	}
+	var work []int
+	for i := range sv {
+		if !math.IsNaN(sv[i]) && !cfg.weekend[r.day(i).Weekday()] {
+			work = append(work, i)
+		}
+	}
+	if len(work) >= 4 {
+		ws := make([]float64, len(work))
+		for x, i := range work {
+			ws[x] = sv[i]
+		}
+		if k, b, a, ok := findShift(ws); ok {
+			k = work[k]
+			r.shiftUp = a > b
+			word := "down"
+			if r.shiftUp {
+				word = "up"
+			}
+			r.shift = fmt.Sprintf("%s %.1fx on %s: %s to %s IOPS", word, math.Max(a/b, b/a), r.day(k).Format("2 Jan"), humanNum(b), humanNum(a))
+			after := 0
+			for i := k; i < w; i++ {
+				if !math.IsNaN(r.vals[i]) {
+					after++
+				}
+			}
+			if after >= 2 { // judged by its new level, up or down
+				r.from = k
+			}
+		}
+	}
+	// Routine job: the day's busiest moment at the same time on most days.
+	r.routine = findRoutine(mod, func(i int) time.Weekday { return r.day(i).Weekday() })
+	if p := r.routine; p != nil {
+		var runMax []float64
+		for i := range mod {
+			if isRun(p, mod[i], r.day(i).Weekday()) {
+				runMax = append(runMax, r.maxs[i])
+			}
+		}
+		med := medianF(runMax)
+		for i := range mod {
+			// A run much bigger than the job's usual run is not routine (script rec_big 2).
+			if isRun(p, mod[i], r.day(i).Weekday()) && !(r.maxs[i] > 2*med && r.maxs[i] >= 100) {
+				r.runs[i] = true
+			}
+		}
 	}
 	var peaks, kbs []float64
-	for i := r.from; i < len(r.vals); i++ {
+	for i := r.from; i < w; i++ {
 		if !math.IsNaN(r.vals[i]) {
 			peaks = append(peaks, r.vals[i])
 			kbs = append(kbs, nanZero(r.kbs[i]))
 		}
 	}
-	all := []float64{}
 	for _, x := range r.vals {
 		if !math.IsNaN(x) {
-			all = append(all, x)
+			r.days++
+		}
+	}
+	for _, x := range r.maxs {
+		if !math.IsNaN(x) {
 			r.max = math.Max(r.max, x)
 		}
 	}
-	r.days = len(all)
+	r.used = len(peaks)
 	top, out := normalTop(peaks)
 	topKB, _ := normalTop(kbs)
 	r.outliers = out
 	r.need, r.needKB = top*cfg.headroom, topKB*cfg.headroom
-	r.typ = medianF(peaks)
+	r.typ, r.typKB = medianF(peaks), medianF(kbs)
 	r.idle = r.need < 50 && r.needKB/1024 < 1
-	for _, x := range all {
-		if x >= 2*r.typ && x >= 500 {
-			r.peakDays++
+	// Substantial peaks: the day's busiest sample over 2x the usual day high
+	// and 500+ IOPS, or over 2x the usual MB/s and 50+ MB/s; routine runs are
+	// the job, not a peak.
+	thrIO, thrKB := math.Max(2*r.typ, 500), math.Max(2*r.typKB, 50*1024)
+	for i := r.from; i < w; i++ {
+		if !r.runs[i] && (r.maxs[i] > thrIO || r.maxKB[i] > thrKB) {
+			r.peakDays = append(r.peakDays, i)
+		}
+	}
+	// High latency: 20 ms or more and 3x the VM's usual (its 95th percentile).
+	if !math.IsNaN(v.LatP95) && v.LatMax != nil {
+		r.latThr = math.Max(20, 3*v.LatP95)
+		for i := 0; i < w; i++ {
+			if x := v.LatMax[from+i]; !math.IsNaN(x) && x >= r.latThr {
+				r.latDays = append(r.latDays, i)
+			}
 		}
 	}
 	return r
+}
+
+// findRoutine finds a daily job (script mark_recurring): the day's busiest
+// moment within 30 minutes of the same time on 60% or more of the days
+// between its first and last run, 5+ runs. Else a weekly one: the same
+// weekday and time on 60% of the weeks, 4+ runs.
+func findRoutine(mod []int, wd func(int) time.Weekday) *planRoutine {
+	const win, frac = 30, 0.6
+	near := func(a, b int) bool { d := (a - b + 1440) % 1440; return d <= win || d >= 1440-win }
+	var best *planRoutine
+	for i, m := range mod {
+		if m < 0 {
+			continue
+		}
+		var hits []int
+		for j, x := range mod {
+			if x >= 0 && near(x, m) {
+				hits = append(hits, j)
+			}
+		}
+		span := hits[len(hits)-1] - hits[0] + 1
+		// The script looks at spikes (rare); here every day has a busiest
+		// moment, so a few days lining up by chance is common: 5 runs at least.
+		if len(hits) >= 5 && float64(len(hits)) >= frac*float64(span) {
+			if best == nil || best.Weekly || len(hits) > best.Runs {
+				ms := make([]int, len(hits))
+				for x, j := range hits {
+					ms[x] = mod[j]
+				}
+				best = &planRoutine{Mod: circMeanMin(ms), Runs: len(hits), Of: span}
+			}
+			continue
+		}
+		if best != nil && !best.Weekly {
+			continue
+		}
+		var wk []int
+		for _, j := range hits {
+			if (j-i)%7 == 0 {
+				wk = append(wk, j)
+			}
+		}
+		if len(wk) >= 4 && float64(len(wk)) >= frac*float64((wk[len(wk)-1]-wk[0])/7+1) && (best == nil || len(wk) > best.Runs) {
+			ms := make([]int, len(wk))
+			for x, j := range wk {
+				ms[x] = mod[j]
+			}
+			best = &planRoutine{Weekly: true, WD: wd(i), Mod: circMeanMin(ms), Runs: len(wk), Of: (wk[len(wk)-1]-wk[0])/7 + 1}
+		}
+	}
+	return best
+}
+
+func isRun(p *planRoutine, m int, d time.Weekday) bool {
+	if p == nil || m < 0 || p.Weekly && d != p.WD {
+		return false
+	}
+	x := (m - p.Mod + 1440) % 1440
+	return x <= 30 || x >= 1410
+}
+
+// circMeanMin is the mean time of day of minutes on the 24-hour circle.
+func circMeanMin(ms []int) int {
+	var sx, sy float64
+	for _, m := range ms {
+		a := float64(m) / 1440 * 2 * math.Pi
+		sx, sy = sx+math.Cos(a), sy+math.Sin(a)
+	}
+	a := math.Atan2(sy, sx)
+	if a < 0 {
+		a += 2 * math.Pi
+	}
+	return int(math.Round(a/(2*math.Pi)*1440)) % 1440
 }
 
 func nanZero(x float64) float64 {
@@ -674,10 +1077,14 @@ func tierOf(need float64, limits []float64, fill float64, manual bool) int {
 func planAnswer(b *planBase, all *qosAll, cfg planCfg, sc planScope) *QoSPlanResp {
 	out := &QoSPlanResp{Tiers: []QoSTier{}, VMs: []QoSPlanVM{}, LookCount: map[string]int{}, Dist: make([]int, 60),
 		ByVC: []QoSPlanGroup{}, ByCluster: []QoSPlanGroup{}, BySystem: []QoSPlanGroup{}, Facets: map[string][]string{},
-		Notes: []string{}, Errors: b.errs, Days: cfg.days, Since: b.end.Add(-time.Duration(cfg.days-1) * 24 * time.Hour),
+		Notes: []string{}, Errors: b.errs, Days: cfg.days, Since: b.end.Add(-time.Duration(cfg.days) * 24 * time.Hour),
 		Settings: map[string]float64{"tiers": float64(cfg.tiers), "headroom": cfg.headroom, "fill": cfg.fill, "days": float64(cfg.days), "tier1": cfg.tier1Min}}
 	if out.Errors == nil {
 		out.Errors = []string{}
+	}
+	out.Heat = make([][24]int, cfg.days)
+	for i := range cfg.days {
+		out.HeatDays = append(out.HeatDays, out.Since.Add(time.Duration(i)*24*time.Hour).Format("2006-01-02"))
 	}
 	if cfg.io32k {
 		out.Settings["io32k"] = 1
@@ -758,7 +1165,7 @@ func planAnswer(b *planBase, all *qosAll, cfg planCfg, sc planScope) *QoSPlanRes
 			lim = limits[tier-1]
 		}
 		row := QoSPlanVM{VC: v.VC, Name: v.Name, Cluster: v.Cluster, Systems: v.Systems, Typical: r.typ, Max: r.max, Need: r.need, NeedMBs: r.needKB / 1024,
-			Tier: tier, Limit: lim, Idle: r.idle, Days: r.days, OutlierDays: r.outliers, Shift: r.shift, ShiftUp: r.shiftUp, Peaks: r.peakDays,
+			Tier: tier, Limit: lim, Idle: r.idle, Days: r.days, Used: r.used, OutlierDays: r.outliers, Shift: r.shift, ShiftUp: r.shiftUp,
 			VCLimit: vcLim[k], ArrayLimit: arrLim[k], ArrayLimitOn: arrOn[k], Avg: v.Avg, Href: objLinkVM(v.VC, v.Name), Looks: []string{}}
 		if v.Avg {
 			avgVMs++
@@ -766,23 +1173,72 @@ func planAnswer(b *planBase, all *qosAll, cfg planCfg, sc planScope) *QoSPlanRes
 		for _, x := range r.vals {
 			row.Days30 = append(row.Days30, math.Round(nanZero(x)))
 		}
-		// Days over the limit (from the level change on).
-		var overPeaks []float64
-		if lim > 0 {
-			for i := r.from; i < len(r.vals); i++ {
-				if !math.IsNaN(r.vals[i]) && r.vals[i] > lim {
-					row.DaysOver++
-					overPeaks = append(overPeaks, r.vals[i])
-				}
+		row.Coverage = float64(r.days) / float64(max(len(r.vals), 1))
+		// Exceptions (script find_exceptions + classify): days whose busiest
+		// sample is over the tier limit, from the level change on. A routine
+		// job's run goes to the owner list; the rest are one-off.
+		var oneoff []float64
+		isOne := map[int]bool{}
+		for i := r.from; i < len(r.maxs); i++ {
+			if lim <= 0 || math.IsNaN(r.maxs[i]) || r.maxs[i] <= lim {
+				continue
+			}
+			if r.runs[i] {
+				row.RoutineOver++
+				row.Events = append(row.Events, QoSEvent{Kind: "routine", Day: r.day(i), Above: true, Job: r.routine.when(), Peak: r.maxs[i], PeakKB: nanZero(r.maxKB[i]), XLimit: r.maxs[i] / lim})
+				continue
+			}
+			row.DaysOver++
+			oneoff = append(oneoff, r.maxs[i])
+			isOne[i] = true
+		}
+		if p := r.routine; p != nil {
+			row.Routine, row.RoutineRuns = p.when(), p.Runs
+		}
+		// Peaks to show: the substantial ones and every one-off day over the limit.
+		rows := slices.Clone(r.peakDays)
+		for i := range isOne {
+			if !slices.Contains(rows, i) {
+				rows = append(rows, i)
 			}
 		}
-		used := max(len(r.vals)-r.from, 1)
+		sort.Ints(rows)
+		for _, i := range rows {
+			if h := r.mod[i]; h >= 0 && !r.idle {
+				if d := i - (len(r.vals) - cfg.days); d >= 0 && d < cfg.days {
+					out.Heat[d][h/60]++
+				}
+			}
+			x := r.maxs[i] / math.Max(r.typ, 1)
+			e := QoSEvent{Kind: "peak", Day: r.day(i), Peak: r.maxs[i], PeakKB: nanZero(r.maxKB[i]), XUsual: x}
+			if lim > 0 {
+				e.XLimit, e.Above = r.maxs[i]/lim, r.maxs[i] > lim
+			}
+			if e.Above {
+				row.PeaksOver++
+			}
+			if x > row.PeakX {
+				row.PeakX, row.PeakTop, row.PeakDay = x, r.maxs[i], r.day(i).Format("2 Jan")
+			}
+			row.Events = append(row.Events, e)
+		}
+		row.Peaks = len(rows)
+		for _, i := range r.latDays {
+			x := v.LatMax[len(v.LatMax)-len(r.vals)+i]
+			row.LatDays++
+			row.LatTop = math.Max(row.LatTop, x)
+			row.Events = append(row.Events, QoSEvent{Kind: "latency", Day: r.day(i), Peak: nanZero(r.maxs[i]), Lat: x})
+		}
+		if row.LatDays > 0 {
+			row.LatUsual = v.LatP95
+		}
+		used := max(r.used, 1)
 		if !r.idle && row.DaysOver >= 2 && float64(row.DaysOver) >= 0.3*float64(used) {
 			row.Check = fmt.Sprintf("Over its limit on %d of %d days", row.DaysOver, used)
-			sort.Float64s(overPeaks)
-			want := pctlF(overPeaks, 75)
+			sort.Float64s(oneoff)
+			want := pctlF(oneoff, 75)
 			for i, l := range limits {
-				if l >= want {
+				if l >= want || i == len(limits)-1 {
 					if i+1 != tier {
 						row.Suggest = i + 1
 					}
@@ -791,19 +1247,25 @@ func planAnswer(b *planBase, all *qosAll, cfg planCfg, sc planScope) *QoSPlanRes
 			}
 			row.Looks = append(row.Looks, "over")
 		}
+		if row.RoutineOver > 0 {
+			row.Looks = append(row.Looks, "routine")
+		}
 		if tier == 0 {
 			row.Looks = append(row.Looks, "notier")
 		}
 		if r.shift != "" {
 			row.Looks = append(row.Looks, "shift")
 		}
-		if r.peakDays > 0 && !r.idle {
+		if row.Peaks > 0 && !r.idle {
 			row.Looks = append(row.Looks, "peak")
+		}
+		if row.LatDays > 0 {
+			row.Looks = append(row.Looks, "latency")
 		}
 		if row.VCLimit > 0 && row.VCLimit < r.need/cfg.headroom {
 			row.Looks = append(row.Looks, "tight")
 		}
-		if r.days < 7 {
+		if r.used < 7 {
 			row.Looks = append(row.Looks, "thin")
 		}
 		row.Why = planWhy(&row, r, cfg)
@@ -832,6 +1294,9 @@ func planAnswer(b *planBase, all *qosAll, cfg planCfg, sc planScope) *QoSPlanRes
 			}
 			if row.DaysOver > 0 {
 				t.Over++
+			}
+			if row.RoutineOver > 0 {
+				t.JobsOver++
 			}
 		}
 		if !r.idle {
@@ -911,11 +1376,11 @@ func qosPlatformWord(p string) string {
 
 // planWhy is the VM's verdict in one or two plain sentences.
 func planWhy(row *QoSPlanVM, r planResult, cfg planCfg) string {
+	// The script's verdict, sentence by sentence, then what SANset adds.
 	var p []string
-	switch {
-	case r.idle:
+	if r.idle {
 		p = append(p, fmt.Sprintf("Almost idle (needs %s IOPS): left out of the tier maths, put in tier 1.", humanNum(r.need)))
-	default:
+	} else {
 		s := fmt.Sprintf("Needs %s IOPS (its highest normal day, %s, + %.0f%%).", humanNum(r.need), humanNum(r.need/cfg.headroom), 100*(cfg.headroom-1))
 		if r.outliers == 1 {
 			s += " One unusual day left out."
@@ -925,11 +1390,36 @@ func planWhy(row *QoSPlanVM, r planResult, cfg planCfg) string {
 		p = append(p, s)
 	}
 	if r.shift != "" {
-		s := "Its load went " + r.shift + "."
+		s := "Its load went " + r.shift
+		if r.from > 0 {
+			s += ", and the need counts from then"
+		}
 		if r.shiftUp {
-			s += " The need counts from then; worth a word with the owner."
+			s += ". Worth checking with the owner"
+		}
+		p = append(p, s+".")
+	}
+	if row.Routine != "" {
+		p = append(p, fmt.Sprintf("A routine job %s (%d of %d days) makes its busiest moment.", row.Routine, row.RoutineRuns, routineOf(r)))
+	}
+	if row.Peaks > 0 && !r.idle {
+		s := "One unusual peak"
+		if row.Peaks > 1 {
+			s = fmt.Sprintf("%d unusual peaks", row.Peaks)
+		}
+		s += fmt.Sprintf(" (usual day high %s IOPS). Highest: %s, %s IOPS, %.1fx the usual", humanNum(r.typ), row.PeakDay, humanNum(row.PeakTop), row.PeakX)
+		if row.PeaksOver > 0 {
+			s += fmt.Sprintf(". %d over the limit.", row.PeaksOver)
+		} else {
+			s += ", under the limit."
 		}
 		p = append(p, s)
+	}
+	if row.LatDays > 0 {
+		p = append(p, fmt.Sprintf("High latency on %d day%s (usual %.1f ms), up to %.0f ms.", row.LatDays, plural(row.LatDays), row.LatUsual, row.LatTop))
+	}
+	if row.RoutineOver > 0 {
+		p = append(p, fmt.Sprintf("The routine job %s goes over the limit on %d of %d runs. Talk to the VM's owner.", row.Routine, row.RoutineOver, row.RoutineRuns))
 	}
 	if row.Check != "" {
 		s := row.Check + ": check its tier"
@@ -938,8 +1428,11 @@ func planWhy(row *QoSPlanVM, r planResult, cfg planCfg) string {
 		}
 		p = append(p, s+".")
 	}
-	if r.peakDays > 0 && !r.idle {
-		p = append(p, fmt.Sprintf("%d day%s with a peak over twice its usual day high (%s IOPS).", r.peakDays, plural(r.peakDays), humanNum(r.typ)))
+	if r.used < 7 {
+		p = append(p, fmt.Sprintf("The need is based on %d days only.", r.used))
+	}
+	if row.Coverage < 0.9 {
+		p = append(p, fmt.Sprintf("Data for %.0f%% of the period only.", 100*row.Coverage))
 	}
 	if row.VCLimit > 0 {
 		if row.VCLimit < r.need/cfg.headroom {
@@ -951,17 +1444,21 @@ func planWhy(row *QoSPlanVM, r planResult, cfg planCfg) string {
 	if row.ArrayLimit > 0 {
 		p = append(p, fmt.Sprintf("Sits behind %s (%s IOPS).", row.ArrayLimitOn, humanNum(row.ArrayLimit)))
 	}
-	if r.days < 7 {
-		p = append(p, fmt.Sprintf("Based on %d days only.", r.days))
-	}
 	if row.Avg {
 		p = append(p, "From 5-minute averages (no 20-second peaks).")
 	}
 	return strings.Join(p, " ")
 }
 
+func routineOf(r planResult) int {
+	if r.routine == nil {
+		return 0
+	}
+	return r.routine.Of
+}
+
 // listCut filters, sorts and pages the VM rows.
-func (o *QoSPlanResp) listCut(look, tier, text, by string, desc bool, offset, limit int) {
+func (o *QoSPlanResp) listCut(look, tier, text, by string, desc bool, offset, limit int, nmin, nmax float64) {
 	var keep []QoSPlanVM
 	tn, _ := strconv.Atoi(tier)
 	for _, v := range o.VMs {
@@ -972,6 +1469,9 @@ func (o *QoSPlanResp) listCut(look, tier, text, by string, desc bool, offset, li
 			continue
 		}
 		if text != "" && !strings.Contains(strings.ToLower(v.Name+" "+v.VC+" "+v.Cluster), text) {
+			continue
+		}
+		if nmax > 0 && (v.Need < nmin || v.Need > nmax) { // a range picked on the chart
 			continue
 		}
 		keep = append(keep, v)
@@ -990,7 +1490,7 @@ func (o *QoSPlanResp) listCut(look, tier, text, by string, desc bool, offset, li
 			// Worst first: a limit already too low, over the tier often, no tier, load changed, peaks.
 			w := 0.0
 			for _, l := range v.Looks {
-				w += map[string]float64{"tight": 1e6, "over": 1e5, "notier": 1e4, "shift": 1e3, "peak": 1e2, "thin": 1}[l]
+				w += map[string]float64{"tight": 1e6, "over": 1e5, "routine": 5e4, "notier": 1e4, "shift": 1e3, "peak": 1e2, "latency": 10, "thin": 1}[l]
 			}
 			return w*1e7 + math.Min(v.Need, 1e7-1)
 		case "use":
@@ -1028,22 +1528,126 @@ func (o *QoSPlanResp) listCut(look, tier, text, by string, desc bool, offset, li
 	o.VMs = keep
 }
 
-// writePlanCSV writes every VM in scope with its tier (the planner's _vms.csv).
-func writePlanCSV(w http.ResponseWriter, o *QoSPlanResp) {
+// writePlanCSV writes one of the script's three outputs: file=tiers
+// (_tiers.csv), vms (_vms.csv, the default) or exceptions (_exceptions.csv),
+// same columns (blank where SANset keeps only daily numbers), then SANset's own.
+func writePlanCSV(w http.ResponseWriter, o *QoSPlanResp, file string) {
+	if file != "tiers" && file != "exceptions" {
+		file = "vms"
+	}
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="sanset-qos-tiers.csv"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="sanset-qos_`+file+`.csv"`)
 	cw := csv.NewWriter(w)
-	_ = cw.Write([]string{"vcenter", "vm", "cluster", "storage", "typical_day_high_iops", "max_day_high_iops", "need_iops", "need_mbs", "tier", "tier_limit_iops",
-		"idle", "days_over_limit", "days_with_data", "level_change", "check", "suggested_tier", "vcenter_disk_limit_iops", "array_limit_iops", "array_limit_on", "verdict"})
-	for _, v := range o.VMs {
-		f := func(x float64) string { return strconv.FormatFloat(math.Round(x), 'f', -1, 64) }
-		sug := ""
-		if v.Suggest > 0 {
-			sug = strconv.Itoa(v.Suggest)
+	f := func(x float64) string { return strconv.FormatFloat(math.Round(x), 'f', -1, 64) }
+	f1 := func(x float64) string { return strconv.FormatFloat(math.Round(x*10)/10, 'f', -1, 64) }
+	f2 := func(x float64) string { return strconv.FormatFloat(math.Round(x*100)/100, 'f', -1, 64) }
+	yes := func(b bool) string {
+		if b {
+			return "yes"
 		}
-		_ = cw.Write([]string{v.VC, v.Name, v.Cluster, strings.Join(v.Systems, " "), f(v.Typical), f(v.Max), f(v.Need), strconv.FormatFloat(v.NeedMBs, 'f', 1, 64),
-			strconv.Itoa(v.Tier), f(v.Limit), strconv.FormatBool(v.Idle), strconv.Itoa(v.DaysOver), strconv.Itoa(v.Days), v.Shift, v.Check, sug,
-			f(v.VCLimit), f(v.ArrayLimit), v.ArrayLimitOn, v.Why})
+		return ""
+	}
+	switch file {
+	case "tiers":
+		_ = cw.Write([]string{"tier", "limit_iops", "vms", "active_vms", "idle_vms", "need_min_iops", "need_max_iops", "need_max_mbps_info"})
+		for _, t := range o.Tiers {
+			_ = cw.Write([]string{strconv.Itoa(t.No), f(t.Limit), strconv.Itoa(t.VMs), strconv.Itoa(t.Active), strconv.Itoa(t.Idle), f(t.NeedMin), f(t.NeedMax), f1(t.MBsMax)})
+		}
+	case "vms":
+		_ = cw.Write([]string{"vm", "cluster", "vm_id", "tier", "limit_iops", "need_iops", "need_mbps", "idle",
+			"days_used", "p99_1min_iops", "max_1min_iops", "max_20s_iops", "max_1min_mbps",
+			"substantial_peaks", "routine_jobs_over_limit", "check_tier", "level_change",
+			"abnormal_days_left_out", "provisional", "coverage_pct", "vcenter", "disk", "vmdk_file",
+			// SANset's own
+			"storage", "usual_day_high_iops", "routine_job", "high_latency_days", "vcenter_disk_limit_iops", "array_limit_iops", "array_limit_on", "verdict"})
+		vms := slices.Clone(o.VMs)
+		sort.SliceStable(vms, func(i, j int) bool {
+			ti, tj := vms[i].Tier, vms[j].Tier
+			if ti == 0 {
+				ti = 1 << 20
+			}
+			if tj == 0 {
+				tj = 1 << 20
+			}
+			if ti != tj {
+				return ti > tj
+			}
+			return vms[i].Need > vms[j].Need
+		})
+		for _, v := range vms {
+			check := v.Check
+			if check != "" && v.Suggest > 0 {
+				check += fmt.Sprintf("; suggest tier %d", v.Suggest)
+			}
+			routine := ""
+			if v.RoutineOver > 0 {
+				routine = "1"
+			} else {
+				routine = "0"
+			}
+			_ = cw.Write([]string{v.Name, v.Cluster, "", strconv.Itoa(v.Tier), f(v.Limit), f(v.Need), f1(v.NeedMBs), yes(v.Idle),
+				strconv.Itoa(usedDays(v)), "", "", f(v.Max), "",
+				strconv.Itoa(v.Peaks), routine, check, v.Shift,
+				strconv.Itoa(v.OutlierDays), yes(usedDays(v) < 7), f(100 * v.Coverage), v.VC, "", "",
+				storageWords(v.Systems), f(v.Typical), v.Routine, strconv.Itoa(v.LatDays), f(v.VCLimit), f(v.ArrayLimit), v.ArrayLimitOn, v.Why})
+		}
+	case "exceptions":
+		_ = cw.Write([]string{"vm", "cluster", "tier", "limit_iops", "category", "above_limit", "routine_job", "start", "end",
+			"duration_s", "peak_iops", "peak_mbps", "x_usual_daily_high", "x_limit", "latency_ms", "vcenter", "disk"})
+		type ex struct {
+			v *QoSPlanVM
+			e QoSEvent
+		}
+		var rows []ex
+		for i := range o.VMs {
+			for _, e := range o.VMs[i].Events {
+				rows = append(rows, ex{&o.VMs[i], e})
+			}
+		}
+		order := map[string]int{"peak": 0, "routine": 1, "latency": 2}
+		sort.SliceStable(rows, func(i, j int) bool {
+			a, b := rows[i], rows[j]
+			if order[a.e.Kind] != order[b.e.Kind] {
+				return order[a.e.Kind] < order[b.e.Kind]
+			}
+			if a.e.Above != b.e.Above {
+				return a.e.Above
+			}
+			return a.e.XUsual > b.e.XUsual
+		})
+		day := func(t time.Time) string { return t.Format("2006-01-02") }
+		for _, x := range rows {
+			v, e := x.v, x.e
+			xu, xl, lat, mbs := "", "", "", ""
+			if e.XUsual > 0 {
+				xu = f2(e.XUsual)
+			}
+			if e.XLimit > 0 {
+				xl = f2(e.XLimit)
+			}
+			if e.Lat > 0 {
+				lat = f1(e.Lat)
+			}
+			if e.Kind != "latency" {
+				mbs = f1(e.PeakKB / 1024)
+			}
+			// SANset keeps daily numbers: start and end are the day (local).
+			_ = cw.Write([]string{v.Name, v.Cluster, strconv.Itoa(v.Tier), f(v.Limit), e.Kind, yes(e.Above), e.Job, day(e.Day), day(e.Day.Add(24 * time.Hour)),
+				"", f(e.Peak), mbs, xu, xl, lat, v.VC, ""})
+		}
 	}
 	cw.Flush()
 }
+
+// storageWords is "PowerMax 000197900449; NetApp ntap-01".
+func storageWords(sys []string) string {
+	out := make([]string, len(sys))
+	for i, x := range sys {
+		p, n, _ := strings.Cut(x, "|")
+		out[i] = qosPlatformWord(p) + " " + n
+	}
+	return strings.Join(out, "; ")
+}
+
+// usedDays is the days a VM's need is taken from (since a level change).
+func usedDays(v QoSPlanVM) int { return v.Used }

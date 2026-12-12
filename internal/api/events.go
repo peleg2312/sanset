@@ -57,6 +57,8 @@ type eventsResp struct {
 	// ArrayFPIN: FPIN notices the PowerMax arrays logged (Unisphere 10.5
 	// REST, fpin.go), with or without syslog; filtered by host when asked.
 	ArrayFPIN *fpinResp `json:",omitempty"`
+	// ArrayAlerts: open PowerMax array alerts, critical and warning (dell_alerts.go).
+	ArrayAlerts *pmaxAlertsResp `json:",omitempty"`
 }
 
 type kindInfo struct{ Kind, Label, Src string }
@@ -137,6 +139,9 @@ func (s *Server) eventsList(w http.ResponseWriter, r *http.Request) {
 		Devices: []events.DeviceRow{}, Ports: []events.PortRow{}, Recent: []events.Event{}}
 	if s.Metrics != nil {
 		out.ArrayFPIN = s.fpinAnswer(r.Context(), since, fpinFilter{Host: r.URL.Query().Get("host")}, 50)
+		if set, err := s.pmaxAlerts(); err == nil {
+			out.ArrayAlerts = alertsFor(set, s.unisphereOf(r.Context()), "", map[string]bool{"crit": true, "warn": true}, 50)
+		}
 	}
 	if s.Events == nil {
 		out.Help = eventsHelp

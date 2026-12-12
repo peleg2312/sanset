@@ -233,6 +233,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 				metrics.L("source", config.TypeVCenter), metrics.L("instance", src.Name)))
 		}
 	}
+	r.State = append(r.State, vmConfSamples(inv, vc, src.Name, now)...) // snapshots, disk IOPS limits, datastore space (vmconf.go)
 
 	if serr != nil {
 		return finish(fmt.Errorf("performance counters: %w", serr))
@@ -707,6 +708,7 @@ func vmSamples(d entityData, ps *perfSetup, vm *VM, vc, inst string, start, end 
 		a.add(v, t)
 	}
 	cpus := float64(max(vm.NumCPU, 1))
+	memSeen := swapSeen(get(cMemSwap, ""), get(cMemBall, ""), get(cMemSwapIn, ""))
 	for _, t := range sortedTimes(d) {
 		if !t.After(start) || t.After(end) {
 			continue
@@ -782,7 +784,10 @@ func vmSamples(d entityData, ps *perfSetup, vm *VM, vc, inst string, start, end 
 			add(b, key{"sanset_vm_cpu_usage_pct", ""}, v/100, t)
 		}
 		for _, m := range []struct{ c, name string }{{cMemActive, "sanset_vm_mem_active_mb"}, {cMemCons, "sanset_vm_mem_consumed_mb"},
-			{cMemBall, "sanset_vm_mem_balloon_mb"}, {cMemSwap, "sanset_vm_mem_swapped_mb"}} {
+			{cMemBall, "sanset_vm_mem_balloon_mb"}, {cMemSwap, "sanset_vm_mem_swapped_mb"}, {cMemSwapIn, "sanset_vm_mem_swapin_mbps"}} {
+			if swapName(m.name) && !memSeen {
+				continue // a VM that neither swaps nor balloons gets no memory series (vmconf.go)
+			}
 			if v := get(m.c, "").at(t); !math.IsNaN(v) {
 				add(b, key{m.name, ""}, v/1024, t)
 			}

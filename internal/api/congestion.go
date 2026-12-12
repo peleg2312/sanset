@@ -45,6 +45,10 @@ type CongestedPort struct {
 	// (PowerMax serial or NetApp cluster, and its port), for a link.
 	Array     string `json:",omitempty"`
 	ArrayPort string `json:",omitempty"`
+	// Drainer: on a UCS FI uplink (NPV, many vHBAs behind one port), the
+	// vHBA SAN Analytics points at as the slow drainer, or why that is not
+	// known (fidrain.go).
+	Drainer string `json:",omitempty"`
 }
 
 type congestionResp struct {
@@ -96,6 +100,7 @@ func blindCongestion(v *congestionResp) *congestionResp {
 	c.Ports = slices.Clone(v.Ports)
 	for i := range c.Ports {
 		c.Ports[i].Cause, c.Ports[i].Text = "", ""
+		c.Ports[i].Drainer = "" // the slow-drainer sentence is a verdict too (fidrain.go)
 	}
 	return &c
 }
@@ -161,6 +166,10 @@ func (s *Server) loadCongestion(ctx context.Context, t *topology.Snapshot) (*con
 		},
 	)
 	out := classifyCongestion(ports, c, lim().TxWaitWarn, lim().PortWarn/100, lim().PortBad/100)
+	s.fiDrainers(ctx, t, len(out.Ports), func(i int) (string, string, bool) {
+		p := out.Ports[i]
+		return p.Switch, p.Port, p.Kind == "fi" && p.Role == "culprit" && p.Cause == "slow-drain"
+	}, func(i int, d *FIDrain) { out.Ports[i].Drainer = d.Text })
 	for i, err := range e {
 		if err != nil {
 			out.Errors = append(out.Errors, []string{"TxWait", "RxWait", "utilization", "credit loss", "timeout discards", "TxWait peak"}[i]+": "+err.Error())
