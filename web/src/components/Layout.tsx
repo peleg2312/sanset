@@ -11,7 +11,7 @@ import { PageBoundary } from "./PageBoundary";
 import { Loading } from "./Status";
 import { staleLines, useFreshness } from "./Stale";
 import { GameBanner } from "./GameBanner";
-import { hubs, isPagePath, pageFor, sections as allSections, type PageInfo } from "./pages";
+import { currentHubs, currentSections, entryDiff, goesTo, hubs, isPagePath, menuMode, pageFor, pageForIn, sections as allSections, setMenuMode, type MenuMode, type NewPage, type PageInfo, type Section } from "./pages";
 import { has, NotConfigured, nothing, storage, usePresent } from "./present";
 import { hubKeep } from "../links";
 import { useLastUpdate } from "../live";
@@ -93,7 +93,12 @@ function HubTabs({ hub, pages, pathname, search }: { hub: string; pages: PageInf
   if (pages.length < 2 || (pathname.split("/").filter(Boolean).length > 1 && !isPagePath(pathname))) return null;
   const keep = hubKeep(search);
   // end: /fabric is not also "active" on /fabric/fi (its own tab).
-  const link = (p: PageInfo) => <NavLink key={p.path} to={p.path + keep} title={p.purpose} end>{p.label}</NavLink>;
+  const mode = menuMode();
+  const link = (p: PageInfo) => {
+    const from = mode !== "current" ? (p as NewPage).from : undefined;
+    const to = mode === "current" ? goesTo(p.path) : undefined;
+    return <NavLink key={p.path} to={p.path + keep} title={from ? `Moved here from ${from}` : to ? `Moves to ${to} in the new menu` : p.purpose} end className={({ isActive }) => `${isActive ? "active" : ""}${from ? " mv" : ""}${to ? " goes" : ""}`}>{p.label}{from && <span className="mvtag">from {from}</span>}{to && <span className="mvtag">to {to}</span>}</NavLink>;
+  };
   // Big hubs (Fabric) group their tabs under small headings; a page with no group goes last.
   const named = hubs[hub]?.groups ?? [];
   const groups = named.length ? [...named, ...(pages.some((p) => !named.includes(p.tab ?? "")) ? [""] : [])] : [];
@@ -123,11 +128,12 @@ function useShortScreen(): boolean {
 }
 
 // Badges are neutral counts; tone "crit" is kept for things that are broken (failing sources).
-function Item({ to, icon, label, purpose, badge, hint = "to look at", end, tone, plus, on }: { to: string; icon: string; label: string; purpose: string; badge?: number; hint?: string; end?: boolean; tone?: "crit" | "warn"; plus?: boolean; on?: boolean }) {
+function Item({ to, icon, label, purpose, badge, hint = "to look at", end, tone, plus, on, diff }: { to: string; icon: string; label: string; purpose: string; badge?: number; hint?: string; end?: boolean; tone?: "crit" | "warn"; plus?: boolean; on?: boolean; diff?: { kind?: string; note?: string } }) {
   return (
-    <NavLink to={to} end={end} title={purpose} className={({ isActive }) => (isActive || on ? "active" : "")} aria-current={on ? "page" : undefined}>
+    <NavLink to={to} end={end} title={diff?.note ? `${diff.note}. ${purpose}` : purpose} className={({ isActive }) => `${isActive || on ? "active" : ""}${diff?.kind ? ` d-${diff.kind}` : ""}`} aria-current={on ? "page" : undefined}>
       <Icon name={icon} />
       <span className="l">{label}</span>
+      {diff?.kind && <span className="dtag">{diff.kind === "goes" ? "moves out" : diff.kind}</span>}
       {badge ? <span className={`bdg${tone ? ` ${tone}` : ""}`} aria-label={`${plus ? "at least " : ""}${badge} ${hint}`} title={`${plus ? "At least " : ""}${num(badge)} ${hint}`}>{num(badge)}{plus ? "+" : ""}</span> : null}
     </NavLink>
   );
@@ -172,18 +178,31 @@ function useActiveInView(pathname: string, items: number) {
 // The browser has no network: queries wait (they do not fail), so the page would show skeletons with no reason.
 const useOnline = () => useSyncExternalStore(onlineManager.subscribe.bind(onlineManager), () => onlineManager.isOnline());
 
+// Menu regroup preview (demo branch only): pick Current, New, or both side by side.
+function MenuSwitch({ mode }: { mode: MenuMode }) {
+  const opt = (m: MenuMode, l: string) => <button type="button" className={mode === m ? "on" : ""} aria-pressed={mode === m} onClick={() => mode !== m && setMenuMode(m)}>{l}</button>;
+  return (
+    <div className="menusw">
+      <div className="menusw-t">Menu preview</div>
+      <div className="menusw-b" role="group" aria-label="Menu preview">{opt("current", "Current")}{opt("new", "New")}{opt("both", "Side by side")}</div>
+      {mode === "both" && <div className="menusw-h"><span>Current</span><span>New</span></div>}
+      {mode !== "current" && <div className="menusw-k"><span className="k k-new">new</span><span className="k k-renamed">renamed</span><span className="k k-changed">changed</span><span className="k k-moved">moved</span>{mode === "both" && <span className="k k-goes">moves out</span>}</div>}
+    </div>
+  );
+}
+
 export function Layout() {
   useNavOffset();
   const online = useOnline();
   const { pathname, search } = useLocation();
   const short = useShortScreen();
+  const mode = menuMode();
   // Pages for source kinds the site does not have leave the menu (present.tsx).
   const present = usePresent();
   const sections = allSections.map((sec) => ({ ...sec, pages: sec.pages.filter((p) => has(present, p.needs)) })).filter((sec) => sec.pages.length > 0);
   useActiveInView(pathname, sections.reduce((n, sec) => n + sec.pages.length, 0));
   const cur = pageFor(pathname);
   const absent = cur && !has(present, cur.needs) ? cur : undefined;
-  const here = sections.find((sec) => sec.pages.some((p) => p === pageFor(pathname)))?.title;
   const [folded, setFolded] = useState<Set<string>>(() => new Set());
   const toggle = (t: string) => setFolded((o) => { const n = new Set(o); if (n.has(t)) n.delete(t); else n.add(t); return n; });
   // One count of open problems, the same as Home's verdict and "Needs you now" (components/openProblems.ts).
@@ -200,6 +219,38 @@ export function Layout() {
     "/vms": badge("vms_slow"),
     "/fabric": badge("fabric_setup"),
     "/sources": badge("sources_attention", cn.sources_attention?.Crit ? "crit" : undefined),
+  };
+  const curSecs: Section[] = currentSections.map((sec) => ({ ...sec, pages: sec.pages.filter((p) => has(present, p.needs)) })).filter((sec) => sec.pages.length > 0);
+  const curOld = pageForIn(currentSections, pathname);
+  const renderNav = (secs: Section[], hb: typeof hubs, side: "current" | "new", here0: PageInfo | undefined) => {
+    const hereT = secs.find((sec) => sec.pages.some((p) => p === here0))?.title;
+    return (
+          <nav className={`nav${short ? " folds" : ""}`} aria-label={side === "current" ? "Current menu" : "Main"}>
+            {secs.map((sec) => {
+              const isOpen = !short || sec.title === secs[0].title || sec.title === hereT || !folded.has(sec.title);
+              const count = sec.pages.reduce((n, p) => n + (badges[p.path]?.[1] ? badges[p.path]?.[0] ?? 0 : 0), 0);
+              return (
+                <div className={`sec${isOpen ? "" : " shut"}`} key={sec.title}>
+                  {short && sec.title !== secs[0].title && sec.title !== hereT ? (
+                    <button type="button" className="grp" aria-expanded={isOpen} onClick={() => toggle(sec.title)}>
+                      {sec.title}
+                      {!isOpen && count > 0 && <span className="bdg">{count}</span>}
+                      <span className="chev" aria-hidden="true">{isOpen ? "−" : "+"}</span>
+                    </button>
+                  ) : (
+                    <span className="grp">{sec.title}</span>
+                  )}
+                  {isOpen && menuItems(sec.pages).map((p) => {
+                    const b = badges[p.path];
+                    const h = p.hub ? hb[p.hub] : undefined;
+                    return <Item key={p.path} to={p.path} end={p.path === "/"} icon={h?.icon ?? p.icon} label={h?.label ?? p.label} purpose={h?.purpose ?? p.purpose} badge={b?.[0]} tone={b?.[1]} hint={b?.[2]} plus={p.path === "/vms" && !!cn.vms_slow?.AtLeast}
+                      on={!!p.hub && here0?.hub === p.hub} diff={mode === "current" ? undefined : entryDiff(p.hub ?? p.path, side)} />;
+                  })}
+                </div>
+              );
+            })}
+          </nav>
+    );
   };
   const ageH = built ? (Date.now() - built.getTime()) / 3_600_000 : 0;
   const open = parts.total;
@@ -243,31 +294,13 @@ export function Layout() {
       </header>
       <div className="hz" aria-hidden="true" />
       <div className="shell">
-        <nav className={`nav${short ? " folds" : ""}`} aria-label="Main">
-          {sections.map((sec) => {
-            const isOpen = !short || sec.title === sections[0].title || sec.title === here || !folded.has(sec.title);
-            const count = sec.pages.reduce((n, p) => n + (badges[p.path]?.[1] ? badges[p.path]?.[0] ?? 0 : 0), 0);
-            return (
-              <div className={`sec${isOpen ? "" : " shut"}`} key={sec.title}>
-                {short && sec.title !== sections[0].title && sec.title !== here ? (
-                  <button type="button" className="grp" aria-expanded={isOpen} onClick={() => toggle(sec.title)}>
-                    {sec.title}
-                    {!isOpen && count > 0 && <span className="bdg">{count}</span>}
-                    <span className="chev" aria-hidden="true">{isOpen ? "−" : "+"}</span>
-                  </button>
-                ) : (
-                  <span className="grp">{sec.title}</span>
-                )}
-                {isOpen && menuItems(sec.pages).map((p) => {
-                  const b = badges[p.path];
-                  const h = p.hub ? hubs[p.hub] : undefined;
-                  return <Item key={p.path} to={p.path} end={p.path === "/"} icon={h?.icon ?? p.icon} label={h?.label ?? p.label} purpose={h?.purpose ?? p.purpose} badge={b?.[0]} tone={b?.[1]} hint={b?.[2]} plus={p.path === "/vms" && !!cn.vms_slow?.AtLeast}
-                    on={!!p.hub && cur?.hub === p.hub} />;
-                })}
-              </div>
-            );
-          })}
-        </nav>
+        <div className={`navcol${mode === "both" ? " both" : ""}`}>
+          <MenuSwitch mode={mode} />
+          <div className="navpair">
+            {mode === "both" && renderNav(curSecs, currentHubs, "current", curOld)}
+            {renderNav(sections, hubs, mode === "current" ? "current" : "new", cur)}
+          </div>
+        </div>
         <main id="main" tabIndex={-1}>
           <GameBanner />
           <SiteEmptyNote />

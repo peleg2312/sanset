@@ -10,7 +10,7 @@ export type PageInfo = { path: string; label: string; icon: string; purpose: str
 // Hubs: pages about the same thing share ONE menu entry (the hub's label) and show each other as tabs
 // above the page (components/Layout.tsx HubTabs). Each page keeps its own URL, so old links still work.
 export type Hub = { label: string; icon: string; purpose: string; groups?: string[] };
-export const hubs: Record<string, Hub> = {
+export const currentHubs: Record<string, Hub> = {
   perf: { label: "Performance", icon: "heat", purpose: "Latency by hour, health scores, noisy neighbours, replication and ransomware signals." },
   fabric: { label: "Fabric", icon: "fabric", purpose: "Both fabrics: problem ports, congestion, optics, SAN flows, switch health and configs.", groups: ["Health", "Inventory", "Traffic"] },
   changes: { label: "What changed", icon: "history", purpose: "Changes, events, rollouts and vendor advisories, by time." },
@@ -19,7 +19,7 @@ export const hubs: Record<string, Hub> = {
 };
 export type Section = { title: string; pages: PageInfo[] };
 
-export const sections: Section[] = [
+export const currentSections: Section[] = [
   {
     title: "Start here",
     pages: [
@@ -100,6 +100,101 @@ export const sections: Section[] = [
   },
 ];
 
+// ---- Menu regroup preview (demo branch only, not merged): "Current" vs "New" menu. ----
+// Mode lives in localStorage "sanset.menu": current | new | both (both menus side by side; links follow New).
+export type MenuMode = "current" | "new" | "both";
+export function menuMode(): MenuMode {
+  try { const m = localStorage.getItem("sanset.menu"); if (m === "current" || m === "new" || m === "both") return m; } catch { /* no storage */ }
+  return "both";
+}
+export function setMenuMode(m: MenuMode) { try { localStorage.setItem("sanset.menu", m); } catch { /* no storage */ } location.reload(); }
+
+export const newHubs: Record<string, Hub> = {
+  perf: { label: "Why slow", icon: "heat", purpose: "Where latency comes from: heatmap, health, noisy neighbours, slow paths and flows, ports off normal." },
+  fabric: { label: "Fabric", icon: "fabric", purpose: "The switches: problem ports, congestion, optics, zones, switch health and configs.", groups: ["Health", "Inventory", "Traffic"] },
+  risks: { label: "Risks", icon: "checks", purpose: "What could bite you: setup mistakes, replication, ransomware, two-failure gaps, interop and advisories." },
+  capacity: currentHubs.capacity,
+  changes: { label: "What changed", icon: "history", purpose: "Changes, events, rollouts and definition changes, by time." },
+  plan: { label: "Plan a change", icon: "change", purpose: "Before you change something: check it, what if, what stops, and migrations." },
+};
+// Where each moved page goes in the New menu, and where it came from (shown as a highlight).
+const regroup: Record<string, { hub?: string; section?: string; from: string }> = {
+  "/paths": { hub: "perf", from: "Fabric" },
+  "/flows": { hub: "perf", from: "Fabric" },
+  "/port-normals": { hub: "perf", from: "Fabric" },
+  "/checks": { hub: "risks", from: "own entry" },
+  "/replication": { hub: "risks", from: "Performance" },
+  "/ransomware": { hub: "risks", from: "Performance" },
+  "/failure-pairs": { hub: "risks", from: "Plan a change" },
+  "/interop": { hub: "risks", from: "What changed" },
+  "/advisories": { hub: "risks", from: "What changed" },
+  "/gameday": { section: "System", from: "Change and maintenance" },
+};
+export type NewPage = PageInfo & { from?: string };
+const flat = currentSections.flatMap((s) => s.pages);
+const pick = (pred: (p: PageInfo) => boolean): NewPage[] => flat.filter(pred).map((p) => {
+  const r = regroup[p.path];
+  if (!r) return p;
+  const tab = r.hub === "perf" ? undefined : p.tab;
+  return { ...p, hub: r.hub, tab, from: r.from };
+});
+const hubOf = (p: PageInfo) => regroup[p.path]?.hub ?? (regroup[p.path]?.section ? undefined : p.hub);
+// Risks tab order: Setup checks first (the hub's menu entry leads there).
+const riskOrder = ["/checks", "/replication", "/ransomware", "/failure-pairs", "/interop", "/advisories"];
+export const newSections: Section[] = [
+  currentSections[0],
+  currentSections[1],
+  {
+    title: "Across the SAN",
+    pages: [
+      ...pick((p) => hubOf(p) === "perf"),
+      ...pick((p) => hubOf(p) === "fabric"),
+      ...pick((p) => hubOf(p) === "risks").sort((a, b) => riskOrder.indexOf(a.path) - riskOrder.indexOf(b.path)),
+      ...pick((p) => hubOf(p) === "capacity"),
+    ],
+  },
+  { title: "Change and maintenance", pages: [...pick((p) => hubOf(p) === "changes"), ...pick((p) => hubOf(p) === "plan")] },
+  { title: "System", pages: [...pick((p) => p.path === "/gameday"), ...currentSections[4].pages] },
+];
+// Menu entry key (hub or page path) -> label and page set, for marking what differs between the two menus.
+function entries(secs: Section[], hb: Record<string, Hub>) {
+  const m = new Map<string, { label: string; section: string; paths: string }>();
+  for (const s of secs) for (const p of s.pages) {
+    const k = p.hub ?? p.path;
+    const e = m.get(k) ?? { label: p.hub ? hb[p.hub].label : p.label, section: s.title, paths: "" };
+    e.paths += p.path + " ";
+    m.set(k, e);
+  }
+  return m;
+}
+const curE = entries(currentSections, currentHubs), newE = entries(newSections, newHubs);
+/** How a menu entry differs between the menus: "new", "renamed", "changed" (pages in or out), "moved", "goes" or none. */
+export function entryDiff(key: string, side: "current" | "new"): { kind?: string; note?: string } {
+  const a = curE.get(key), b = newE.get(key);
+  if (side === "new") {
+    if (!a) return { kind: "new", note: "New menu entry" };
+    if (!b) return {};
+    if (a.label !== b.label) return { kind: "renamed", note: `Was "${a.label}"` };
+    if (a.section !== b.section) return { kind: "moved", note: `Moved from ${a.section}` };
+    if (a.paths !== b.paths) return { kind: "changed", note: "Different pages inside" };
+    return {};
+  }
+  if (!a) return {};
+  if (!b) return { kind: "goes", note: key === "/checks" ? "Moves into Risks" : "Moves" };
+  if (a.label !== b.label) return { kind: "renamed", note: `Becomes "${b.label}"` };
+  if (a.section !== b.section) return { kind: "moved", note: `Moves to ${b.section}` };
+  if (a.paths !== b.paths) return { kind: "changed", note: "Different pages inside" };
+  return {};
+}
+/** Where a page goes in the New menu (for the Current side's hub tabs). */
+export function goesTo(path: string): string | undefined {
+  const r = regroup[path];
+  return r ? (r.hub ? newHubs[r.hub].label : r.section) : undefined;
+}
+
+export const hubs = menuMode() === "current" ? currentHubs : newHubs;
+export const sections: Section[] = menuMode() === "current" ? currentSections : newSections;
+
 const byPath = new Map(sections.flatMap((s) => s.pages).map((p) => [p.path, p]));
 
 // Old addresses shown as the page they moved to (main.tsx sends them there).
@@ -114,6 +209,14 @@ export function pageFor(pathname: string): PageInfo | undefined {
 }
 
 /** True when the path is a hub page itself (/fabric/fi), not an object page under one (/fabric/mds-a-01). */
+/** pageFor against a given menu (the Current side of the side-by-side preview). */
+export function pageForIn(secs: Section[], pathname: string): PageInfo | undefined {
+  const all = secs.flatMap((s) => s.pages);
+  const path = pathname.replace(/\/+$/, "") || "/";
+  const first = pathname.split("/").filter(Boolean)[0] ?? "";
+  return all.find((p) => p.path === path) ?? all.find((p) => p.path === `/${first}`) ?? (first === "hosts" ? all.find((p) => p.path === "/vms") : undefined);
+}
+
 export function isPagePath(pathname: string): boolean {
   return byPath.has(pathname.replace(/\/+$/, "") || "/");
 }
