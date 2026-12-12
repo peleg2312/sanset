@@ -332,6 +332,15 @@ func Build(ctx context.Context, path string, exports []*kuparashit.Export, in In
 		_ = os.Remove(tmp)
 		return st, err
 	}
+	// Any later failure (disk full while syncing or writing the checksum)
+	// removes the temp file too: its name is unique per build, so each
+	// failed try left a full-size file on the disk that was already full.
+	built := false
+	defer func() {
+		if !built {
+			_ = os.Remove(tmp)
+		}
+	}()
 	if err := syncFile(tmp); err != nil {
 		return st, err
 	}
@@ -350,6 +359,7 @@ func Build(ctx context.Context, path string, exports []*kuparashit.Export, in In
 	if err != nil {
 		return st, err
 	}
+	built = true // renamed: nothing left to remove
 	if err := syncDir(filepath.Dir(path)); err != nil {
 		return st, err
 	}
