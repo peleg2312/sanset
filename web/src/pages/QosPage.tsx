@@ -9,10 +9,11 @@ import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api, arrayLabel, fmtDate } from "../api";
-import { num } from "../format";
+import { num, ratio } from "../format";
 import { Failed, Loading, LoadingRows } from "../components/Status";
 import { Purpose } from "../components/Purpose";
 import { Select, type Opt } from "../components/Select";
+import { Chips } from "../components/Chips";
 import { SortTh } from "../components/SortTh";
 import { PageTabs } from "../components/PageTabs";
 import { ErrText } from "../components/ErrText";
@@ -126,11 +127,13 @@ export function QosPage() {
   const sysOpts: Opt[] = [{ value: "", label: "All storage" }, ...uniq([...(p?.Facets.system ?? []), ...(l?.Facets.system ?? [])]).map((v) => ({ value: v, label: sysLabel(v) }))];
   const looks = p?.LookCount.any ?? 0;
   const held = l?.Counts.Held ?? 0;
+  // No VM in the plan: a fresh install (no IOPS history yet) or a scope with none.
+  const noHist = !!p && p.InScope === 0;
   return (
     <>
       <div className="st-head">
         <div>
-          <h1>QoS<small>{p ? `${p.Tiers.length} tier${p.Tiers.length === 1 ? "" : "s"} for ${num(p.InScope)} VMs` : ""}{l ? ` · ${num(l.Counts.Limits)} limits in place` : ""}</small></h1>
+          <h1>QoS<small>{p ? (noHist ? "no VM IOPS history yet" : `${p.Tiers.length} tier${p.Tiers.length === 1 ? "" : "s"} for ${num(p.InScope)} VMs`) : ""}{l ? ` · ${num(l.Counts.Limits)} limit${l.Counts.Limits === 1 ? "" : "s"} in place` : ""}</small></h1>
           <Purpose everySite />
         </div>
         <details className="fz-how qs-how">
@@ -152,19 +155,19 @@ export function QosPage() {
         {(plan.isFetching || lim.isFetching) && <span className="note">Updating…</span>}
       </div>
       <div className="st-kpis qs-kpis">
-        <button type="button" className="kpi" onClick={() => set({ sec: "plan", look: "", tier: "" })}><b>{p ? num(p.InScope) : "–"}</b><div><span>VMs in the plan</span><small>{p ? `${num(p.Idle)} almost idle` : ""}</small></div></button>
-        <button type="button" className={`kpi${looks ? " warn" : ""}`} onClick={() => set({ sec: "plan", look: "any" })}><b>{num(looks)}</b><div><span>Need a look</span><small>tier checks, routine jobs, peaks</small></div></button>
+        <button type="button" className="kpi" onClick={() => set({ sec: "plan", look: "", tier: "" })}><b>{p && !noHist ? num(p.InScope) : "–"}</b><div><span>VMs in the plan</span><small>{noHist ? "no IOPS history yet" : p ? `${num(p.Idle)} almost idle` : ""}</small></div></button>
+        <button type="button" className={`kpi${looks ? " warn" : ""}`} onClick={() => set({ sec: "plan", look: "any" })}><b>{p && !noHist ? num(looks) : "–"}</b><div><span>Need a look</span><small>tier checks, routine jobs, peaks</small></div></button>
         <button type="button" className={`kpi${held ? " crit" : ""}`} onClick={() => set({ sec: "limits", state: "held" })}><b>{num(held)}</b><div><span>Limits holding back now</span><small>{l ? `${num(l.Counts.VMsHeld)} VMs wait on purpose` : ""}</small></div></button>
         <button type="button" className="kpi" onClick={() => set({ sec: "limits", state: "" })}><b>{l ? num(l.Counts.Limits) : "–"}</b><div><span>Limits in place</span><small>{l ? `${num(l.Counts.VMsBehind)} VMs behind one` : ""}</small></div></button>
         {l && l.Counts.Twice > 0 && <button type="button" className="kpi warn" onClick={() => set({ sec: "limits", state: "twice" })}><b>{num(l.Counts.Twice)}</b><div><span>VMs limited twice</span><small>in vCenter and on the array</small></div></button>}
       </div>
       <PageTabs label="QoS" first="plan" tabs={[
         { key: "plan", label: "Tier plan", badge: looks ? { n: looks, tone: "warn" } : undefined, node: p ? <PlanTab p={p} pts={points.data} u={u} set={set} csv={`/api/qos/plan.csv?${pq}`} busy={plan.isFetching} /> : plan.isError ? <Failed error={plan.error} onRetry={() => plan.refetch()} /> : <LoadingRows what="the tier plan (30 days of every VM, kept once loaded)" /> },
-        { key: "when", label: "When peaks happen", node: p ? <PeakHeat days={p.HeatDays} heat={p.Heat} /> : <LoadingRows what="the peaks" /> },
+        { key: "when", label: "When peaks happen", node: p ? (noHist ? <NoHistory scoped={!!(u.vc || u.cluster || u.sys)} /> : <PeakHeat days={p.HeatDays} heat={p.Heat} />) : <LoadingRows what="the peaks" /> },
         { key: "limits", label: "Limits in place", badge: held ? { n: held, tone: "crit" } : undefined, node: l ? <LimitsTab l={l} u={u} set={set} /> : lim.isError ? <Failed error={lim.error} onRetry={() => lim.refetch()} /> : <LoadingRows what="the limits" /> },
         { key: "vcenters", label: "By vCenter", node: <ByVC p={p} l={l} set={set} /> },
         { key: "storage", label: "By storage", node: <BySystem p={p} l={l} set={set} /> },
-        { key: "levels", label: "PowerMax service levels", hide: !l?.Levels.length, node: l ? <Levels l={l} set={set} /> : null },
+        { key: "levels", label: "Service levels", hide: !l?.Levels.length, node: l ? <Levels l={l} set={set} /> : null },
       ]} />
     </>
   );
@@ -200,8 +203,9 @@ function PlanTab({ p, pts, u, set, csv, busy }: { p: Plan; pts?: Points; u: U; s
           {u.limits && <button type="button" className="more" onClick={() => { setMine(""); set({ limits: "" }); }}>Back to the proposed tiers</button>}
         </form>
       </div>
-      {p.Notes.length > 0 && <p className="note qs-notes">{p.Notes.join(" ")}</p>}
       {p.Errors.length > 0 && <p className="note warn">Some data is missing: <ErrText list={p.Errors} /></p>}
+      {p.InScope === 0 ? <NoHistory scoped={!!(u.vc || u.cluster || u.sys)} /> : <>
+      {p.Notes.length > 0 && <p className="note qs-notes">{p.Notes.join(" ")}</p>}
       <div className="qs-tiers">
         {p.Tiers.map((t) => (
           <button type="button" key={t.No} className={`qs-tier${u.tier === String(t.No) ? " on" : ""}`} onClick={() => set({ tier: u.tier === String(t.No) ? "" : String(t.No) })} aria-pressed={u.tier === String(t.No)}>
@@ -220,14 +224,11 @@ function PlanTab({ p, pts, u, set, csv, busy }: { p: Plan; pts?: Points; u: U; s
       {pts ? <TierEditor pts={pts} fill={p.Settings.fill ?? 0.8}
         onCommit={(l) => set({ limits: l.join(","), tier: "" })} onReset={() => set({ limits: "" })}
         range={u.nmax > 0 ? [u.nmin, u.nmax] : null} onRange={(r) => set(r ? { nmin: r[0], nmax: r[1] } : { nmin: 0, nmax: 0 })} /> : <Dist p={p} />}
-      <div className="qs-looks" role="group" aria-label="Which VMs">
-        <span className="seg sm">
-          <button type="button" aria-pressed={!u.look} onClick={() => set({ look: "" })}>All <small>{num(p.InScope)}</small></button>
-          <button type="button" aria-pressed={u.look === "any"} onClick={() => set({ look: "any" })}>Need a look <small>{num(lc.any ?? 0)}</small></button>
-          {(["over", "routine", "shift", "peak", "latency", "tight", "thin"] as const).filter((k) => lc[k]).map((k) => (
-            <button key={k} type="button" aria-pressed={u.look === k} onClick={() => set({ look: k })}>{lookWord[k]} <small>{num(lc[k])}</small></button>
-          ))}
-        </span>
+      <div className="qs-looks">
+        <Chips label="Which VMs" className="qs-chips" value={u.look} onChange={(v) => set({ look: v })} options={[
+          { value: "any", label: "Need a look", count: lc.any ?? 0 },
+          ...(["over", "routine", "shift", "peak", "latency", "tight", "thin"] as const).filter((k) => lc[k]).map((k) => ({ value: k, label: lookWord[k], count: lc[k] })),
+        ]} />
         <input className="inp sm qs-q" type="search" placeholder="Find a VM" value={u.q} onChange={(e) => set({ q: e.target.value })} aria-label="Find a VM" />
         <span className="qs-dl">Download
           {(["tiers", "vms", "exceptions"] as const).map((f) => (
@@ -242,7 +243,17 @@ function PlanTab({ p, pts, u, set, csv, busy }: { p: Plan; pts?: Points; u: U; s
         </span>
       </div>
       <VMTable p={p} u={u} set={set} busy={busy} />
+      </>}
     </div>
+  );
+}
+
+/** The plan, peaks and roll-ups with no VM in the plan: say why, and when it comes. */
+function NoHistory({ scoped }: { scoped: boolean }) {
+  return scoped ? (
+    <div className="empty qs-empty"><b>No VM IOPS history in this scope.</b><p className="note">Pick another vCenter, cluster or storage system, or clear the filters.</p></div>
+  ) : (
+    <div className="empty qs-empty"><b>No VM IOPS history yet.</b><p className="note">The tier plan needs each VM's daily IOPS highs from Aria or vCenter. It appears once SANset has stored them, and settles after about 7 days. Limits already in place are on the next tabs.</p></div>
   );
 }
 
@@ -323,8 +334,8 @@ function VMTable({ p, u, set, busy }: { p: Plan; u: U; set: SetU; busy: boolean 
       {p.Total > 25 && (
         <p className="note qs-pager">
           {num(u.off + 1)}–{num(Math.min(u.off + 25, p.Total))} of {num(p.Total)}{" "}
-          <button type="button" className="more" disabled={u.off === 0} onClick={() => set({ off: Math.max(0, u.off - 25) })}>Previous</button>{" "}
-          <button type="button" className="more" disabled={u.off + 25 >= p.Total} onClick={() => set({ off: u.off + 25 })}>Next</button>
+          <button type="button" className="btn sm" disabled={u.off === 0} onClick={() => set({ off: Math.max(0, u.off - 25) })}>Previous</button>{" "}
+          <button type="button" className="btn sm" disabled={u.off + 25 >= p.Total} onClick={() => set({ off: u.off + 25 })}>Next</button>
         </p>
       )}
       <p className="note">From {fmtDate(p.Since)}. Tiers are a proposal: set limits in vCenter storage policies or on the array.</p>
@@ -365,7 +376,7 @@ function LimitsTab({ l, u, set }: { l: Limits; u: U; set: SetU }) {
             <tbody>{l.Rows.slice(0, n).map((r) => (
               <tr key={r.ID}>
                 <td><span className={`tag ${stTag[r.State]}`}>{stWord[r.State] ?? r.State}</span></td>
-                <td>{plWord[r.Platform]}<small className="qs-sub">{r.Platform === "vmware" ? r.System : arrayLabel(r.System)}</small></td>
+                <td>{plWord[r.Platform]}<small className="qs-sub">{r.System}</small></td>
                 <td className="mono">
                   <span className="qs-kind">{r.Kind}</span> {r.Href ? <Link to={r.Href}>{r.Object}</Link> : r.Object}
                   {r.Policy && r.Platform !== "powermax" && <small className="qs-sub">{r.Policy}{r.Shared && (r.Members?.length ?? 0) + (r.MoreMembers ?? 0) > 1 ? " (shared)" : ""}</small>}
@@ -414,7 +425,8 @@ function TierCells({ g, n }: { g?: Group; n: number }) {
   return <>{Array.from({ length: n }, (_, i) => <td key={i} className="r">{g && g.ByTier[i] ? num(g.ByTier[i]) : "–"}</td>)}</>;
 }
 
-function ByVC({ p, l, set }: { p?: Plan; l?: Limits; set: SetU }) {
+function ByVC({ p: plan, l, set }: { p?: Plan; l?: Limits; set: SetU }) {
+  const p = plan && plan.InScope > 0 ? plan : undefined; // no IOPS history yet: no tier or look columns
   const nT = p?.Tiers.length ?? 0;
   const pl = new Map((p?.ByVC ?? []).map((g) => [g.Key, g]));
   const vcs = uniq([...(l?.VCenters ?? []).map((v) => v.VC), ...pl.keys()]);
@@ -424,13 +436,13 @@ function ByVC({ p, l, set }: { p?: Plan; l?: Limits; set: SetU }) {
   return (
     <div className="qs-scroll">
       <table className="fixed qs-roll">
-        <thead><tr><th>vCenter</th><th className="r">VMs</th>{p?.Tiers.map((t) => <th key={t.No} className="r" title={`${num(t.Limit)} IOPS`}>T{t.No}</th>)}<th className="r" title="VMs that need a look in the plan">Look</th><th className="r" title="VMs behind a limit in place">Behind a limit</th><th className="r" title="VMs behind a limit holding back now">Held now</th><th className="r" title="VM disks with an IOPS limit in vCenter">Disk limits</th><th className="r">Limited twice</th></tr></thead>
+        <thead><tr><th>vCenter</th><th className="r">VMs</th>{p?.Tiers.map((t) => <th key={t.No} className="r" title={`${num(t.Limit)} IOPS`}>T{t.No}</th>)}{p && <th className="r" title="VMs that need a look in the plan">Look</th>}<th className="r" title="VMs behind a limit in place">Behind a limit</th><th className="r" title="VMs behind a limit holding back now">Held now</th><th className="r" title="VM disks with an IOPS limit in vCenter">Disk limits</th><th className="r">Limited twice</th></tr></thead>
         <tbody>{rows.map(({ vc, g, v }) => (
           <tr key={vc}>
             <td><button type="button" className="linkish" onClick={() => set({ vc, cluster: "", sec: "plan" })}>{vc}</button>{v?.Site && <small className="qs-sub">{v.Site}</small>}</td>
             <td className="r">{num(v?.VMs ?? g?.VMs ?? 0)}</td>
             <TierCells g={g} n={nT} />
-            <td className="r">{g?.Looks ? <button type="button" className="linkish" onClick={() => set({ vc, look: "any", sec: "plan" })}>{num(g.Looks)}</button> : "–"}</td>
+            {p && <td className="r">{g?.Looks ? <button type="button" className="linkish" onClick={() => set({ vc, look: "any", sec: "plan" })}>{num(g.Looks)}</button> : "–"}</td>}
             <td className="r">{v?.Behind ? num(v.Behind) : "–"}</td>
             <td className={`r${v?.HeldVMs ? " crit" : ""}`}>{v?.HeldVMs ? <button type="button" className="linkish" onClick={() => set({ vc, state: "held", sec: "limits" })}>{num(v.HeldVMs)}</button> : "–"}</td>
             <td className="r">{v?.DiskLimitsRead || v?.DiskLimits ? num(v.DiskLimits) : <span className="note" title="Needs a direct vCenter source">not read</span>}</td>
@@ -460,7 +472,7 @@ function Clusters({ p, set }: { p: Plan; set: SetU }) {
               <td className="r">{num(g.VMs)}</td>
               <TierCells g={g} n={p.Tiers.length} />
               <td className="r">{g.Looks ? num(g.Looks) : "–"}</td>
-              <td className="r">{g.Oversub ? `×${g.Oversub.toFixed(1)}` : "–"}</td>
+              <td className="r">{g.Oversub ? ratio(g.Oversub) : "–"}</td>
             </tr>
           );
         })}</tbody>
@@ -470,7 +482,8 @@ function Clusters({ p, set }: { p: Plan; set: SetU }) {
   );
 }
 
-function BySystem({ p, l, set }: { p?: Plan; l?: Limits; set: SetU }) {
+function BySystem({ p: plan, l, set }: { p?: Plan; l?: Limits; set: SetU }) {
+  const p = plan && plan.InScope > 0 ? plan : undefined;
   const nT = p?.Tiers.length ?? 0;
   const pg = new Map((p?.BySystem ?? []).map((g) => [g.Key, g]));
   const ls = new Map((l?.Systems ?? []).map((x) => [`${x.Platform}|${x.System}`, x]));
@@ -480,7 +493,7 @@ function BySystem({ p, l, set }: { p?: Plan; l?: Limits; set: SetU }) {
   return (
     <div className="qs-scroll">
       <table className="fixed qs-roll">
-        <thead><tr><th>Storage</th><th className="r">VMs</th>{p?.Tiers.map((t) => <th key={t.No} className="r" title={`${num(t.Limit)} IOPS`}>T{t.No}</th>)}<th className="r" title="What its VMs may push together under their tier limits, against what they use at their usual day high: how far the plan oversubscribes this system">Oversub.</th><th className="r">Limits in place</th><th className="r">Holding back</th><th className="r">Near</th></tr></thead>
+        <thead><tr><th>Storage</th><th className="r">VMs</th>{p?.Tiers.map((t) => <th key={t.No} className="r" title={`${num(t.Limit)} IOPS`}>T{t.No}</th>)}{p && <th className="r" title="What its VMs may push together under their tier limits, against what they use at their usual day high: how far the plan oversubscribes this system">Oversub.</th>}<th className="r">Limits in place</th><th className="r">Holding back</th><th className="r">Near</th></tr></thead>
         <tbody>{rows.map(({ k, g, x }) => {
           const [pl, name] = k.split("|");
           return (
@@ -488,7 +501,7 @@ function BySystem({ p, l, set }: { p?: Plan; l?: Limits; set: SetU }) {
               <td><button type="button" className="linkish" onClick={() => set({ sys: k, sec: "plan" })}>{plWord[pl] ?? pl} {pl === "powermax" ? name : name}</button></td>
               <td className="r">{num(g?.VMs ?? x?.VMs ?? 0)}</td>
               <TierCells g={g} n={nT} />
-              <td className="r">{g?.Oversub ? `×${g.Oversub.toFixed(1)}` : "–"}</td>
+              {p && <td className="r">{g?.Oversub ? ratio(g.Oversub) : "–"}</td>}
               <td className="r">{x?.Limits ? <button type="button" className="linkish" onClick={() => set({ sys: k, state: "", sec: "limits" })}>{num(x.Limits)}</button> : "–"}</td>
               <td className={`r${x?.Held ? " crit" : ""}`}>{x?.Held ? num(x.Held) : "–"}</td>
               <td className="r">{x?.Near ? num(x.Near) : "–"}</td>
@@ -496,7 +509,7 @@ function BySystem({ p, l, set }: { p?: Plan; l?: Limits; set: SetU }) {
           );
         })}</tbody>
       </table>
-      <p className="note">Limits ÷ usual: the sum of the tier limits of the VMs on that storage, against the sum of their usual day highs. A high ratio means the limits alone would not keep the system out of trouble on a busy day.</p>
+      {p && <p className="note">Oversub.: the sum of the tier limits of the VMs on that storage, against the sum of their usual day highs. A high ratio means the limits alone would not keep the system out of trouble on a busy day.</p>}
     </div>
   );
 }

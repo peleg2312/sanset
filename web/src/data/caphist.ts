@@ -116,3 +116,16 @@ export function changes(t: number[], used: (number | null)[], step: number): [nu
   if (prevB >= 0 && startV != null && prevV != null) out.push([prevB, prevV - startV]);
   return out;
 }
+
+/** Seconds from the first to the last number of a series (0 with fewer than two numbers). */
+export function histSpan(t: number[], v: (number | null)[] | undefined): number {
+  if (!v) return 0;
+  let a = -1, b = -1;
+  for (let i = 0; i < v.length && i < t.length; i++) if (v[i] != null) { if (a < 0) a = i; b = i; }
+  return a >= 0 && b > a ? t[b] - t[a] : 0;
+}
+
+/** Enough stored history to call a growth: half the range, at most a day (a fresh install has none). */
+export function enoughHistory(span: number, rangeSpan: number): boolean {
+  return span > 0 && span >= Math.min(86400, rangeSpan / 2);
+}

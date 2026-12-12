@@ -5,8 +5,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import uPlot from "uplot";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { api, arrayLabel, bytes, fmtDayMonth, num, qs } from "../api";
-import { CAP_RANGES, changes, entities, sumSeries, type CapEntity, type CapHist, type CapMeasure } from "../data/caphist";
+import { api, arrayLabel, bytes, fmtDateTime, fmtDayMonth, num, qs } from "../api";
+import { CAP_RANGES, changes, enoughHistory, entities, histSpan, sumSeries, type CapEntity, type CapHist, type CapMeasure } from "../data/caphist";
 import { useUrlState } from "../components/urlState";
 import { Select } from "../components/Select";
 import { Chips } from "../components/Chips";
@@ -79,13 +79,13 @@ function timeAxis(_step: number, span: number): uPlot.Axis {
     values: (_u, ts) => ts.map((t) => {
       const d = new Date(t * 1000);
       if (span <= 2 * 86400) return `${String(d.getHours()).padStart(2, "0")}:00`;
-      return span > 120 * 86400 ? d.toLocaleDateString("en-GB", { month: "short", year: "2-digit" }) : fmtDayMonth(d);
+      return span > 120 * 86400 ? d.toLocaleDateString("en-GB", { month: "short", year: "numeric" }) : fmtDayMonth(d);
     }),
   };
 }
 const tipTimeFor = (span: number) => (t: number) => {
   const d = new Date(t * 1000);
-  const day = d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  const day = fmtDayMonth(d);
   return span <= 2 * 86400 ? `${day} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}` : day;
 };
 
@@ -120,7 +120,7 @@ function ChangeBars({ rows, span, label }: { rows: [number, number][]; span: num
   const el = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!el.current || rows.length < 1) return;
-    const box = el.current, h = 150;
+    const box = el.current, h = 190;
     const x = rows.map((r) => r[0]);
     const up = rows.map((r) => (r[1] >= 0 ? r[1] : null));
     const down = rows.map((r) => (r[1] < 0 ? r[1] : null));
@@ -139,8 +139,18 @@ function ChangeBars({ rows, span, label }: { rows: [number, number][]; span: num
     ro.observe(box);
     return () => { ro.disconnect(); plot.destroy(); };
   }, [rows, span]);
-  if (!rows.length) return <div className="note">Not enough points in this range.</div>;
-  return <div ref={el} className="cg-plot" style={{ height: 150 }} role="img" aria-label={label} />;
+  if (!rows.length) return <div className="note">Not enough history in this range yet.</div>;
+  return <div ref={el} className="cg-plot" style={{ height: 190 }} role="img" aria-label={label} />;
+}
+
+/** Space over time with under two numbers in the range: a message, not an empty grid. */
+function NoLine({ first }: { first: number | null }) {
+  return (
+    <div className="cg-none">
+      <b>Not enough history to draw yet.</b>
+      <span className="note">{first ? `SANset has numbers since ${fmtDateTime(first * 1000)}. ` : "No numbers stored in this range yet. "}The line appears with the second reading; try 1d for the last hours.</span>
+    </div>
+  );
 }
 
 function Tile({ k, v, sub, title }: { k: string; v: string; sub?: string; title?: string }) {
@@ -240,7 +250,17 @@ function Body({ data, ents, chosen, sum, picked, plat, sys, show, span, rangeWor
   const thePlat = plat || (chosen.length && chosen.every((e) => e.Platform === chosen[0].Platform) ? chosen[0].Platform : "");
   const what = picked
     ? `${sysName(plat, sys)}${chosen.length === ents.length ? `, all ${ents.length} ${ents.length === 1 ? words.pool : words.pools}` : `, ${chosen.length === 1 ? chosen[0].Name : `${chosen.length} of ${ents.length} ${words.pools}`}`}`
-    : plat ? `every ${PLAT[plat].name} ${words.system} (${chosen.length})` : `every system (${chosen.length})`;
+    : plat ? `Every ${PLAT[plat].name} ${words.system}` : "Every system";
+  const whatN = picked ? null : chosen.length;
+  // A fresh install (or a pool added lately) has hours of numbers, not the range: say so, never "0 B flat".
+  const rangeSpan = data.T.length ? data.T[data.T.length - 1] - data.T[0] + data.Step : 86400;
+  const known = (e: CapEntity) => e.Points > 1 && enoughHistory(histSpan(data.T, e.Series.used), rangeSpan);
+  const usedSpan = histSpan(data.T, sum.used);
+  const enough = enoughHistory(usedSpan, rangeSpan);
+  const firstAt = (() => { const v = sum.used; if (!v) return null; const i = v.findIndex((x) => x != null); return i >= 0 ? data.T[i] : null; })();
+  const drawable = usedSpan > 0;
+  const anyKnown = ents.some(known);
+  const sortBy: Sort = sort === "grew" && !anyKnown ? "full" : sort;
 
   const lines = useMemo<Line[]>(() => LINES.filter((l) => sum[l.m]).map((l) => ({
     label: l.label(thePlat), color: l.color, width: l.width, dash: l.dash, fill: l.fill, values: sum[l.m]!, show: !hide[l.m],
@@ -271,9 +291,9 @@ function Body({ data, ents, chosen, sum, picked, plat, sys, show, span, rangeWor
   const rows = useMemo(() => {
     const r = [...ents];
     const full = (e: CapEntity) => (e.Total > 0 ? e.Used / e.Total : 0);
-    r.sort((a, b) => sort === "full" ? full(b) - full(a) : sort === "used" ? b.Used - a.Used : sort === "name" ? (a.Array + a.Name).localeCompare(b.Array + b.Name) : b.Grew - a.Grew);
+    r.sort((a, b) => sortBy === "full" ? full(b) - full(a) : sortBy === "used" ? b.Used - a.Used : sortBy === "name" ? (a.Array + a.Name).localeCompare(b.Array + b.Name) : b.Grew - a.Grew);
     return r;
-  }, [ents, sort]);
+  }, [ents, sortBy]);
   const [more, setMore] = useState(false);
   const shownRows = more ? rows : rows.slice(0, 10);
   const on = new Set(chosen.map((e) => e.key));
@@ -281,11 +301,13 @@ function Body({ data, ents, chosen, sum, picked, plat, sys, show, span, rangeWor
   return (
     <>
       <section className="pn" aria-label="Now">
-        <div className="ph"><h2>{what}</h2><span className="note">Numbers now; growth over the last {rangeWord}.</span></div>
+        <div className="ph"><h2>{what}{whatN != null && <span className="count">{num(whatN)}</span>}</h2><span className="note">Numbers now; growth over the last {rangeWord}.</span></div>
         <div className="cg-tiles">
           <Tile k="Used" v={b0(used)} sub={pct != null ? `${pct.toFixed(pct < 10 ? 1 : 0)}% of ${b0(total)}` : undefined} />
           <Tile k="Free" v={total > 0 ? b0(Math.max(0, total - used)) : "–"} sub={total > 0 ? `${(100 - (pct ?? 0)).toFixed(0)}% left` : "size not read"} />
-          <Tile k={`Grew in ${rangeWord}`} v={signed(grew)} sub={Math.abs(perDay) >= 1 ? `${signed(perDay)} a day` : "flat"} title={`Used now minus used at the start. Trend over the range: ${signed(perDay)} a day, ${signed(perDay * 7)} a week.`} />
+          {enough
+            ? <Tile k={`Grew in ${rangeWord}`} v={signed(grew)} sub={Math.abs(perDay) >= 1 ? `${signed(perDay)} a day` : "flat"} title={`Used now minus used at the start. Trend over the range: ${signed(perDay)} a day, ${signed(perDay * 7)} a week.`} />
+            : <Tile k={`Grew in ${rangeWord}`} v="–" sub={firstAt ? `too little history: since ${fmtDateTime(firstAt * 1000)}` : "too little history yet"} title="Growth needs at least half the range of stored numbers, or a day." />}
           {sub != null && <Tile k="Subscribed" v={b0(sub)} sub={total > 0 ? `${Math.round((sub / total) * 100)}% of usable` : undefined} title={LINES[2].note} />}
           {alloc != null && <Tile k="Written by hosts" v={b0(alloc)} sub={used > 0 ? `${(alloc / used).toFixed(1)}× what it takes` : undefined} title={LINES[3].note} />}
           {snap != null && <Tile k="Snapshots" v={b0(snap)} sub={used > 0 ? `${((snap / used) * 100).toFixed(1)}% of used` : undefined} />}
@@ -304,11 +326,13 @@ function Body({ data, ents, chosen, sum, picked, plat, sys, show, span, rangeWor
               <ul className="cg-legend" aria-label="Legend">
                 {cmp.lines.map((l) => <li key={l.label}><span className="cg-sw" style={{ borderTopColor: l.color }} aria-hidden="true" />{l.label}</li>)}
               </ul>
-              <LineChart t={data.T} lines={cmp.lines} fmt={pctFmt} height={280} y0 span={span} step={data.Step} label={`Used share of each ${picked ? words.pool : "system"} over ${rangeWord}`} />
+              {drawable
+                ? <LineChart t={data.T} lines={cmp.lines} fmt={pctFmt} height={280} y0 span={span} step={data.Step} label={`Used share of each ${picked ? words.pool : "system"} over ${rangeWord}`} />
+                : <NoLine first={firstAt} />}
             </>
           ) : (
             <>
-              <ul className="cg-legend" aria-label="Lines (click to hide or show)">
+              {drawable && <ul className="cg-legend" aria-label="Lines (click to hide or show)">
                 {LINES.filter((l) => sum[l.m]).map((l) => (
                   <li key={l.m}>
                     <button type="button" aria-pressed={!hide[l.m]} title={l.note} onClick={() => setHide((h) => ({ ...h, [l.m]: !h[l.m] }))}>
@@ -316,8 +340,10 @@ function Body({ data, ents, chosen, sum, picked, plat, sys, show, span, rangeWor
                     </button>
                   </li>
                 ))}
-              </ul>
-              <LineChart t={data.T} lines={lines} fmt={tb} height={280} y0 span={span} step={data.Step} label={`Used, size and subscribed space of ${what} over ${rangeWord}`} />
+              </ul>}
+              {drawable
+                ? <LineChart t={data.T} lines={lines} fmt={tb} height={280} y0 span={span} step={data.Step} label={`Used, size and subscribed space of ${what} over ${rangeWord}`} />
+                : <NoLine first={firstAt} />}
             </>
           )}
         </div>
@@ -325,18 +351,18 @@ function Body({ data, ents, chosen, sum, picked, plat, sys, show, span, rangeWor
 
       <div className="cols">
         <section className="pn">
-          <div className="ph"><h2>Change per {perBucket}</h2><span className="note">Used space, {what}</span></div>
-          <div className="pb"><ChangeBars rows={delta} span={span} label={`Change of used space per ${perBucket}`} /></div>
+          <div className="ph"><h2>Change per {perBucket}</h2><span className="note">Used space, {what.toLowerCase().startsWith("every") ? what.toLowerCase() : what}</span></div>
+          <div className="pb"><ChangeBars rows={enough ? delta : []} span={span} label={`Change of used space per ${perBucket}`} /></div>
         </section>
         {drrLine.length ? (
           <section className="pn">
             <div className="ph"><h2>Data reduction</h2><span className="note">Weighted by used space</span></div>
-            <div className="pb"><LineChart t={data.T} lines={drrLine} fmt={ratioFmt} height={150} span={span} step={data.Step} label={`Data reduction of ${what} over ${rangeWord}`} /></div>
+            <div className="pb"><LineChart t={data.T} lines={drrLine} fmt={ratioFmt} height={190} span={span} step={data.Step} label={`Data reduction of ${what} over ${rangeWord}`} /></div>
           </section>
         ) : (
           <section className="pn">
             <div className="ph"><h2>Biggest growers</h2><span className="note">{rangeWord}</span></div>
-            <div className="pb"><Growers ents={ents} picked={picked} onPick={onPick} /></div>
+            <div className="pb"><Growers ents={ents.filter(known)} anyKnown={anyKnown} picked={picked} onPick={onPick} /></div>
           </section>
         )}
       </div>
@@ -345,8 +371,8 @@ function Body({ data, ents, chosen, sum, picked, plat, sys, show, span, rangeWor
         <div className="ph">
           <h2>{picked ? words.pools[0].toUpperCase() + words.pools.slice(1) : "Systems"}<span className="count">{num(ents.length)}</span></h2>
           <span className="note">{picked ? `Click a row to add it to the graphs or take it out.` : "Click a row to draw that system and its pools."}</span>
-          <Select size="sm" className="st-push" label="Sort" prefix="Sort" value={sort} onChange={(v) => setSort(v as Sort)}
-            options={[{ value: "grew", label: "Most growth" }, { value: "full", label: "Fullest" }, { value: "used", label: "Most used" }, { value: "name", label: "Name" }]} />
+          <Select size="sm" className="st-push" label="Sort" prefix="Sort" value={sortBy} onChange={(v) => setSort(v as Sort)}
+            options={[...(anyKnown ? [{ value: "grew", label: "Most growth" }] : []), { value: "full", label: "Fullest" }, { value: "used", label: "Most used" }, { value: "name", label: "Name" }]} />
         </div>
         <div className="scroll">
           <table className="st-tbl cg-tbl">
@@ -366,13 +392,13 @@ function Body({ data, ents, chosen, sum, picked, plat, sys, show, span, rangeWor
                 return (
                   <tr key={e.key} aria-selected={picked && on.has(e.key) && chosen.length < ents.length} onClick={() => onPick(e)} style={{ cursor: "pointer" }}>
                     <td>{picked ? (ph ? <Link to={ph} onClick={(ev) => ev.stopPropagation()} title={`Open ${words.pool} ${e.Name}`}><b>{e.Name}</b></Link> : <b>{e.Name}</b>)
-                      : <><b>{sysName(e.Platform, e.Array)}</b> <span className="muted">{e.pools} {e.pools === 1 ? PLAT[e.Platform]?.pool : PLAT[e.Platform]?.pools}</span></>}</td>
+                      : <><b>{sysName(e.Platform, e.Array)}</b> <span className="muted" style={{ whiteSpace: "nowrap" }}>{e.pools} {e.pools === 1 ? PLAT[e.Platform]?.pool : PLAT[e.Platform]?.pools}</span></>}</td>
                     <td className="n">{b0(e.Used)}</td>
                     <td className="n">{e.Total ? b0(e.Total) : "–"}</td>
                     <td><span className="st-days"><span className="dbar"><span className={`dfill ${f >= 0.9 ? "crit" : f >= 0.8 ? "warn" : "ok"}`} style={{ width: `${Math.min(100, f * 100)}%` }} /></span><span className={f >= 0.9 ? "crit" : undefined}>{e.Total ? `${Math.round(f * 100)}%` : "–"}</span></span></td>
-                    <td className="n">{e.Points > 1 ? signed(e.Grew) : <span className="muted">–</span>}</td>
-                    <td className="n">{e.Points > 1 ? signed(e.PerDay) : <span className="muted">–</span>}</td>
-                    <td className="n">{e.Points > 1 ? signed(e.PerDay * 7) : <span className="muted">–</span>}</td>
+                    <td className="n">{known(e) ? signed(e.Grew) : <span className="muted">–</span>}</td>
+                    <td className="n">{known(e) ? signed(e.PerDay) : <span className="muted">–</span>}</td>
+                    <td className="n">{known(e) ? signed(e.PerDay * 7) : <span className="muted">–</span>}</td>
                     {picked && <td className="n">{subNow != null ? <>{b0(subNow)}{e.Total ? <span className="muted"> {Math.round((subNow / e.Total) * 100)}%</span> : null}</> : <span className="muted" title="Not read for this platform">–</span>}</td>}
                     {picked && <td className="n">{drNow != null ? `${drNow.toFixed(2)}:1` : <span className="muted">–</span>}</td>}
                   </tr>
@@ -393,9 +419,9 @@ function Body({ data, ents, chosen, sum, picked, plat, sys, show, span, rangeWor
 }
 
 /** The five that grew most over the range, as bars. */
-function Growers({ ents, picked, onPick }: { ents: CapEntity[]; picked: boolean; onPick: (e: CapEntity) => void }) {
-  const top = [...ents].filter((e) => e.Points > 1 && e.Grew > 0).sort((a, b) => b.Grew - a.Grew).slice(0, 5);
-  if (!top.length) return <div className="note">Nothing grew over this range.</div>;
+function Growers({ ents, anyKnown, picked, onPick }: { ents: CapEntity[]; anyKnown: boolean; picked: boolean; onPick: (e: CapEntity) => void }) {
+  const top = [...ents].filter((e) => e.Grew > 0).sort((a, b) => b.Grew - a.Grew).slice(0, 5);
+  if (!top.length) return <div className="note">{anyKnown ? "Nothing grew over this range." : "Not enough history yet to tell growth. Try a shorter range."}</div>;
   return (
     <ul className="st-grow" style={{ padding: 0, margin: 0 }}>
       {top.map((e) => (
