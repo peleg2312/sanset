@@ -146,6 +146,11 @@ var caseWhere = map[string]string{
 	"fi-pc-imbalance":     whereFabric, // one member of the FI's port-channel carries the load
 	"fab-rxwait-host":     whereFabric, // the switch holds the FI's frames back (congestion spreading)
 	"fab-noisy-neighbour": whereFabric, // another host fills the array port
+
+	// Fabric path causes (diagnose_fabpath.go)
+	"fab-timeout-drops":    whereFabric, // the switch drops frames past the timeout on a port of the path
+	"fab-path-aborts":      whereFabric, // I/Os aborted on one host-to-array path
+	"fab-write-host-delay": whereFabric, // the host side (HBA, FI) slow to send write data after XFER_RDY
 }
 
 var prefixWhere = []struct{ prefix, where string }{

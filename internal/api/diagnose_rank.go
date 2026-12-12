@@ -140,6 +140,13 @@ var caseDeps = []struct {
 	{[]string{"host-queue-full"}, []string{"host-queue", "host-kavg"}, "the array refuses commands, so they queue in the host"},
 	{[]string{"host-lun-qdepth"}, []string{"host-kavg", "host-queue"}, "a small device queue makes I/O wait in ESXi"},
 	{[]string{"fi-uplink-down"}, []string{"fi-uplink-busy", "fi-pc-imbalance"}, "the uplinks left carry the load of the ones down"},
+	// Fabric path causes (diagnose_fabpath.go): a congested or erroring port
+	// drops frames, dropped or corrupt frames end in aborted I/Os.
+	{[]string{"fab-slow-drain-host", "fab-slow-drain-array", "fab-credit-loss", "fab-overload"}, []string{"fab-timeout-drops"}, "frames that wait too long for credits are dropped"},
+	{[]string{"fab-crc", "fab-credit-loss", "fab-timeout-drops", "fab-slow-drain-host", "fab-slow-drain-array", "fab-overload", "fi-port-errors"}, []string{"fab-path-aborts"},
+		"dropped or corrupt frames end in aborted I/Os"},
+	{[]string{"fab-slow-drain-host", "fab-rxwait-host", "host-hba-one", "fi-uplink-busy", "fi-pc-imbalance", "fi-uplink-down"}, []string{"fab-write-host-delay"}, "a congested or slow host side sends write data late"},
+	{[]string{"fab-timeout-drops", "fab-path-aborts", "fab-write-host-delay"}, []string{"host-queue", "host-kavg", "host-lun-one", "port-one-of-n"}, "I/O retried or waiting in the fabric fills the host's queues"},
 	{[]string{"@fabric", "host-psp-not-rr"}, []string{"host-wide", "host-peer-outlier"}, "every VM behind that path waits, so the host stands out from its peers"},
 }
 
@@ -161,6 +168,10 @@ var candLabels = map[string][]string{
 	"fab-credit-loss": {"Credit loss"}, "fab-slow-drain-host": {"TxWait"}, "fab-slow-drain-array": {"TxWait"},
 	"fab-overload": {"Utilisation", "TxWait"}, "fab-crc": {"CRC errors"}, "fab-rxwait-host": {"RxWait"},
 	"fab-noisy-neighbour": {"Busiest other host"}, "fab-between": {"Between host and array"},
+	// Fabric path causes (diagnose_fabpath.go).
+	"fab-timeout-drops": {"Timeout discards, last hour"}, "fab-path-aborts": {"Aborted or failed I/Os"},
+	"fab-write-host-delay": {"Write data wait on the host side"},
+
 	"pmax-few-devices": {"Of which in the array"}, "host-queue-full": {"QUEUE FULL"},
 	"pf-rebuild": {"Rebuild traffic"}, "pf-degraded": {"Data not fully protected"}, "pf-rebalance": {"Rebalance traffic"},
 	"pf-disk": {"Slowest disk"}, "pf-pool-load": {"IOPS"}, "pf-sds-network": {"Write latency"}, "pf-volume": {"Write latency"},

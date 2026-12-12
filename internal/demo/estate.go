@@ -74,6 +74,7 @@ type Estate struct {
 	PCUneven   [3]string                      // the uneven port-channel: switch, port-channel, the member carrying the load (portchannel.go)
 	FIs        []FIInfo                       // UCS fabric interconnects: uplink loads, errors, faults (fi.go)
 	HostFab    map[string]*HostFabCase        // vc/host -> its host-side case's Aria numbers (cases_hostfab.go)
+	PathFault  map[string]PathFault           // initiator FCID -> aborts and write data delay on its paths (cases_hostfab.go)
 	ZoneMask   map[string]string              // zoned vs masked check -> planted "vc/host array[ fabric X]" (zonemask.go)
 	// Replication page: SRDF pairs, SnapMirror relationships, SnapVX counts.
 	SRDF      []SRDFInfo
@@ -186,6 +187,7 @@ type PortInfo struct {
 	CRCRise                     float64 // CRC errors per hour now, grown from none 3 weeks ago
 	Surge                       float64 // traffic multiplier during the incident (0 = 1; portnorms.go)
 	Daily                       bool    // a daily backup around this time of day (portnorms.go)
+	Discards                    float64 // timeout discards per hour now (cases_hostfab.go)
 }
 
 // SRPInfo is one PowerMax pool for the capacity page.

@@ -162,6 +162,10 @@ func (s *Server) hostFabHops(ctx context.Context, t *topology.Snapshot, d *topol
 	if fh := hop("flows"); fh != nil {
 		s.neighbourChecks(t, d, fh, hop("array-port"), hf)
 	}
+	s.timeoutDropChecks(ctx, d, hop("host-port"), hop("array-port")) // last hour's timeout discards (diagnose_fabpath.go)
+	if fh := hop("flows"); fh != nil {
+		s.pathErrorChecks(ctx, t, d, fh) // aborts per path, write data delay split (diagnose_fabpath.go)
+	}
 }
 
 // fiID is the domain/side of an FI item ("FI-A ucs-dc3").

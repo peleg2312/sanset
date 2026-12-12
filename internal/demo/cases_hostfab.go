@@ -149,3 +149,66 @@ func (e *Estate) hostFabLUN(vc, host, naa, name string, f float64) float64 {
 	}
 	return f
 }
+
+// PathFault is what a fabric path case puts on the SAN Analytics path
+// series of one initiator (pathlatency.go).
+type PathFault struct {
+	Aborts      float64 // aborted or failed I/Os per second on each of its paths
+	WriteHostMs float64 // ms the host takes to send write data after XFER_RDY
+	FabricMs    float64 // ms the exchange loses outside the array (metrics.go flowLatency)
+}
+
+// fabPathCases are the fabric path causes (api diagnose_fabpath.go), picked
+// after every other case so those keep their VMs:
+//
+//   - app-fab-timeout-drops: the switch port toward the host's FI drops
+//     60 frames an hour after the timeout; no TxWait (a release without it,
+//     or a short burst), so nothing else on the port names it.
+//   - app-fab-path-aborts: the VM's fabric A path sees 18 aborted I/Os in
+//     15 minutes, its fabric B path none.
+//   - app-fab-write-host-delay: on one fabric A path the host takes 4.5 ms
+//     to send write data after the array asks for it (the exchange loses 5 ms
+//     outside the array); the array asks fast.
+func (p *picker) fabPathCases() {
+	e := p.e
+	if e.PathFault == nil {
+		e.PathFault = map[string]PathFault{}
+	}
+	if v := p.pick("fab-timeout-drops", "The switch drops frames toward the host's FI after a timeout: I/Os time out and retry", "host", false); v != nil {
+		if pi, ok := p.portOf[p.hbas(v)[0]]; ok {
+			e.Ports[pi].Discards = 60
+		}
+		for _, i := range p.hostVMs[v.VC+"/"+v.Host] {
+			e.VMs[i].Hot = 5.5 + 2*frac(e.VMs[i].Name)
+		}
+	}
+	if v := p.pick("fab-path-aborts", "I/Os are aborted on one of the VM's paths; the other path is clean", "host", true); v != nil {
+		// One path only: the HBA's first array port (initiator|target).
+		in := p.fcid[p.hbas(v)[0]]
+		for _, f := range e.Flows {
+			if f.Init == in {
+				e.PathFault[in+"|"+f.Tgt] = PathFault{Aborts: 0.02}
+				break
+			}
+		}
+		v.Hot = 6
+	}
+	if v := p.pick("fab-write-host-delay", "Writes wait on the host side: the host is slow to send data after the array asks for it", "host", true); v != nil {
+		// One path: the fabric A HBA to an array port no noisy neighbour
+		// fills (app-fab-noisy-neighbour names its own flows' lost time).
+		in := p.fcid[p.hbas(v)[0]]
+		sum, top := map[string]float64{}, map[string]float64{}
+		for _, f := range e.Flows {
+			sum[f.Tgt] += f.IOPS
+			top[f.Tgt] = max(top[f.Tgt], f.IOPS)
+		}
+		tgt := ""
+		for _, f := range e.Flows {
+			if f.Init == in && (tgt == "" || top[f.Tgt] < 0.5*sum[f.Tgt]) {
+				tgt = f.Tgt
+			}
+		}
+		e.PathFault[in+"|"+tgt] = PathFault{WriteHostMs: 4.5, FabricMs: 5}
+		v.Hot = 6.5
+	}
+}

@@ -773,6 +773,9 @@ func (m *Metrics) series(name, q string) []gen {
 				case "sanset_mds_port_credit_loss_total":
 					return p.CreditLoss / 86400
 				case "sanset_mds_port_timeout_discards_total":
+					if p.Discards > 0 {
+						return p.Discards * m.ramp(t) / 3600
+					}
 					if tw >= 0.1 {
 						return 0.004
 					}
@@ -1113,6 +1116,9 @@ func (m *Metrics) flowLatency(f FlowInfo, t float64) (arr, fabric float64) {
 	}
 	if t >= 0 {
 		fabric += f.PathMs // the degraded path: steady, not in its 7-day normal
+	}
+	if pf, ok := m.E.PathFault[f.Init+"|"+f.Tgt]; ok && t >= 0 {
+		fabric += pf.FabricMs * m.ramp(t) // a fabric path case (cases_hostfab.go)
 	}
 	return arr, fabric
 }

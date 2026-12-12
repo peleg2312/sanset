@@ -1024,6 +1024,7 @@ func diagVerdict(d *Diagnosis) Verdict {
 	// Host and fabric depth: RxWait toward the FI, an uneven FI port-channel, a
 	// neighbour host on the array port; before fab-between, which they explain (diagnose_hostfab.go).
 	hostFabFabricVerdict(d, slow, find, set)
+	fabPathVerdict(d, slow, find, set) // timeout discards, aborts per path, write data delay (diagnose_fabpath.go)
 	// Flows: time lost between host and array that no port counter explains.
 	if it, c := find("flows", "Between host and array", "bad"); it != nil && slow {
 		// The wording follows the fabric: ISLs only where the path crosses one (betweenText).
