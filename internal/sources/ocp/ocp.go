@@ -355,6 +355,12 @@ type nodeItem struct {
 	} `json:"status"`
 }
 
+// nodesKeepFor is how long the last good node list stands in for a node list
+// that keeps failing. Past it the nodes are dropped: after hours of failures
+// (token revoked, API gone) old nodes would match SDCs to nodes that may be
+// gone, forever.
+const nodesKeepFor = 6 * time.Hour
+
 // readNodes lists the nodes (paged). A refused list (403: no RBAC for
 // nodes) is a note, never a failed read.
 func (c *Client) readNodes(ctx context.Context, inv *Inventory, note func(string)) {
@@ -370,7 +376,7 @@ func (c *Client) readNodes(ctx context.Context, inv *Inventory, note func(string
 		// and asks again next read: dropping them for an hour flipped the
 		// inventory hash twice and unmatched every SDC meanwhile. A refused
 		// list (403) with no earlier nodes is remembered as empty.
-		if len(inv.Nodes) == 0 && len(last) > 0 && c.nodesErr {
+		if len(inv.Nodes) == 0 && len(last) > 0 && c.nodesErr && time.Since(c.nodesAt) < nodesKeepFor {
 			inv.Nodes = last
 			return
 		}
@@ -392,8 +398,11 @@ func (c *Client) readNodes(ctx context.Context, inv *Inventory, note func(string
 		}
 		inv.Nodes = append(inv.Nodes, n)
 	}, note)
-	if err != nil && ctx.Err() == nil {
+	if err != nil {
+		// A cut-off list is partial: never cached as the node list.
 		inv.Nodes, c.nodesErr = nil, !forbidden(err)
+	}
+	if err != nil && ctx.Err() == nil {
 		note("nodes cannot be listed (" + httpx.Why(err) + "): PowerFlex SDCs on this cluster's nodes are not matched to nodes (RBAC: get/list nodes)")
 	}
 }

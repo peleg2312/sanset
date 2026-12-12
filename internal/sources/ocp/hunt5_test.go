@@ -43,7 +43,19 @@ func TestNodesKeptOnTransientFailure(t *testing.T) {
 	if len(inv.Nodes) != 1 {
 		t.Errorf("a 503 on the node list dropped the nodes: %+v", inv.Nodes)
 	}
+	// Failing for longer than the keep time: the old nodes are not trusted forever.
+	c.nodesAt = now.Add(-nodesKeepFor - time.Minute)
+	inv, _ = c.ReadInventory(context.Background(), now)
+	if len(inv.Nodes) != 0 {
+		t.Errorf("nodes kept past %v of failures: %+v", nodesKeepFor, inv.Nodes)
+	}
 	// Forbidden: the cluster says no; the nodes are empty from then on.
+	nodeCode.Store(200)
+	c.nodesAt = now.Add(-2 * time.Hour)
+	if inv, _ = c.ReadInventory(context.Background(), now); len(inv.Nodes) != 1 {
+		t.Fatalf("recovered list: %+v", inv.Nodes)
+	}
+	c.nodesAt = now.Add(-2 * time.Hour)
 	nodeCode.Store(403)
 	inv, _ = c.ReadInventory(context.Background(), now)
 	if len(inv.Nodes) != 0 {
