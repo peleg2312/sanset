@@ -78,6 +78,9 @@ var vmConfGames = []Scenario{
 			"Memory.",
 		},
 		Herrings: []string{herringCRC},
+		// vCenter's own event (VmReconfiguredEvent): the memory limit set below what the VM uses (What changed).
+		Changes: []ChangeRow{{At: -600e9 /* 10 min */, Kind: "vcevent", Action: "reconfigured", Object: "{{vm}}", Detail: "Reconfigure VM by CORP\\app-admin: memory limit unlimited → 4096 MB",
+			Refs: []string{"vm:{{vc}}/{{vm}}", "host:{{vc}}/{{host}}"}}},
 		Sim: append(vmSlow(10, 9), vmConfRead(), vmConf("sanset_vm_mem_swapin_mbps", nil, 5), vmConf("sanset_vm_mem_swapped_mb", nil, 6144),
 			vmConf("sanset_vm_mem_balloon_mb", nil, 2048), queued(16),
 			port("sanset_mds_port_crc_errors_total", "{{other_switch}}", "{{other_port}}", 3)),

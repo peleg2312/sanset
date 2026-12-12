@@ -937,6 +937,7 @@ func blinded(d *Diagnosis) *Diagnosis {
 		v.Budget = nil     // its parts are named after the delay centers: the steps below keep the same numbers
 		v.State = "nodata" // the page then says SANset has not tied it to one cause (no team, no culprit)
 	}
+	v.Culprit, v.When = nil, "" // the culprit and the cause's time name the answer (diagnose_culprit.go)
 	c.Verdict = v
 	c.Contention = nil
 	// The steps keep every number, but not which one SANset blames: a step
