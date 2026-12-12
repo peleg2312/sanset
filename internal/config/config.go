@@ -440,9 +440,9 @@ type VCenterOptions struct {
 	// PathLUNs: per-path numbers for the paths of this many devices per
 	// host in the 5-minute cycle. Default 0 (live view only).
 	PathLUNs int `yaml:"path_luns,omitempty"`
-	// Concurrency: performance queries at once. Default 2.
+	// Concurrency: performance queries at once. Default 1.
 	Concurrency int `yaml:"concurrency,omitempty"`
-	// MaxEntities: VMs or hosts per performance query. Default 250.
+	// MaxEntities: VMs or hosts per performance query. Default 500.
 	MaxEntities int `yaml:"max_entities,omitempty"`
 	// MaxQueryMetrics: metric ids per real-time query. Default 4000
 	// (vCenter's config.vpxd.stats.maxQueryMetrics limits historical
@@ -452,7 +452,7 @@ type VCenterOptions struct {
 	PerDisk *bool `yaml:"per_disk,omitempty"`
 	// ExportEvery: the shortest time between two inventory files. Default 15m.
 	ExportEvery Duration `yaml:"export_every,omitempty"`
-	// FullEvery: a full inventory read this often. Default 24h.
+	// FullEvery: a full inventory read this often. Default 168h (a week).
 	FullEvery Duration `yaml:"full_every,omitempty"`
 }
 

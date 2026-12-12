@@ -22,8 +22,8 @@ import (
 // Real-time performance (interval 20 s): vCenter keeps about an hour of it
 // and reads it from the hosts on request. Only the counters below, only for
 // powered-on VMs and connected hosts, in big batches (VMs and hosts
-// together, up to 1,000 entities and 16,000 metric ids a call), two calls at
-// once. vpxd.stats.maxQueryMetrics limits queries vCenter answers from its
+// together, up to 500 entities and 8,000 metric ids a call), one call at a
+// time. vpxd.stats.maxQueryMetrics limits queries vCenter answers from its
 // database (historical intervals), not real-time ones; it is still read, and
 // a batch vCenter refuses for its size drops the batch size to it at once
 // (then halves). Every 5 minutes the collector asks from the end of the
@@ -111,11 +111,14 @@ const unlimitedCap = 1024
 
 // RealtimeMaxMetrics is SANset's own cap of metric ids per real-time
 // QueryPerf (an "*" instance counts once), and RealtimeMaxEntities its cap
-// of VMs and hosts per call: about 1,000 VMs (10 ids each) or 400 hosts a
-// call, answers of 5-8 MB before gzip (about 0.6 MB on the wire). Raised
-// from 250/4,000 in steps on 2026-12-12 (Gilad: fewest calls): the same
-// entities and samples in fewer calls, so vCenter does the same work with
-// fewer round trips (3 QueryPerf for a 2,700-VM vCenter). A vCenter that
+// of VMs and hosts per call: about 500 VMs (10 ids each) or 200 hosts a
+// call, answers of 2-4 MB before gzip (about 0.3 MB on the wire). Gilad
+// 2026-12-12: the least struggle for vCenter, not the fewest calls. vpxd
+// builds each answer whole in memory and fans the query out to the hosts,
+// so a moderate batch, asked one at a time (queryShape: 1 at once), keeps
+// its peak memory and threads low; the total work is the same either way.
+// 1,000 a call (3 calls) was tried and left: twice the answer per request
+// for two round trips saved. A vCenter that
 // does not like big calls gets smaller ones on its own (runBatches): a call
 // slower than SlowQuery halves the batch from the next cycle on; a call
 // that fails or takes longer than QueryTimeout is split in two and asked
@@ -124,8 +127,8 @@ const unlimitedCap = 1024
 // database queries; telegraf's vSphere input also leaves real-time queries
 // out of it); should one refuse anyway, the batch size drops to that limit.
 const (
-	RealtimeMaxMetrics  = 16000
-	RealtimeMaxEntities = 1000
+	RealtimeMaxMetrics  = 8000
+	RealtimeMaxEntities = 500
 )
 
 // QueryTimeout bounds one real-time QueryPerf of several entities: past it
@@ -134,7 +137,7 @@ const QueryTimeout = 60 * time.Second
 
 // SlowQuery: a real-time QueryPerf that takes longer than this halves the
 // metric ids per call from the next cycle on (and again if still slow).
-const SlowQuery = 20 * time.Second
+const SlowQuery = 10 * time.Second
 
 // readSetup reads the counter ids and vpxd.stats.maxQueryMetrics (and
 // VirtualCenter.FQDN when needFQDN: the source's URL is an IP).

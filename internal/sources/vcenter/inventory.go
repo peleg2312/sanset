@@ -22,7 +22,7 @@ import (
 // every later one, with the version token, returns only what changed since:
 // nothing at all on a quiet vCenter. A new session (expiry, vCenter
 // restart) or a lost version builds the view and collectors again; once a
-// day the same collectors are asked from the empty version (everything
+// week the same collectors are asked from the empty version (everything
 // again, 0 setup calls).
 
 // Property lists: only what SANset shows.
@@ -44,7 +44,10 @@ const hostNVMeProp = "config.storageDevice.nvmeTopology"
 const (
 	lightPage = 1000 // objects per WaitForUpdatesEx answer, light properties
 	heavyPage = 20   // hosts per answer, storage properties
-	fullEvery = 24 * time.Hour
+	// The full re-read sends every host's storage tables again (the
+	// heaviest thing SANset asks); WaitForUpdatesEx already brings every
+	// change, so it is only a weekly safety net (was daily until 2026-12-12).
+	fullEvery = 7 * 24 * time.Hour
 )
 
 // Disk is one virtual disk of a VM.

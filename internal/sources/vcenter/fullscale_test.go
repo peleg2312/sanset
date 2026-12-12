@@ -87,17 +87,20 @@ func TestFullScale(t *testing.T) {
 		t.Logf("%s: first cycle %d calls (%d logins, %d KB out, %d KB in), steady cycle %d calls (%d KB out, %d KB in), max %d at once; first %v; steady %v",
 			r.Source, first[i].Calls, first[i].Logins, first[i].BytesOut>>10, first[i].BytesIn>>10, r.Calls, r.BytesOut>>10, r.BytesIn>>10, r.MaxConcurrent, first[i].TopPaths, r.TopPaths)
 		maxSteady = max(maxSteady, r.Calls)
+		if r.MaxConcurrent > 1 {
+			t.Errorf("%s: %d calls at once in the steady cycle, want one at a time", r.Source, r.MaxConcurrent)
+		}
 		if r.Logins != 0 {
 			t.Errorf("%s: %d logins in the steady cycle (one session, reused)", r.Source, r.Logins)
 		}
 	}
-	// docs/vcenter.md: 5 calls per vCenter per steady 5-minute cycle
-	// (2 WaitForUpdatesEx + 3 QueryPerf of up to 1,000 entities), about 27
-	// on the first. The budget holds that line (13-14 before 2026-12-12).
-	if maxSteady > 6 {
-		t.Errorf("busiest vCenter: %d calls in a steady cycle, budget 6", maxSteady)
+	// docs/vcenter.md: 8 calls per vCenter per steady 5-minute cycle
+	// (2 WaitForUpdatesEx + 6 QueryPerf of up to 500 entities, one at a
+	// time), about 30 on the first.
+	if maxSteady > 10 {
+		t.Errorf("busiest vCenter: %d calls in a steady cycle, budget 10", maxSteady)
 	}
-	if maxFirst > 30 {
-		t.Errorf("busiest vCenter: %d calls in the first cycle, budget 30", maxFirst)
+	if maxFirst > 35 {
+		t.Errorf("busiest vCenter: %d calls in the first cycle, budget 35", maxFirst)
 	}
 }
