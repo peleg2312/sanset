@@ -77,6 +77,7 @@ var routeDocList = []routeDoc{
 	{Pat: "GET /api/fabric/congestion", Sum: "Congested ports: slow drain, credit loss, over-use.", Query: "switch", Resp: (*congestionResp)(nil)},
 	{Pat: "GET /api/fabric/devices", Sum: "End devices logged in to the fabric (hosts and array ports), paged.", Query: "fabric kind limit notzoned offset page q site size sort switch", Resp: (*devicesResp)(nil)},
 	{Pat: "GET /api/fabric/fi/{domain}/{side}", Sum: "One UCS fabric interconnect: uplinks, servers and load.", Resp: (*FIDetailPage)(nil)},
+	{Pat: "GET /api/fabric/fi-load", Sum: "FI uplink load and one uplink down per FI landing on a switch (no switch: FIs with an issue).", Query: "switch", Resp: (*[]SwitchFILoad)(nil)},
 	{Pat: "GET /api/fabric/health", Sum: "Fabric health: port errors and state per switch.", Query: "fabric kind limit maps site", Resp: (*FabricHealth)(nil)},
 	{Pat: "GET /api/fabric/inventory", Sum: "Switch inventory: models, versions, licenses, modules.", Query: "site", Resp: (*InventoryResp)(nil)},
 	{Pat: "GET /api/fabric/map", Sum: "The fabric map: switches, FIs and arrays with their links.", Query: "site", Resp: (*FabricMapResp)(nil)},
@@ -264,6 +265,7 @@ var routeDocList = []routeDoc{
 	{Pat: "GET /api/vms/{vc}/{name}/hops", Sum: "Health of each hop on a VM's path.", Resp: (*HopHealth)(nil)},
 	{Pat: "GET /api/vms/{vc}/{name}/latency", Sum: "A VM's latency and IOPS series.", Query: "range"},
 	{Pat: "GET /api/vms/{vc}/{name}/live", Sum: "A VM's last 5 minutes (window=1h: last hour) from vCenter at 20 s.", Query: "check, window", Resp: (*VMLive)(nil)},
+	{Pat: "GET /api/vms/{vc}/{name}/pflexlimits", Sum: "PowerFlex I/O limits each of a VM's PowerFlex disks has on its host, with the volume's last-hour peak (near limit at 90%).", Resp: (*PFLimits)(nil)},
 	{Pat: "GET /api/vms/{vc}/{name}/rises", Sum: "What changed around a VM in the last hours (window 1h, 3h, 6h or 12h; default 6h).", Query: "window", Resp: (*VMRises)(nil)},
 	{Pat: "GET /api/vmstats", Sum: "Latency and load of VMs (vm=vc/name, up to 200).", Query: "slim vm", Resp: (*map[string]*VMStat)(nil)},
 	{Pat: "POST /api/whatif", Sum: "What if: the effect of moving or adding load.", Query: "site", Body: (*WhatIfReq)(nil), Resp: (*WhatIfResp)(nil)},
@@ -295,6 +297,7 @@ var routeDocList = []routeDoc{
 	{Pat: "GET /api/ticket", Sum: "An incident, check, VM verdict or investigation as a ticket: text and JSON (docs/tickets.md).", Query: "kind id object format"},
 	{Pat: "GET /api/heatmap/patterns", Sum: "Rows hot at the same hour of the week in most of the last 4 weeks (docs/heatmap.md).", Query: "platform kind q limit"},
 	{Pat: "GET /api/system/backups", Sum: "Settings backups the upgrade agents keep (docs/upgrades.md)."},
+	{Pat: "GET /api/system/health", Sum: "SANset's own health: collector leader and its last changes, ConfigMap fill, disk free (docs/settings.md).", Resp: (*SelfHealth)(nil)},
 	{Pat: "POST /api/system/backups/{id}/restore", Sum: "Restore a settings backup (admin); the state before is saved first."},
 	{Pat: "GET /api/system/metrics-storage", Sum: "Metric storage per VictoriaMetrics copy: used, free, GB a day, days left, steady state at retention (docs/metrics-storage.md)."},
 }

@@ -144,6 +144,32 @@ nothing to configure. Sources: Dell's own clients (PyPowerFlex 2.x `objects/gen2
 Simulator: `sansim -pflex-gen2 some` makes one PowerFlex system in three answer like 5.x
 (pflex-03, -06, ...; pflex-03 and pflex-15 rebuild on a bad day), `-pflex-gen2 all` every one.
 
+## Volume limits per host
+
+A PowerFlex volume mapping can cap one SDC: `mappedSdcInfo[].limitIops` and
+`limitBwInMbps` (MB/s) on the hourly `Volume` answer the collector already
+reads. No new call. They are kept per volume per SDC (`Volume.Limits` in the
+saved inventory; `pflex_maps.limit_iops` / `limit_mbps` in topology, schema 26).
+0 = unlimited. A field that is absent, null or not a number (some versions;
+5.x Gen2 has not been seen sending it) is **not known**: never shown as
+"unlimited" and never flagged.
+
+- **VM page, Disks tab**: under each PowerFlex disk's pool, "limit 5,000 IOPS /
+  200 MB/s on this host · peak 4,620 IOPS, 72 MB/s" for the VM's host's SDC
+  (`GET /api/vms/{vc}/{name}/pflexlimits`). "no I/O limit on this host" when both
+  are 0; nothing when not known.
+- **Near limit** when the volume's last-hour peak (read + write, 5-minute
+  samples of `sanset_powerflex_volume_*`, added per timestamp) reaches 90% of
+  the IOPS or MB/s limit, **only when the volume is mapped to this one SDC**.
+  Per-SDC volume numbers are not stored, so for a volume shared by several
+  hosts the peak is the total of all of them: shown as "(volume total)", never
+  flagged (it would be a false alarm for this host).
+- **PowerFlex volume page**: the "Mapped to (SDCs)" table has an "I/O limit on
+  this SDC" column (warn tone when near limit, same rule).
+- Demo: `app-pf-volume`'s host is capped at its usual IOPS (near
+  limit); `app-pf-disk`'s has room. Sim: 3.x/4.x mappings send limits on some
+  SDCs (5,000 IOPS / 200 MB/s), 0 on others, none on the rest; 5.x sends none.
+
 ## Odd answers (one bad value never fails a system)
 
 Gateways send numbers as numbers, numeric strings ("104857600", "1,024") or floats, and null, "" or "N/A" where a

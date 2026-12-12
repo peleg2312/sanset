@@ -60,6 +60,16 @@ sites it stays "Fabric A" (`A`, every site). The fabric box suggests every `site
 The NetApp node page (`/o/netapp-node`) has the action **Maintenance impact: take over this node**
 (`/impact?kind=node&value=cluster/node`): the node's FC LIFs go down and its LUNs move to the HA partner.
 
+## Already degraded (host and VM pages)
+
+A host already one failure from losing storage (no working HBA, working HBAs on one fabric only, or an HBA
+down while both fabrics work: the Hosts tab's Path problems) shows one **Already degraded** line on its host
+page and on each of its VMs' pages (`Degraded` on `GET /api/hosts/{vc}/{name}`, `HostDegraded` on
+`GET /api/vms/{vc}/{name}`, `internal/topology/degraded.go`), naming the HBAs that are down and linking their
+MDS port or UCS FI. The VM page adds its LUNs left on one live path. An HBA whose login is not known (switch
+unread, NPV logins through an FI) is never called down. The impact and change plan lists use the same rule
+(`degradedHosts`). Demo: esx-r07-15, "Already on one fabric (A): fabric B HBA ... not logged in".
+
 ## Demo
 
 `ucs-dc19` FI-B runs on 6 of 8 uplinks at 82%. `/impact?kind=fi&value=ucs-dc19/B` keeps every VM on a path

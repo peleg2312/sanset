@@ -572,6 +572,7 @@ func runAPI(ctx context.Context, args []string) error {
 		}
 	}
 	go s.Auth.Revoked.Run(ctx)
+	go s.WatchVolumes(ctx) // sanset_volume_free_bytes for the snapshot dir (selfhealth.go)
 	// The AI gateway (api.ai) is built here and again by ApplyLive whenever
 	// Settings changes it. A bad key or CA file must not stop the api: Ask
 	// falls back to SANset's own answers.

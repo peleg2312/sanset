@@ -20,6 +20,7 @@ import { AsOfButton, TimeMachinePage, useAsOf } from "../components/TimeMachine"
 import { devNoun, dsLabel, homeDisk, isNamespace } from "../vmds";
 import { PathChanges, historyStart, usePathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
+import { DegradedNote } from "../components/Degraded";
 import { PathStrip } from "../components/Answer";
 import { TargetPorts } from "../components/TargetPorts";
 import { PathLatencyBlock } from "../components/PathLatency";
@@ -33,6 +34,7 @@ import type { Diagnosis as DiagnosisData, DiagItem } from "../api";
 import { objLink } from "../api";
 import { maxShort, maxWhat } from "../format";
 import { Crumbs } from "../components/Crumbs";
+import type { PFDiskLimit, PFLimits } from "../api";
 
 
 // The VM page, top to bottom: who it is and its numbers at a glance, why it
@@ -170,6 +172,7 @@ function VmPageNow() {
       </header>
       <StaleNote types={["aria", "unisphere", "powerflex", "mds"]} arrays={paths.map((p) => p.Array).filter(Boolean)}
         systems={paths.flatMap((p) => (p.PFSystem ? [p.PFSystem] : []))} switches={paths.map((p) => p.Switch).filter(Boolean)} vcs={[vc]} />
+      <DegradedNote d={d.HostDegraded} host={d.Host ? { vc, name: d.Host } : undefined} counts={d.PathCounts} />
 
       <VmAnswer d={d} dg={dg.data} dgPending={dg.isPending} hops={hops} hopsPending={hq.isPending} noAria={noAria}
         vmSt={vmSt} top={critTop ? top : undefined} topLink={topLink} disks={disks} hbas={hbas.size} upHBAs={upHBAs.size} unknownHBAs={unknownHBAs} fabrics={fabrics}
@@ -499,6 +502,10 @@ function DiskTable({ vm, tabs, disks, selected, hops, onSelect, filter: urlFilte
       cell("m", st?.Bps == null ? "–" : mbPerSec(st.Bps), splitText(st?.ReadBps, st?.WriteBps, bps), st?.BpsMax == null ? null : mbPerSec(st.BpsMax), st?.BpsMaxKind),
     ];
   };
+  // PowerFlex: the I/O limit each volume's mapping puts on this host (SDC), and its last-hour peak.
+  const pfLim = useQuery({ queryKey: ["pflexlimits", vm.VC, vm.Name], enabled: disks.some((x) => x.platform === "powerflex"), staleTime: 60_000, retry: false,
+    queryFn: ({ signal }) => api<PFLimits>(`/api/vms/${enc(vm.VC)}/${enc(vm.Name)}/pflexlimits`, signal) });
+  const pfLimOf = (naa: string) => pfLim.data?.Disks.find((l) => l.NAA === naa);
   const plats = new Set(disks.map((x) => x.platform));
   const one = plats.size === 1 ? [...plats][0] : "";
   const groupHead = one === "netapp" ? "NetApp volume" : one === "powerflex" ? "PowerFlex pool" : one === "powermax" ? "Storage group" : "Storage group or pool";
@@ -548,7 +555,7 @@ function DiskTable({ vm, tabs, disks, selected, hops, onSelect, filter: urlFilte
               return (
                 <tr key={x.naa} aria-selected={disks.length > 1 && selected === x.naa} className={blind ? "hot" : undefined}>
                   <td><Link className="mono" to={`/luns/${enc(x.naa)}`} title={x.naa}>{x.device && name === x.device ? <>device {name}</> : name}</Link><span className="sub">{x.via === "rdm" ? "RDM" : dsLabel(vm, x.naa)}{name !== shortNAA(x.naa) && <> · <span className="mono" title={`The ${isNamespace(x) ? "namespace ID" : "NAA"} ESXi shows: ${x.naa}. The array's ${isNamespace(x) ? "name" : "device ID"} (${name}) is a different ${isNamespace(x) ? "name" : "number"}.`}>{isNamespace(x) ? "ID" : "NAA"} {shortNAA(x.naa)}</span></>}</span></td>
-                  <td><b className="sg">{where}</b><span className="sub">{arrayOf(x, vols) ? <Link to={arrayLink(arrayOf(x, vols))}>{sub}</Link> : sub}</span></td>
+                  <td><b className="sg">{where}</b><span className="sub">{arrayOf(x, vols) ? <Link to={arrayLink(arrayOf(x, vols))}>{sub}</Link> : sub}</span>{x.platform === "powerflex" && <PFLimitLine l={pfLimOf(x.naa)} />}</td>
                   <td className="n" title={h ? `${h.label}, normal ${ms(h.Normal)}` : undefined}>{lat(h?.Now, st)}</td>
                   <td className="n">{ms(h?.Read)}</td>
                   {loadCells(x.naa)}
@@ -570,6 +577,25 @@ function DiskTable({ vm, tabs, disks, selected, hops, onSelect, filter: urlFilte
       {f && list.length === 0 && <p className="note dfoot">No disk matches “{filter.trim()}”.</p>}
       </div>
     </section>
+  );
+}
+
+/** "limit 5,000 IOPS / 200 MB/s on this host · peak 4,620 IOPS, 72 MB/s": a PowerFlex disk's per-SDC limit.
+ * Not known (the gateway sent no limit fields) shows nothing; 0 = unlimited. */
+function PFLimitLine({ l }: { l?: PFDiskLimit }) {
+  if (!l || (l.LimitIOPS == null && l.LimitMBps == null)) return null;
+  const capped = (v?: number) => v != null && v > 0;
+  if (!capped(l.LimitIOPS) && !capped(l.LimitMBps)) return <span className="sub muted" title={`PowerFlex mapping of ${l.Volume} to SDC ${l.SDC}`}>no I/O limit on this host</span>;
+  const part = (v: number | undefined, unit: string) => (v == null ? `${unit} not known` : v === 0 ? `${unit} unlimited` : `${num(v)} ${unit}`);
+  const peak = [l.PeakIOPS != null && `${num(Math.round(l.PeakIOPS))} IOPS`, l.PeakMBps != null && `${num(Math.round(l.PeakMBps))} MB/s`].filter(Boolean).join(", ");
+  const who = l.Exact ? "this host's" : `the volume's total over its ${l.Hosts} hosts`;
+  const title = `PowerFlex limit of the mapping of ${l.Volume} to SDC ${l.SDC} (0 = unlimited).${peak ? `\nPeak last hour (${who}): ${peak}.` : ""}${l.Note ? `\n${l.Note}.` : ""}${l.Near ? "\nNear limit: the peak reached 90% of the limit; the SDC holds I/O past it." : ""}`;
+  return (
+    <span className={`sub${l.Near ? " warn" : ""}`} title={title}>
+      limit {part(l.LimitIOPS, "IOPS")} / {part(l.LimitMBps, "MB/s")} on this host
+      {peak && <> · peak {peak}{!l.Exact && " (volume total)"}</>}
+      {l.Near && <b> · near limit</b>}
+    </span>
   );
 }
 

@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -46,20 +45,15 @@ type Volume struct {
 	// SDC in mappedSdcInfo; SDCs holds every SDC of the system instead
 	// (expandMapAll), so it is never taken for a volume no host can reach.
 	AllSDCs bool `json:"all_sdcs,omitempty"`
+	// Limits: the I/O limits each mapping sets on its SDC (mappedSdcInfo
+	// limitIops, limitBwInMbps), by SDC id, from the same Volume answer (no
+	// extra call). Only SDCs with at least one limit field read are listed;
+	// a field the gateway left out (some versions, 5.x) stays nil = not known.
+	Limits map[string]SDCLimit `json:"limits,omitempty"`
 	// sizeUnread is the sizeInKb the gateway sent when it was no number
 	// ("N/A", null on a volume being created): the collector keeps the last
 	// known size and reports it.
 	sizeUnread string
-	// Limits: the per-SDC QoS limits of the mappings that have one
-	// (mappedSdcInfo limitIops / limitBwInMbps; 0 = none), sorted by SDC id.
-	Limits []SDCLimit `json:"sdc_limits,omitempty"`
-}
-
-// SDCLimit is the QoS limit of one volume-to-SDC mapping.
-type SDCLimit struct {
-	SDC  string  `json:"sdc"`            // SDC id
-	IOPS int64   `json:"iops,omitempty"` // 0 = no limit
-	MBs  float64 `json:"mbs,omitempty"`  // MB/s; 0 = no limit
 }
 
 // wireVolume is a volume as the gateway sends it.
@@ -67,14 +61,56 @@ type wireVolume struct {
 	Volume
 	Size   lnum `json:"sizeInKb"` // shadows Volume.SizeInKb: "104857600", 1.048576e+08 and null all read
 	Mapped []struct {
-		SdcID string `json:"sdcId"`
-		// QoS per mapping (0 or absent = none). Some gateways send the
-		// bandwidth as bandwidthLimitInKbps (KB/s) instead of limitBwInMbps.
-		LimitIOPS lnum `json:"limitIops"`
-		LimitMBs  lnum `json:"limitBwInMbps"`
-		LimitKBs  lnum `json:"bandwidthLimitInKbps"`
+		SdcID     string `json:"sdcId"`
+		LimitIOPS lnum   `json:"limitIops"`
+		LimitBw   lnum   `json:"limitBwInMbps"`
+		// Some gateways send the bandwidth as KB/s instead of limitBwInMbps.
+		LimitKBs lnum `json:"bandwidthLimitInKbps"`
 	} `json:"mappedSdcInfo"` // null and [] both mean mapped to nothing (unless MapAll)
 	MapAll lbool `json:"mappingToAllSdcsEnabled"`
+}
+
+// SDCLimit is the I/O limit one volume mapping puts on one SDC: the most
+// IOPS and MB/s that SDC may push to the volume. 0 = unlimited; nil = the
+// gateway did not send the field (not known, never "unlimited").
+type SDCLimit struct {
+	IOPS *int64 `json:"iops,omitempty"`
+	MBps *int64 `json:"mbps,omitempty"`
+}
+
+// limitOf reads one limit field: nil when absent, null, not a number or negative.
+func limitOf(n lnum) *int64 {
+	if !n.OK || n.V < 0 {
+		return nil
+	}
+	v := n.Int()
+	return &v
+}
+
+// mappings is the SDC ids the volume is mapped to (unsorted, blanks left
+// out) and the limits each mapping sets, from mappedSdcInfo.
+func (v wireVolume) mappings() (sdcs []string, lim map[string]SDCLimit) {
+	for _, m := range v.Mapped {
+		id := strings.TrimSpace(m.SdcID)
+		if id == "" {
+			continue
+		}
+		sdcs = append(sdcs, id)
+		l := SDCLimit{IOPS: limitOf(m.LimitIOPS), MBps: limitOf(m.LimitBw)}
+		if l.MBps == nil {
+			if kb := limitOf(m.LimitKBs); kb != nil {
+				mb := *kb / 1024
+				l.MBps = &mb
+			}
+		}
+		if l.IOPS != nil || l.MBps != nil {
+			if lim == nil {
+				lim = map[string]SDCLimit{}
+			}
+			lim[id] = l
+		}
+	}
+	return sdcs, lim
 }
 
 // wireDevice is a disk as the gateway sends it.
@@ -496,16 +532,7 @@ func (c *Client) readVolumes(ctx context.Context) ([]Volume, []string, error) {
 		}
 		vol.SDCs = nil
 		vol.AllSDCs = v.MapAll.V
-		vol.Limits = nil
-		for _, m := range v.Mapped {
-			if id := strings.TrimSpace(m.SdcID); id != "" {
-				vol.SDCs = append(vol.SDCs, id)
-				if l, ok := mappingLimit(id, m.LimitIOPS, m.LimitMBs, m.LimitKBs); ok {
-					vol.Limits = append(vol.Limits, l)
-				}
-			}
-		}
-		sort.Slice(vol.Limits, func(i, j int) bool { return vol.Limits[i].SDC < vol.Limits[j].SDC })
+		vol.SDCs, vol.Limits = v.mappings()
 		sort.Strings(vol.SDCs)
 		vol.SDCs = slices.Compact(vol.SDCs)
 		out = append(out, vol)
@@ -515,23 +542,6 @@ func (c *Client) readVolumes(ctx context.Context) ([]Volume, []string, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, problems, nil
-}
-
-// mappingLimit is a mapping's QoS limit; false when it has none. MB/s comes
-// from limitBwInMbps, else bandwidthLimitInKbps/1024. Negative and
-// non-number values count as no limit.
-func mappingLimit(sdc string, iops, mbs, kbs lnum) (SDCLimit, bool) {
-	l := SDCLimit{SDC: sdc}
-	if iops.OK && iops.V > 0 {
-		l.IOPS = iops.Int()
-	}
-	switch {
-	case mbs.OK && mbs.V > 0:
-		l.MBs = mbs.V
-	case kbs.OK && kbs.V > 0:
-		l.MBs = math.Round(kbs.V/1024*100) / 100
-	}
-	return l, l.IOPS > 0 || l.MBs > 0
 }
 
 // LimitSamples: the per-SDC QoS limits of the volumes (inventory values, sent
@@ -546,15 +556,23 @@ func LimitSamples(inv *Inventory, now time.Time) []metrics.Sample {
 	var out []metrics.Sample
 	n := 0
 	for _, v := range inv.Volumes {
-		for _, l := range v.Limits {
+		ids := make([]string, 0, len(v.Limits))
+		for id, l := range v.Limits {
+			if l.IOPS != nil && *l.IOPS > 0 || l.MBps != nil && *l.MBps > 0 { // 0 = unlimited
+				ids = append(ids, id)
+			}
+		}
+		sort.Strings(ids)
+		for _, id := range ids {
+			l := v.Limits[id]
 			n++
 			labels := []metrics.Label{metrics.L("instance", inv.Name), metrics.L("system", inv.System), metrics.L("pool", poolName[v.PoolID]),
-				metrics.L("volume", v.Name), metrics.L("volume_id", v.ID), metrics.L("sdc", cmpOr(sdcName[l.SDC], l.SDC))}
-			if l.IOPS > 0 {
-				out = append(out, metrics.NewSample("sanset_powerflex_volume_sdc_limit_iops", float64(l.IOPS), now, labels...))
+				metrics.L("volume", v.Name), metrics.L("volume_id", v.ID), metrics.L("sdc", cmpOr(sdcName[id], id))}
+			if l.IOPS != nil && *l.IOPS > 0 {
+				out = append(out, metrics.NewSample("sanset_powerflex_volume_sdc_limit_iops", float64(*l.IOPS), now, labels...))
 			}
-			if l.MBs > 0 {
-				out = append(out, metrics.NewSample("sanset_powerflex_volume_sdc_limit_mbs", l.MBs, now, labels...))
+			if l.MBps != nil && *l.MBps > 0 {
+				out = append(out, metrics.NewSample("sanset_powerflex_volume_sdc_limit_mbs", float64(*l.MBps), now, labels...))
 			}
 		}
 	}

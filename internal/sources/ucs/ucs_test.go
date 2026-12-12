@@ -129,6 +129,10 @@ func TestCycle(t *testing.T) {
 	if !inv.Circuits || inv.VHBAs[0].Pinned != "pc-10" || inv.VHBAs[1].Pinned != "1/1" {
 		t.Errorf("pinning %+v", inv.VHBAs)
 	}
+	// The vHBA's VSAN from the circuit already read (vnet); none given: 0, not known.
+	if inv.VHBAs[0].VSAN != 10 || inv.VHBAs[0].VSANFrom != "dcxVc vnet" || inv.VHBAs[1].VSAN != 0 {
+		t.Errorf("vsan %+v", inv.VHBAs)
+	}
 	if saved, _ := LoadDir(dir); len(saved) != 1 {
 		t.Error("not saved")
 	}

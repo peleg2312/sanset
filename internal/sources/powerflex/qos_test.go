@@ -2,7 +2,6 @@ package powerflex
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http/httptest"
 	"testing"
@@ -11,46 +10,12 @@ import (
 	"github.com/peleg2312/sanset/internal/sim"
 )
 
-func TestMappingLimits(t *testing.T) {
-	for _, tc := range []struct {
-		name, mapped string
-		want         string
-	}{
-		{"none", `[{"sdcId":"s1"}]`, "[]"},
-		{"zeros", `[{"sdcId":"s1","limitIops":0,"limitBwInMbps":0}]`, "[]"},
-		{"numbers", `[{"sdcId":"s2","limitIops":5000,"limitBwInMbps":400},{"sdcId":"s1","limitIops":2000}]`, "[{s1 2000 0} {s2 5000 400}]"},
-		{"strings", `[{"sdcId":"s1","limitIops":"3000","limitBwInMbps":"0"}]`, "[{s1 3000 0}]"},
-		{"kb/s only", `[{"sdcId":"s1","bandwidthLimitInKbps":204800}]`, "[{s1 0 200}]"},
-		{"mb/s wins over kb/s", `[{"sdcId":"s1","limitBwInMbps":300,"bandwidthLimitInKbps":1024}]`, "[{s1 0 300}]"},
-		{"null, N/A, negative", `[{"sdcId":"s1","limitIops":null,"limitBwInMbps":"N/A","bandwidthLimitInKbps":-1}]`, "[]"},
-		{"float iops", `[{"sdcId":"s1","limitIops":2.5e3}]`, "[{s1 2500 0}]"},
-	} {
-		var w wireVolume
-		if err := json.Unmarshal([]byte(`{"id":"v1","name":"v1","sizeInKb":1024,"mappedSdcInfo":`+tc.mapped+`}`), &w); err != nil {
-			t.Fatalf("%s: %v", tc.name, err)
-		}
-		var got []SDCLimit
-		for _, m := range w.Mapped {
-			if l, ok := mappingLimit(m.SdcID, m.LimitIOPS, m.LimitMBs, m.LimitKBs); ok {
-				got = append(got, l)
-			}
-		}
-		// Sorted as readVolumes sorts.
-		if len(got) == 2 && got[0].SDC > got[1].SDC {
-			got[0], got[1] = got[1], got[0]
-		}
-		if s := fmt.Sprint(got); s != tc.want && !(tc.want == "[]" && len(got) == 0) {
-			t.Errorf("%s: %s, want %s", tc.name, s, tc.want)
-		}
-	}
-}
-
 func TestLimitSamples(t *testing.T) {
 	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 	inv := &Inventory{Name: "pf-a", System: "pfsys1", Pools: []Pool{{ID: "p1", Name: "pool1", PDID: "pd1"}},
 		SDCs: []SDC{{ID: "s1", Name: "esx0001"}, {ID: "s2"}},
 		Volumes: []Volume{
-			{ID: "v1", Name: "pf-app-01", PoolID: "p1", SDCs: []string{"s1", "s2"}, Limits: []SDCLimit{{SDC: "s1", IOPS: 2000, MBs: 400}, {SDC: "s2", IOPS: 3000}}},
+			{ID: "v1", Name: "pf-app-01", PoolID: "p1", SDCs: []string{"s1", "s2"}, Limits: map[string]SDCLimit{"s1": {IOPS: ptr(2000), MBps: ptr(400)}, "s2": {IOPS: ptr(3000), MBps: ptr(0)}}},
 			{ID: "v2", Name: "pf-app-02", PoolID: "p1", SDCs: []string{"s1"}},
 		}}
 	type row struct {
@@ -133,7 +98,8 @@ func TestLimitsFromSim(t *testing.T) {
 				}
 			}
 		}
-		if want == 0 || count != float64(want) || len(lim) != want {
+		// 3.x/4.x also carry the sim's mapping limits of limits_test.go (5000 IOPS).
+		if want == 0 || int(count) < len(lim) || len(lim) < want || tc.gen != "" && len(lim) != want {
 			t.Errorf("%s: count %v, %d iops limits, want %d", tc.name, count, len(lim), want)
 		}
 		hot := e.PFVolumeName(tc.idx, 1)
@@ -149,3 +115,5 @@ func TestLimitsFromSim(t *testing.T) {
 		}
 	}
 }
+
+func ptr(v int64) *int64 { return &v }

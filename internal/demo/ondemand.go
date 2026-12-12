@@ -97,6 +97,8 @@ func (o *OnDemand) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		o.serveLiveVM(w, r, now)
 	case "/ondemand/vcenter/paths": // per-path I/O of one host (ondemand_paths.go)
 		o.servePaths(w, r, now)
+	case "/status/self": // the collector's own health (selfhealth.go)
+		answer(w, selfStatus(now))
 	case "/fingerprints.json", "/fingerprints/object": // workload fingerprints (fingerprints.go)
 		o.serveFingerprints(w, r)
 	default:

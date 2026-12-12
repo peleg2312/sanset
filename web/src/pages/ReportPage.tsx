@@ -52,6 +52,7 @@ const chgWord: Record<string, [string, string]> = {
   login: ["logins", "login"], masking: ["masking changes", "masking change"], zone: ["zoning changes", "zoning change"],
   port: ["port changes", "port change"], device: ["LUN changes", "LUN change"], datastore: ["datastore changes", "datastore change"],
   vm: ["VM changes", "VM change"], host: ["host changes", "host change"], version: ["version changes", "version change"], source: ["source changes", "source change"],
+  portchannel: ["port-channel member changes", "port-channel member change"],
   vcevent: ["vCenter events", "vCenter event"],
 };
 
