@@ -141,6 +141,7 @@ type gen2Pool struct {
 	GenType     string `json:"genType"` // "EC" on 5.x
 	RawGB       lnum   `json:"rawSizeGB"`
 	RawGb       lnum   `json:"rawSizeGb"` // the Ansible docs spell it both ways
+	wirePoolSettings
 }
 
 // gen2Device is one 5.x disk: it belongs to a device group (and node).

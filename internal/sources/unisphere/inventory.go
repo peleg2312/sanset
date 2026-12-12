@@ -60,6 +60,9 @@ type ArrayInventory struct {
 	// RDF: the SRDF mode of each storage group and RDF group, from the hourly
 	// replication read (no call of its own), for the "mixed SRDF modes" check.
 	RDF []SGRDFMode `json:"rdf,omitempty"`
+	// Metro: each storage group's SRDF/Metro pairs with their state and the
+	// RDF group's witness protection, from the same replication read (metro.go).
+	Metro []MetroPair `json:"metro,omitempty"`
 }
 
 // SGRDFMode is one storage group's SRDF mode on one RDF group.

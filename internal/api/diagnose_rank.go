@@ -99,6 +99,10 @@ var caseCoarse = map[string][]string{
 	"pf-degraded":       {"pf-rebuild"},
 	"fi-fault":          {"fi-uplink-down", "fi-port-errors"},
 	"host-peer-outlier": {"host-wide"},
+	// PowerFlex settings (diagnose_pflex_risk.go): the rebuild or rebalance
+	// that runs with no limit on its I/O is the same finding, said with why it hurts.
+	"pf-rebuild":   {"pf-rebuild-unthrottled"},
+	"pf-rebalance": {"pf-rebuild-unthrottled"},
 }
 
 // caseDeps: upstream -> downstream along the I/O path and inside the arrays.
@@ -165,6 +169,11 @@ var caseDeps = []struct {
 	{[]string{"na-aggr-full"}, []string{"na-back-to-back-cp", "na-cp-*", "na-aggr", "na-disks-busy", "na-suspend", "na-disk"}, "with little free space each consistency point reads before it writes and runs long"},
 	{[]string{"pmax-srp-full"}, []string{"pmax-write-pending", "pmax-wp-limit", "pmax-sg-write-pending", "pmax-pool"}, "writes wait for the array to allocate space, so they pile up in cache"},
 	{[]string{"pf-sdc-disconnected"}, []string{"pf-sds-network", "pf-pool-load", "host-queue", "host-kavg"}, "I/O sent on a stale map fails and is retried"},
+	// PowerFlex settings and maintenance (diagnose_pflex_risk.go).
+	{[]string{"pf-volume-limit"}, []string{"host-queue", "host-kavg", "host-wide", "host-lun-one", "host-davg"}, "I/O held back at the cap waits in the host's queues"},
+	{[]string{"pf-rebuild-unthrottled"}, []string{"pf-disk", "pf-pool-load", "pf-sds-network", "pf-degraded"}, "the unthrottled rebuild keeps the disks and the SDS network busy"},
+	{[]string{"pf-sds-maintenance"}, []string{"pf-disk", "pf-pool-load", "pf-sds-network", "pf-rebalance", "pf-rebuild", "pf-degraded", "pf-rebuild-unthrottled"},
+		"the SDSs left carry the data of the one in maintenance and copy its changes back"},
 }
 
 // candLabels: the check a code rests on (the hop is the candidate's key).
@@ -212,6 +221,9 @@ var candLabels = map[string][]string{
 	// Array state (diagnose_arrays.go)
 	"na-takeover": {"Nodes' work it carries"}, "na-aggr-full": {"Aggregate space used"},
 	"pmax-srp-full": {"SRP space used"}, "pf-sdc-disconnected": {"Volumes behind a disconnected SDC"},
+	// PowerFlex settings and maintenance (diagnose_pflex_risk.go)
+	"pf-volume-limit": {"Share of its host limit"}, "pf-rebuild-unthrottled": {"Rebuild I/O priority", "Rebalance I/O priority"},
+	"pf-sds-maintenance": {"SDS in instant maintenance"},
 }
 
 // lowerIsWorse: checks where a drop is the problem (no "as high as normal" test).

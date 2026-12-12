@@ -168,6 +168,20 @@ Read-only, inside calls SANset already makes; no new call. Each is a field a gam
 | vCenter direct | each virtual disk's `storageIOAllocation.limit` | `config.hardware.device`, already in the VM property list | `sanset_vm_disk_iops_limit{vc,vm,disk="scsi0:1"}`, only where a limit is set |
 | vCenter direct | `config.cpuAllocation` (limit, reservation) | one property more on the same `WaitForUpdatesEx` filter (changes only) | `sanset_vm_cpu_limit_mhz`, `sanset_vm_cpu_reservation_mhz`, `sanset_vm_vcpus`, only for VMs with a limit or reservation |
 | PowerFlex | Device `rebalanceReadBwc`, `rebalanceWriteBwc` | the per-disk `querySelectedStatistics` (Device) already asked for disk latency | `sanset_powerflex_sds_rebalance_bytes_per_second{system,pool,sds}` (summed per SDS and pool, only where it moves data) |
+
+## Dell risk fields (2026-12-12, Dell round 2)
+
+Read-only, inside calls SANset already makes; no new call (internal/sources/powerflex/risk.go,
+internal/sources/unisphere/metro.go). They feed `pf-rebuild-unthrottled`, `pf-sds-maintenance` (docs/diagnosis.md)
+and the risk checks `pflex_rebuild_*`, `pflex_pool_*`, `pflex_sds_*`, `pmax_metro_*` (docs/checks.md). Kept in the
+topology (`pflex_pool_more`, `pflex_sds_mtype`, `pmax_metro`), no series.
+
+| Source | Field | Where it rides |
+|---|---|---|
+| PowerFlex | StoragePool `rebuildEnabled`, `rebalanceEnabled`, `rebuildIoPriorityPolicy`, `rebalanceIoPriorityPolicy`, `capacityAlertHighThreshold`, `capacityAlertCriticalThreshold`, `capacityUsageState` | the hourly pool list (`GET /api/types/StoragePool/instances`); 5.x may leave them out (not known, no finding) |
+| PowerFlex | StoragePool `netCapacityInUseInKb`, `netUnusedCapacityInKb` | two properties more in the hourly pool health `querySelectedStatistics` |
+| PowerFlex | Sds `maintenanceType` | the hourly Sds list, next to `maintenanceState` |
+| Unisphere | rdf_group `witness`, `witnessConfigured`, `witnessEffective`, `biasEffective`, `witnessProtectedPhysical`, `witnessProtectedVirtual`, `witnessDegraded` (names assumed; probe field check) | the hourly `GET .../replication/symmetrix/{id}/rdf_group/{n}` detail |
 | PowerFlex | SDS `sdsState`, `mdmConnectionState` | the SDS list of the inventory | `sanset_powerflex_sds_state{system,sds,state}` = 1, sent every cycle (no-gap rule 1) |
 | Harvest | `fc_lif_labels{state}` | Harvest's own poll (SANset's fc_lif template) | read live by the LIF, node and SVM pages and the diagnosis' target-port step |
 | Harvest | per-disk `disk_busy`, `disk_user_read_latency`, `disk_user_write_latency` | Harvest's Disk template; the stock template has `export_data: false` (only the aggregate's Aggregator and Max numbers are exported). The aggregate page shows the per-disk table when the series exist and says so when not | no SANset call |

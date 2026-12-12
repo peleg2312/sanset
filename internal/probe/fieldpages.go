@@ -80,6 +80,8 @@ var pageRules = []pageRule{
 	pr(config.TypePowerFlex, "Volume/instances", "", PageLUNs, PageDevice, PagePath),
 	pr(config.TypePowerFlex, "Sdc", "", PagePath, PageHosts),
 	pr(config.TypePowerFlex, "Device", "", PageLatency),
+	pr(config.TypePowerFlex, "StoragePool", "", PageLatency, PageArrays), // pool settings: why slow and the risk checks (powerflex/risk.go)
+	pr(config.TypePowerFlex, "Sds", "", PageLatency, PageArrays),         // maintenance type
 	pr(config.TypePowerFlex, "Node", "", PageArrays),
 	pr(config.TypePowerFlex, "querySelectedStatistics", "Volume.", PageVM, PageDevice, PageLatency),
 	pr(config.TypePowerFlex, "querySelectedStatistics", "VTree.", PageReclaim),

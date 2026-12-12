@@ -184,6 +184,10 @@ type Pool struct {
 	Scheme string `json:"protectionScheme,omitempty"`
 	// Health at inventory time (one statistics call, best effort): nil = not read.
 	Health *PoolHealth `json:"health,omitempty"`
+	// Settings: rebuild and rebalance switches and I/O priority policies,
+	// capacity alert thresholds and PowerFlex's own capacity state, from the
+	// same pool list (risk.go). Nil = the gateway did not send them.
+	Settings *PoolSettings `json:"settings,omitempty"`
 }
 
 // PoolHealth is a pool's protection state when the inventory was read.
@@ -191,6 +195,9 @@ type PoolHealth struct {
 	DegradedBytes int64 `json:"degraded_bytes"` // degraded healthy + degraded failed + failed
 	RebuildBps    int64 `json:"rebuild_bps"`    // rebuild traffic, bytes per second
 	RawBytes      int64 `json:"raw_bytes"`      // maxCapacityInKb (both copies); 0 = not reported
+	// UsedPct: usable (net) capacity in use, % (netCapacityInUseInKb over
+	// it plus netUnusedCapacityInKb), same statistics call; nil = not sent.
+	UsedPct *float64 `json:"used_pct,omitempty"`
 }
 
 // ProtectionDomain is a set of SDSs that mirror each other's data.
@@ -251,6 +258,9 @@ type SDS struct {
 	// InMaintenance ...); Version: softwareVersionInfo. "" = not sent.
 	Maintenance string `json:"maintenanceState,omitempty"`
 	Version     string `json:"softwareVersionInfo,omitempty"`
+	// MaintenanceType: maintenanceType (NoMaintenance, InstantMaintenance,
+	// ProtectedMaintenance), same Sds list; "" = not sent (risk.go).
+	MaintenanceType string `json:"maintenanceType,omitempty"`
 }
 
 // SDSStateBad says whether an SDS / 5.x storage node state is clearly bad.
@@ -409,6 +419,7 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 	var badSpare []string
 	for _, p := range pools {
 		p.Pool.SparePct = int(p.Spare.Int())
+		p.Pool.Settings = p.settings() // same answer, extra fields (risk.go)
 		if p.Spare.sent() {
 			badSpare = append(badSpare, fmt.Sprintf("%s=%s", cmpOr(p.Name, p.ID), p.Spare.Raw))
 		}
@@ -593,7 +604,9 @@ func LimitSamples(inv *Inventory, now time.Time) []metrics.Sample {
 
 // poolHealthProps say whether a pool is degraded or rebuilding.
 var poolHealthProps = []string{"maxCapacityInKb", "degradedHealthyCapacityInKb", "degradedFailedCapacityInKb", "failedCapacityInKb",
-	"fwdRebuildReadBwc", "fwdRebuildWriteBwc", "bckRebuildReadBwc", "bckRebuildWriteBwc", "normRebuildReadBwc", "normRebuildWriteBwc"}
+	"fwdRebuildReadBwc", "fwdRebuildWriteBwc", "bckRebuildReadBwc", "bckRebuildWriteBwc", "normRebuildReadBwc", "normRebuildWriteBwc",
+	// Usable space in use, against the pool's capacity alert thresholds (risk.go).
+	"netCapacityInUseInKb", "netUnusedCapacityInKb"}
 
 // readPoolHealth sets Health on each pool from one statistics call. A
 // refused call leaves it nil: the SDS-down impact then says "check first".
@@ -636,6 +649,7 @@ func PoolHealthOf(props map[string]json.RawMessage) *PoolHealth {
 	if kb, ok := num(props["maxCapacityInKb"]); ok {
 		h.RawBytes = int64(kb * 1024)
 	}
+	h.UsedPct = netUsedPct(props)
 	for _, k := range []string{"fwdRebuildReadBwc", "fwdRebuildWriteBwc", "bckRebuildReadBwc", "bckRebuildWriteBwc", "normRebuildReadBwc", "normRebuildWriteBwc"} {
 		var b BWC
 		if json.Unmarshal(props[k], &b) == nil {
