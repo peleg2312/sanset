@@ -700,6 +700,8 @@ var catalogue = []Scenario{
 			{Metric: "sanset_powerflex_pool_degraded_bytes", Labels: map[string]string{"system": "{{pf_system}}", "pool": "{{pf_pool}}"}, Value: 450 << 30, Add: true, From: 40 * time.Minute},
 			// the failed SDS stops reporting its disks
 			{Metric: "sanset_powerflex_sds_disk_write_latency_ms", Labels: map[string]string{"system": "{{pf_system}}", "sds": "{{root}}"}, Drop: true},
+			// the collector's live SDS state (sdsStates, powerflex/collector.go): it appears as Disconnected
+			{Metric: "sanset_powerflex_sds_state", Labels: map[string]string{"system": "{{pf_system}}", "sds": "{{root}}", "state": "Disconnected"}, Value: 1, Add: true},
 			{Metric: "sanset_powerflex_volume_write_latency_ms", Labels: map[string]string{"system": "{{pf_system}}", "volume": "{{pf_volume}}"}, Value: 8},
 			{Metric: "sanset_powerflex_volume_read_latency_ms", Labels: map[string]string{"system": "{{pf_system}}", "volume": "{{pf_volume}}"}, Value: 7},
 		}),

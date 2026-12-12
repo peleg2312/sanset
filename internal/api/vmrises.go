@@ -212,6 +212,30 @@ func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topo
 			}
 		}
 	}
+	// The objects its LUNs share on the array: misaligned writes, sibling
+	// LUNs and volumes, the group's IOPS, cache hits and hottest device,
+	// pool space, SDS states, rebuilds (vmrises_scope.go).
+	for _, sr := range s.scopeRises(ctx, t, vm, start, end, step) {
+		c := sr.c
+		var u *usualReq
+		if len(sr.usual) > 0 {
+			u = &usualReq{exprs: sr.usual, scale: sr.scale, floor: sr.floor}
+		}
+		if s.gameBlind { // a detective game day: the numbers, not the other objects' names
+			if c.Kind == "config" {
+				c = LoadChange{Kind: "config", What: "a setting on its path", Since: c.Since}
+			} else {
+				c = blindScopeRow(c, nil)
+			}
+		}
+		add(c, u)
+	}
+	// The VM's own memory read back from swap (a memory limit, a host short of RAM).
+	if pts := series("sanset_vm_mem_swapin_mbps", one)[self]; len(pts) > 0 {
+		if since, normal, now, ok := riseOf(pts, 1); ok {
+			add(LoadChange{What: "memory swapped in MB/s", Kind: "host", VC: vm.VC, VM: vm.Name, Host: vm.Host, Now: now, Normal: normal, Since: since}, nil)
+		}
+	}
 	// The host's ESXi log: storage lines per 5 minutes (paths dead, QUEUE FULL, aborts).
 	if s.Events != nil && vm.Host != "" {
 		if lines, err := s.Events.Events(ctx, start, end, 5000); err == nil {
@@ -268,13 +292,16 @@ func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topo
 	sel := `{vc=` + pql(vm.VC) + `,vm=~` + metricRE(names) + `}`
 	rk, wk := series("sanset_vm_read_kbps", sel), series("sanset_vm_write_kbps", sel)
 	ri, wi := series("sanset_vm_read_iops", sel), series("sanset_vm_write_iops", sel)
+	// The worst 20 seconds of each 5 minutes: a VM that bursts fills a queue
+	// while its 15-minute average looks ordinary.
+	rp, wp := series("sanset_vm_read_iops_peak", sel), series("sanset_vm_write_iops_peak", sel)
 	type cand struct {
 		c    LoadChange
 		pts  [][2]float64
 		rise float64
 		u    *usualReq
 	}
-	var mbs, ios []cand
+	var mbs, ios, pks []cand
 	for _, n := range names {
 		k := vm.VC + "/" + n
 		kind := "neighbour"
@@ -296,6 +323,20 @@ func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topo
 			}
 		}
 	}
+	for _, n := range names {
+		k := vm.VC + "/" + n
+		if pts := sum(rp[k], wp[k], 1); len(pts) > 0 {
+			if since, normal, now, ok := riseOf(pts, 5000); ok && now >= 3*normal {
+				kind := "neighbour"
+				if n == vm.Name {
+					kind = "load"
+				}
+				vsel := `{vc=` + pql(vm.VC) + `,vm=` + pql(n) + `}`
+				pks = append(pks, cand{LoadChange{What: "IOPS peak", Kind: kind, VC: vm.VC, VM: n, Host: vm.Host, Now: now, Normal: normal, Since: since}, pts, now / max(normal, 1),
+					&usualReq{exprs: []string{avgOff("sanset_vm_read_iops_peak", vsel), avgOff("sanset_vm_write_iops_peak", vsel)}, scale: 1, floor: 5000}})
+			}
+		}
+	}
 	// Its own load that FELL (an IOPS limit, a throttle: IOPS 500 -> 150).
 	for _, x := range []struct {
 		what  string
@@ -309,6 +350,7 @@ func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topo
 	byRise := func(a, b cand) int { return cmp.Compare(b.rise, a.rise) }
 	slices.SortFunc(mbs, byRise)
 	slices.SortFunc(ios, byRise)
+	slices.SortFunc(pks, byRise)
 	if s.gameBlind { // a detective game day: a neighbour's rise, not its name
 		onHost := map[string]bool{}
 		if h, err := t.Host(ctx, vm.VC, vm.Host); err == nil && h != nil {
@@ -317,9 +359,10 @@ func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topo
 			}
 		}
 		mbs, ios = blindNeighbours(mbs, onHost, func(c *cand) *LoadChange { return &c.c }), blindNeighbours(ios, onHost, func(c *cand) *LoadChange { return &c.c })
+		pks = blindNeighbours(pks, onHost, func(c *cand) *LoadChange { return &c.c })
 	}
 	var best *cand
-	for _, l := range [][]cand{mbs, ios} {
+	for _, l := range [][]cand{mbs, ios, pks[:min(len(pks), 1)]} {
 		for i := range l[:min(len(l), 3)] {
 			add(l[i].c, l[i].u)
 			if best == nil || l[i].c.What == "MB/s" && best.c.What != "MB/s" && l[i].c.Kind == "neighbour" {

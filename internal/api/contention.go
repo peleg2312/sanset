@@ -20,6 +20,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -42,6 +43,11 @@ type ContSuspect struct {
 	// The busiest VM on a suspect volume or group (obj_netapp.go): who drives its load.
 	TopVM, TopVMLink string  `json:",omitempty"`
 	TopVMIOPS        float64 `json:",omitempty"`
+	// Unit of Before and After: IOPS, or MB/s when its MB/s rose more than its
+	// IOPS (a writer of large blocks, a backup). Key is the object as the
+	// metrics name it (svm/volume/lun, svm/volume, array/sg, system/volume).
+	Unit string `json:",omitempty"`
+	Key  string `json:",omitempty"`
 }
 
 // contentionResp is GET /api/contention.
@@ -61,6 +67,8 @@ type contentionResp struct {
 	Queries                     int      // query_range calls made
 	Errors                      []string `json:",omitempty"`
 	NotCovered                  []string
+	// Where the object lives, for the culprit lookup (diagnose_culprit.go).
+	Cluster, Array, System string `json:",omitempty"`
 }
 
 // contReq names the victim.
@@ -256,6 +264,7 @@ func (s *Server) loadContention(ctx context.Context, t *topology.Snapshot, c con
 	start := end.Add(-c.window)
 	g := &grid{s: s, ctx: ctx, start: start, end: end, step: step, n: int(c.window/step) + 1}
 	out := &contentionResp{Kind: c.kind, Window: shortDur(c.window), Start: start, End: end, StepSec: int(step.Seconds()), Suspects: []ContSuspect{}}
+	out.Cluster, out.Array, out.System = c.cluster, c.array, c.system
 	win := "[" + strconv.Itoa(int(step.Seconds())) + "s]"
 	avg := func(metric, sel string) string { return "avg_over_time(" + metric + sel + win + ")" }
 	var lat analysis.Series
@@ -289,13 +298,25 @@ func (s *Server) loadContention(ctx context.Context, t *topology.Snapshot, c con
 		for _, x := range ser {
 			pool = x.Labels["pool"]
 		}
-		lat = g.run("max("+avg("sanset_powerflex_volume_write_latency_ms", sel)+")", one)[""]
+		lat = maxSeries(g.run("max("+avg("sanset_powerflex_volume_write_latency_ms", sel)+")", one)[""],
+			g.run("max("+avg("sanset_powerflex_volume_read_latency_ms", sel)+")", one)[""])
 		self.IOPS = sumSeries(g.run("sum("+avg("sanset_powerflex_volume_write_iops", sel)+")", one)[""], g.run("sum("+avg("sanset_powerflex_volume_read_iops", sel)+")", one)[""])
+		if b := sumSeries(g.run("sum("+avg("sanset_powerflex_volume_write_bytes_per_second", sel)+")", one)[""], g.run("sum("+avg("sanset_powerflex_volume_read_bytes_per_second", sel)+")", one)[""]); b != nil {
+			self.MBs = scaleSeries(b, 1.0/(1<<20))
+		}
 		if pool != "" {
 			ps := fmt.Sprintf("{system=%q,pool=%q}", c.system, pool)
-			for v, io := range g.run("max by (volume) ("+avg("sanset_powerflex_volume_write_iops", ps)+")", func(l map[string]string) string { return l["volume"] }) {
+			byVol := func(l map[string]string) string { return l["volume"] }
+			for v, io := range g.run("max by (volume) ("+avg("sanset_powerflex_volume_write_iops", ps)+")", byVol) {
 				if v != c.volume {
 					cands = append(cands, analysis.Candidate{Name: v, Kind: "pf-volume", Shared: "PowerFlex pool " + pool, Load: analysis.Load{IOPS: io}})
+				}
+			}
+			// MB/s too: a volume writing large blocks fills the pool without many IOPS.
+			wb, rb := g.run("max by (volume) ("+avg("sanset_powerflex_volume_write_bytes_per_second", ps)+")", byVol), g.run("max by (volume) ("+avg("sanset_powerflex_volume_read_bytes_per_second", ps)+")", byVol)
+			for v, b := range wb {
+				if v != c.volume {
+					cands = append(cands, analysis.Candidate{Name: v, Kind: "pf-volume", Shared: "PowerFlex pool " + pool, Load: analysis.Load{MBs: scaleSeries(sumSeries(b, rb[v]), 1.0/(1<<20))}, Unit: "MB/s"})
 				}
 			}
 		} else if poolErr != nil {
@@ -308,12 +329,17 @@ func (s *Server) loadContention(ctx context.Context, t *topology.Snapshot, c con
 		sel := naExactSel(c.cluster, c.svm, "volume="+strconv.Quote(c.volume), "lun="+strconv.Quote(c.lun))
 		// Harvest gives µs: divide in the query, as every other NetApp latency read does (the demo's
 		// fake metrics answer in ms and ignore the arithmetic, so a Go-side divide showed 0.0 ms there).
-		lat = g.run("max"+latAlt("lun_avg_write_latency", func(m string) string { return avg(m, sel) })+" / 1000", one)[""]
+		lat = maxSeries(g.run("max"+latAlt("lun_avg_write_latency", func(m string) string { return avg(m, sel) })+" / 1000", one)[""],
+			g.run("max"+latAlt("lun_avg_read_latency", func(m string) string { return avg(m, sel) })+" / 1000", one)[""]) // a read storm slows reads first
 		self.IOPS = g.run("sum(max by ("+naLUNBy+") "+naOps(func(m string) string { return avg(m, sel) })+")", one)[""] // each LUN once (two pollers)
+		if b := sumSeries(g.run("max("+avg("lun_write_data", sel)+")", one)[""], g.run("max("+avg("lun_read_data", sel)+")", one)[""]); b != nil {
+			self.MBs = scaleSeries(b, 1.0/(1<<20))
+		}
 		cands = s.naCandidates(ctx, g, avg, c)
 	}
 	out.Candidates = len(cands)
-	a := analysis.Attribute(lat, self, cands, analysis.AttribOpts{})
+	// Top 10: a neighbour can come twice (its IOPS and its MB/s); describeContention keeps each once.
+	a := analysis.Attribute(lat, self, cands, analysis.AttribOpts{Top: 10})
 	out.Queries, out.Errors = g.calls, append(out.Errors, g.errs...)
 	describeContention(out, a, g)
 	if c.kind == "na-lun" {
@@ -334,7 +360,8 @@ func (s *Server) loadContention(ctx context.Context, t *topology.Snapshot, c con
 // and those whose hosts reach the same director share the front end too.
 func (s *Server) sgContention(ctx context.Context, t *topology.Snapshot, g *grid, avg func(string, string) string, array string, own []string) (lat analysis.Series, self analysis.Load, cands []analysis.Candidate) {
 	gsel := fmt.Sprintf("{array=%q,id=~%s}", array, metricRE(own))
-	lat = g.run("max("+avg("sanset_powermax_storage_group_write_response_time", gsel)+")", one)[""]
+	lat = maxSeries(g.run("max("+avg("sanset_powermax_storage_group_write_response_time", gsel)+")", one)[""],
+		g.run("max("+avg("sanset_powermax_storage_group_read_response_time", gsel)+")", one)[""]) // reads that miss the cache slow it too
 	self.IOPS = g.run("max("+avg("sanset_powermax_storage_group_host_ios", gsel)+")", one)[""]
 	self.MBs = g.run("max("+avg("sanset_powermax_storage_group_host_mbs", gsel)+")", one)[""]
 	return lat, self, s.sgCandidates(ctx, t, g, avg, array, own)
@@ -348,6 +375,7 @@ func (s *Server) sgCandidates(ctx context.Context, t *topology.Snapshot, g *grid
 	}
 	byID := func(l map[string]string) string { return l["id"] }
 	ios := g.run("max by (id) ("+avg("sanset_powermax_storage_group_host_ios", fmt.Sprintf("{array=%q}", array))+")", byID)
+	mbs := g.run("max by (id) ("+avg("sanset_powermax_storage_group_host_mbs", fmt.Sprintf("{array=%q}", array))+")", byID)
 	dirs := map[string]map[string]bool{}
 	if t != nil {
 		if gp, err := t.GroupPorts(ctx); err == nil {
@@ -384,6 +412,9 @@ func (s *Server) sgCandidates(ctx context.Context, t *topology.Snapshot, g *grid
 			shared = "director " + strings.Join(common, ", ")
 		}
 		cands = append(cands, analysis.Candidate{Name: id + " on " + array, Kind: "sg", Shared: shared, Load: analysis.Load{IOPS: io}})
+		if mb := mbs[id]; mb != nil { // a group writing 2 GB/s of large blocks fills the cache with few IOPS
+			cands = append(cands, analysis.Candidate{Name: id + " on " + array, Kind: "sg", Shared: shared, Load: analysis.Load{MBs: mb}, Unit: "MB/s"})
+		}
 	}
 	return cands
 }
@@ -450,31 +481,88 @@ func (s *Server) vmCandidates(ctx context.Context, t *topology.Snapshot, g *grid
 	return cands
 }
 
-// naCandidates: the other volumes on the LUN's aggregate.
+// naCandidates: the other volumes on the LUN's aggregate, and every other
+// LUN on its node (its own volume's siblings first): a back-to-back CP, a
+// busy node CPU or busy disks come from whoever writes or sends commands on
+// that node, often another LUN of the same volume. Each by IOPS and by MB/s.
 func (s *Server) naCandidates(ctx context.Context, g *grid, avg func(string, string) string, c contReq) []analysis.Candidate {
 	cl := fmt.Sprintf("{cluster=%q}", c.cluster)
-	vk := func(l map[string]string) string { return l["svm"] + "/" + l["volume"] }
+	vk := func(l map[string]string) string { return orStr(l["svm"], l["vserver"]) + "/" + l["volume"] }
 	g.calls++
-	aggrOf := map[string]string{}
-	ser, err := s.Metrics.QueryRange(ctx, "max by (svm, volume, aggr) (last_over_time(volume_labels"+cl+"[2h]))", g.end, g.end, time.Minute)
+	aggrOf, nodeOf := map[string]string{}, map[string]string{}
+	ser, err := s.Metrics.QueryRange(ctx, "max by (svm, volume, aggr, node) (last_over_time(volume_labels"+cl+"[2h]))", g.end, g.end, time.Minute)
 	if err != nil {
 		g.errs = append(g.errs, err.Error())
 		return nil
 	}
 	for _, x := range ser {
 		aggrOf[vk(x.Labels)] = x.Labels["aggr"]
+		if n := x.Labels["node"]; n != "" {
+			nodeOf[vk(x.Labels)] = n
+		}
 	}
-	mine := aggrOf[c.svm+"/"+c.volume]
+	own := c.svm + "/" + c.volume
+	mine, myNode := aggrOf[own], nodeOf[own]
 	if mine == "" {
 		g.errs = append(g.errs, "the volume's aggregate is not in Harvest's volume_labels: no neighbours compared")
 		return nil
 	}
 	var cands []analysis.Candidate
 	for k, io := range g.run("sum by (svm, volume) (max by ("+naLUNBy+") "+naOps(func(m string) string { return avg(m, cl) })+")", vk) { // each LUN once (two pollers)
-		if k == c.svm+"/"+c.volume || aggrOf[k] != mine {
+		if k == own || aggrOf[k] != mine {
 			continue
 		}
 		cands = append(cands, analysis.Candidate{Name: k, Kind: "na-volume", Shared: "aggregate " + mine, Load: analysis.Load{IOPS: io}})
+	}
+	// The LUNs of the volumes on this node (or on this aggregate when
+	// volume_labels has no node): by IOPS and by MB/s.
+	var vols []string
+	for k := range aggrOf {
+		if aggrOf[k] == mine || myNode != "" && nodeOf[k] == myNode {
+			_, v, _ := strings.Cut(k, "/")
+			vols = append(vols, v)
+		}
+	}
+	if len(vols) == 0 || len(vols) > 2000 {
+		return cands
+	}
+	slices.Sort(vols)
+	vols = slices.Compact(vols)
+	ls := fmt.Sprintf("{cluster=%q,volume=~%s}", c.cluster, metricRE(vols))
+	lk := func(l map[string]string) string { return vk(l) + "/" + l["lun"] }
+	shared := func(k string) string {
+		v := k[:strings.LastIndex(k, "/")]
+		switch {
+		case v == own:
+			return "volume " + c.volume
+		case aggrOf[v] == mine:
+			return "aggregate " + mine
+		}
+		return "node " + myNode
+	}
+	ownKey := own + "/" + c.lun
+	ios := g.run("max by ("+naLUNBy+") "+naOps(func(m string) string { return avg(m, ls) }), lk)
+	wd, rd := g.run("max by ("+naLUNBy+") ("+avg("lun_write_data", ls)+")", lk), g.run("max by ("+naLUNBy+") ("+avg("lun_read_data", ls)+")", lk)
+	volMB := map[string]analysis.Series{}
+	for k, io := range ios {
+		if k == ownKey || strings.HasSuffix(k, "/") {
+			continue
+		}
+		cands = append(cands, analysis.Candidate{Name: k, Kind: "na-lun", Shared: shared(k), Load: analysis.Load{IOPS: io}})
+	}
+	for k, b := range wd {
+		mb := scaleSeries(sumSeries(b, rd[k]), 1.0/(1<<20))
+		v := k[:max(0, strings.LastIndex(k, "/"))]
+		volMB[v] = sumSeries(volMB[v], mb)
+		if k == ownKey || strings.HasSuffix(k, "/") {
+			continue
+		}
+		cands = append(cands, analysis.Candidate{Name: k, Kind: "na-lun", Shared: shared(k), Load: analysis.Load{MBs: mb}, Unit: "MB/s"})
+	}
+	for v, mb := range volMB {
+		if v != own && aggrOf[v] == mine {
+			cands = append(cands, analysis.Candidate{Name: v, Kind: "na-volume", Shared: "aggregate " + mine, Load: analysis.Load{MBs: mb}, Unit: "MB/s"})
+		}
 	}
 	return cands
 }
@@ -503,9 +591,24 @@ func describeContention(out *contentionResp, a analysis.Attribution, g *grid) {
 	if a.SelfSizeRise > 0 {
 		out.SelfSizeRise = fp(a.SelfSizeRise)
 	}
+	seen := map[string]bool{}
 	for _, x := range a.Suspects {
+		if seen[x.Kind+"|"+x.Name] || len(out.Suspects) >= 5 { // its IOPS and its MB/s: the better ranked one
+			continue
+		}
+		seen[x.Kind+"|"+x.Name] = true
 		cs := ContSuspect{Name: x.Name, Kind: x.Kind, Shared: x.Shared, Corr: x.Corr, Rise: x.Rise, Before: x.Before, After: x.After,
-			ChangedAt: at(x.ChangedAt), First: x.First, LeadMin: float64(x.LeadSteps) * g.step.Minutes()}
+			ChangedAt: at(x.ChangedAt), First: x.First, LeadMin: float64(x.LeadSteps) * g.step.Minutes(), Key: x.Name, Unit: x.Unit}
+		if cs.Unit == "" {
+			cs.Unit = "IOPS"
+		}
+		if x.Kind == "na-lun" { // svm/volume/lun: shown as "ds_na_08 (volume vol_ds_na_g2)", linked to its volume
+			if i := strings.LastIndex(x.Name, "/"); i > 0 {
+				sv, l := x.Name[:i], x.Name[i+1:]
+				_, v, _ := strings.Cut(sv, "/")
+				cs.Name = l + " (volume " + v + ")"
+			}
+		}
 		if x.Kind == "vm" {
 			// "vc/name": linked to the VM's page, shown by its name.
 			if vc, n := splitVMKey(x.Name); n != "" {
@@ -561,7 +664,11 @@ func describeContention(out *contentionResp, a analysis.Attribution, g *grid) {
 		case out.SelfRise != nil:
 			selfTxt = fmt.Sprintf(" while its own IOPS stayed flat (%s)", ratioText(*out.SelfRise))
 		}
-		out.Detail = fmt.Sprintf("%s%s. %s (shares %s) rose %s%s; correlation %.2f.", rose, selfTxt, top.Name, top.Shared, riseText(top.Rise), lead, top.Corr)
+		shares := " (shares " + top.Shared + ")"
+		if strings.Contains(top.Name, top.Shared) { // "ds_na_08 (volume vol_x)" already says it
+			shares = ""
+		}
+		out.Detail = fmt.Sprintf("%s%s. %s%s rose %s%s%s; correlation %.2f.", rose, selfTxt, top.Name, shares, riseText(top.Rise), unitOfRise(top), lead, top.Corr)
 	case "unclear":
 		out.Title = "Latency rose, and neither its load nor a neighbour's explains it"
 		out.Detail = rose + ". Its own load is flat and no object sharing its front end or pool rose with it: look at the array itself (back end, replication) or the fabric."
@@ -617,8 +724,7 @@ func (s *Server) diagContention(ctx context.Context, t *topology.Snapshot, d *Di
 	if err != nil || r == nil || r.Verdict == "steady" || r.Verdict == "nodata" {
 		return
 	}
-	d.Contention = r
-	d.Verdict.Also = append(d.Verdict.Also, "Who is hurting "+r.Object+": "+r.Title+". "+r.Detail)
+	d.Contention = r // its "Who is hurting" line is written with the culprit (diagnose_culprit.go)
 }
 
 // nodataText: "nodata" is also a series too short to find a change in (a
@@ -636,6 +742,15 @@ func nodataText(lat analysis.Series, step time.Duration) (string, string) {
 	}
 	return "Too little latency history in this window to find a change",
 		fmt.Sprintf("%d of %d points (every %.0f min): a change needs a few points before and after it. Try again later or with a longer window.", n, len(lat), step.Minutes())
+}
+
+// unitOfRise: " in MB/s (12 to 650)" or " in IOPS (650 to 44.2k)": which load rose and by how much.
+func unitOfRise(x ContSuspect) string {
+	u := cmpOr(x.Unit, "IOPS")
+	if x.Before <= 0 && x.After <= 0 {
+		return ""
+	}
+	return fmt.Sprintf(" in %s (%s to %s)", u, kNum(x.Before), kNum(x.After))
 }
 
 // riseText: "x3.2", or "from idle" for a job that started from nothing.
