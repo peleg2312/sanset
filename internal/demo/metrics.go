@@ -129,10 +129,29 @@ func (m *Metrics) QueryRange(_ context.Context, q string, start, end time.Time, 
 	for _, x := range ser {
 		for i := range x.Points {
 			// The same 4 decimals the JSON answer carries.
-			x.Points[i][1], _ = strconv.ParseFloat(strconv.FormatFloat(x.Points[i][1], 'f', 4, 64), 64)
+			x.Points[i][1] = round4(x.Points[i][1])
 		}
 	}
 	return ser, nil
+}
+
+// round4 is v at the 4 decimals of the JSON answer: the same number as
+// strconv.ParseFloat(strconv.FormatFloat(v, 'f', 4, 64)), without the text
+// (the browser demo spent a fifth of its QoS plan formatting numbers). The
+// product v*1e4 is exact to well under 0.001 below 1e8, so only a value
+// within 0.001 of a half step (or a huge one) takes the text way.
+func round4(v float64) float64 {
+	if x := v * 1e4; math.Abs(v) < 1e8 {
+		n := math.Round(x)
+		if f := math.Abs(x - math.Trunc(x)); math.Abs(f-0.5) > 1e-3 {
+			if n == 0 {
+				return math.Copysign(0, v) // "-0.0000" parses to -0
+			}
+			return n / 1e4
+		}
+	}
+	r, _ := strconv.ParseFloat(strconv.FormatFloat(v, 'f', 4, 64), 64)
+	return r
 }
 
 var reMinOffset = regexp.MustCompile(` offset (\d+)s\b`)
@@ -152,7 +171,7 @@ func (m *Metrics) query(q string, start, end float64, step time.Duration) []metr
 	by := map[float64]float64{}
 	for _, x := range ser {
 		for _, p := range x.Points {
-			v, _ := strconv.ParseFloat(strconv.FormatFloat(p[1], 'f', 4, 64), 64)
+			v := round4(p[1])
 			if math.IsNaN(v) || math.IsInf(v, 0) {
 				continue
 			}
@@ -439,10 +458,13 @@ func (m *Metrics) ramp(t float64) float64 {
 }
 
 // wobble is a stable slow wave plus noise for a key, around 1.
-func wobble(key string, t float64) float64 {
-	ph := frac(key) * 6.28
+func wobble(key string, t float64) float64 { return wobbleH(fnvAdd(fnvOffset32, key), t) }
+
+// wobbleH is wobble from the key's hash (h32(key)).
+func wobbleH(h uint32, t float64) float64 {
+	ph := float64(h%10000) / 10000 * 6.28 // frac(key)
 	t = st(t)
-	n := frac(key + strconv.FormatInt(int64(t/300), 10))
+	n := float64(fnvAddInt(h, int64(t/300))%10000) / 10000 // frac(key + "<5-minute step>")
 	return 1 + 0.12*math.Sin(t/5400+ph) + 0.1*(n-0.5)
 }
 

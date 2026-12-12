@@ -2,7 +2,6 @@ package demo
 
 import (
 	"math"
-	"strconv"
 	"strings"
 )
 
@@ -76,34 +75,38 @@ func orName(a, b string) string {
 // (1 in 19; half of them big), or a few high-latency days (1 in 37).
 type qosDay struct{ held, max, at, p95, lat, latUsual float64 }
 
-func (m *Metrics) qosDay(v VMInfo, t float64) qosDay {
-	day := int((m.now() - t + 3600) / 86400) // 0 = the last day
-	ds := strconv.Itoa(day)
-	base := v.IOPS * (1.6 + 0.7*frac(v.Name+"dh"+ds))
-	d := qosDay{held: base, latUsual: 1 + 3*frac(v.Name+"lat")}
-	d.max = base * (1.05 + 0.25*frac(v.Name+"mx"+ds))
+func (m *Metrics) qosDay(v VMInfo, t float64) qosDay { return qosDayAt(v, t, m.now()) }
+
+// qosDayAt is qosDay with the clock read once by the caller: a 30-day read
+// of every VM asks it a million times (time.Now is a JS call in the browser demo).
+func qosDayAt(v VMInfo, t, now float64) qosDay {
+	day := int((now - t + 3600) / 86400) // 0 = the last day
+	hn := fnvAdd(fnvOffset32, v.Name)    // the name's hash, once: fracH(hn, k, day) = frac(v.Name + k + day)
+	base := v.IOPS * (1.6 + 0.7*fracH(hn, "dh", day))
+	d := qosDay{held: base, latUsual: 1 + 3*float64(fnvAdd(hn, "lat")%10000)/10000}
+	d.max = base * (1.05 + 0.25*fracH(hn, "mx", day))
 	start := math.Ceil(t/86400)*86400 - 86400 // the UTC day the point covers
-	d.at = start + 86400*frac(v.Name+"at"+ds)
-	d.lat = d.latUsual * (1.2 + 0.4*frac(v.Name+"lt"+ds))
+	d.at = start + 86400*fracH(hn, "at", day)
+	d.lat = d.latUsual * (1.2 + 0.4*fracH(hn, "lt", day))
 	shift := 1.0
 	if v.Hot == 0 && v.IOPSx == 0 {
-		h := h32(v.Name + "plan")
+		h := fnvAdd(hn, "plan")
 		switch {
 		case h%25 == 3 && day == int(h/25%26)+1:
 			d.held *= 4
 			d.max *= 4
 		case h%23 == 4 && day == int(h/23%20)+2:
 			d.max = base * 5 // under a minute: the held level does not move
-		case h%41 == 6 && frac(v.Name+"burst"+ds) < 0.45:
+		case h%41 == 6 && fracH(hn, "burst", day) < 0.45:
 			d.max = base * 2.4
 		case h%31 == 5 && day < int(h/31%10)+3:
 			shift = 2.3
 		case h%97 == 9 && day < int(h/97%8)+3:
 			shift = 0.4
 		case h%19 == 8:
-			if frac(v.Name+"run"+ds) < 0.85 {
+			if fracH(hn, "run", day) < 0.85 {
 				mod := 60*(1+int(h/19%5)) + int(h/95%20) // 01:00-05:20
-				d.at = start + float64(60*(mod+int(6*frac(v.Name+"jit"+ds))))
+				d.at = start + float64(60*(mod+int(6*fracH(hn, "jit", day))))
 				if h%2 == 0 {
 					d.max = base * 2.6 // a big backup
 				}
@@ -120,6 +123,7 @@ func (m *Metrics) qosDay(v VMInfo, t float64) qosDay {
 }
 
 func (m *Metrics) qosSeries(name, q string) ([]gen, bool) {
+	now := m.now()
 	one := func(v float64) func(float64) float64 { return func(float64) float64 { return v } }
 	var out []gen
 	switch name {
@@ -144,7 +148,7 @@ func (m *Metrics) qosSeries(name, q string) ([]gen, bool) {
 		}
 		for _, v := range m.E.VMs {
 			v := v
-			out = append(out, gen{labels: map[string]string{"vm": v.Name, "vc": v.VC, "instance": m.sourceOf(v.VC)}, f: func(t float64) float64 { return pick(m.qosDay(v, t)) }})
+			out = append(out, gen{labels: map[string]string{"vm": v.Name, "vc": v.VC, "instance": m.sourceOf(v.VC)}, f: func(t float64) float64 { return pick(qosDayAt(v, t, now)) }})
 		}
 	case "sanset_vm_read_iops", "sanset_vm_write_iops", "sanset_vm_read_latency_ms", "sanset_vm_write_latency_ms":
 		lat := strings.Contains(name, "latency")
@@ -161,11 +165,11 @@ func (m *Metrics) qosSeries(name, q string) ([]gen, bool) {
 		}
 		for _, v := range m.E.VMs {
 			v := v
-			f := func(t float64) float64 { return share * m.qosDay(v, t).p95 }
+			f := func(t float64) float64 { return share * qosDayAt(v, t, now).p95 }
 			if lat {
 				usual := strings.Contains(q, "[720h]")
 				f = func(t float64) float64 {
-					d := m.qosDay(v, t)
+					d := qosDayAt(v, t, now)
 					if usual {
 						return d.latUsual
 					}

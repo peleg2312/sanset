@@ -110,7 +110,8 @@ export function QosPage() {
   if (u.pl && !sysPl) lq.set("platform", u.pl);
   if (u.state) lq.set("state", u.state);
   if (u.lq) lq.set("q", u.lq);
-  lq.set("limit", "2000");
+  // Only the Limits tab lists rows (1.2 MB at 2,000); the other tabs need the counts and roll-ups.
+  lq.set("limit", u.sec === "limits" ? "2000" : "1");
   const lim = useQuery({
     queryKey: ["qos-limits", site, lq.toString()],
     queryFn: ({ signal }) => api<Limits>(`/api/qos?${lq}`, signal),

@@ -94,10 +94,18 @@ func (s *Server) inventoryRoutes(mux *http.ServeMux) {
 			return nil, err
 		}
 		// paths=problem: hosts with no path, one fabric only, or an HBA down (sort=paths puts them first).
-		rows, total, err := t.ListHostsFilter(r.Context(), topology.HostFilter{Q: q.Get("q"), VC: q.Get("vc"), Cluster: q.Get("cluster"),
-			Site: site, Paths: q.Get("paths")}, page(r))
-		addHostReleases(r.Context(), t, rows)
-		return list(rows, total), err
+		// ~170 ms a page at full scale: each page is kept per snapshot.
+		pg := page(r)
+		return s.listCache.get(t, "hosts|"+site+"|"+q.Encode(), func() (any, error) {
+			ctx := context.WithoutCancel(r.Context())
+			rows, total, err := t.ListHostsFilter(ctx, topology.HostFilter{Q: q.Get("q"), VC: q.Get("vc"), Cluster: q.Get("cluster"),
+				Site: site, Paths: q.Get("paths")}, pg)
+			if err != nil {
+				return nil, err
+			}
+			addHostReleases(ctx, t, rows)
+			return list(rows, total), nil
+		})
 	}))
 	mux.HandleFunc("GET /api/hosts/{vc}/{name}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		d, err := t.Host(r.Context(), r.PathValue("vc"), r.PathValue("name"))
@@ -125,7 +133,9 @@ func (s *Server) inventoryRoutes(mux *http.ServeMux) {
 	}))
 	// NVMe-oF subsystems and paths (docs/nvme-paths.md): the NVMe page, and the NVMe sections of the host and LUN pages.
 	mux.HandleFunc("GET /api/nvme/subsystems", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-		return t.NVMeSubsystems(r.Context(), r.URL.Query().Get("q"))
+		// ~200 ms at full scale: one answer per snapshot and search.
+		q := r.URL.Query().Get("q")
+		return s.listCache.get(t, "nvme-subsystems|"+q, func() (any, error) { return t.NVMeSubsystems(context.WithoutCancel(r.Context()), q) })
 	}))
 	mux.HandleFunc("GET /api/nvme/paths", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		q, p := r.URL.Query(), page(r)
@@ -135,10 +145,11 @@ func (s *Server) inventoryRoutes(mux *http.ServeMux) {
 	}))
 	// Hosts whose NVMe namespaces are on one usable controller or none (docs/nvme-paths.md).
 	mux.HandleFunc("GET /api/nvme/hosts", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-		rows, err := t.NVMeHosts(r.Context())
+		v, err := s.listCache.get(t, "nvme-hosts", func() (any, error) { return t.NVMeHosts(context.WithoutCancel(r.Context())) })
 		if err != nil {
 			return nil, err
 		}
+		rows := v.([]topology.NVMeHost)
 		p := page(r)
 		total := len(rows)
 		off := min(p.Offset, total)

@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -377,6 +378,38 @@ func (s *Server) loadPlanBase(ctx context.Context, t *topology.Snapshot) *planBa
 	end := evalAt(ctx).UTC().Truncate(24 * time.Hour)
 	start := end.Add(-time.Duration(planMaxDays-1) * 24 * time.Hour)
 	b := &planBase{days: planMaxDays, end: end}
+	// The VM count decides whether the 5-minute averages are read too.
+	nVM := int64(0)
+	if rows, err := t.Rows(ctx, `SELECT COUNT(*) AS n FROM vms`); err == nil && len(rows) == 1 {
+		nVM = rowInt(rows[0], "n")
+	}
+	// The metric reads are the slow part (30 days of every VM: seconds at full
+	// scale) and do not depend on the topology: one load per server and day
+	// serves every snapshot, so an hourly topology swap does not read them again.
+	m, _ := planMetricsCache.getTTL(fmt.Sprintf("%p/%d", s, end.Unix()), 30*time.Minute, func() (*planMetrics, error) {
+		return s.loadPlanMetrics(ctx, start, end, nVM), nil
+	})
+	b.errs = append(b.errs, m.errs...)
+	rp, wp, rk, wk, rpx, wpx, rkx, wkx := m.rp, m.wp, m.rk, m.wk, m.rpx, m.wpx, m.rkx, m.wkx
+	rt, wt, ra, wa, rka, wka, r95, w95, rl, wl, lp := m.rt, m.wt, m.ra, m.wa, m.rka, m.wka, m.r95, m.w95, m.rl, m.wl, m.lp
+	return s.planVMs(ctx, t, b, rp, wp, rk, wk, rpx, wpx, rkx, wkx, rt, wt, ra, wa, rka, wka, r95, w95, rl, wl, lp)
+}
+
+// planMetrics is the daily numbers of every VM (vc/vm -> one value a day).
+type planMetrics struct {
+	rp, wp, rk, wk, rpx, wpx, rkx, wkx, rt, wt, ra, wa, rka, wka, r95, w95, rl, wl map[string][]float64
+	lp                                                                             map[string]float64
+	errs                                                                           []string
+}
+
+var planMetricsCache = func() *cache[*planMetrics] {
+	c := &cache[*planMetrics]{}
+	c.setMax(4)
+	return c
+}()
+
+func (s *Server) loadPlanMetrics(ctx context.Context, start, end time.Time, nVM int64) *planMetrics {
+	b := &planMetrics{}
 	var mu sync.Mutex
 	read := func(q string) map[string][]float64 {
 		ser, err := s.Metrics.QueryRange(ctx, q, start, end, 24*time.Hour)
@@ -446,10 +479,6 @@ func (s *Server) loadPlanBase(ctx context.Context, t *topology.Snapshot) *planBa
 	)
 	// 5-minute averages, read only when some VM has no Aria peaks (vCenter
 	// direct without peaks, an Aria without the peak metrics).
-	nVM := int64(0)
-	if rows, err := t.Rows(ctx, `SELECT COUNT(*) AS n FROM vms`); err == nil && len(rows) == 1 {
-		nVM = rowInt(rows[0], "n")
-	}
 	if len(rp) == 0 || len(wp) == 0 || nVM > int64(min(len(rp), len(wp))) {
 		parallel(
 			func() { ra = read(top("sanset_vm_read_iops")) },
@@ -458,6 +487,14 @@ func (s *Server) loadPlanBase(ctx context.Context, t *topology.Snapshot) *planBa
 			func() { wka = read(top("sanset_vm_write_kbps")) },
 		)
 	}
+	b.rp, b.wp, b.rk, b.wk, b.rpx, b.wpx, b.rkx, b.wkx = rp, wp, rk, wk, rpx, wpx, rkx, wkx
+	b.rt, b.wt, b.ra, b.wa, b.rka, b.wka, b.r95, b.w95, b.rl, b.wl, b.lp = rt, wt, ra, wa, rka, wka, r95, w95, rl, wl, lp
+	return b
+}
+
+// planVMs joins the daily numbers to the topology's VMs (cluster, storage).
+func (s *Server) planVMs(ctx context.Context, t *topology.Snapshot, b *planBase,
+	rp, wp, rk, wk, rpx, wpx, rkx, wkx, rt, wt, ra, wa, rka, wka, r95, w95, rl, wl map[string][]float64, lp map[string]float64) *planBase {
 	sum := func(a, b []float64) []float64 {
 		if a == nil || b == nil {
 			return nil
@@ -679,15 +716,20 @@ func findShift(vals []float64) (k int, before, after float64, ok bool) {
 	}
 	half := 1 + (x-1)/2
 	best := -1.0
+	// Two scratch buffers for every split: this runs for each of 36k VMs on
+	// every plan answer (a fresh slice and a sorted copy per split was half its time).
+	sb, sa := make([]float64, 0, len(idx)), make([]float64, 0, len(idx))
 	for j := 2; j <= len(idx)-minDays; j++ {
-		bv, av := []float64{}, []float64{}
+		bv, av := sb[:0], sa[:0]
 		for _, i := range idx[:j] {
 			bv = append(bv, vals[i])
 		}
 		for _, i := range idx[j:] {
 			av = append(av, vals[i])
 		}
-		b, a := math.Max(medianF(bv), 1), math.Max(medianF(av), 1)
+		slices.Sort(bv) // the order does not matter below: medians and a count
+		slices.Sort(av)
+		b, a := math.Max(pctlF(bv, 50), 1), math.Max(pctlF(av, 50), 1)
 		if math.Max(a, b) < 50 { // script: min_iops / 2
 			continue
 		}
@@ -1111,6 +1153,7 @@ func planAnswer(b *planBase, all *qosAll, cfg planCfg, sc planScope) *QoSPlanRes
 	// Scope and cascading facets.
 	fv, fc, fs := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	var res []planResult
+	var pick []*planVM
 	for i := range b.vms {
 		v := &b.vms[i]
 		if sc.site != "" && sc.vcSite[v.VC] != sc.site {
@@ -1131,8 +1174,25 @@ func planAnswer(b *planBase, all *qosAll, cfg planCfg, sc planScope) *QoSPlanRes
 		if !okV || !okC || !okS {
 			continue
 		}
-		res = append(res, analyzeVM(v, cfg, b.end))
+		pick = append(pick, v)
 	}
+	// Each VM's analysis stands alone: spread them over the cores (about 1.3 s
+	// on one core for 36k VMs), results kept in the VMs' order.
+	res = make([]planResult, len(pick))
+	var wg sync.WaitGroup
+	workers := max(1, min(runtime.GOMAXPROCS(0), 8))
+	chunk := (len(pick) + workers - 1) / workers
+	for lo := 0; lo < len(pick); lo += chunk {
+		hi := min(lo+chunk, len(pick))
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := lo; i < hi; i++ {
+				res[i] = analyzeVM(pick[i], cfg, b.end)
+			}
+		}()
+	}
+	wg.Wait()
 	out.Facets["vc"], out.Facets["cluster"], out.Facets["system"] = qosSet(fv), qosSet(fc), qosSet(fs)
 	out.InScope = len(res)
 	limits, notes := buildTiers(res, cfg)
