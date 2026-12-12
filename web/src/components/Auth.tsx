@@ -26,6 +26,10 @@ export function AuthGate({ children }: { children: ReactNode }) {
     // Not reachable when the page opened (an upgrade rolling, the ingress restarting): keep asking.
     refetchInterval: (q) => (q.state.status === "error" && q.state.data === undefined ? 10_000 : false),
   });
+  // A correct sign-in plays a short way in (about 1 s, polish/signin.css "Way in"): the card says welcome and lifts
+  // away, the sun rises and its light fills the screen, then the app comes in (body.ss-enter). The session check runs
+  // meanwhile, so the wait is the animation or the API, whichever is longer.
+  const [entering, setEntering] = useState("");
   const refetch = useRef(me.refetch);
   refetch.current = me.refetch;
   useEffect(() => {
@@ -47,11 +51,17 @@ export function AuthGate({ children }: { children: ReactNode }) {
   // the wait card turning into the sign-in card does not restart the sunset.
   // {auth:true} without a user (an older API or proxy answering 200) also means nobody is signed in.
   const out = me.data === null || (me.data !== undefined && me.data.auth && !me.data.user);
+  // The sign-in page is the whole screen: corner notes (the browser demo's tag and loading card) hide behind it.
+  const onSignIn = me.data === undefined || out;
+  useEffect(() => {
+    document.body.classList.toggle("signin-on", onSignIn);
+  }, [onSignIn]);
   if (me.data === undefined || out) {
     const waiting = me.data === undefined;
     return (
-      <div className={`signin${waiting ? " signin-waiting" : ""}`}>
+      <div className={`signin${waiting ? " signin-waiting" : ""}${entering ? " signin-entering" : ""}`}>
         <Dusk />
+        <div className="dusk-flood" aria-hidden="true" />
         {waiting ? (
           // Only before the first answer: once signed in, a failed check keeps the app (the header says the API is not answering).
           <div className="signin-card signin-wait" role={me.isError ? "alert" : "status"} aria-busy={!me.isError}>
@@ -78,9 +88,17 @@ export function AuthGate({ children }: { children: ReactNode }) {
           </div>
         ) : (
           <SignIn
-            onDone={() => {
+            welcome={entering}
+            onDone={async (user) => {
               tellTabs("in");
-              void qc.resetQueries();
+              setEntering(user || " ");
+              const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+              const [next] = await Promise.all([fetchMe().catch(() => undefined), new Promise((r) => setTimeout(r, reduced ? 0 : 1050))]);
+              qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "me" });
+              if (next === undefined) void qc.resetQueries({ queryKey: ["me"] });
+              else qc.setQueryData(["me"], next);
+              if (!reduced && next) enterApp();
+              setEntering("");
             }}
           />
         )}
@@ -195,6 +213,14 @@ function Spinner() {
   return <span className="signin-spin" aria-hidden="true" />;
 }
 
+function Tick() {
+  return (
+    <svg className="signin-tick" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+      <path pathLength="1" d="M5 12.5l4.5 4.5L19 7.5" />
+    </svg>
+  );
+}
+
 function Eye({ off }: { off: boolean }) {
   return (
     <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -205,7 +231,16 @@ function Eye({ off }: { off: boolean }) {
   );
 }
 
-function SignIn({ onDone }: { onDone: () => void }) {
+/** The app's way in after a correct sign-in: header, menu and page come in once (polish/signin.css "Way in"). */
+function enterApp() {
+  const b = document.body;
+  b.classList.remove("ss-enter");
+  void b.offsetWidth; // restart when signing in twice in a row
+  b.classList.add("ss-enter");
+  window.setTimeout(() => b.classList.remove("ss-enter"), 1100);
+}
+
+function SignIn({ onDone, welcome }: { onDone: (user: string) => void | Promise<void>; welcome: string }) {
   const [user, setUser] = useState("");
   const [pw, setPw] = useState("");
   const [show, setShow] = useState(false);
@@ -225,7 +260,7 @@ function SignIn({ onDone }: { onDone: () => void }) {
     setErr("");
     try {
       await signIn(user, pw);
-      onDone();
+      void onDone(user.trim());
     } catch (x) {
       setErr((x as Error).message);
       setTries((n) => n + 1);
@@ -303,8 +338,8 @@ function SignIn({ onDone }: { onDone: () => void }) {
             </p>
           )}
         </div>
-        <button type="submit" className="signin-go" disabled={busy}>
-          {busy ? <><Spinner /> Signing in…</> : "Sign in"}
+        <button type="submit" className={`signin-go${welcome ? " ok" : ""}`} disabled={busy || !!welcome}>
+          {welcome ? <><Tick /> Welcome{welcome.trim() ? `, ${welcome.trim().replace(/^.*\\/, "").replace(/@.*$/, "")}` : ""}</> : busy ? <><Spinner /> Signing in…</> : "Sign in"}
         </button>
       </div>
       <Trust />
