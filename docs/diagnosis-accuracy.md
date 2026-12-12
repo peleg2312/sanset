@@ -69,17 +69,17 @@ one slow HBA, a small LUN queue, a path or port fault); it stays a low-confidenc
 | Side effects given as the case | 0 |
 | Decoys blamed (case or contributor) | 0 of 4 |
 | Decoys named in RuledOut | 0 of 4 |
-| Extra blames on scenario VMs (cause/contributor not planted) | 3 |
-| False blames on healthy sample VMs | 0 of 1869 |
-| Sample VMs slow for unplanted reasons (not scored) | 131 |
+| Extra blames on scenario VMs (cause/contributor not planted) | 6 |
+| False blames on healthy sample VMs | 0 of 1863 |
+| Sample VMs slow for unplanted reasons (not scored) | 137 |
 
 Confidence calibration (scenario verdicts):
 
 | Confidence | Correct |
 |---|---|
 | (none) | 100.0% (3/3) |
-| high | 100.0% (86/86) |
-| low | 100.0% (9/9) |
-| medium | 100.0% (14/14) |
+| high | 100.0% (87/87) |
+| low | 100.0% (10/10) |
+| medium | 100.0% (12/12) |
 
-Unscored slow sample VMs by verdict: clean 106, fab-crc 1, fab-rxwait-host 1, fi-fault 1, fi-pc-imbalance 1, pmax-fe-director 12, pmax-io-limit 9
+Unscored slow sample VMs by verdict: clean 106, fab-between 1, fab-credit-loss 2, fab-rxwait-host 1, fi-fault 1, fi-pc-imbalance 1, fi-uplink-busy 4, pmax-fe-director 12, pmax-io-limit 9
