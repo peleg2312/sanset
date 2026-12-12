@@ -116,7 +116,7 @@ var vmConfGames = []Scenario{
 		},
 	},
 	{
-		ID: "no-room", Title: "No room left", Level: "easy", Platforms: []string{}, Minutes: 10,
+		ID: "no-room-ds", Title: "No room left", Level: "easy", Platforms: []string{}, Minutes: 10,
 		Story: "\"{{vm}} hangs now and then for a few seconds, worse every day.\"",
 		Cause: "host-ds-full", Accept: []string{"host-guest"}, Where: "host",
 		Fix:     "Free space on the datastore: delete old snapshots, Storage vMotion VMs away, or grow the LUN and the VMFS.",
