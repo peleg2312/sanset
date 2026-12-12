@@ -61,6 +61,7 @@ instead of write.
 | NetApp node and aggregate | Harvest headroom and `fcp` | CPU and aggregate headroom used 85 / 100 % of the optimal point (`current_utilization` / `optimal_point_utilization`; past 100 % with the latency still under 90 % of the optimal point's it stays a warning: the curve has not bent), latency as a % of the optimal point's latency 100 / 150 %, the daily EWMA (`ewma_daily{metric="utilization"}` / `{metric="optimal_point_utilization"}`) to tell a spike from a trend (docs/netapp-pressure.md); busiest FC target port: utilisation 70 / 90 %, over its command limit (`fcp_threshold_full`) 1 / 10 per second |
 | Inside the NetApp node | Harvest default SystemNode, WAFL, Disk, FcpPort, Volume, SnapMirror (`internal/api/diagnose_ontap_deep.go`) | per owning node: CPU busy 75 / 90 %; the CPU domain that grew most over its 4-week normal (`node_cpu_domain_busy{metric}`; bad when the CPU is 90 % busy or past its headroom and the domain grew 10 points), grouped as kahuna (serialized), WAFL (`wafl_*`, `exempt`: incl. efficiency scanners), protocol (`nwk_*`, `protocol`, `target`, `ssan_*`: front end), RAID (`raid*`, `xor*`, `storage`: back end); kahuna 50 / 80 %; back-to-back CPs 2 / 10 % of all CPs, with the share of CP time flushing to disk; deferred back-to-back CPs 5 / 20 %; CPs started by a full NVLog (warn: half the CPs or more at 2× their 4-week normal rate; bad when the node is also in CPs 70 % of the time); time in CPs 70 / 90 % against its 4-week normal (CP types by label: docs/netapp-pressure.md); FC port link errors (CRC, invalid words, loss of sync/signal, link failures) in the worst poll of the last hour 1 / 5. Per aggregate: disk busy average 50 / 70 %, busiest disk 60 / 80 % (one slow disk when at 2× the average). SnapMirror transfers running from the LUN's volume or its aggregate. Other volumes on the aggregate at 2× their normal IOPS and 2,000 more |
 | ESXi HBAs on the host | Aria `storageAdapter:<vmhba>` (`sanset_esx_hba_*`, already pulled) | each FC HBA's latency (worse of read and write) against the fastest other HBA carrying I/O (20 IOPS or more): warn at 3 ms and 2x, bad at 5 ms and 3x; every HBA at 5 ms or more: warn on each, "beyond the HBAs"; the HBA's path (FI, port-channel, MDS port, array ports) as its subtitle |
+| VM configuration (vCenter) | vcenter source only (`internal/sources/vcenter/vmconf.go`, docs/vcenter.md "VM configuration"); left out with a "not collected" line for a vCenter read through Aria or kuparashit | snapshot delta disks 1 / 3 deep, or on a snapshot 72 h of the last 7 days (bad); memory read back from the swap file 256 KB/s / 1 MB/s (with swapped and ballooned MB); disk IOPS limit used 80 / 90 % (the VM's IOPS against the summed limits when every disk is capped, else each capped disk's own IOPS where per-disk IOPS are stored); each datastore's free space under 10 % / 5 % (or under 200 MB) |
 | ESXi latency per LUN, added checks | Aria `disk:<naa>` (`sanset_esx_lun_*`), queue depth `sanset_esx_lun_queue_depth` (hourly) | what the LUN is (datastore name or RDM); device queue depth (DQLEN): bad at 32 or less with QAVG 2 ms (warn 1 ms); the LUN against the VM's other LUNs (DAVG + KAVG): bad at 10 ms and 4x their median |
 | Switch ports, host side, added | MDS `sanset_mds_port_rxwait_total` | RxWait 1 / 10 % (the switch holding receive credits back from the FI), shown only where the release reports it |
 | FI or host-side port-channel members | MDS `sanset_mds_port_utilization_ratio` of the members (topology `port_channel_members`, or `SwitchPCMembers` of the path) | busiest member against the median of the others: warn at 50 % and 3x, bad at 70 % and 3x |
@@ -168,6 +169,10 @@ normal array puts it in the fabric or the host.
 | `host-lun-qdepth` | The LUN's device queue depth is too small: I/O waits in ESXi's queue, before the HBA | queue depth check bad (DQLEN 32 or less, QAVG 2 ms or more); before `host-kavg`, which it explains |
 | `host-lun-one` | One of the VM's LUNs (datastore or RDM) is slow, its others fine: below the host, for that LUN only (its array object or its paths) | the LUN at 10 ms and 4x the median of the VM's other LUNs (DAVG + KAVG); before `host-davg` |
 | `host-hba-one` | One HBA of the host is slow, the other fine: that HBA's path (the HBA, its FI lane, its switch port) | an HBA at 5 ms and 3x the fastest other HBA carrying I/O; after every switch-port cause (a port at fault is named first) |
+| `host-vm-swap` | ESXi swaps the VM's memory to its swap file on the datastore (host short of RAM, or a memory limit): the guest stalls on disk reads of its own RAM, which looks like slow storage (vCenter direct only) | the VM slow, its array measured, memory swapped in from disk 256 KB/s (warn) / 1 MB/s (bad), 15-minute average |
+| `host-vm-snapshot` | The VM runs on snapshot delta disks: writes go to growing sparse files, reads may walk the chain; removing them later stuns the VM (vCenter direct only) | the VM slow, its array measured, delta disks 1 (warn) / 3 or more (bad), or on a snapshot 72 h or more of the last 7 days (bad) |
+| `host-vm-iops-limit` | A virtual disk capped at N IOPS in vCenter: ESXi holds its I/O back while the array is idle (vCenter direct only) | the VM slow, its array measured, its IOPS at 90 % or more of the summed limits (every disk capped) or a capped disk at 90 % of its own (per-disk IOPS) |
+| `host-ds-full` | A datastore of the VM nearly full: thin disks, snapshot deltas and swap files that grow pause the VMs on it (vCenter direct only; the check also shows as a risk on VMs that are not slow) | the VM slow, its array measured, datastore free under 5 % or under 200 MB (warn under 10 %) |
 | `host-wide` | Many VMs on the host slow, SAN clean: host HBA, driver, queues | other VMs on the host slow |
 | `host-peer-outlier` | The host stands out from the other hosts on the same storage (docs/outliers.md): its HBAs, driver or paths to that array | the host's VMs on a storage group at 3x the other hosts' median, over 5 ms |
 | `host-queue` | The VM queues more I/O than its virtual disks take | outstanding I/O warn or bad |
@@ -283,6 +288,9 @@ fallback when nothing else decides.
    | `host-lun-qdepth` | `host-kavg`, `host-queue` | a small device queue |
    | `fi-uplink-down` | `fi-uplink-busy`, `fi-pc-imbalance` | the uplinks left carry the load |
    | any fabric fault, `host-psp-not-rr` | `host-wide`, `host-peer-outlier` | every VM behind that path waits |
+   | `host-vm-iops-limit`, `host-vm-snapshot` | `host-queue`, `host-kavg` | ESXi queues the capped or delta disk's I/O |
+   | `host-vm-swap` | `host-wide`, `host-peer-outlier`, `host-queue` | a host short of memory swaps its VMs to the same datastores |
+   | `host-vm-snapshot` | `host-ds-full` | the snapshot's delta files fill the datastore |
 
    When both ends fire, the downstream gets Role `side-effect` with `Of` the
    upstream, and is never the verdict, unless its series rose at least 3
@@ -410,6 +418,13 @@ signal), and SnapVX copy cost (Unisphere has no performance number for it: the s
   [BRKDCN-3645](https://www.ciscolive.com/c/dam/r/ciscolive/global-event/docs/2023/pdf/BRKDCN-3645.pdf)).
 - ESXi: DAVG (device), KAVG and QAVG (queued in the kernel), queue depth
   ([Broadcom KB 1008205](https://knowledge.broadcom.com/external/article?legacyId=1008205)).
+- VM configuration (research notes vmware.md 1, 4, 5, 11 and crosslayer.md 4, 5 of 2026-12-12): snapshots
+  ([Broadcom KB 318825](https://knowledge.broadcom.com/external/article/318825/best-practices-for-using-vmware-snapshots.html)),
+  per-disk IOPS limits no longer shown in the vSphere 8 client
+  ([William Lam](https://williamlam.com/2023/06/vsphere-ui-behavior-change-for-vm-disk-i-o-shares-limits-in-vsphere-8-x.html),
+  [StorageIOAllocationInfo](https://developer.broadcom.com/xapis/virtual-infrastructure-json-api/8.0.3/data-structures/StorageIOAllocationInfo/)),
+  memory swapping ([vSphere monitoring](https://docs.vmware.com/en/VMware-vSphere/8.0/vsphere-monitoring-performance/GUID-6DEE1DAB-50E2-4906-9564-2F5B02876A5A.html)),
+  a full datastore ([Broadcom KB 318352](https://knowledge.broadcom.com/external/article?articleNumber=318352)).
 - ESXi log, host side: SCSI aborts and resets
   ([KB 446792](https://knowledge.broadcom.com/external/article/446792/high-storage-latency-and-scsi-io-aborts.html)),
   thin pool out of space ([KB 391999](https://knowledge.broadcom.com/external/article/391999/vms-freeze-due-to-out-of-space-issue-wit.html),
@@ -497,6 +512,11 @@ step = the source's resolution when the range is 6 h or less. Each device is a c
 - Unisphere StorageGroup `HostMBs`, `HostReads`, `HostWrites` and Harvest `lun_read_ops`, `lun_write_ops`,
   `lun_read_data`, `lun_write_data` (I/O size): site assumptions, in the probe's field check. When a name differs,
   the size or read share is not shown.
+- vCenter direct (vcenter source, docs/vcenter.md "VM configuration"): `sanset_vcenter_vmconf_vms{vc}` (the vCenter's
+  VM configuration is read: without it the step is left out), `sanset_vm_snapshot_depth`, `count_over_time` of it over
+  7 days (5-minute cycles: time on a snapshot), `sanset_vm_disk_iops_limit{disk}`, `sanset_vm_disk_{read,write}_iops{disk}`
+  (only with `per_disk`), `sanset_vm_mem_swapin_mbps`, `_swapped_mb`, `_balloon_mb`, and `sanset_datastore_free_bytes`,
+  `_capacity_bytes` of the VM's datastores. Nine instant reads of the VM's own series and datastores.
 - ESXi syslog (only with events on, docs/events.md): vmkernel NMP lines with `H:0x.. D:0x.. P:0x..` and
   `naa.` / `vmhbaN:C:T:L`, vobd `pathstate.dead`, `redundancy`, `apd`, `permanentloss`, "Lost access to volume".
   The step "ESXi log (syslog)" shows per device QUEUE FULL, dead paths, APD/PDL and other failed commands.
@@ -556,6 +576,10 @@ renamed `app-<code>` (for example `app-na-throttle`, `app-pf-rebuild`,
 | app-host-hba-one | `host-hba-one`: vmhba3 at 25x vmhba2 |
 | app-host-lun-qdepth | `host-lun-qdepth`: its datastore LUN at queue depth 16, QAVG 6 ms |
 | app-host-lun-one | `host-lun-one`: an RDM at 40 ms DAVG, its datastore 1-3 ms |
+| app-host-vm-snapshot | `host-vm-snapshot`: 3 delta disks, on a snapshot about 5 days (vCenter read directly: vcsa-prod-03, as the next three) |
+| app-host-vm-iops-limit | `host-vm-iops-limit`: its disk capped at 600 IOPS, the VM flat at the cap |
+| app-host-vm-swap | `host-vm-swap`: 3.2 MB/s read back from the swap file, 5 GB swapped, 1.5 GB ballooned |
+| app-host-ds-full | `host-ds-full`: its datastore 97 % full, no other case VM on it |
 | app-fab-rxwait-host | `fab-rxwait-host`: RxWait 12 % on the host's fabric A switch port |
 | app-fab-noisy-neighbour | `fab-noisy-neighbour`: another host at twice the IOPS of every other flow on the array port together; the VM's flows lose 5 ms |
 | app-na-takeover | `na-takeover`: LUN on ntap-01-31, its HA partner ntap-01-32 taken over since the incident |

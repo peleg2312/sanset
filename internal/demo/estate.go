@@ -74,6 +74,7 @@ type Estate struct {
 	PCUneven   [3]string                      // the uneven port-channel: switch, port-channel, the member carrying the load (portchannel.go)
 	FIs        []FIInfo                       // UCS fabric interconnects: uplink loads, errors, faults (fi.go)
 	HostFab    map[string]*HostFabCase        // vc/host -> its host-side case's Aria numbers (cases_hostfab.go)
+	VMConf     map[string]*VMConfCase         // vc/vm -> its VM configuration case (cases_vmconf.go)
 	PathFault  map[string]PathFault           // initiator FCID -> aborts and write data delay on its paths (cases_hostfab.go)
 	ZoneMask   map[string]string              // zoned vs masked check -> planted "vc/host array[ fabric X]" (zonemask.go)
 	// Replication page: SRDF pairs, SnapMirror relationships, SnapVX counts.

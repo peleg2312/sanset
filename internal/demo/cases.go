@@ -80,6 +80,7 @@ type picker struct {
 	targets               map[string][]string
 	flowHot               map[string][2]float64       // initiator FCID -> extra array ms, extra fabric ms
 	onSw                  func(sw string, f int) bool // when set: the switches the host's HBAs may log in on (fabric f)
+	skip                  func(v *VMInfo) bool        // when set: VMs a case may not take (cases_vmconf.go)
 }
 
 func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
@@ -491,6 +492,7 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 	p.hostFabCases() // host and fabric depth (cases_hostfab.go), picked last
 	// Several causes at once, side effects and decoys (cases_combo.go), after all the rest.
 	p.comboCases(group, naCase)
+	p.vmConfCases() // VM configuration from vCenter: snapshot, disk IOPS limit, swapping, full datastore (cases_vmconf.go)
 	// Array state (cases_arrays.go): a takeover, a full aggregate or SRP, an SDC cut off from the MDM.
 	p.arraysCases(pf, sdc, group, naCase)
 	p.fabPathCases() // timeout discards, path aborts, write data delay (cases_hostfab.go), after the combos so they keep their VMs
@@ -529,6 +531,9 @@ func (p *picker) pick(code, story, scope string, analytics bool) *VMInfo {
 		gk := v.Array + "/" + v.Group
 		if !candidate(v.Name) || v.RDMs > 0 || v.Hot > 0 || v.Host == faultHost || v.Host == unzonedHost ||
 			p.usedHost[hk] || p.reserved[gk] || p.reservedArr[v.Array] {
+			continue
+		}
+		if p.skip != nil && p.skip(v) {
 			continue
 		}
 		// Shared hosts take two cases; three for the ONTAP cases (each its own

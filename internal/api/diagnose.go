@@ -470,6 +470,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	fd := s.fiQueries(q, t, d) // UCS fabric interconnects (diagnose_fi.go)
 	// Inside the PowerMax: read hits, back end, drives, SRDF directors (diagnose_pmax_deep.go).
 	pdeep := s.pmaxDeepQueries(q, t, d, groups, arrays, fes)
+	vmc := s.vmConfQueries(q, t, d) // snapshots, disk IOPS limits, swapping, datastore space (diagnose_vmconf.go)
 	// Each target port's own latency, busy % and MB/s (portperf.go).
 	tports := targetPortsOf(d.Paths)
 	if len(tports) > 0 {
@@ -755,6 +756,8 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		out.NotCollected = append(out.NotCollected, "ESXi multipathing for the VM's LUNs (path policy, IOPS limit, SATP, path states, queue depth): not in the kuparashit export for this host.")
 	}
 	s.hostFabHops(ctx, t, d, out, &all) // per-HBA and per-LUN host numbers, RxWait, port-channel members, neighbour hosts (diagnose_hostfab.go)
+	// VM configuration from vCenter: snapshots, disk IOPS limits, swapping, datastore space (diagnose_vmconf.go).
+	all = append(all, vmc.hops(out, d.Name)...)
 	for _, h := range all {
 		if len(h.Items) > 0 {
 			out.Hops = append(out.Hops, h)
@@ -1073,6 +1076,7 @@ func diagVerdict(d *Diagnosis) Verdict {
 				"Set the device to Round Robin: esxcli storage nmp device set -d "+it.Name+" --psp VMW_PSP_RR (PowerMax: also -O iops=1, Dell KB 000207080).",
 				"Fix the SATP claim rule so new LUNs get Round Robin, then check every host of the cluster (Health checks, ESXi multipathing).")
 		}
+		vmConfVerdict(d, vmNow, find, set) // snapshots, disk IOPS limit, swapping, full datastore (diagnose_vmconf.go)
 		// Its array not measured yet (cold start, Unisphere late or down): "the SAN is not" would be a
 		// guess, and "the host" sends the wrong team. The not-measured verdict below says so instead.
 		arrayRead := hopsRead(d, arrayHops...)
