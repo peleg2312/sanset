@@ -141,6 +141,10 @@ var caseWhere = map[string]string{
 
 	// Host and fabric depth (diagnose_hostfab.go)
 	"host-lun-qdepth":     whereHost,   // waits in ESXi's device queue, before the HBA
+	"host-vm-swap":        whereHost,   // the guest waits for its memory read back from the swap file (diagnose_vmconf.go)
+	"host-vm-snapshot":    whereHost,   // delta disks: VMFS sparse-file work in ESXi
+	"host-vm-iops-limit":  whereHost,   // ESXi holds the capped disk's I/O in its own queue (a setting, before the HBA)
+	"host-ds-full":        whereHost,   // VMFS out of room: ESXi pauses the VM
 	"host-lun-one":        whereSAN,    // one LUN slow below the host: its array object or its paths
 	"host-hba-one":        whereFabric, // one HBA's path: the HBA, its FI lane, its switch port
 	"fi-pc-imbalance":     whereFabric, // one member of the FI's port-channel carries the load

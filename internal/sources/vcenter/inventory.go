@@ -59,6 +59,11 @@ type Disk struct {
 	RDM       string // the device of a raw device mapping (naa...), "" otherwise
 	LunUUID   string
 	CapKB     int64
+	// IOPSLimit: storageIOAllocation.limit (-1 or 0: none); SnapDepth: the
+	// snapshot delta disks under it (backing parents). Both from the same
+	// config.hardware.device answer (vmconf.go).
+	IOPSLimit int64
+	SnapDepth int
 }
 
 // VM is one virtual machine.
@@ -521,6 +526,7 @@ func (vm *VM) setDevices(devs []types.BaseVirtualDevice) {
 			x.LunUUID = r.LunUuid
 			x.RDM = deviceOf(r.DeviceName)
 		}
+		x.IOPSLimit, x.SnapDepth = diskConf(disk)
 		vm.Disks = append(vm.Disks, x)
 	}
 	sort.Slice(vm.Disks, func(i, j int) bool { return vm.Disks[i].Key < vm.Disks[j].Key })

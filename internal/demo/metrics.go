@@ -446,9 +446,13 @@ func (m *Metrics) series(name, q string) []gen {
 			v := v
 			f := m.pmaxDeepVM(name, v, f) // a read-miss VM: writes normal, reads slow (cases_pmax_deep.go)
 			f = m.migVM(name, v, f)       // slower since its move (migration.go)
+			f = m.vmConfVM(name, v, f)    // flat at its disk IOPS limit (cases_vmconf.go)
 			out = append(out, gen{labels: map[string]string{"vm": v.Name, "vc": v.VC, "instance": m.sourceOf(v.VC)}, f: func(t float64) float64 { return f(v, t) }})
 		}
 		return out
+	}
+	if g, ok := m.vmConfSeries(name, q); ok { // VM configuration from vCenter (cases_vmconf.go)
+		return g
 	}
 	if g, ok := m.ontapDeepSeries(name, q); ok { // inside the ONTAP node (cases_ontap_deep.go)
 		return g

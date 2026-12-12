@@ -46,6 +46,7 @@ const (
 	cMemCons   = "mem.consumed.average"
 	cMemBall   = "mem.vmmemctl.average"
 	cMemSwap   = "mem.swapped.average"
+	cMemSwapIn = "mem.swapinRate.average" // KBps read back from the VM's swap file (host-vm-swap)
 	cMemUsage  = "mem.usage.average"
 
 	cHBARL    = "storageAdapter.totalReadLatency.average"
@@ -70,11 +71,13 @@ const (
 
 var (
 	vmDiskCounters = []string{cDiskRL, cDiskWL, cDiskRI, cDiskWI, cDiskRK, cDiskWK, cDiskROIO, cDiskWOIO}
-	vmCounters     = []string{cCPUReady, cCPUUsage, cMemActive, cMemCons, cMemBall, cMemSwap}
+	vmCounters     = []string{cCPUReady, cCPUUsage, cMemActive, cMemCons, cMemBall, cMemSwap, cMemSwapIn}
 	// vmCycleCounters: the VM counters the 5-minute cycle stores: CPU ready
 	// feeds the slow-VM causes, CPU usage the VM page's CPU chart (both on it).
-	// Memory is read only by the live view (vmCounters).
-	vmCycleCounters = []string{cCPUReady, cCPUUsage}
+	// Swapped, balloon and swap-in rate feed host-vm-swap (vmconf.go): three
+	// more ids in the same QueryPerf, stored only for VMs that swap or balloon.
+	// Active and consumed memory are read only by the live view (vmCounters).
+	vmCycleCounters = []string{cCPUReady, cCPUUsage, cMemSwap, cMemBall, cMemSwapIn}
 	// hbaCounters: what the API and the slow-VM causes read per vmhba.
 	// outstandingIOs is not used anywhere, so it is not asked.
 	hbaCounters  = []string{cHBARL, cHBAWL, cHBARI, cHBAWI, cHBARK, cHBAWK, cHBAQueue}

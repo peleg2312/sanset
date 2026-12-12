@@ -141,6 +141,11 @@ var caseDeps = []struct {
 	{[]string{"host-lun-qdepth"}, []string{"host-kavg", "host-queue"}, "a small device queue makes I/O wait in ESXi"},
 	{[]string{"fi-uplink-down"}, []string{"fi-uplink-busy", "fi-pc-imbalance"}, "the uplinks left carry the load of the ones down"},
 	{[]string{"@fabric", "host-psp-not-rr"}, []string{"host-wide", "host-peer-outlier"}, "every VM behind that path waits, so the host stands out from its peers"},
+	// VM configuration (diagnose_vmconf.go).
+	{[]string{"host-vm-iops-limit"}, []string{"host-queue", "host-kavg"}, "ESXi holds the capped disk's I/O back in its own queue"},
+	{[]string{"host-vm-snapshot"}, []string{"host-queue", "host-kavg"}, "every I/O to a delta disk costs more in ESXi, so its queue fills"},
+	{[]string{"host-vm-swap"}, []string{"host-wide", "host-peer-outlier", "host-queue"}, "a host short of memory swaps its VMs to the same datastores, so they all slow down"},
+	{[]string{"host-vm-snapshot"}, []string{"host-ds-full"}, "the snapshot's delta files grow and fill the datastore"},
 }
 
 // candLabels: the check a code rests on (the hop is the candidate's key).
@@ -173,6 +178,9 @@ var candLabels = map[string][]string{
 	"na-cpu-protocol": {"Busiest CPU domain"}, "na-cpu-raid": {"Busiest CPU domain"}, "na-disks-busy": {"Aggregate disk busy"},
 	"na-cp-nvlog-full": {"CPs started by a full NVLog", "Time in consistency points"}, "na-cp-deferred-b2b": {"Deferred back-to-back"},
 	"na-cp-time": {"Time in consistency points"},
+	// VM configuration from vCenter (diagnose_vmconf.go).
+	"host-vm-swap": {"Memory swapped in"}, "host-vm-snapshot": {"Running on a snapshot"},
+	"host-vm-iops-limit": {"Disk IOPS limit used"}, "host-ds-full": {"Datastore free space"},
 }
 
 // lowerIsWorse: checks where a drop is the problem (no "as high as normal" test).
@@ -765,6 +773,7 @@ var timingQ = map[string][2]string{
 	"pmax-hot-device":       {"group", "sanset_powermax_storage_group_write_response_time%s"},
 	"host-queue":            {"vm", "sanset_vm_outstanding_io%s"},
 	"host-cpu":              {"vm", "sanset_vm_cpu_ready_pct%s"},
+	"host-vm-swap":          {"vm", "sanset_vm_mem_swapin_mbps%s"},
 	"fab-slow-drain-host":   {"port", "rate(sanset_mds_port_txwait_total%s[5m])"},
 	"fab-slow-drain-array":  {"port", "rate(sanset_mds_port_txwait_total%s[5m])"},
 	"fab-credit-loss":       {"port", "rate(sanset_mds_port_credit_loss_total%s[5m])"},
