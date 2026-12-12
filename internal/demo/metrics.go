@@ -726,6 +726,9 @@ func (m *Metrics) series(name, q string) []gen {
 						// or the demo (and TestDemoDiagnosis) reads it as slow drain.
 						u = math.Max(u, p.Util-0.02)
 					}
+					if p.Floor > 0 {
+						u = math.Max(u, p.Floor)
+					}
 					return math.Min(0.99, u)
 				}
 				switch name {

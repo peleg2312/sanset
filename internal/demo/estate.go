@@ -186,6 +186,7 @@ type PortInfo struct {
 	CRCRise                     float64 // CRC errors per hour now, grown from none 3 weeks ago
 	Surge                       float64 // traffic multiplier during the incident (0 = 1; portnorms.go)
 	Daily                       bool    // a daily backup around this time of day (portnorms.go)
+	Floor                       float64 // utilisation never below this at any hour: a planted case that must read the same all day
 }
 
 // SRPInfo is one PowerMax pool for the capacity page.
