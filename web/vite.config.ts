@@ -74,5 +74,5 @@ export default defineConfig({
       },
     },
   },
-  server: { proxy: { "/api": process.env.SANSET_API_PROXY || "http://localhost:8081" } },
+  server: { proxy: { "^/api/": process.env.SANSET_API_PROXY || "http://localhost:8081" } },
 });
