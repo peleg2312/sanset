@@ -90,9 +90,9 @@ sansim's meter counting every call, budget 5 calls/s per vCenter, all 14 at once
 |---|---|---|
 | | Before (2026-12-10 morning) | Now |
 |---|---|---|
-| Steady 5-minute cycle, calls per vCenter | 45–167 (2 `WaitForUpdatesEx` + 43–165 `QueryPerf`) | 13–14 (2 `WaitForUpdatesEx` + 11–12 `QueryPerf`) |
-| Calls per minute, steady | 9–33 | 2.6–2.8 |
-| First cycle, calls per vCenter | 69–193 | 34–36 (1 `RetrieveServiceContent`, 1 `Login`, 1 view, 2 collectors, 2 filters, 13–14 `WaitForUpdatesEx`, 1 `RetrievePropertiesEx`, 2 `QueryOptions`, 11–12 `QueryPerf`) |
+| Steady 5-minute cycle, calls per vCenter | 45–167 (2 `WaitForUpdatesEx` + 43–165 `QueryPerf`) | 8 (2 `WaitForUpdatesEx` + 6 `QueryPerf`; 13–14 with 250-entity calls until 2026-12-12) |
+| Calls per minute, steady | 9–33 | 1.6 |
+| First cycle, calls per vCenter | 69–193 | 29–30 (1 `RetrieveServiceContent`, 1 `Login`, 1 view, 2 collectors, 2 filters, 13–14 `WaitForUpdatesEx`, 1 `RetrievePropertiesEx`, 2 `QueryOptions`, 6 `QueryPerf`) |
 | Answer bytes, steady cycle per vCenter | 14–17 MB | 2.7–3.3 MB (gzip) |
 | Answer bytes, first cycle per vCenter | 295–358 MB | 11–14 MB (gzip) |
 | Request bytes, steady cycle per vCenter | ~3 MB | ~3 MB (the metric ids of every entity; vCenter is not known to take gzip requests) |
@@ -100,7 +100,8 @@ sansim's meter counting every call, budget 5 calls/s per vCenter, all 14 at once
 | Logins after the first | 0 | 0 |
 
 Samples are identical before and after (937,160 per cycle at site scale). The number of `QueryPerf` calls is now
-about `entities / 250` (VMs and hosts together): ~11 for a 2,700-VM vCenter, whatever `vpxd.stats.maxQueryMetrics`
+about `entities / 500` (VMs and hosts together): ~6 for a 2,700-VM vCenter (500 entities and 8,000 metric ids a call
+since 2026-12-12, same samples, half the calls; a call slower than 20 s halves the batch for the rest of the process), whatever `vpxd.stats.maxQueryMetrics`
 is set to. In the collector the 14 vCenters start 5 s apart (45 s, 50 s ... 110 s after the boundary), so they never
 start in the same second. vCenter reads real-time data from the hosts' own memory, so the cost on vCenter is small;
 SANset never asks for historical intervals.

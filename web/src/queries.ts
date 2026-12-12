@@ -114,7 +114,8 @@ export const LIVE_RANGES = new Set(["1h", "3h", "6h", "12h", "24h"]);
  * vCenter's 20 s samples (no 5-min line beside them; vCenter keeps 20 s only for about an hour). A failed live
  * read leaves the stored answer as it is. */
 export const vmChartLiveQ = (vc: string, name: string, range: string) =>
-  queryOptions({ queryKey: ["latencymix", vc, name, range], retry: false, staleTime: 30_000, refetchInterval: 60_000,
+  // Re-read every 5 minutes while open (vCenter's own cycle), not every minute: a page left open stays light on vCenter.
+  queryOptions({ queryKey: ["latencymix", vc, name, range], retry: false, staleTime: 60_000, refetchInterval: 5 * 60_000,
     placeholderData: (prev, pq) => (pq && pq.queryKey[1] === vc && pq.queryKey[2] === name ? keepPreviousData(prev) : undefined),
     queryFn: async ({ signal }): Promise<Latency & { LiveFrom?: number; LiveSource?: string; LiveError?: string }> => {
       const [stored, live] = await Promise.all([
