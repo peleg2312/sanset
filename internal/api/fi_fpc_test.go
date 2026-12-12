@@ -51,4 +51,12 @@ func TestFIPageMDSPortChannelMembers(t *testing.T) {
 	if n.MDSUtil == nil || *n.MDSUtil != 0.4 || n.MDSTxWait == nil || *n.MDSTxWait <= 0 || n.MDSCRC == nil || *n.MDSCRC != 5 {
 		t.Errorf("pc numbers util %v txwait %v crc %v", n.MDSUtil, n.MDSTxWait, n.MDSCRC)
 	}
+	// Uplink load: the one port-channel carries the vHBA; one member down leaves 32 of 64 Gb/s.
+	if p.Load == nil || len(p.Load.Lanes) != 1 || p.Load.Lanes[0].VHBAs != 1 || p.Load.Lanes[0].DownWhat != "one member" || p.Load.Lanes[0].DownSpeedGbps != 32 {
+		t.Errorf("load %+v", p.Load)
+	}
+	var sl []SwitchFILoad
+	if code := get(t, h, "/api/fabric/fi-load?switch=mds-a1", &sl); code != 200 || len(sl) != 1 || sl[0].FI != "ucs-1/A" || len(sl[0].Lanes) != 1 {
+		t.Errorf("switch FI load %d %+v", code, sl)
+	}
 }

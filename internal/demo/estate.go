@@ -532,6 +532,11 @@ func Build(sc Scale) *Estate {
 				wwpns = append(wwpns, wwpn)
 				side := []string{"A", "B"}[f]
 				ucsDom[dom].VHBAs = append(ucsDom[dom].VHBAs, ucs.VHBA{WWPN: wwpn, FI: side, Name: fmt.Sprintf("vmhba%d", k+2), Profile: "sp-" + name, Server: fmt.Sprintf("sys/chassis-%d/blade-%d", hn/8+1, hn%8+1)})
+				// The vHBA's VSAN from its circuit (dcxVc vnet), the VSAN it logs in on.
+				ucsDom[dom].VHBAs[len(ucsDom[dom].VHBAs)-1].VSAN, ucsDom[dom].VHBAs[len(ucsDom[dom].VHBAs)-1].VSANFrom = 10+10*f, "dcxVc vnet"
+				if name == faultHost && f == 1 { // Fault: why it is logged out, its VSAN is not on the FI uplink (vhba_vsan_not_trunked)
+					ucsDom[dom].VHBAs[len(ucsDom[dom].VHBAs)-1].VSAN = 30
+				}
 				// Fault: one host's fabric B HBA is logged out (single-fabric VMs).
 				if name == faultHost && f == 1 {
 					continue

@@ -65,3 +65,24 @@ func TestProfileVHBAsWWPNForms(t *testing.T) {
 		})
 	}
 }
+
+func TestVSANID(t *testing.T) {
+	for _, c := range []struct {
+		in   string
+		want int
+	}{{"10", 10}, {" 4094", 4094}, {"0", 0}, {"", 0}, {"default", 0}, {"4095", 0}, {"-1", 0}} {
+		if got := vsanID(c.in); got != c.want {
+			t.Errorf("vsanID(%q) = %d, want %d", c.in, got, c.want)
+		}
+	}
+	x := &vnicIndex{vsans: map[string]int{"a": 20, "b": -1}}
+	if v, from := x.vsan("a"); v != 20 || from != "vnicFcIf vnet" {
+		t.Errorf("a: %d %s", v, from)
+	}
+	if v, _ := x.vsan("b"); v != 0 {
+		t.Errorf("two VSANs: %d, want not known", v)
+	}
+	if v, _ := (*vnicIndex)(nil).vsan("a"); v != 0 {
+		t.Error("nil index")
+	}
+}

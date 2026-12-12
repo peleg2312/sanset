@@ -52,6 +52,8 @@ type FIDetailPage struct {
 	// Central 2.0 and later: load and errors are then the MDS side only.
 	StatsAvailable bool
 	Notes          []string
+	// Load: oversubscription and "one uplink down" per uplink (fi_load.go).
+	Load *FIUplinkLoad `json:",omitempty"`
 }
 
 func (s *Server) fiRoutes(mux *http.ServeMux) {
@@ -66,13 +68,16 @@ func (s *Server) fiRoutes(mux *http.ServeMux) {
 		out := &FIDetailPage{FIPage: p, Numbers: map[string]FIPortNumbers{}, Faults: []FIFault{}}
 		if s.Metrics == nil {
 			out.Notes = append(out.Notes, "No metrics store: states only.")
+			out.Load = s.fiLoad(r.Context(), p)
 			return out, nil
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
 		s.fiNumbers(ctx, out)
+		out.Load = s.fiLoad(ctx, p)
 		return out, nil
 	}))
+	s.fiLoadRoutes(mux)
 }
 
 // fiNumbers fills the live numbers of an FI page: UCS counters, MDS side

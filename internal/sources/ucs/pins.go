@@ -78,6 +78,9 @@ func readCircuits(ctx context.Context, s *Session, doms map[string]*Inventory, k
 			continue
 		}
 		v.Pinned = borderPort(m.get("operBorderSlotId"), m.get("operBorderAggrPortId"), m.get("operBorderPortId"))
+		if vs := vsanID(m.get("vnet")); vs > 0 && v.VSAN == 0 {
+			v.VSAN, v.VSANFrom = vs, "dcxVc vnet"
+		}
 	}
 }
 

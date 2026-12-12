@@ -17,6 +17,7 @@ import { SortTh, sortRows } from "../components/SortTh";
 import { matchText } from "../components/listFilter";
 import { Purpose } from "../components/Purpose";
 import { Crumbs } from "../components/Crumbs";
+import { FILoadSection } from "../components/FILoad";
 
 // One UCS fabric interconnect (docs/ucs.md): its FC uplinks to the MDS, its SAN
 // port-channels, open faults and the server vHBAs it carries. UCS gives states,
@@ -156,6 +157,8 @@ export function FIPage() {
           </div>
         </section>
       )}
+
+      {d.Load && <FILoadSection load={d.Load} />}
 
       <section className="pn fadein" aria-labelledby="fi-up-h" id="fi-up">
         <div className="ph"><h2 id="fi-up-h"><Term k="uplink">FC uplinks</Term><span className="count">{num(ups.filter((u) => isUp(u.State)).length)} of {num(ups.length)} up</span></h2><span className="note">each one cable from the FI to an MDS port</span></div>

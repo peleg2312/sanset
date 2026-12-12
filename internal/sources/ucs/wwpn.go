@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -24,12 +25,13 @@ type vnicIndex struct {
 	initiator map[string]string
 	adaptor   map[string]string // adaptorHostFcIf wwn by its vnicDn (Manager only)
 	adaptorFI map[string]string
+	vsans     map[string]int // vnicFcIf vnet (the VSAN id) by vnicFc dn; -1 when its interfaces disagree
 }
 
 // loadVnicIndex reads vnicFc, vnicFcIf and (withAdaptor) adaptorHostFcIf.
 // Best effort: a refused or absent class is left empty and said once.
 func (c *Client) loadVnicIndex(ctx context.Context, s *Session, withAdaptor bool) *vnicIndex {
-	x := &vnicIndex{addr: map[string]string{}, fi: map[string]string{}, initiator: map[string]string{}, adaptor: map[string]string{}, adaptorFI: map[string]string{}}
+	x := &vnicIndex{addr: map[string]string{}, fi: map[string]string{}, initiator: map[string]string{}, adaptor: map[string]string{}, adaptorFI: map[string]string{}, vsans: map[string]int{}}
 	read := func(class string, each func(m mo)) {
 		ms, err := s.Resolve(ctx, class)
 		if err != nil {
@@ -53,6 +55,13 @@ func (c *Client) loadVnicIndex(ctx context.Context, s *Session, withAdaptor bool
 		}
 		if w, _ := usableWWPN(m.get("initiator")); w != "" {
 			x.initiator[dn] = w
+		}
+		if v := vsanID(m.getAny("vnet", "operVnet")); v > 0 {
+			if old, had := x.vsans[dn]; had && old != v {
+				x.vsans[dn] = -1
+			} else {
+				x.vsans[dn] = v
+			}
 		}
 	})
 	if withAdaptor {
@@ -104,4 +113,22 @@ func (v VHBA) key() string {
 		return v.WWPN
 	}
 	return "~" + v.Profile + "|" + v.Name + "|" + v.FI
+}
+
+// vsan is the vHBA's VSAN id from vnicFcIf (by vnicFc dn); 0 when not read
+// or its interfaces name two VSANs.
+func (x *vnicIndex) vsan(vnicDn string) (int, string) {
+	if x == nil || x.vsans[vnicDn] <= 0 {
+		return 0, ""
+	}
+	return x.vsans[vnicDn], "vnicFcIf vnet"
+}
+
+// vsanID reads a VSAN id (1..4094); 0 for anything else ("", "0", "default").
+func vsanID(s string) int {
+	n, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil || n < 1 || n > 4094 {
+		return 0
+	}
+	return n
 }

@@ -181,6 +181,10 @@ CREATE TABLE ucs_uplink_info (domain TEXT NOT NULL, fi TEXT NOT NULL, port TEXT 
 CREATE TABLE ucs_pcs (domain TEXT NOT NULL, fi TEXT NOT NULL, pc TEXT NOT NULL, name TEXT NOT NULL, state TEXT NOT NULL, speed INTEGER NOT NULL, PRIMARY KEY (domain, fi, pc)) WITHOUT ROWID;
 CREATE TABLE ucs_pins (wwpn TEXT PRIMARY KEY, domain TEXT NOT NULL, fi TEXT NOT NULL, pinned TEXT NOT NULL) WITHOUT ROWID;
 CREATE INDEX ucs_pins_fi ON ucs_pins(domain, fi, pinned);
+-- vHBA VSAN vs the trunk it rides (vsantrunk.go); added without a schema bump: readers check the tables exist.
+CREATE TABLE ucs_vhba_vsans (wwpn TEXT PRIMARY KEY, domain TEXT NOT NULL, fi TEXT NOT NULL, vsan INTEGER NOT NULL, src TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE mds_trunk_vsans (switch TEXT NOT NULL, port TEXT NOT NULL, up TEXT NOT NULL, PRIMARY KEY (switch, port)) WITHOUT ROWID;
+CREATE TABLE vhba_vsan_trunk (wwpn TEXT PRIMARY KEY, domain TEXT NOT NULL, fi TEXT NOT NULL, vsan INTEGER NOT NULL, status TEXT NOT NULL, ports TEXT NOT NULL, carried TEXT NOT NULL) WITHOUT ROWID;
 -- PowerFlex volumes and their SDC mappings. lun_id links a volume to the device ESXi hosts see.
 CREATE TABLE pflex_volumes (
   id INTEGER PRIMARY KEY, source TEXT NOT NULL, system TEXT NOT NULL, system_id TEXT NOT NULL, vol_id TEXT NOT NULL, name TEXT NOT NULL,
@@ -873,6 +877,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	buildUCS(w, &st, in.UCS)
 	matchNoWWPNVHBAs(w, in.UCS)
 	inferVHBAs(w)
+	vsanTrunks(w)
 	if !flogiKnown(in.Fabric) {
 		loginUnknownBehindFIs(w)
 	}
@@ -1348,6 +1353,9 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 		for _, p := range inv.Ports {
 			w.exec("INSERT OR IGNORE INTO switch_ports(switch,port,vsan,state,mode,speed,port_wwn,logins) VALUES(?,?,?,?,?,?,?,?)",
 				inv.Switch, p.Name, p.VSAN, p.State, p.Mode, p.Speed, nullable(p.PortWWN), perPort[p.Name])
+			if p.TrunkKnown {
+				w.exec("INSERT OR IGNORE INTO mds_trunk_vsans(switch,port,up) VALUES(?,?,?)", inv.Switch, p.Name, intList(p.TrunkUp))
+			}
 		}
 		for _, pc := range inv.PortChannels {
 			for _, m := range pc.Members {
@@ -2838,6 +2846,9 @@ func buildUCS(w *writer, st *Stats, domains []*ucs.Inventory) {
 		for _, v := range d.VHBAs {
 			if v.Pinned != "" {
 				w.exec("INSERT OR IGNORE INTO ucs_pins(wwpn,domain,fi,pinned) VALUES(?,?,?,?)", v.WWPN, d.Domain, v.FI, v.Pinned)
+			}
+			if v.VSAN > 0 && v.WWPN != "" {
+				w.exec("INSERT OR IGNORE INTO ucs_vhba_vsans(wwpn,domain,fi,vsan,src) VALUES(?,?,?,?,?)", v.WWPN, d.Domain, v.FI, v.VSAN, v.VSANFrom)
 			}
 		}
 	}

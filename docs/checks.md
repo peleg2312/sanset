@@ -36,6 +36,7 @@ Page: **Health checks** (`/checks`). API: `GET /api/checks?area=`,
 | cluster_datastore_partial | warning | datastore in use in a cluster but not seen by every host of it (vMotion/HA) |
 | cluster_rdm_partial | warning | RDM not seen by every host of the VM's cluster |
 | ucs_fi_fabric_mismatch | warning | vHBA on FI A logging in to fabric B (or the reverse) |
+| vhba_vsan_not_trunked | critical | vHBA not logged in whose VSAN (UCS dcxVc/vnicFcIf vnet) no MDS port of its FI carries (trunk VSANs up, or the F port VSAN); not known on either side: no finding (docs/ucs.md) |
 | volume_two_owners | critical | one PowerFlex volume, PowerMax device or NetApp LUN bound by PVs in two OpenShift clusters, or by a PV and an ESXi datastore or RDM (needs OpenShift) |
 | mp_not_rr, mp_rr_iops, mp_satp, mp_paths_down, mp_paths_uneven, mp_queue_depth | crit to note | ESXi multipathing per host and LUN: not Round Robin, PowerMax IOPS limit not 1, wrong SATP, dead or standby paths, fewer paths than cluster peers, low queue depth ([multipath.md](multipath.md); "no data" when the kuparashit export lacks the field) |
 | hba_mixed_ucs | note | UCS domain whose servers run more than one HBA driver or firmware for the same VIC model ([interop.md](interop.md); "no data" without HBA details) |
