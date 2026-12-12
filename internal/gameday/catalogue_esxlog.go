@@ -44,8 +44,13 @@ var esxLogGames = []Scenario{
 			"One LUN or every LUN of the host? One HBA or both?",
 		},
 		Sim: append(vmSlow(9, 7), davg(8.5)),
-		Logs: []LogLine{{App: "vmkernel", Msg: "NMP: nmp_ThrottleLogForDevice:3893: Cmd 0x2a (0x45d8c, 20998#N) to dev \"{{naa}}\" on path \"vmhba2:C0:T1:L4\" Failed: H:0x5 D:0x0 P:0x0 Invalid sense data: 0x0 0x0 0x0. Act:EVAL",
-			Every: 30 * time.Second, Before: 20 * time.Minute}},
+		// through both HBAs: the LUN, not one lane of the path; from the minute the latency rose
+		Logs: []LogLine{
+			{App: "vmkernel", Msg: "NMP: nmp_ThrottleLogForDevice:3893: Cmd 0x2a (0x45d8c, 20998#N) to dev \"{{naa}}\" on path \"vmhba2:C0:T1:L4\" Failed: H:0x5 D:0x0 P:0x0 Invalid sense data: 0x0 0x0 0x0. Act:EVAL",
+				Every: time.Minute},
+			{App: "vmkernel", Msg: "NMP: nmp_ThrottleLogForDevice:3893: Cmd 0x28 (0x45d8c, 20998#N) to dev \"{{naa}}\" on path \"vmhba3:C0:T0:L4\" Failed: H:0x5 D:0x0 P:0x0 Invalid sense data: 0x0 0x0 0x0. Act:EVAL",
+				Every: time.Minute},
+		},
 		Clues: []Clue{
 			whyTab("Find the step \"ESXi log (syslog)\" and read \"Commands aborted or reset (last hour)\" and its note.",
 				"Dozens of commands to this LUN were aborted after their timeout, and only this LUN on the host.", "log", "Commands aborted"),
@@ -60,7 +65,7 @@ var esxLogGames = []Scenario{
 		ID: "no-room", Title: "No room", Level: "hard", Platforms: []string{"fc"}, Minutes: 20,
 		NoRoot: "the out-of-space sense codes come from the game VM's own LUN; the cause (the thin pool behind it is full) and the fix name where to act.",
 		Story:  "\"{{vm}} has been hanging on writes for about an hour. Reads still work. Nothing changed on our side.\"",
-		Cause:  "host-thinprov-space", Where: "backend", AcceptWhere: []string{"array"},
+		Cause:  "host-thinprov-space", Accept: []string{"pmax-srp-full"}, Where: "backend", AcceptWhere: []string{"array"},
 		Fix:     "Free or add space in the array pool behind the LUN (expire old snapshots, run UNMAP, grow the pool); then retry the stuck jobs.",
 		Explain: "The LUN is thin. Its pool on the array ran out of space, so every write that needs a new block is refused (sense 0x7 0x27 0x7, space allocation failed) and retried; reads of written blocks still work. The datastore itself still shows free space: the shortage is on the array.",
 		Hints: []string{
@@ -69,12 +74,14 @@ var esxLogGames = []Scenario{
 			"The datastore has space. Who else has to have space?",
 		},
 		Herrings: []string{"The datastore still shows free space in vSphere: true, the shortage is in the array's pool, not in VMFS."},
-		Sim:      append(vmSlow(14, 3), davg(13)),
+		// On a PowerMax LUN its SRP shows the shortage too (the rule drops on other arrays).
+		Sim: append(vmSlow(14, 3), davg(13),
+			Rule{Metric: "sanset_powermax_srp_used_bytes", Labels: map[string]string{"array": "{{pmax_array}}"}, Factor: 1.92}),
 		Logs: []LogLine{
 			{App: "vobd", Msg: "[esx.problem.scsi.device.thinprov.atquota] Space utilization on thin-provisioned device {{naa}} exceeded configured threshold. Affected datastores (if any): {{datastore}}.",
 				Every: 3 * time.Hour, Before: 6 * time.Hour},
 			{App: "vmkernel", Msg: "ScsiDeviceIO: 4325: Cmd(0x45d8c#N) 0x2a, CmdSN 0x1 from world 2099400 to dev \"{{naa}}\" failed H:0x0 D:0x2 P:0x0 Valid sense data: 0x7 0x27 0x7.",
-				Every: time.Minute, Before: 30 * time.Minute},
+				Every: time.Minute},
 		},
 		Clues: []Clue{
 			whyTab("Find the step \"ESXi log (syslog)\" and read \"Array thin pool out of space (24 h)\".",
@@ -89,9 +96,9 @@ var esxLogGames = []Scenario{
 	{
 		ID: "heartbeat", Title: "Skipped heartbeats", Level: "hard", Platforms: []string{"fc"}, Minutes: 20,
 		NoRoot: "the heartbeat failures are on the game VM's own datastore, which the ESXi log step names; the cause and fix name the setting and the layer.",
-		Story:  "\"Every half hour or so {{vm}} stops for a few seconds, then carries on. The network team says every link is up.\"",
+		Story:  "\"Every few minutes {{vm}} stops for a few seconds, then carries on. The network team says every link is up.\"",
 		Cause:  "host-vmfs-heartbeat", Where: "array", AcceptWhere: []string{"host"},
-		Fix:     "Ask the array vendor about ATS heartbeat miscompares; where they approve, turn off ATS for the VMFS heartbeat on every host of the datastore (VMFS3.UseATSForHBOnVMFS5 = 0).",
+		Fix:     "Open a case with the array vendor for that LUN about ATS heartbeat miscompares (array code, VAAI ATS); on a VMFS5 datastore, where they approve, turn off ATS for the heartbeat on every host of it (VMFS3.UseATSForHBOnVMFS5 = 0); on VMFS6 move the VMs if it goes on.",
 		Explain: "ESXi writes a heartbeat to the datastore with ATS. The array answered it with a miscompare, so the host thought it lost the volume, dropped it and got it back a few seconds later. No path died: it is the heartbeat I/O, not the fabric.",
 		Hints: []string{
 			"The links are up. What else makes a host lose a datastore for seconds?",
@@ -102,9 +109,9 @@ var esxLogGames = []Scenario{
 		Sim:      append(vmSlow(11, 9), davg(10)),
 		Logs: []LogLine{
 			{App: "vmkernel", Msg: "HBX: 297: ATS Miscompare detected between test and set HB images at offset 3866624 on vol '{{datastore}}'.",
-				Every: 6 * time.Minute, Before: 40 * time.Minute},
+				Every: 6 * time.Minute},
 			{App: "vobd", Msg: "[esx.problem.vmfs.heartbeat.timedout] Lost access to volume 5f1a0000-7c3e0000-1a2b-001b21aabbcc ({{datastore}}) due to connectivity issues. Recovery attempt is in progress and outcome will be reported shortly.",
-				Every: 6 * time.Minute, Before: 40 * time.Minute},
+				Every: 6 * time.Minute},
 		},
 		Clues: []Clue{
 			whyTab("Find the step \"ESXi log (syslog)\" and read \"VMFS heartbeat failures, paths up (24 h)\".",
@@ -130,7 +137,7 @@ var esxLogGames = []Scenario{
 		},
 		Sim: vmSlow(12, 10),
 		Logs: []LogLine{{App: "vmkernel", Msg: "NMP: nmp_ThrottleLogForDevice:3893: Cmd 0x2a (0x45d8c, 20998#N) to dev \"{{naa}}\" on path \"vmhba3:C0:T0:L4\" Failed: H:0x0 D:0x18 P:0x0 Invalid sense data: 0x0 0x0 0x0. Act:NONE",
-			Every: 20 * time.Second, Before: 20 * time.Minute}},
+			Every: 20 * time.Second}},
 		Clues: []Clue{
 			whyTab("Find the step \"ESXi log (syslog)\" and read \"Reservation conflicts (last hour)\".",
 				"The array refused many commands to this LUN with RESERVATION CONFLICT.", "log", "Reservation conflicts"),

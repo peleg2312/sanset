@@ -34,6 +34,10 @@ type fiDiag struct {
 	// blades: the blade side of each vHBA on the paths (VIC, IOM host
 	// port, the chassis' FI server ports; fi_server.go), by WWPN.
 	blades map[string]*BladeLink
+	// mdsFI: the MDS end of each FI uplink ("mds-a-02 fc1/46") -> the FI
+	// uplink ("FI-A ucs-dc17 uplink 1/30"), and its speed in Gbps.
+	mdsFI    map[string]string
+	upSpeeds map[string]int
 }
 
 // fiQueries starts the FI step's reads in q (one goroutine: the UCS
@@ -41,7 +45,7 @@ type fiDiag struct {
 // no path of the VM goes through a known FI.
 func (s *Server) fiQueries(q *queries, t *topology.Snapshot, d *topology.VMDetail) *fiDiag {
 	var paths []topology.PathRow
-	fd := &fiDiag{fabric: map[string]string{}, land: map[string][][2]string{}, faults: map[string]string{}}
+	fd := &fiDiag{fabric: map[string]string{}, land: map[string][][2]string{}, faults: map[string]string{}, mdsFI: map[string]string{}, upSpeeds: map[string]int{}}
 	for _, p := range d.Paths {
 		if p.UCSDomain != "" && p.WWPN != "" {
 			paths = append(paths, p)
@@ -98,6 +102,14 @@ func (s *Server) fiQueries(q *queries, t *topology.Snapshot, d *topology.VMDetai
 					fd.land[h.Domain+"/"+h.Side] = append(fd.land[h.Domain+"/"+h.Side], k)
 				}
 				for _, u := range p.Uplinks {
+					if u.Switch != "" && u.SwitchPort != "" {
+						q.mu.Lock()
+						fd.mdsFI[u.Switch+" "+u.SwitchPort] = "FI-" + h.Side + " " + h.Domain + " uplink " + u.Port
+						if u.Speed > 0 {
+							fd.upSpeeds[u.Switch+" "+u.SwitchPort] = u.Speed
+						}
+						q.mu.Unlock()
+					}
 					if mine[u.Port] {
 						add(u.Switch, u.SwitchPort)
 					}

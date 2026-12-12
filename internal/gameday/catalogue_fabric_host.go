@@ -331,7 +331,7 @@ var fabricHostGames = []Scenario{
 		),
 		// The host aborts the commands whose frames were dropped (H:0x5 after the SCSI timeout).
 		Logs: []LogLine{{App: "vmkernel", Msg: "NMP: nmp_ThrottleLogForDevice:3893: Cmd 0x2a (0x45d8c, 20998#N) to dev \"{{naa}}\" on path \"vmhba2:C0:T0:L3\" Failed: H:0x5 D:0x0 P:0x0 Invalid sense data: 0x0 0x0 0x0. Act:EVAL",
-			Every: 40 * time.Second, Before: 50 * time.Minute}},
+			Every: 40 * time.Second}},
 		Clues: []Clue{
 			lostBeforeArray("Time is lost before the array. Look at the path through the fabric."),
 			whyTab("Find the step \"Switch ports, host side\" and read \"Timeout discards, last hour\" on the port in fabric {{fabric}}.",

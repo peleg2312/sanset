@@ -146,7 +146,7 @@ var caseWhere = map[string]string{
 	"host-vm-snapshot":    whereHost,   // delta disks: VMFS sparse-file work in ESXi
 	"host-ds-full":        whereHost,   // VMFS out of room: ESXi pauses the VM
 	"host-lun-one":        whereSAN,    // one LUN slow below the host: its array object or its paths
-	"host-hba-one":        whereFabric, // one HBA's path: the HBA, its FI lane, its switch port
+	"host-hba-one":        whereHost,   // one HBA's own end of its path: the HBA (on a blade the VIC, IOM, FI server port)
 	"fi-pc-imbalance":     whereFabric, // one member of the FI's port-channel carries the load
 	"fab-rxwait-host":     whereFabric, // the switch holds the FI's frames back (congestion spreading)
 	"fab-noisy-neighbour": whereFabric, // another host fills the array port
@@ -207,9 +207,38 @@ func explainVerdict(d *Diagnosis, v *Verdict) {
 		v.Where = whereOf(v.Case)
 		v.WhereText = whereText[v.Where]
 		v.Evidence = evidence(d, v)
+		refineVerdict(d, v) // the culprit: member, VM, zone, limit (diagnose_hostfab_refine.go)
 	}
 	v.Budget = budget(d, v)
 	d.Layers = diagLayers(d) // the same split, as layers and the layer at fault (latency_budget.go)
+	verdictLayerText(d, v)
+}
+
+// verdictLayerText: when the verdict names a cause whose time no layer
+// measures (the "unexplained" part is the largest), the "Layer at fault"
+// line says where the verdict puts it instead of "not measured", so the
+// page gives one answer. The measured line is kept for a detective game
+// (blindLayers), which hides the verdict.
+func verdictLayerText(d *Diagnosis, v *Verdict) {
+	if d.Layers == nil || v.State != "cause" || d.Layers.Owner != layerUnexplained || v.Where == "" {
+		return
+	}
+	d.Layers.measured = d.Layers.Text
+	what := map[string]string{whereHost: "the ESXi host", whereFabric: "the SAN fabric (HBA, FI and links to the switch)", whereSAN: "below the host (the fabric or the array)"}[v.Where]
+	if what == "" {
+		what = "the array"
+	}
+	d.Layers.Text = fmt.Sprintf("Layer at fault: %s, by the verdict (%s of %s ms that no layer measures)", what, num1(d.Layers.OwnerMs), num1(d.Layers.TotalMs))
+}
+
+// blindLayers: the measured "Layer at fault" line, without the verdict's place.
+func blindLayers(l *LayerSplit) *LayerSplit {
+	if l == nil || l.measured == "" {
+		return l
+	}
+	c := *l
+	c.Text, c.measured = l.measured, ""
+	return &c
 }
 
 // evidence: the VM's own number, then the bad and warn checks of the step the
@@ -282,7 +311,7 @@ func arrayReadRT(d *Diagnosis) *float64 {
 
 func evidenceLine(it DiagItem, c Check) string {
 	s := it.Name + ": " + lowerFirst(c.Label) + " " + valText(c.Now, unitWord(c.Unit))
-	if c.Unit == "text" && c.Now == nil && c.Note != "" { // a setting or state in words (diagnose_pflex_risk.go)
+	if c.Unit == "text" {
 		return it.Name + ": " + lowerFirst(c.Label) + " " + c.Note
 	}
 	var extra []string
@@ -342,7 +371,10 @@ func budget(d *Diagnosis, v *Verdict) []TimeSlice {
 		if l.Ms == nil {
 			return false, true
 		}
-		return true, unMs > *l.Ms
+		if unMs > *l.Ms { // the time sits in what no layer measures: that part is the cause, not a small measured one
+			return false, true
+		}
+		return true, false
 	}
 	markUn := false
 	if host.Ms != nil {
@@ -378,11 +410,46 @@ func budget(d *Diagnosis, v *Verdict) []TimeSlice {
 	if best < 0 && len(parts) == 1 && where != "" && where != whereHost && where != whereFabric && where != whereSAN {
 		best = 0
 	}
+	// A cause whose time the array's response does not hold (commands refused,
+	// timed out or retried, logged by the host) marks the unexplained part
+	// when that is larger than the array's.
+	if best >= 0 && logTimeCodes[v.Case] && unMs > parts[best].Ms {
+		best = -1
+		for i := range out {
+			if out[i].Where == whereUnexplained {
+				out[i].Cause = true
+			}
+		}
+	}
+	// "Below the host" is the fabric or the array: the larger of what no
+	// layer measures and the array's own time carries it.
+	if best < 0 && where == whereSAN && !slices.ContainsFunc(out, func(t TimeSlice) bool { return t.Cause }) {
+		if unMs > a {
+			for i := range out {
+				if out[i].Where == whereUnexplained {
+					out[i].Cause = true
+				}
+			}
+		} else {
+			for i, p := range parts {
+				if best < 0 || p.Ms > parts[best].Ms {
+					best = i
+				}
+			}
+		}
+	}
 	if best >= 0 {
 		parts[best].Cause = true
 	}
 	return append(out, parts...)
 }
+
+// logTimeCodes: causes the host logs whose time is retries and timeouts,
+// not the array's measured response.
+var logTimeCodes = map[string]bool{"host-thinprov-space": true, "host-scsi-aborts": true, "host-vmfs-heartbeat": true,
+	"host-reservation-conflict": true, "host-queue-full": true, "path-dead-events": true,
+	// link errors: a corrupt frame costs a timeout and a retry, not array time
+	"fab-crc": true, "fab-credit-loss": true, "fi-port-errors": true, "fab-timeout-drops": true, "fab-path-aborts": true}
 
 // arrayParts splits the array's latency a by the array's own breakdown.
 // ONTAP: the volume's delay centers (Harvest WorkloadDetail), scaled to a.
@@ -438,4 +505,14 @@ func arrayParts(d *Diagnosis, a float64) []TimeSlice {
 		}
 	}
 	return out
+}
+
+// textValue is a text check's value: its note up to SANset's explanation
+// ("MRU: one path carries all I/O" -> "MRU"); "not read" when it has none.
+func textValue(c Check) string {
+	head, _, _ := strings.Cut(c.Note, ": ")
+	if head == "" {
+		return "not read"
+	}
+	return head
 }

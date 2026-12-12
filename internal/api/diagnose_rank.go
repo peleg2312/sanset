@@ -104,6 +104,9 @@ var caseCoarse = map[string][]string{
 	// that runs with no limit on its I/O is the same finding, said with why it hurts.
 	"pf-rebuild":   {"pf-rebuild-unthrottled"},
 	"pf-rebalance": {"pf-rebuild-unthrottled"},
+	// One slow HBA and the errors UCS counts on its blade side are one finding:
+	// the host's end of that path (the HBA, its VIC lane, IOM and FI server port).
+	"fi-server-link": {"host-hba-one"},
 }
 
 // caseDeps: upstream -> downstream along the I/O path and inside the arrays.
@@ -134,10 +137,16 @@ var caseDeps = []struct {
 	{[]string{"na-cpu-wafl", "na-cpu-raid", "na-cpu-kahuna"}, []string{"na-cp-time", "na-cp-deferred-b2b"}, "a busy CPU builds each consistency point slowly"},
 	{[]string{"na-back-to-back-cp", "na-cp-deferred-b2b", "na-cp-time"}, []string{"na-suspend", "na-nvlog"}, "writes wait while consistency points run into each other"},
 	{[]string{"pf-rebuild", "pf-degraded", "pf-rebalance"}, []string{"pf-disk", "pf-pool-load", "pf-sds-network"}, "rebuild traffic keeps the disks and the SDS network busy"},
-	{[]string{"fab-crc"}, []string{"fab-credit-loss", "path-dead-events"}, "bit errors corrupt frames and lose credits"},
+	{[]string{"fab-crc"}, []string{"path-dead-events"}, "bit errors corrupt frames and take paths down"},
+	// One weak optic shows both: corrupt credit returns lose credits, corrupt
+	// frames count as CRC errors. A credit-loss recovery stalls the whole
+	// link for about a second; a CRC error costs one I/O: the recoveries lead.
+	{[]string{"fab-credit-loss"}, []string{"fab-crc", "fi-port-errors"}, "the same weak optic that loses the credits corrupts a few frames too; the credit-loss stalls are what freeze the I/O"},
 	{[]string{"fab-credit-loss", "fab-slow-drain-host", "fab-slow-drain-array", "fab-overload", "fab-rxwait-host", "fi-*"}, []string{"host-queue", "host-kavg", "host-lun-one", "host-hba-one", "port-one-of-n"},
 		"I/O waiting in the fabric fills the host's queues"},
 	{[]string{"host-hba-one"}, []string{"fab-slow-drain-host", "fab-rxwait-host", "port-one-of-n"}, "one slow HBA shows on its own path's ports"},
+	{[]string{"host-hba-one"}, []string{"host-wide", "host-peer-outlier"}, "every VM of the host sends half its I/O down the slow HBA, so they all slow down"},
+	{[]string{"fi-uplink-down"}, []string{"fab-overload", "fi-uplink-busy", "fab-slow-drain-host"}, "with an uplink down the ones left carry its load"},
 	{[]string{"host-psp-not-rr"}, []string{"port-one-of-n", "pmax-fe-port", "host-hba-one", "fab-overload"}, "one path carries all the I/O, so its HBA and ports are busy"},
 	{[]string{"path-dead-events"}, []string{"port-one-of-n", "pmax-fe-port", "host-hba-one", "host-queue", "host-kavg"}, "the paths left carry all the I/O"},
 	{[]string{"@array"}, []string{"host-queue", "host-queue-full", "host-kavg", "host-lun-one", "host-wide"},
@@ -438,6 +447,7 @@ func rankVerdict(d *Diagnosis, v *Verdict, vmNow *float64) {
 			}
 		}
 	}
+	foldFICRC(d, rs) // CRC on the FI's port-channel seen from both ends: one finding
 	// No measured evidence of its own: not a candidate (the first stays, low).
 	for _, r := range rs {
 		if r.out == "" && r.strength == "" && r.code != first && catchAll[r.code] == "" {
@@ -616,6 +626,7 @@ func rankVerdict(d *Diagnosis, v *Verdict, vmNow *float64) {
 		}
 	}
 	rankConfidence(rs, d.timing, vmT, vmKnown)
+	effectShares(rs)
 	if gap != nil && gap.out == "" {
 		gap.role, gap.conf = "contributor", "low"
 		gap.why = fmt.Sprintf("About %s is added before the array, but no host or fabric number explains it (CPU ready, ESXi queues, HBAs and switch ports are within limits or not read). When the array answers slowly, ESXi's queues fill and the VM waits longer than the array's own time: most likely part of the same problem.", msText(&gap.share))
@@ -643,8 +654,13 @@ func rankVerdict(d *Diagnosis, v *Verdict, vmNow *float64) {
 			reason += " (it " + f.timing + ")"
 		}
 		reason += ". "
+	case f.code == "fi-server-link" && top.code == "host-hba-one" && strings.HasPrefix(f.out, "counted with"):
+		// one finding: the HBA verdict says the blade-side errors itself (refineHBAOne)
 	case f.out != "":
 		reason = fmt.Sprintf("%s, but %s. ", strings.TrimSuffix(f.title, "."), f.out)
+	case math.Abs(f.share-top.share) < 0.05*math.Max(*vmNow, 0.1):
+		// the same place, so the latency cannot tell them apart
+		reason = fmt.Sprintf("%s too, in the same place (both carry about %s of the VM's %s); this one is named first. ", strings.TrimSuffix(f.title, "."), msText(&top.share), msText(vmNow))
 	default:
 		reason = fmt.Sprintf("%s too, but that explains about %s of the VM's %s; this explains about %s. ", strings.TrimSuffix(f.title, "."), msText(&f.share), msText(vmNow), msText(&top.share))
 	}
@@ -944,4 +960,65 @@ func isArrayWhere(w string) bool {
 		return true
 	}
 	return false
+}
+
+// foldFICRC: "CRC errors at the MDS end" of an FI uplink (fi-port-errors)
+// and "CRC errors" on the port-channel it lands on (fab-crc) are the same
+// counter read twice: counted once, as the FI finding.
+func foldFICRC(d *Diagnosis, rs []*rankedCand) {
+	if d.fi == nil {
+		return
+	}
+	var fi, crc *rankedCand
+	for _, r := range rs {
+		switch {
+		case r.out != "":
+		case r.code == "fi-port-errors":
+			fi = r
+		case r.code == "fab-crc":
+			crc = r
+		}
+	}
+	if fi == nil || crc == nil {
+		return
+	}
+	for _, ks := range d.fi.land {
+		for _, k := range ks {
+			for _, e := range crc.evidence {
+				if strings.HasPrefix(e, k[0]+" "+k[1]+":") {
+					crc.out = fmt.Sprintf("counted with %q, the same errors read at the other end of the link", fi.title)
+					if len(fi.evidence) < 4 && !slices.Contains(fi.evidence, e) {
+						fi.evidence = append(fi.evidence, e)
+					}
+					return
+				}
+			}
+		}
+	}
+}
+
+// effectShares: a side effect's time is its cause's time (aborts that a
+// bad link causes sit in the host part, the link's own counter in none):
+// the cause carries the larger of the two, and the side effect is listed
+// with no share of its own, so an effect never reads bigger than its cause.
+func effectShares(rs []*rankedCand) {
+	by := map[string]*rankedCand{}
+	for _, r := range rs {
+		if r.out == "" {
+			by[r.code] = r
+		}
+	}
+	for _, r := range rs {
+		if r.out != "" || r.role != "side-effect" {
+			continue
+		}
+		if u := by[r.of]; u != nil && r.share > u.share {
+			u.share, u.pct = r.share, r.pct
+		}
+	}
+	for _, r := range rs {
+		if r.out == "" && r.role == "side-effect" {
+			r.share, r.pct = 0, 0
+		}
+	}
 }

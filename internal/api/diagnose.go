@@ -1336,8 +1336,8 @@ func hopWhy(h *DiagHop, lead *DiagItem) string {
 			}
 			if c.State == "bad" || c.State == "warn" {
 				text := it.Name + ": " + strings.TrimLeft(shortLabel(c.Label)+" "+valText(c.Now, c.Unit), " ")
-				if c.Unit == "text" && c.Now == nil && c.Note != "" { // a text check's value is its note ("down"), not "unknown"
-					text = it.Name + ": " + shortLabel(c.Label) + " " + c.Note
+				if c.Unit == "text" { // a text check's value is its note ("MRU", "2 active, 2 dead"), never "unknown"
+					text = it.Name + ": " + shortLabel(c.Label) + " " + textValue(c)
 				}
 				if h.Key == "vm" {
 					text = shortLabel(c.Label) + " " + valText(c.Now, c.Unit)

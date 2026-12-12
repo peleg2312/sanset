@@ -939,6 +939,7 @@ func blinded(d *Diagnosis) *Diagnosis {
 	}
 	v.Culprit, v.When = nil, "" // the culprit and the cause's time name the answer (diagnose_culprit.go)
 	c.Verdict = v
+	c.Layers = blindLayers(c.Layers) // the measured split, without the verdict's place
 	c.Contention = nil
 	// The steps keep every number, but not which one SANset blames: a step
 	// it calls the cause reads as one to check, and its own summary goes.
