@@ -292,6 +292,15 @@ func (s *Server) runInvestigation(ctx context.Context, in *inv.Investigation) {
 		return
 	}
 	note("Waiting for the model gateway")
+	if backgroundBy(in.Request.By) {
+		ctx = withBackground(ctx) // SANset started it: background budget, hours and model
+	} else if in.Request.By != "" {
+		ctx = withAIUser(ctx, in.Request.By)
+	}
+	if why := s.aiAllowed(isBackground(ctx), time.Now()); why != "" {
+		note("No model call: " + why + ". SANset's rules only")
+		return
+	}
 	mctx, mcancel := context.WithTimeout(ctx, invModelTime)
 	defer mcancel()
 	for !asst.acquire() {
@@ -309,7 +318,7 @@ func (s *Server) runInvestigation(ctx context.Context, in *inv.Investigation) {
 	rep, tools, calls, err := s.investigateModel(mctx, asst.Model, in, note)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	in.Model, in.Calls = asst.Model.Name(), calls
+	in.Model, in.Calls = modelNameFor(ctx, asst.Model), calls
 	in.Evidence = append(in.Evidence, tools...)
 	if err != nil {
 		in.ModelErr = shortErr(err)

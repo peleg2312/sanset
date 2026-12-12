@@ -32,6 +32,10 @@ type SavedView struct {
 	Query string // its URL query without "?", "sort=-lat&vc=vc01"
 	By    string
 	Saved time.Time
+	// Watch: SANset counts the list every 15 minutes and keeps what joined
+	// or left (docs/ai-duty.md); Seen is the last count.
+	Watch bool       `json:",omitempty"`
+	Seen  *WatchSeen `json:",omitempty"`
 }
 
 // ViewBook keeps team views in one JSON document shared by every api replica.
@@ -192,7 +196,10 @@ func (s *Server) viewRoutes(mux *http.ServeMux) {
 			writeErr(w, http.StatusUnauthorized, errors.New("sign in to save a team view"))
 			return
 		}
-		var in struct{ Name, Path, Query string }
+		var in struct {
+			Name, Path, Query string
+			Watch             bool
+		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&in); err != nil {
 			writeErr(w, http.StatusBadRequest, errors.New("send {Name, Path, Query}"))
 			return
@@ -201,6 +208,13 @@ func (s *Server) viewRoutes(mux *http.ServeMux) {
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err)
 			return
+		}
+		if in.Watch {
+			if _, _, ok := watchAPI(v); !ok {
+				writeErr(w, http.StatusBadRequest, errWatchable)
+				return
+			}
+			v.Watch = true
 		}
 		v.ID, v.By, v.Saved = newPlanID(), user, time.Now().UTC()
 		// The same name on the same page by the same person replaces it.

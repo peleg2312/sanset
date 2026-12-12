@@ -15,7 +15,7 @@ import { MetricsStorageSection } from "./SettingsMetricsStorage";
 import { TeamStoreSection } from "./SettingsTeam";
 import { BackupsSection } from "./SettingsBackups";
 import { BrainTab, type BrainSetting } from "./SettingsBrain";
-import { AIActivityTab, AI_FEATURES } from "./SettingsAI";
+import { AIActivityTab, AIDutyFields, AI_FEATURES } from "./SettingsAI";
 import { SitesTab, type SiteSetting } from "./SettingsSites";
 import { NetAppTab, type NetAppExclude } from "./SettingsNetApp";
 import "./settings.css";
@@ -41,7 +41,9 @@ type SourceSetting = {
 type OwnerRule = { Match: string; On: string; Owner: string };
 type GoldenRule = { name: string; match: string; fabric?: string };
 type Thresholds = Record<ThKey, number>;
-type AISetting = { base_url: string; model: string; key_header: string; insecure_skip_verify?: boolean; off?: boolean; disabled_features?: string[] | null };
+type AIBackgroundSetting = { off: boolean; model: string; tokens_per_day: number; investigate: string; per_hour: number; hours: string };
+type AISetting = { base_url: string; model: string; key_header: string; insecure_skip_verify?: boolean; off?: boolean; disabled_features?: string[] | null;
+  tokens_per_day?: number; denied_tools?: string[] | null; background?: AIBackgroundSetting | null };
 type Change = { at: string; user: string; what: string };
 type AuthSetting = { ldap_urls: string[]; domain: string; group: string; admin_group: string; groups: string[]; admin_groups: string[]; netbios_domain: string; base_dn: string; start_tls: boolean; ca_file: string; insecure_skip_verify: boolean; allow_plain_ldap: boolean };
 type AuthView = AuthSetting & { on: boolean; can_edit: boolean; why?: string };
@@ -807,6 +809,7 @@ function AITab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v: AIS
         {d.draft.base_url.startsWith("https://") && <Field label="Certificate" group><div className="seg sm">{[false, true].map((v) => <button key={String(v)} type="button" disabled={ro} aria-pressed={!!d.draft.insecure_skip_verify === v} onClick={() => d.setDraft({ ...d.draft, insecure_skip_verify: v })}>{v ? "don't check" : "check"}</button>)}</div>
         </Field>}
       </div>
+      {!d.draft.off && <AIDutyFields draft={d.draft} ro={ro} set={(x) => d.setDraft({ ...d.draft, ...x })} />}
       {/* "AI on" with no gateway calls nothing: say so, so on does not read as "a model answers". */}
       {!d.draft.off && !d.draft.base_url.trim() && <p className="note pad" role="status" style={{ margin: 0, color: "var(--ink)", fontWeight: 600 }}>No gateway set: SANset's own answers are used.</p>}
       <p className="note pad" title="The key and its CA stay in config.yaml and the Secret.">Applies within a minute, no restart. A gateway with no key works; without a CA file in config.yaml an https:// gateway needs "don't check".</p>

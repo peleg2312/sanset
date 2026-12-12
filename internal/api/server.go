@@ -381,6 +381,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/alerts/grafana", s.alertsGrafana)
 	s.memRoutes(mux)
 	s.aiRoutes(mux)
+	s.aiDutyRoutes(mux) // AI on duty: controls, auto investigations, watches (aiduty.go)
 	s.investigationRoutes(mux)
 	s.brainRoutes(mux)
 	s.alertRoutes(mux)

@@ -221,6 +221,11 @@ type AIOverlay struct {
 	// Off: no model call anywhere; Disabled: features that make none.
 	Off      bool     `yaml:"off,omitempty" json:"off"`
 	Disabled []string `yaml:"disabled_features,omitempty" json:"disabled_features"`
+	// AI on duty (docs/ai-duty.md): daily cap, what the model may look at,
+	// and the background AI.
+	TokensPerDay int           `yaml:"tokens_per_day,omitempty" json:"tokens_per_day"`
+	DeniedTools  []string      `yaml:"denied_tools,omitempty" json:"denied_tools"`
+	Background   *AIBackground `yaml:"background,omitempty" json:"background,omitempty"`
 }
 
 // AuthOverlay is the part of api.auth the UI may change. The session key
@@ -417,6 +422,10 @@ func (o *Overlay) Apply(base *Config) *Config {
 		c.API.AI.BaseURL, c.API.AI.Model, c.API.AI.KeyHeader = o.AI.BaseURL, o.AI.Model, o.AI.KeyHeader
 		c.API.AI.InsecureSkipVerify = o.AI.Insecure
 		c.API.AI.Off, c.API.AI.DisabledFeatures = o.AI.Off, append([]string(nil), o.AI.Disabled...)
+		c.API.AI.TokensPerDay, c.API.AI.DeniedTools = o.AI.TokensPerDay, append([]string(nil), o.AI.DeniedTools...)
+		if o.AI.Background != nil {
+			c.API.AI.Background = *o.AI.Background
+		}
 	}
 	if a := o.Auth; a != nil {
 		c.API.Auth.LDAPURLs = append([]string(nil), a.LDAPURLs...)

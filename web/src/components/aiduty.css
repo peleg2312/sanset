@@ -1,0 +1,10 @@
+.aid .hm-rows + .hm-rows { border-top: 1px solid var(--line-2); }
+.aid .aid-eye { color: var(--fabric-a, #4b3a9c); font-size: 12px; }
+.aid .aid-what { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.aid li.aid-chg .aid-what { color: var(--warning, #8a5a00); font-weight: 600; }
+.aid .aid-foot { margin: 0; }
+.set-aid { display: grid; gap: 10px; padding: 0 16px 12px; }
+.set-aid h3 { margin: 8px 0 0; font-size: 14px; }
+.set-aid .set-aid-use { display: flex; flex-wrap: wrap; gap: 14px; }
+.set-aid meter { width: 140px; vertical-align: middle; }
+.tv .tv-watch { font-size: 12px; }

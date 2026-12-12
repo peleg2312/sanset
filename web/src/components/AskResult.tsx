@@ -1,3 +1,4 @@
+import { WatchButton } from "./AIDuty";
 import "uplot/dist/uPlot.min.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -50,6 +51,7 @@ export function AskTableView({ t }: { t: AskTable }) {
       <span className="note"><b>{num(t.Total)}</b> · {t.Title}</span>
       <span className="ask-tbl-tools">
         <PinButton t={t} />
+        <WatchButton title={t.Title} open={t.Open} />
         <Link className="btn xs" to={t.Open}>Open as list</Link>
       </span>
     </div>

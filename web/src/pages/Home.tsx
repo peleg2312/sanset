@@ -20,6 +20,7 @@ import { issueProblems, useOpenProblems } from "../components/openProblems";
 import "./incidents.css";
 import { PeerOutliers } from "../components/Analysis";
 import { loadPins, PinnedRow, savePins } from "../components/pins";
+import { AIOnDuty } from "../components/AIDuty";
 import { has, nothing, storage } from "../components/present";
 import { noLatency } from "../sitetext";
 import { arraysNotInText, capacityUnread, layerTone } from "../coldstart";
@@ -699,7 +700,7 @@ export function Home() {
   const notes = e && causes.length > 0 && <TeamNotes title="Team notes on today's problems" q={notesQuery(
     [...causes].sort((a, b) => Number(causeSev(b, e) === "crit") - Number(causeSev(a, e) === "crit")).slice(0, 2)
       .flatMap((c) => [...causeName(c), c.Group, c.Array, c.Host, causeWords[c.Kind]]), 300)} />;
-  const lists = <MyLists pr={pr} />;
+  const lists = <><AIOnDuty /><MyLists pr={pr} /></>;
 
   // Verdict, then one card per layer (the summary, visible without scrolling), then what needs you beside a rail of
   // short lists (the rail sets the row's height), then changes and arrays, then the slower reads.

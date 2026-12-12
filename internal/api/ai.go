@@ -116,6 +116,19 @@ func (s *Server) applyAI(a config.AI) {
 		s.AI = nil
 		return
 	}
+	// AI on duty (aiduty.go): every call goes through the governor; the
+	// background model is a second client on the same gateway.
+	var bg ModelClient
+	if m := a.Background.Model; m != "" && m != a.Model {
+		b := a
+		b.Model = m
+		if x, err := s.NewAI(b); err == nil && x != nil {
+			bg = x.Model
+		} else {
+			slog.Error("background AI model not used; background calls use the main model", "model", m, "err", err)
+		}
+	}
+	asst.Model = s.governed(asst.Model, bg)
 	s.AI = asst
 	slog.Info("assistant uses the model gateway", "url", a.BaseURL, "model", asst.Model.Name(), "key", a.KeyFile != "")
 }

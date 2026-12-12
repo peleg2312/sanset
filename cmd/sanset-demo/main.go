@@ -80,7 +80,7 @@ func main() {
 	{
 		var vs []map[string]any
 		for _, v := range e.SampleViews() {
-			vs = append(vs, map[string]any{"ID": v.ID, "Name": v.Name, "Path": v.Path, "Query": v.Query, "By": v.By, "Saved": now})
+			vs = append(vs, map[string]any{"ID": v.ID, "Name": v.Name, "Path": v.Path, "Query": v.Query, "By": v.By, "Saved": now, "Watch": v.Watch})
 		}
 		b, _ := json.Marshal(map[string]any{"views": vs})
 		if err := os.WriteFile(filepath.Join(*out, "views.json"), b, 0o644); err != nil {
