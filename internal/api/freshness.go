@@ -92,6 +92,11 @@ type SourceAge struct {
 	// of its vCenter adapters stopped collecting (password, certificate,
 	// remote collector down).
 	LateVCs map[string]float64 `json:",omitempty"`
+	// ByVCenter (Aria): vCenters this Aria reports whose VM numbers come
+	// from a vcenter source now (it delivered within vcFeedTTL, so the
+	// collector drops Aria's samples of their VMs: collector/vcenter.go
+	// vcCover). They are not in Covers: a late Aria says nothing about them.
+	ByVCenter []string `json:",omitempty"`
 	// StaleVCs (kuparashit, not stale itself): vCenters whose export file
 	// stopped changing while others did (kuparashit stopped reading them).
 	StaleVCs []string `json:",omitempty"`
@@ -107,6 +112,10 @@ type freshnessResp struct {
 	// Aria: vCenter -> the Aria source that reports its VMs (from
 	// sanset_aria_vcenter_vms); empty when not known (older collector).
 	Aria map[string]string
+	// VCenter: vCenter -> the vcenter source that feeds its VM numbers now
+	// (delivered within vcFeedTTL). Such a vCenter is not in Aria: Aria's
+	// samples of its VMs are not stored while vCenter delivers.
+	VCenter map[string]string `json:",omitempty"`
 	// Streams: PowerMax arrays whose performance numbers come from their own
 	// telemetry stream, fresh (array -> seconds since its last push). Each
 	// array is judged by its own newest sample: an array that streams is
@@ -159,6 +168,9 @@ func (f *freshnessResp) atSite(site string, names map[string]string) *freshnessR
 	}
 	out := *f
 	out.Arrays, out.PowerFlex, out.Aria = cut(f.Arrays), cut(f.PowerFlex), cut(f.Aria)
+	if f.VCenter != nil {
+		out.VCenter = cut(f.VCenter)
+	}
 	out.Sources, out.StaleCount = nil, 0
 	for _, a := range f.Sources {
 		if len(a.Covers) == 0 && !here(a.Name) {
@@ -226,6 +238,7 @@ func (s *Server) loadFreshness() (*freshnessResp, error) {
 		}
 		f := buildFreshness(src, objs, s.sourceInterval, time.Now())
 		f.setStreams(s.streamAges())
+		f.setVCenter(s.vcenterVCenters(), time.Now())
 		by, newest := s.ariaVCenters()
 		f.setAria(by, newest, time.Now())
 		f.setKupStale(s.kupStaleVCs())
@@ -265,6 +278,91 @@ func (s *Server) ariaVCenters() (map[string][]string, map[string]float64) {
 		}
 	}
 	return out, newest
+}
+
+// vcFeedTTL is how recently a vcenter source must have delivered for its
+// VMs' numbers to be its own and not Aria's: the collector's vcCoverTTL
+// (internal/collector/vcenter.go). After that Aria's samples are stored again.
+const vcFeedTTL = 15 * time.Minute
+
+// vcenterVCenters is which vCenter (topology name) each vcenter source
+// reads (vcenter source -> vCenters), from sanset_vcenter_vms. nil when
+// unknown: setVCenter then takes the source's own name.
+func (s *Server) vcenterVCenters() map[string][]string {
+	if s.Metrics == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	key := func(l map[string]string) string { return l["instance"] + "\x00" + l["vc"] }
+	m, err := s.instant(ctx, "max by (instance, vc) (last_over_time(sanset_vcenter_vms[1d]))", key)
+	if err != nil || len(m) == 0 {
+		return nil
+	}
+	out := map[string][]string{}
+	for k := range m {
+		src, vc, _ := strings.Cut(k, "\x00")
+		if vc != "" {
+			out[src] = append(out[src], vc)
+		}
+	}
+	return out
+}
+
+// vcShort is a vCenter name as the collector's vcCover matches it: lower
+// case, without the domain (Aria and vCenter may differ there).
+func vcShort(vc string) string {
+	vc, _, _ = strings.Cut(strings.ToLower(vc), ".")
+	return vc
+}
+
+// setVCenter fills VCenter: the vCenters whose VM numbers a vcenter source
+// delivered within vcFeedTTL (by: vcenter source -> its vCenters; a source
+// missing from by reads the vCenter named like it). Call before setAria.
+func (f *freshnessResp) setVCenter(by map[string][]string, now time.Time) {
+	f.VCenter = nil
+	for _, a := range f.Sources {
+		if a.Type != config.TypeVCenter || a.LastSuccess == nil {
+			continue
+		}
+		last := time.Unix(*a.LastSuccess, 0)
+		if a.AgeSeconds != nil { // a partial cycle stored most VMs: its numbers are that new
+			last = now.Add(-time.Duration(*a.AgeSeconds * float64(time.Second)))
+			if t := time.Unix(*a.LastSuccess, 0); t.After(last) {
+				last = t
+			}
+		}
+		if now.Sub(last) > vcFeedTTL {
+			continue // Aria's numbers are stored again
+		}
+		vcs := by[a.Name]
+		if len(vcs) == 0 {
+			vcs = []string{a.Name}
+		}
+		for _, vc := range vcs {
+			if f.VCenter == nil {
+				f.VCenter = map[string]string{}
+			}
+			f.VCenter[vc] = a.Name
+		}
+	}
+}
+
+// fedByVCenter reports whether vc's VM numbers come from a vcenter source now.
+func (f *freshnessResp) fedByVCenter(vc string) bool {
+	if len(f.VCenter) == 0 {
+		return false
+	}
+	if _, ok := f.VCenter[vc]; ok {
+		return true
+	}
+	sh := vcShort(vc)
+	for k := range f.VCenter {
+		if vcShort(k) == sh {
+			return true
+		}
+	}
+	return false
 }
 
 // kupStaleVCs: kuparashit source -> vCenters whose export stopped changing
@@ -324,6 +422,9 @@ func (f *freshnessResp) setAria(by map[string][]string, newest map[string]float6
 			continue // not a configured source (any more)
 		}
 		for _, vc := range by[src] {
+			if f.fedByVCenter(vc) {
+				continue // vCenter's own numbers, not Aria's (collector vcCover)
+			}
 			have, ok := f.Aria[vc]
 			if !ok || stale[have] && !stale[src] ||
 				stale[have] == stale[src] && newest[src+"\x00"+vc] > newest[have+"\x00"+vc] {
@@ -336,13 +437,20 @@ func (f *freshnessResp) setAria(by map[string][]string, newest map[string]float6
 		if a.Type != config.TypeAria {
 			continue
 		}
-		a.Covers = nil
+		a.Covers, a.ByVCenter = nil, nil
 		for vc, src := range f.Aria {
 			if src == a.Name {
 				a.Covers = append(a.Covers, vc)
 			}
 		}
 		sort.Strings(a.Covers)
+		for _, vc := range by[a.Name] {
+			if f.fedByVCenter(vc) {
+				a.ByVCenter = append(a.ByVCenter, vc)
+			}
+		}
+		sort.Strings(a.ByVCenter)
+		a.ByVCenter = slices.Compact(a.ByVCenter)
 		if a.Stale && a.AgeSeconds != nil {
 			a.Note = staleLine(*a, a.Covers)
 		}
@@ -451,6 +559,13 @@ func buildFreshness(src *sourcesResp, objs *topology.SourceObjects, interval fun
 			a.Label = st.Type
 		}
 		iv := interval(st.Name)
+		// The row's own interval wins: a job that is not a configured source
+		// (Harvest's NetApp clusters, read hourly; the Harvest exporter)
+		// got the 5-minute default from interval() and was marked stale
+		// after 15 minutes although its data was fresh.
+		if d, err := time.ParseDuration(st.Interval); err == nil && d > 0 {
+			iv = d
+		}
 		if st.Interval == "on change" {
 			iv = 0
 		}
@@ -522,6 +637,9 @@ func staleLine(a SourceAge, objs []string) string {
 		subj = "VM latency and IOPS"
 		if list != "" {
 			subj += " in " + list
+		} else if len(a.ByVCenter) > 0 { // every vCenter it reports is fed by a vcenter source
+			return fmt.Sprintf("Aria %s numbers are %s old; no VM numbers depend on it now: vCenter feeds %s", a.Name,
+				ageText(*a.AgeSeconds), strings.Join(a.ByVCenter, ", "))
 		}
 	case config.TypeOCP:
 		subj = "OpenShift " + a.Name

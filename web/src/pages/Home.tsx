@@ -61,7 +61,8 @@ function Treemap({ e }: { e: Estate }) {
   // Off normal only when the worst group is past the slow line too (latState, as everywhere else): "×5 normal" on a
   // 1.2 ms group is noise, and 20 of 25 arrays carried it (review O11). Otherwise the tile is just its IOPS.
   const drift = (a: ArrayHealth) => a.SlowGroups > 0 || worstOverSlow(a, e.SlowMs, e.SlowRatio);
-  const off = arrays.filter(drift);
+  // An array without numbers (a missing metric field, a broken array) gets a tile too: never folded into "all normal".
+  const off = arrays.filter((a) => drift(a) || a.NoNumbers);
   const target = Math.max(off.length, 6);
   const big = arrays.filter((a) => !off.includes(a)).slice(0, Math.max(0, target - off.length));
   const shown = [...off, ...big].sort((a, b) => b.IOPS - a.IOPS);
@@ -74,6 +75,16 @@ function Treemap({ e }: { e: Estate }) {
         {shown.map((a) => {
           // Red for a saturated front end (the array is the cause); amber for slow groups of their own or drift.
           const st = a.Cause === "director" ? "crit" : drift(a) ? "warn" : "";
+          if (a.NoNumbers) {
+            return (
+              <Link key={a.Array} className="hm-arr old" to={objectHref("array", { name: a.Array, platform: "powermax" })}
+                title={`PowerMax ${a.Array}: no storage group latency now (its Unisphere does not send it, or the array answers nothing). Sources says why.`}>
+                <span className="hm-arr-t"><b>{arrayLabel(a.Array)}</b></span>
+                <span className="hm-arr-s"><span>no numbers</span><span className="hm-arr-io">{a.IOPS ? `${kilo(a.IOPS)} IOPS` : ""}</span></span>
+                <i className="hm-arr-bar" aria-hidden="true"><i style={{ width: `${Math.max(2, (a.IOPS / max) * 100)}%` }} /></i>
+              </Link>
+            );
+          }
           const o = old(a.Array);
           return (
             // The tile names the array: it opens the array (a saturated front end on its Front end tab; an off-normal one on its worst group).

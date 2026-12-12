@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1042,8 +1043,13 @@ func (d *differ) problems(l *changeLog) {
 		}
 		for _, kind := range sortedKeys(by) {
 			rows := by[kind]
+			// SANset's own knowledge (a switch unread): in the history, on no path.
+			knowledge := slices.Contains(KnowledgeProblems, kind)
 			if len(rows) > 8 {
 				detail, refs := problemGroup(kind, act, rows)
+				if knowledge {
+					refs = nil
+				}
 				l.add(ChangeProblem, act, issueLabel(kind), detail, refs...)
 				continue
 			}
@@ -1052,11 +1058,20 @@ func (d *differ) problems(l *changeLog) {
 				if r[1] != "" {
 					obj += " in " + r[1]
 				}
-				l.add(ChangeProblem, act, r[2], fmt.Sprintf("%s (%s): %s", issueLabel(kind), obj, r[3]), issueRef(r[0], r[1], r[2]))
+				ref := issueRef(r[0], r[1], r[2])
+				if knowledge {
+					ref = ""
+				}
+				l.add(ChangeProblem, act, r[2], fmt.Sprintf("%s (%s): %s", issueLabel(kind), obj, r[3]), ref)
 			}
 		}
 	}
 }
+
+// KnowledgeProblems are problem kinds about what SANset could read, not
+// about the estate: they appear and clear with a source (a switch read at
+// startup), so they are never a change on an object's path.
+var KnowledgeProblems = []string{"hba_login_unknown"}
 
 // Problem kinds that the switches decide (logins, zones), and the ones the
 // LUN lists of every vCenter decide (vc is "" on those).
@@ -1147,6 +1162,7 @@ var issueLabels = map[string]string{
 	"zone_member_unresolved": "Zone member without a pWWN", "powerflex_volume_unmapped": "PowerFlex volume mapped to no SDC",
 	"powerflex_unmapped_in_use": "PowerFlex volume ESXi uses, mapped to no SDC",
 	"pv_unbound":                "Released PV still holding a LUN", "single_fabric": "VM on one fabric only",
+	"hba_login_unknown": "HBA login not known (switch unread)",
 }
 
 func issueLabel(kind string) string {

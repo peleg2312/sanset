@@ -43,10 +43,12 @@ export function staleLines(f: Freshness | undefined, sc: StaleScope): StaleLine[
     }
     if (s.Type === "mds" && sc.switches && !sc.switches.includes(s.Name)) continue;
     // An Aria whose vCenters are known: only pages with VMs of those vCenters.
-    if (s.Type === "aria" && sc.vcs && objs.length) {
+    // An Aria whose every vCenter is fed by a vcenter source now: no VM's numbers come from it.
+    if (s.Type === "aria" && sc.vcs && (objs.length || s.ByVCenter?.length)) {
       objs = [...new Set(sc.vcs)].filter((v) => f.Aria?.[v] === s.Name).sort();
       if (!objs.length) continue;
     }
+    if (s.Type === "aria" && !objs.length && s.ByVCenter?.length) continue;
     out.push({ key: `${s.Type}/${s.Name}`, type: s.Type, age: s.AgeSeconds ?? null, ...staleSourceLine(s, objs, arrayLabel, srcName, hhmm) });
   }
   out.push(...lateVCLines(f, sc.types, sc.vcs));

@@ -110,7 +110,7 @@ func (s *Server) vmConfigChanges(ctx context.Context, t *topology.Snapshot, vm *
 	}
 	// Inventory changes on its path (zones, paths, mappings).
 	if refs, err := t.RelatedRefs(ctx, "vm", vm.VC+"/"+vm.Name); err == nil && len(refs) > 0 {
-		if p, err := t.Changes(ctx, topology.ChangeQuery{Refs: refs, From: start.UTC().Format(time.RFC3339)}, topology.Page{Limit: 10}); err == nil {
+		if p, err := t.Changes(ctx, topology.ChangeQuery{Refs: refs, From: start.UTC().Format(time.RFC3339), PathOnly: true}, topology.Page{Limit: 10}); err == nil {
 			for _, r := range p.Rows {
 				at, _ := time.Parse(time.RFC3339, r.At)
 				out = append(out, LoadChange{Kind: "config", What: strings.TrimSpace(r.Kind + " " + r.Action), Object: r.Object, After: r.Detail, Since: at.Unix()})

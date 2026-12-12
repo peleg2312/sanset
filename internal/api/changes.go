@@ -42,6 +42,7 @@ func (s *Server) changes(w http.ResponseWriter, r *http.Request, t *topology.Sna
 			return nil, err
 		}
 		cq.Refs = append(cq.Refs, refs...)
+		cq.PathOnly = true // what changed on its path, not what SANset learned
 	}
 	p := page(r)
 	return t.Changes(r.Context(), cq, p)

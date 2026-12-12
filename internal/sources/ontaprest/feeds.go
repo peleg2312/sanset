@@ -24,6 +24,9 @@ const (
 	KindsFull    = "inventory,paths,perf,events"
 	KindsNoEvent = "inventory,paths,perf"
 	KindsConsole = "inventory"
+	// Before the first rates (the first cycle only sets the counter base).
+	KindsNoPerf      = "inventory,paths,events"
+	KindsNoPerfEvent = "inventory,paths"
 )
 
 // directSeen: clusters a direct source read well, and when. A cluster read
