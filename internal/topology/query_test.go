@@ -120,3 +120,34 @@ func TestSummary(t *testing.T) {
 		t.Fatalf("%v %+v", err, sm)
 	}
 }
+
+// Names repeat across vCenters: every sort must end in a total order so that
+// paging one row at a time lists each VM and host exactly once, vCenter order.
+func TestListVMsHostsPagingTies(t *testing.T) {
+	s, _ := buildFixture(t)
+	ctx := context.Background()
+	for _, sort := range []string{"", "name", "-name", "host", "cluster", "datastore", "rdms", "fabrics", "site"} {
+		seen := map[string]bool{}
+		_, total, _ := s.ListVMs(ctx, VMFilter{}, Page{Limit: 1, Sort: sort})
+		for off := 0; off < total; off++ {
+			rows, _, err := s.ListVMs(ctx, VMFilter{}, Page{Limit: 1, Offset: off, Sort: sort})
+			if err != nil || len(rows) != 1 {
+				t.Fatalf("vms sort %q off %d: %v %v", sort, off, rows, err)
+			}
+			k := rows[0].VC + "/" + rows[0].Name
+			if seen[k] {
+				t.Errorf("vms sort %q: %s twice", sort, k)
+			}
+			seen[k] = true
+		}
+		if len(seen) != total {
+			t.Errorf("vms sort %q: %d distinct of %d", sort, len(seen), total)
+		}
+	}
+	all, _, _ := s.ListVMs(ctx, VMFilter{}, Page{Limit: 500})
+	for i := 1; i < len(all); i++ {
+		if all[i-1].Name == all[i].Name && all[i-1].VC > all[i].VC {
+			t.Errorf("same name %s: vCenter %s before %s", all[i].Name, all[i-1].VC, all[i].VC)
+		}
+	}
+}

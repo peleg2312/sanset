@@ -166,8 +166,20 @@ func (s *Sheet) row(vals []any, style int) error {
 			num = strconv.FormatInt(x, 10)
 		case int32:
 			num = strconv.FormatInt(int64(x), 10)
+		case int8:
+			num = strconv.FormatInt(int64(x), 10)
+		case int16:
+			num = strconv.FormatInt(int64(x), 10)
 		case uint64:
 			num = strconv.FormatUint(x, 10)
+		case uint:
+			num = strconv.FormatUint(uint64(x), 10)
+		case uint32:
+			num = strconv.FormatUint(uint64(x), 10)
+		case uint16:
+			num = strconv.FormatUint(uint64(x), 10)
+		case uint8:
+			num = strconv.FormatUint(uint64(x), 10)
 		case bool:
 			isNum = false
 			b = append(b, `<c r="`...)
