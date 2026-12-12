@@ -89,6 +89,11 @@ var warmPhases = [][]string{
 		// Measured by the speed check over every route (speed_test.go): first answers of 1-4 s at full scale.
 		"/api/rollouts",     // every page's rollout banner (RolloutAlert): versions, changes and fault events
 		"/api/fingerprints", // Workload changes: the collector's report (one fetch serves every filter and page)
+		// QoS: the limits in place, and the tier plan (30 days of daily numbers for
+		// every VM, ~10 s first load, kept until the next day). The settings people
+		// used lately (their time zone, their tiers) are warmed after the phases.
+		"/api/qos?limit=2000",
+		"/api/qos/plan/points?days=30&headroom=1.5&tiers=4",
 	},
 	{"/api/estate"}, // reads the slow VMs, congestion, optics, replication
 	{ // read the estate and the phase-one answers
@@ -233,6 +238,12 @@ func (s *Server) warmOnce(ctx context.Context) {
 			return
 		}
 	}
+	for _, p := range s.qosRecent.list() { // the QoS plan settings asked for lately
+		if ctx.Err() != nil {
+			return
+		}
+		s.warmPath(ctx, h, p)
+	}
 	s.warmIndexes(ctx)
 	s.warmed.Store(true)
 	slog.Info("warm pass", "paths", len(warmPaths), "parallel", n, "took", time.Since(t0).Round(time.Millisecond).String(),
@@ -243,7 +254,7 @@ func (s *Server) warmOnce(ctx context.Context) {
 func (s *Server) warmPath(ctx context.Context, h http.Handler, p string) time.Duration {
 	t0 := time.Now()
 	mark := refreshes.mark()
-	r := httptest.NewRequestWithContext(ctx, http.MethodGet, p, nil)
+	r := httptest.NewRequestWithContext(context.WithValue(ctx, warmKey{}, true), http.MethodGet, p, nil)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	if w.Code >= 500 && w.Code != http.StatusServiceUnavailable {

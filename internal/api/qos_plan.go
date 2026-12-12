@@ -24,8 +24,10 @@ import (
 	"context"
 	"encoding/csv"
 	"fmt"
+	"github.com/peleg2312/sanset/internal/jsyield"
 	"math"
 	"net/http"
+	"net/url"
 	"slices"
 	"sort"
 	"strconv"
@@ -55,8 +57,6 @@ type planBase struct {
 	end  time.Time
 	errs []string
 }
-
-var planCache cache[*planBase]
 
 const planMaxDays = 30
 
@@ -113,6 +113,7 @@ type QoSPlanVM struct {
 	LatUsual          float64    `json:",omitempty"` // the VM's 95th percentile latency
 	Coverage          float64    // share of the window with data
 	Events            []QoSEvent `json:"-"` // for exceptions.csv
+	OverAt            float64    `json:"-"` // busiest one-off day since the level change (not a routine run): over the limit = Over
 }
 
 // QoSEvent is one exception day (the script's _exceptions.csv rows).
@@ -186,6 +187,10 @@ type QoSPoints struct {
 	Max      []float64 // busiest sample in the window
 	Typical  []float64
 	Flags    []int // 1 idle, 2 needs a look, 4 routine job over the limit, 8 vCenter limit too low
+	// Over is each VM's busiest one-off day since its level changed (routine
+	// runs left out): over a tier limit exactly when the tier cards count it
+	// as "went over", for any limits the editor's lines are dragged to.
+	Over []float64
 }
 
 func (s *Server) qosPlanPoints(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
@@ -212,10 +217,12 @@ func (s *Server) qosPlanPoints(w http.ResponseWriter, r *http.Request, t *topolo
 	}
 	n := len(resp.VMs)
 	o.Name, o.VC, o.Cluster = make([]string, n), make([]int, n), make([]int, n)
-	o.Need, o.Max, o.Typical, o.Flags = make([]float64, n), make([]float64, n), make([]float64, n), make([]int, n)
+	o.Need, o.Max, o.Typical, o.Flags, o.Over = make([]float64, n), make([]float64, n), make([]float64, n), make([]int, n), make([]float64, n)
 	for i, v := range resp.VMs {
 		o.Name[i], o.VC[i], o.Cluster[i] = v.Name, idx(vcI, &o.VCs, v.VC), idx(clI, &o.Clusters, v.VC+"/"+v.Cluster)
-		o.Need[i], o.Max[i], o.Typical[i] = math.Round(v.Need), math.Round(v.Max), math.Round(v.Typical)
+		// Need and Over rounded up: against whole-number limits they then fall
+		// on the same side of each line as the exact numbers the tier cards use.
+		o.Need[i], o.Max[i], o.Typical[i], o.Over[i] = math.Ceil(v.Need), math.Round(v.Max), math.Round(v.Typical), math.Ceil(v.OverAt)
 		f := 0
 		if v.Idle {
 			f |= 1
@@ -280,20 +287,6 @@ func (s *Server) qosPlanAll(w http.ResponseWriter, r *http.Request, t *topology.
 	if err != nil {
 		return nil, err
 	}
-	base, err := planCache.getTTL(fmt.Sprintf("%p/%p", s, t), 30*time.Minute, func() (*planBase, error) {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 60*time.Second)
-		defer cancel()
-		return s.loadPlanBase(ctx, t), nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	// The limits in place (vCenter disks, arrays) from the QoS list.
-	all, _ := qosCache.getTTL(fmt.Sprintf("%p/%p", s, t), 5*time.Minute, func() (*qosAll, error) {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 45*time.Second)
-		defer cancel()
-		return s.loadQoS(ctx, t), nil
-	})
 	q := r.URL.Query()
 	cfg := planCfg{
 		tiers:    int(fparam(q.Get("tiers"), 4, 1, 8)),
@@ -310,15 +303,29 @@ func (s *Server) qosPlanAll(w http.ResponseWriter, r *http.Request, t *topology.
 			cfg.limits = append(cfg.limits, f)
 		}
 	}
-	var vcSite map[string]string
-	if site != "" {
-		vcSite = t.SiteMap(r.Context(), topology.SiteVCenter)
+	sc := planScope{vc: q.Get("vc"), cluster: q.Get("cluster"), system: q.Get("system"), site: site}
+	if !warming(r.Context()) {
+		s.qosRecent.note(planWarmURL(q, site))
 	}
-	sc := planScope{vc: q.Get("vc"), cluster: q.Get("cluster"), system: q.Get("system"), site: site, vcSite: vcSite}
 	// The analysis of 36k VMs takes about a second: keep each answer (per
-	// settings and scope) for 5 minutes. Paging, sorting and search cut a copy.
-	key := fmt.Sprintf("%p/%p/%p/%p/%+v/%s|%s|%s|%s", s, t, base, all, cfg, sc.vc, sc.cluster, sc.system, sc.site)
-	resp, err := planAnswerCache.getTTL(key, 5*time.Minute, func() (*QoSPlanResp, error) {
+	// settings and scope), refreshed in the background every 5 minutes, so
+	// only the first ask of new settings waits. Paging, sorting and search cut a copy.
+	key := fmt.Sprintf("%+v/%s|%s|%s|%s", cfg, sc.vc, sc.cluster, sc.system, sc.site)
+	s.planAns.setMax(32)
+	resp, err := s.planAns.getTTL(key, 5*time.Minute, func() (*QoSPlanResp, error) {
+		base, err := s.planBaseNow()
+		if err != nil {
+			return nil, err
+		}
+		all, _ := s.qosLimits() // the limits in place (vCenter disks, arrays)
+		if sc.site != "" {
+			ref, err := s.Snaps.Acquire()
+			if err != nil {
+				return nil, err
+			}
+			sc.vcSite = ref.Snap.SiteMap(context.Background(), topology.SiteVCenter)
+			ref.Release()
+		}
 		return planAnswer(base, all, cfg, sc), nil
 	})
 	if err != nil {
@@ -328,12 +335,56 @@ func (s *Server) qosPlanAll(w http.ResponseWriter, r *http.Request, t *topology.
 	return &cp, nil
 }
 
-// planAnswerCache holds whole plan answers; callers copy before cutting.
-var planAnswerCache = func() *cache[*QoSPlanResp] {
-	c := &cache[*QoSPlanResp]{}
-	c.setMax(32)
-	return c
-}()
+// planBaseNow is the 30 days of daily VM numbers. They change only when a
+// day ends, so the load (about 10 s at full scale, 16 range reads over every
+// VM) runs once a day, and again only if it came back empty.
+func (s *Server) planBaseNow() (*planBase, error) {
+	s.planC.setThin(func(b *planBase) bool { return b == nil || len(b.vms) == 0 })
+	return s.planC.getTTL("all", planBaseTTL(time.Now()), func() (*planBase, error) {
+		ref, err := s.Snaps.Acquire()
+		if err != nil {
+			return nil, err
+		}
+		defer ref.Release()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		return s.loadPlanBase(ctx, ref.Snap), nil
+	})
+}
+
+// planDayLag: the day just ended counts once its last samples are in
+// (Aria lands 30 s after each 5 minutes, Unisphere 60 s, refills later).
+const planDayLag = 15 * time.Minute
+
+// planBaseTTL is how long a loaded base stays fresh at now: an answer loaded
+// since the last day closed (UTC midnight + planDayLag) is fresh, an older one
+// is reloaded in the background (and served meanwhile).
+func planBaseTTL(now time.Time) time.Duration {
+	ready := now.UTC().Truncate(24 * time.Hour).Add(planDayLag)
+	if now.Before(ready) {
+		ready = ready.Add(-24 * time.Hour)
+	}
+	return max(now.Sub(ready), 5*time.Minute)
+}
+
+// planWarmParams are the query keys that change a plan answer (not the list
+// cut: look, tier, q, sort, paging).
+var planWarmParams = []string{"vc", "cluster", "system", "tiers", "headroom", "fill", "days", "io", "tier1", "limits", "tzo", "weekend"}
+
+// planWarmURL is the points URL for the answer q asks for: warming it keeps
+// that answer ready (the plan list and the CSVs cut the same answer).
+func planWarmURL(q url.Values, site string) string {
+	w := url.Values{}
+	for _, k := range planWarmParams {
+		if v := q.Get(k); v != "" {
+			w.Set(k, v)
+		}
+	}
+	if site != "" {
+		w.Set("site", site)
+	}
+	return "/api/qos/plan/points?" + w.Encode()
+}
 
 type planCfg struct {
 	tiers          int
@@ -677,17 +728,34 @@ func findShift(vals []float64) (k int, before, after float64, ok bool) {
 	if len(idx) < 2+minDays {
 		return 0, 0, 0, false
 	}
+	// Both medians lie between the lowest and the highest day: when those are
+	// less than x apart, or all under the floor, no split can pass (most VMs;
+	// this runs for every VM on each new setting).
+	lo, hi := math.Inf(1), 0.0
+	for _, i := range idx {
+		lo, hi = math.Min(lo, vals[i]), math.Max(hi, vals[i])
+	}
+	if hi < 50 || math.Max(hi, 1) < x*math.Max(lo, 1) {
+		return 0, 0, 0, false
+	}
 	half := 1 + (x-1)/2
 	best := -1.0
+	bv, av, tmp := make([]float64, 0, len(idx)), make([]float64, 0, len(idx)), make([]float64, len(idx))
+	med := func(v []float64) float64 {
+		s := tmp[:len(v)]
+		copy(s, v)
+		sort.Float64s(s)
+		return pctlF(s, 50)
+	}
 	for j := 2; j <= len(idx)-minDays; j++ {
-		bv, av := []float64{}, []float64{}
+		bv, av = bv[:0], av[:0]
 		for _, i := range idx[:j] {
 			bv = append(bv, vals[i])
 		}
 		for _, i := range idx[j:] {
 			av = append(av, vals[i])
 		}
-		b, a := math.Max(medianF(bv), 1), math.Max(medianF(av), 1)
+		b, a := math.Max(med(bv), 1), math.Max(med(av), 1)
 		if math.Max(a, b) < 50 { // script: min_iops / 2
 			continue
 		}
@@ -1112,6 +1180,9 @@ func planAnswer(b *planBase, all *qosAll, cfg planCfg, sc planScope) *QoSPlanRes
 	fv, fc, fs := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	var res []planResult
 	for i := range b.vms {
+		if i%512 == 511 {
+			jsyield.Maybe() // the browser demo's one thread: let other pages' answers out
+		}
 		v := &b.vms[i]
 		if sc.site != "" && sc.vcSite[v.VC] != sc.site {
 			continue
@@ -1179,6 +1250,11 @@ func planAnswer(b *planBase, all *qosAll, cfg planCfg, sc planScope) *QoSPlanRes
 		// job's run goes to the owner list; the rest are one-off.
 		var oneoff []float64
 		isOne := map[int]bool{}
+		for i := r.from; i < len(r.maxs); i++ {
+			if !math.IsNaN(r.maxs[i]) && !r.runs[i] {
+				row.OverAt = math.Max(row.OverAt, r.maxs[i])
+			}
+		}
 		for i := r.from; i < len(r.maxs); i++ {
 			if lim <= 0 || math.IsNaN(r.maxs[i]) || r.maxs[i] <= lim {
 				continue

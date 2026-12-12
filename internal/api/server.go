@@ -135,6 +135,12 @@ type Server struct {
 	fpCache       cache[*fingerprint.Report]
 	fpDetailCache cache[*fingerprint.Detail]
 	decayCache    cache[*DecayReport] // slow decay report, hourly (decay.go)
+	// QoS (qos.go, qos_plan.go): kept per server, not per snapshot, so a
+	// topology swap never throws away the 30-day plan.
+	qosC      cache[*qosAll]      // limits in place, 5 minutes
+	planC     cache[*planBase]    // 30 days of daily VM numbers, until the next day is in
+	planAns   cache[*QoSPlanResp] // whole plan answers per settings and scope
+	qosRecent recentURLs          // plan settings people used lately: warmed with the rest
 
 	// Interop is the interop (HCL) pack and imports (interop.go). nil: built
 	// from config.yaml's api.interop, or the demo's sample.
