@@ -7,10 +7,10 @@ package demo
 import (
 	"encoding/json"
 	"fmt"
-	"hash/fnv"
 	"maps"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -274,10 +274,37 @@ var workloads = []workload{
 // volumes over IP by the ESXi SDC.
 var platformOf = map[string]string{"NA-SQL": "netapp", "PF-APP": "powerflex"}
 
-func h32(s string) uint32 {
-	f := fnv.New32a()
-	f.Write([]byte(s))
-	return f.Sum32()
+func h32(s string) uint32 { return fnvAdd(fnvOffset32, s) }
+
+// FNV-1a (32-bit) by hand, the same numbers as hash/fnv's New32a without its
+// two allocations per call: the fake metrics hash millions of keys per answer
+// (wobble), which was most of the browser demo's time on Home and QoS.
+const (
+	fnvOffset32 = 2166136261
+	fnvPrime32  = 16777619
+)
+
+func fnvAdd(h uint32, s string) uint32 {
+	for i := 0; i < len(s); i++ {
+		h ^= uint32(s[i])
+		h *= fnvPrime32
+	}
+	return h
+}
+
+// fracH is frac(a + b + strconv.Itoa(n)) from the hash of a (fnvAdd(fnvOffset32, a)).
+func fracH(ha uint32, b string, n int) float64 {
+	return float64(fnvAddInt(fnvAdd(ha, b), int64(n))%10000) / 10000
+}
+
+// fnvAddInt is fnvAdd of strconv.FormatInt(n, 10).
+func fnvAddInt(h uint32, n int64) uint32 {
+	var b [24]byte
+	for _, c := range strconv.AppendInt(b[:0], n, 10) {
+		h ^= uint32(c)
+		h *= fnvPrime32
+	}
+	return h
 }
 
 // frac is a stable pseudo-random number in [0,1) for a key.
