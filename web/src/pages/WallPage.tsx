@@ -139,9 +139,10 @@ export function WallPage() {
           )}
         </div>
         {list.length === 0 ? (
-          <p className="wall-calm">{calm(shown, !!(shown === "capacity" ? cap.data : shown === "slow" ? e : sum.data))}</p>
+          <p className="wall-calm" key={shown}>{calm(shown, !!(shown === "capacity" ? cap.data : shown === "slow" ? e : sum.data))}</p>
         ) : (
-          <ol className="wall-rows">
+          // Keyed on the panel: each turn of the rotation fades its rows in once; a data refresh keeps them still.
+          <ol className="wall-rows" key={shown}>
             {list.slice(0, ROWS).map((r) => (
               <li key={r.key} className={r.tone}>
                 <span className="wall-what">{r.what}{r.where ? <span className="wall-where">{r.where}</span> : null}</span>
