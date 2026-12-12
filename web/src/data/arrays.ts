@@ -33,6 +33,14 @@ export type ArrayDirector = { ID: string; Busy: number | null; Queue: number | n
 export type ArrayFEPort = { Port: string; Director?: string; WWPN?: string; State?: string; Switch?: string; SwPort?: string; Fabric?: string; Busy?: number | null };
 export type ArrayHostRow = { VC: string; Host: string; Cluster: string; LUNs: number };
 /** A PowerFlex SDC and the ESXi host it was matched to (Host "" = none). */
+/** NetApp cluster components (internal/api/netapp_ha.go): problem lines, what was not read, HA pairs, spares, aggregates. */
+export type NABoxLine = { Tone: string; Text: string; Href: string; Kind: string; Node?: string; Aggr?: string };
+export type NAPair = { A: string; B: string; PeakA?: number | null; PeakB?: number | null; Sum?: number | null; Metric: string; Tone: string; Text: string; NoTakeover: string; Ready: string; ReadyWhy: string };
+export type NAArrayHealth = {
+  Lines: NABoxLine[]; NotRead?: string[] | null; Pairs: NAPair[];
+  Spares: { Cluster: string; Node: string; Type: string; Spares: number; InUse: number; Shared: boolean }[] | null;
+  Aggrs: { Cluster: string; Aggr: string; Node: string; State: string; RAIDType: string; RAIDStatus: string }[] | null;
+};
 export type ArraySDC = { ID: string; Name: string; IPs: string; GUID: string; State: string; Version: string; OS: string; VC: string; Host: string; Cluster: string; How: string; Volumes: number; OCPCluster?: string; OCPNode?: string };
 // The page sends Repl, Clusters and Hosts as lists (they replace the list row's counts).
 export type ArrayPageResp = Omit<ArrayRow, "Repl" | "Clusters" | "Hosts"> & {
@@ -49,6 +57,8 @@ export type ArrayPageResp = Omit<ArrayRow, "Repl" | "Clusters" | "Hosts"> & {
   SDCs?: ArraySDC[];
   /** PowerMax: its masking views (storage group, port group, initiator group). */
   MaskingViews?: { Name: string; SG: string; PG: string; IG: string }[];
+  /** NetApp: disks, aggregate and RAID state, HA pairs, LUN volumes that fill. */
+  NetApp?: NAArrayHealth | null;
 };
 
 export const arrayPlatformName: Record<ArrayPlatform, string> = { powermax: "PowerMax", powerflex: "PowerFlex", ontap: "NetApp", vast: "VAST" };
