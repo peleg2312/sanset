@@ -55,3 +55,6 @@
 .rw-learn td { font-size: 13.5px; color: var(--ink-2); background: #fbf8f3; }
 .rp-sec .ph .more { margin-left: 8px; }
 .al-noise { margin: 0; padding: 12px 16px 14px; font-size: 13.5px; }
+/* Advisories coverage: "ONTAP nodes" fits on one line; the counts take what they need, the note the rest. */
+.adv-cov th:nth-child(1) { width: 18%; }
+.adv-cov th:nth-child(2), .adv-cov th:nth-child(3) { width: 13%; }

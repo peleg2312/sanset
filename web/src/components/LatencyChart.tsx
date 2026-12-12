@@ -2,6 +2,7 @@ import { CHART_RANGES } from "./RangePicker";
 import "uplot/dist/uPlot.min.css";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import uPlot from "uplot";
+import { UPlot24 } from "../uplot24";
 import { useQuery } from "@tanstack/react-query";
 import { ApiError, fmtDateTime, fmtDayMonth, iopsShort, ms, type Change, type Latency } from "../api";
 import { latencyQ } from "../queries";
@@ -313,7 +314,7 @@ export function LatencyChart({ vc, name, range, marks = noMarks, normal, query, 
     built.current = { lines, extras, band: !!band };
     setHover(null);
     setDrawn((n) => n + 1);
-    const plot = new uPlot(
+    const plot = new UPlot24(
       {
         width: el.current.clientWidth,
         height: HEIGHT,

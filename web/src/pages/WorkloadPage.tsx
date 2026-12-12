@@ -44,10 +44,12 @@ export function WorkloadPage() {
   const d = list.data;
   const p = d.params;
   const chosen = sel ? sel.split("|") : null;
+  // A fresh install: every object is still learning, so "nothing changed" would be a verdict SANset cannot give yet.
+  const young = d.objects > 0 && d.objects - d.learning - d.tiny === 0 && d.learning > 0;
   return (
     <>
       <div className="st-head">
-        <div><h1>Workload changes<small>{d.changed ? `${num(d.changed)} changed of ${num(d.objects)}` : `nothing changed of ${num(d.objects)}`}</small></h1><Purpose everySite /></div>
+        <div><h1>Workload changes<small>{d.changed ? `${num(d.changed)} changed of ${num(d.objects)}` : young ? `still learning, ${num(d.objects)} objects` : `nothing changed of ${num(d.objects)}`}</small></h1><Purpose everySite /></div>
         <details className="fz-how wl-how">
           <summary>How this works</summary>
           <ul className="fz-expl">
@@ -76,7 +78,7 @@ export function WorkloadPage() {
               {kinds.map(([k, l]) => <button key={k} type="button" aria-pressed={kind === k} onClick={() => setUrl({ kind: k, off: "0" })}>{l}{k && d.byKind?.[k] ? ` (${num(d.byKind[k])})` : ""}</button>)}
             </div>
             <form onSubmit={(e) => { e.preventDefault(); setUrl({ q: text.trim(), off: "0" }); }}>
-              <input type="search" aria-label="Find an object" placeholder="Find an object or array" value={text} onChange={(e) => setText(e.target.value)} />
+              <input className="inp" type="search" aria-label="Find an object" placeholder="Find an object or array" value={text} onChange={(e) => setText(e.target.value)} />
             </form>
           </div>
           {d.rows.length ? (
@@ -85,7 +87,7 @@ export function WorkloadPage() {
               <tbody>{d.rows.map((r) => <ChangeRow key={r.kind + r.system + r.id} r={r} selected={!!chosen && chosen[0] === r.kind && chosen[1] === r.system && chosen[2] === r.id}
                 onPick={() => setUrl({ sel: [r.kind, r.system, r.id].join("|") })} />)}</tbody>
             </table>
-          ) : <p className="empty">{d.objects ? (kind || q ? "No changed object matches." : "No workload changed against its normal.") : "Nothing fingerprinted yet: the collector's first run comes within an hour of its start, and an object needs 2 weeks of history."}</p>}
+          ) : <p className="empty">{d.objects ? (kind || q ? "No changed object matches." : young ? "No normal yet: every object has under 2 weeks of history, so none is judged. Changes show once objects have 2 weeks." : "No workload changed against its normal.") : "Nothing fingerprinted yet: the collector's first run comes within an hour of its start, and an object needs 2 weeks of history."}</p>}
           {d.total > PAGE && <p className="note wl-pager">
             {offset > 0 && <button type="button" className="more" onClick={() => setUrl({ off: String(Math.max(0, offset - PAGE)) })}>Previous</button>}
             {" "}{num(offset + 1)}-{num(Math.min(d.total, offset + PAGE))} of {num(d.total)}{" "}
@@ -94,7 +96,7 @@ export function WorkloadPage() {
         </section>
         <div className="wl-side">
           {chosen ? <Fingerprint kind={chosen[0]} system={chosen[1]} id={chosen.slice(2).join("|")} onClose={() => setUrl({ sel: "" })} onPick={(k, s, i) => setUrl({ sel: [k, s, i].join("|") })} />
-            : <p className="note wl-hint">Pick a row to see its fingerprint: each feature then and now, its week hour by hour, and the objects that look alike.</p>}
+            : d.rows.length > 0 && <p className="note wl-hint">Pick a row to see its fingerprint: each feature then and now, its week hour by hour, and the objects that look alike.</p>}
           <section className="pn" aria-label="Workload types">
             <div className="ph"><h2>Workload types<span className="count">{num(d.types.length)}</span></h2><span className="note">What objects normally do</span></div>
             {d.types.length ? <ul className="wl-types">{d.types.map((t) => (

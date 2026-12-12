@@ -66,3 +66,40 @@ func TestWobbleH(t *testing.T) {
 		}
 	}
 }
+
+// TestFracN: the QoS planner's pre-hashed name gives frac3's numbers.
+func TestFracN(t *testing.T) {
+	for _, a := range []string{"", "pf-app-001", "na-sql-12", "ora-prod-db71"} {
+		for _, b := range []string{"dh", "mx", "lat"} {
+			for d := -1; d < 70; d++ {
+				c := strconv.Itoa(d)
+				if dayStr(d) != c {
+					t.Fatalf("dayStr(%d) = %q", d, dayStr(d))
+				}
+				if got, want := fracN(fnvStr(fnvOff, a), b, c), frac3(a, b, c); got != want {
+					t.Fatalf("fracN(%q,%q,%q) = %v, want %v", a, b, c, got, want)
+				}
+			}
+		}
+	}
+}
+
+// TestSumSharesSame: the group sum's shared digits give vmIOPSH's numbers.
+func TestSumSharesSame(t *testing.T) {
+	m := &Metrics{E: &Estate{}}
+	var ss []vmShare
+	for i, n := range []string{"pf-app-001", "na-sql-12", "ora-prod-db71", "x"} {
+		s := vmShare{v: VMInfo{Name: n, IOPS: float64(100 + 37*i)}, w: 1 / float64(i+1)}
+		s.hw, s.hi = vmHashes(n)
+		ss = append(ss, s)
+	}
+	for _, at := range []float64{0, 1, 299, 300, 1.7e9, 1.7e9 + 123.4, 1.76e9 + 86399} {
+		want := 0.0
+		for _, s := range ss {
+			want += s.w * m.vmIOPSH(s.v, s.hw, s.hi, at)
+		}
+		if got := sumShares(m, ss, at); got != want {
+			t.Fatalf("t=%v: sumShares %v, want %v", at, got, want)
+		}
+	}
+}

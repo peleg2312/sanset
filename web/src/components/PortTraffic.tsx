@@ -3,6 +3,7 @@ import "uplot/dist/uPlot.min.css";
 import { ErrText } from "./ErrText";
 import { useEffect, useRef, useState } from "react";
 import uPlot from "uplot";
+import { UPlot24 } from "../uplot24";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ApiError, api, rateBytes, fmtDayMonth, num, qs, type PortHistory } from "../api";
 import { fitAxis } from "../axis";
@@ -56,7 +57,7 @@ export function PortTraffic({ sw, port }: { sw: string; port: string }) {
     setHover(null);
     setDrawn((n) => n + 1);
     const multiDay = x.length > 1 && x[x.length - 1] - x[0] > 2 * 86400;
-    const plot = new uPlot(
+    const plot = new UPlot24(
       {
         width: el.current.clientWidth,
         height: HEIGHT,

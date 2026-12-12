@@ -59,7 +59,8 @@ func (s *Server) fiDrain(ctx context.Context, t *topology.Snapshot, sw string, h
 	}
 	if swInfo == nil || len(swInfo.AnalyticsPorts) == 0 {
 		out.Note = "SAN Analytics not enabled on this switch"
-		if swInfo != nil && swInfo.AnalyticsNote != "" {
+		// The switch's own note often says the same ("SAN Analytics is not enabled (...)"): add it only when it says more.
+		if swInfo != nil && swInfo.AnalyticsNote != "" && !strings.Contains(swInfo.AnalyticsNote, "not enabled") {
 			out.Note += " (" + swInfo.AnalyticsNote + ")"
 		}
 		out.Text = "slow drainer not known: " + out.Note

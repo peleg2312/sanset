@@ -33,7 +33,7 @@ import { TeamNotes, notesQuery } from "../components/TeamNotes";
 import { LiveChecks, type LiveItem } from "../components/LiveCheck";
 import type { Diagnosis as DiagnosisData, DiagItem } from "../api";
 import { objLink } from "../api";
-import { maxShort, maxWhat } from "../format";
+import { maxAdds, maxShort, maxWhat } from "../format";
 import { Crumbs } from "../components/Crumbs";
 import type { PFDiskLimit, PFLimits } from "../api";
 
@@ -495,13 +495,13 @@ function DiskTable({ vm, tabs, disks, selected, hops, onSelect, filter: urlFilte
     const cell = (k: string, main: string, split: string, max: string | null, kind: MaxKind | undefined) => (
       <td key={k} className="n dl-load" title={main === "–" ? undefined : `${where}${split ? `: ${split}` : ""}${max ? `\nmax: ${maxWhat(kind)}, last 15 min` : ""}`}>
         {main === "–" ? <span className="muted">–</span> : main}
-        {main !== "–" && max && <small className="muted"> · {maxShort(kind)} {max}</small>}
-        {st?.Scope === "group" && main !== "–" && <span className="sub">group</span>}
+        {/* The max on its own line (it kept the column wide at 1180 px); left out when it says no more than the average. */}
+        {main !== "–" && (max || st?.Scope === "group") && <span className="sub">{[max && `${maxShort(kind)} ${max}`, st?.Scope === "group" && "group"].filter(Boolean).join(" · ")}</span>}
       </td>
     );
     return [
-      cell("i", st?.IOPS == null ? "–" : num(Math.round(st.IOPS)), splitText(st?.ReadIOPS, st?.WriteIOPS, iops), st?.IOPSMax == null ? null : kilo(st.IOPSMax), st?.IOPSMaxKind),
-      cell("m", st?.Bps == null ? "–" : mbPerSec(st.Bps), splitText(st?.ReadBps, st?.WriteBps, bps), st?.BpsMax == null ? null : mbPerSec(st.BpsMax), st?.BpsMaxKind),
+      cell("i", st?.IOPS == null ? "–" : num(Math.round(st.IOPS)), splitText(st?.ReadIOPS, st?.WriteIOPS, iops), !maxAdds(st?.IOPS, st?.IOPSMax, kilo) ? null : kilo(st!.IOPSMax!), st?.IOPSMaxKind),
+      cell("m", st?.Bps == null ? "–" : mbPerSec(st.Bps), splitText(st?.ReadBps, st?.WriteBps, bps), !maxAdds(st?.Bps, st?.BpsMax, mbPerSec) ? null : mbPerSec(st!.BpsMax!), st?.BpsMaxKind),
     ];
   };
   // PowerFlex: the I/O limit each volume's mapping puts on this host (SDC), and its last-hour peak.
@@ -513,7 +513,13 @@ function DiskTable({ vm, tabs, disks, selected, hops, onSelect, filter: urlFilte
   const groupHead = one === "netapp" ? "NetApp volume" : one === "powerflex" ? "PowerFlex pool" : one === "powermax" ? "Storage group" : "Storage group or pool";
   const pmOwn = disks.some((x) => x.platform === "powermax" && vols.get(x.naa)?.Platform === "powermax");
   const per = [plats.has("powermax") && (pmOwn ? "per device" : "per storage group"), (plats.has("netapp") || plats.has("powerflex")) && `per ${plats.has("netapp") ? (disks.filter((x) => x.platform === "netapp").every(isNamespace) ? "namespace" : disks.some((x) => x.platform === "netapp" && isNamespace(x)) ? "LUN or namespace" : "LUN") : "volume"}`].filter(Boolean).join(", ") || "per disk";
-  const alua = (naa: string) => aluaLine(vm.PathCounts?.find((c) => c.NAA === naa));
+  // Paths, under the HBA count: "8 paths, active/active" (PowerMax) or the NetApp ALUA split.
+  const alua = (naa: string) => {
+    const c = vm.PathCounts?.find((c) => c.NAA === naa);
+    if (c?.Policy === "active-active") return c.Live ? `${c.Live} path${c.Live === 1 ? "" : "s"}, active/active` : "";
+    // "2 optimized, 2 non-optimized": the long ALUA names (aluaLine) squeezed IOPS and MB/s at 1180 px.
+    return aluaLine(c).replace(/active-non-optimized/g, "non-optimized").replace(/active-optimized/g, "optimized");
+  };
   const lat = (v: number | null | undefined, st: string) => <span className={st === "crit" ? "crit" : st === "warn" ? "warn" : undefined}>{ms(v)}</span>;
   return (
     <section className="pn vmp" aria-labelledby="disks-h">
@@ -527,7 +533,7 @@ function DiskTable({ vm, tabs, disks, selected, hops, onSelect, filter: urlFilte
       <div id="vmp-pane">
       <div className="scroll">
         <table className="disklist">
-          <thead><tr><th>Disk</th><th>{groupHead}</th><th className="n">Write</th><th className="n">Read</th><th className="n" title="The array's IOPS for this LUN (not this VM's: a datastore LUN includes every VM on it)">IOPS</th><th className="n" title="The array's MB/s for this LUN, read + write (not this VM's: a datastore LUN includes every VM on it)">MB/s</th><th className="n">Paths</th>{disks.length > 1 && <th />}</tr></thead>
+          <thead><tr><th>Disk</th><th>{groupHead}</th><th className="n">Write</th><th className="n">Read</th><th className="n" title="The array's IOPS for this LUN (not this VM's: a datastore LUN includes every VM on it)">IOPS</th><th className="n" title="The array's MB/s for this LUN, read + write (not this VM's: a datastore LUN includes every VM on it)">MB/s</th><th className="n" title="The host's HBAs that see this LUN, of all its HBAs on the path; below: its ESXi paths">HBAs up</th>{disks.length > 1 && <th />}</tr></thead>
           <tbody>
             {shown.map((xs) => {
               const x = xs[0];
@@ -556,12 +562,12 @@ function DiskTable({ vm, tabs, disks, selected, hops, onSelect, filter: urlFilte
               }
               return (
                 <tr key={x.naa} aria-selected={disks.length > 1 && selected === x.naa} className={blind ? "hot" : undefined}>
-                  <td><Link className="mono" to={`/luns/${enc(x.naa)}`} title={x.naa}>{x.device && name === x.device ? <>device {name}</> : name}</Link><span className="sub">{x.via === "rdm" ? "RDM" : dsLabel(vm, x.naa)}{name !== shortNAA(x.naa) && <> · <span className="mono" title={`The ${isNamespace(x) ? "namespace ID" : "NAA"} ESXi shows: ${x.naa}. The array's ${isNamespace(x) ? "name" : "device ID"} (${name}) is a different ${isNamespace(x) ? "name" : "number"}.`}>{isNamespace(x) ? "ID" : "NAA"} {shortNAA(x.naa)}</span></>}</span></td>
+                  <td><Link className="mono" to={`/luns/${enc(x.naa)}`} title={x.naa}>{x.device && name === x.device ? <>{x.platform === "powerflex" ? "volume" : "LUN"} {name}</> : name}</Link><span className="sub">{x.via === "rdm" ? "RDM" : dsLabel(vm, x.naa)}{name !== shortNAA(x.naa) && <> · <span className="mono" title={`The ${isNamespace(x) ? "namespace ID" : "NAA"} ESXi shows: ${x.naa}. The array's ${isNamespace(x) ? "name" : "device ID"} (${name}) is a different ${isNamespace(x) ? "name" : "number"}.`}>{isNamespace(x) ? "ID" : "NAA"} {shortNAA(x.naa)}</span></>}</span></td>
                   <td><b className="sg">{where}</b><span className="sub">{arrayOf(x, vols) ? <Link to={arrayLink(arrayOf(x, vols))}>{sub}</Link> : sub}</span>{x.platform === "powerflex" && <PFLimitLine l={pfLimOf(x.naa)} />}</td>
                   <td className="n" title={h ? `${h.label}, normal ${ms(h.Normal)}` : undefined}>{lat(h?.Now, st)}</td>
                   <td className="n">{ms(h?.Read)}</td>
                   {loadCells(x.naa)}
-                  <td className={`n${blind ? " crit" : x.up < x.paths ? " warn" : ""}`} title={x.up < x.seen ? `${x.seen - x.up} more path${x.seen - x.up > 1 ? "s" : ""} through an HBA that is not logged in` : undefined}>{x.ip ? (x.seen ? "SDC" : <>SDC<span className="sub">not seen</span></>) : `${x.up} of ${x.paths}`}{!x.ip && x.fabrics.length === 1 && <span className="sub warn">{x.fabrics[0]} only</span>}{!x.ip && alua(x.naa) && <span className="sub" title="NetApp ALUA: paths through the node that owns the LUN are optimized">{alua(x.naa)}</span>}</td>
+                  <td className={`n${blind ? " crit" : x.up < x.paths ? " warn" : ""}`} title={x.up < x.seen ? `${x.seen - x.up} more HBA${x.seen - x.up > 1 ? "s see" : " sees"} it but ${x.seen - x.up > 1 ? "are" : "is"} not logged in` : undefined}>{x.ip ? (x.seen ? "SDC" : <>SDC<span className="sub">not seen</span></>) : `${x.up} of ${x.paths}`}{!x.ip && x.fabrics.length === 1 && <span className="sub warn">{x.fabrics[0]} only</span>}{!x.ip && alua(x.naa) && <span className="sub" title={x.platform === "netapp" ? "NetApp ALUA: paths through the node that owns the LUN are optimized" : "ESXi paths to this LUN that are up"}>{alua(x.naa)}</span>}</td>
                   {disks.length > 1 && <td className="n"><button className="lnk" type="button" onClick={() => onSelect(x.naa)} aria-label={`Show the SAN path of ${name}`}>Path</button></td>}
                 </tr>
               );
@@ -569,7 +575,7 @@ function DiskTable({ vm, tabs, disks, selected, hops, onSelect, filter: urlFilte
           </tbody>
         </table>
       </div>
-      <p className="note dfoot">IOPS and MB/s: from the array, for the whole LUN (a datastore LUN includes every VM on it), 15-minute average · highest array sample of the same 15 minutes (PowerMax and PowerFlex sample every 5 min); not this VM's own per-disk numbers, which Aria does not collect. “group”: the PowerMax storage group's total.</p>
+      <p className="note dfoot">IOPS and MB/s: from the array, for the whole LUN (a datastore LUN includes every VM on it), 15-minute average, the highest array sample of the same 15 minutes below{plats.has("powermax") || plats.has("powerflex") ? " (PowerMax and PowerFlex sample every 5 min)" : ""}; not this VM's own per-disk numbers, which Aria does not collect.{plats.has("powermax") ? " “group”: the PowerMax storage group's total." : ""}</p>
       {!f && list.length > 6 && (
         <p className="note dfoot">
           <span>{more ? `${list.length} disks` : folded ? `${list.length} disks${shown.length < rows.length ? `, ${shown.length} of ${rows.length} rows` : ""}, grouped by storage group` : `6 of ${list.length}`}</span>

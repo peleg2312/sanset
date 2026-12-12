@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, type MouseEvent } from "react";
+import { Fragment, useEffect, useMemo, useState, type MouseEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { FilterInput } from "../components/FilterInput";
 import { useUrlState } from "../components/urlState";
@@ -25,13 +25,32 @@ export function GuidePage() {
   const shown = useMemo(() => new Set(index.filter((x) => !q || matches(x.text, q)).map((x) => x.s.id)), [q]);
   const target = hash ? decodeURIComponent(hash.slice(1)) : from ? guideFor(from) : undefined;
 
-  // The guide keeps its own light look, whatever theme the app uses.
+  // The guide keeps its own light look, whatever theme the app uses. The tab title stays "SANset" (as on every page).
   useEffect(() => {
     forceTheme("light");
-    const t = document.title;
-    document.title = "Guide · SANset";
-    return () => { forceTheme(null); document.title = t; };
+    document.title = "SANset";
+    return () => forceTheme(null);
   }, []);
+
+  // The contents mark the card being read while you scroll (not only the one opened by a link or the ? button).
+  const [reading, setReading] = useState("");
+  useEffect(() => {
+    // The card being read: the first whose bottom is still below the top 80 px (a card scrolled to with a link sits
+    // 16 px down, so the one before it, a sliver above, does not count).
+    let raf = 0;
+    const pick = () => {
+      raf = 0;
+      const c = Array.from(document.querySelectorAll<HTMLElement>(".gx-card")).find((el) => el.getBoundingClientRect().bottom > 80);
+      // At the page's end the last short cards cannot reach the top: the one opened from the contents wins there.
+      const atEnd = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+      setReading(atEnd && target ? target : c?.id ?? "");
+    };
+    const later = () => { if (!raf) raf = requestAnimationFrame(pick); };
+    pick();
+    window.addEventListener("scroll", later, { passive: true });
+    return () => { window.removeEventListener("scroll", later); cancelAnimationFrame(raf); };
+  }, [shown, target]);
+  const on = reading || target;
 
   useEffect(() => {
     if (!target) return;
@@ -69,7 +88,7 @@ export function GuidePage() {
             return (
               <Fragment key={g.id}>
                 <li className="grp">{g.title}</li>
-                {secs.map((s) => <li key={s.id}><Link to={{ search, hash: s.id }} className={s.id === target ? "on" : undefined}>{s.title}</Link></li>)}
+                {secs.map((s) => <li key={s.id}><Link to={{ search, hash: s.id }} className={s.id === on ? "on" : undefined} aria-current={s.id === on ? "location" : undefined}>{s.title}</Link></li>)}
               </Fragment>
             );
           })}

@@ -86,7 +86,7 @@ accounts, and joins them into one picture. It never changes anything. Grafana ke
 <li>Read the <b>Remove?</b> answer: <b>Yes</b>, <b>Check first</b> or <b>No, in use</b>.</li>
 <li>Under it, <b>Can I remove it</b> lists every user: datastore, VMs, RDMs, hosts that still see it, OpenShift volumes, replication, recent I/O.</li>
 </ol>
-<p class="gd-tip">SANset never says yes while a source it needs did not answer. To free space in bulk, use <a href="/reclaim">Reclaim</a>.</p>`,
+<p class="gd-tip">SANset never says yes while a source it needs did not answer. To free space in bulk, use <a href="/reclaim">Capacity, Reclaim and risks</a>.</p>`,
         shot: "lun",
         caption: "A LUN: who uses it and the remove check.",
       },
@@ -145,7 +145,7 @@ accounts, and joins them into one picture. It never changes anything. Grafana ke
 <ol class="gd-steps">
 <li>Open <a href="/capacity">Capacity</a>: every pool with used, free and the day it fills.</li>
 <li>Tab <b>Owners</b>: who uses the space (OpenShift namespace, else the vSphere cluster).</li>
-<li>Open <a href="/reclaim">Reclaim</a>: LUNs no host sees, devices in no group, released volumes, idle LUNs. Each row says if it is safe and why.</li>
+<li>Open <a href="/reclaim">Capacity, Reclaim and risks</a>: LUNs no host sees, devices in no group, released volumes, idle LUNs. Each row says if it is safe and why.</li>
 </ol>`,
         shot: "capacity",
         caption: "Capacity: every pool and when it fills.",
@@ -265,9 +265,9 @@ accounts, and joins them into one picture. It never changes anything. Grafana ke
 <table>
 <tr><td><b>Start here</b></td><td>Home, Incidents, Investigations, Ask SANset, Daily report, Wall screen.</td></tr>
 <tr><td><b>Find</b></td><td>Hosts and VMs, LUNs, Arrays, NVMe paths, OpenShift volumes. Every object has its own page with the same parts on every vendor.</td></tr>
-<tr><td><b>Across the SAN</b></td><td><b>Why slow</b> (heatmap, health scores, slowly getting worse, noisy neighbours, array ports), <b>Fabric</b>, <b>Risks</b> (setup checks, replication, ransomware signals, two failures, interop, advisories), <b>QoS</b>, <b>Capacity</b>.</td></tr>
-<tr><td><b>Change and maintenance</b></td><td><b>What changed</b>, <b>Plan a change</b> (check a change, what if, maintenance impact, migrations), Game days.</td></tr>
-<tr><td><b>System</b></td><td>Sources, Alerts, Settings, Guide.</td></tr>
+<tr><td><b>Across the SAN</b></td><td><b>Why slow</b> (latency heatmap, health scores, slowly getting worse, noisy neighbours, array ports, workload changes), <b>Fabric</b> (fabrics and zones, congestion, optics, switch health, top ports, SAN flows, path latency, fabric map, fabric interconnects, zones, end devices, switch inventory and configs), <b>Risks</b> (setup checks, replication, ransomware signals, two failures, interop, advisories), <b>QoS</b>, <b>Capacity</b> (capacity, reclaim and risks).</td></tr>
+<tr><td><b>Change and maintenance</b></td><td><b>What changed</b> (what changed, events, rollouts, definition changes), <b>Plan a change</b> (check a change, what if, maintenance impact, migrations), <b>Game days</b>.</td></tr>
+<tr><td><b>System</b></td><td><b>Sources</b>, <b>Alerts</b> (alert drafts, tune rules), <b>Settings</b> (settings, API reference), <b>Guide</b>.</td></tr>
 </table>`,
       },
     ],

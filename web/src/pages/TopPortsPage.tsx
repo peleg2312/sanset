@@ -115,7 +115,7 @@ export function TopPortsPage() {
       <ListFilters f={f} set={set} clear={["kind", "fabric"]} className="solo" placeholder="Switch, port, host or WWPN"
         count={d.Total > d.Ports.length ? `top ${num(d.Ports.length)} of ${num(d.Total)}` : undefined}>
         <Chips label="Rank by" value={by} onChange={(v) => set({ by: v || "load" })} options={byOpts} />
-        <Chips label="Port kind" value={f.kind} onChange={(v) => set({ kind: v })} options={["host", "storage", "isl"].map((k) => ({ value: k, label: kindLabel[k], count: kinds[k] ?? 0 }))} />
+        <Chips label="Port kind" value={f.kind} onChange={(v) => set({ kind: v })} options={["host", "storage", "isl"].filter((k) => k !== "isl" || (kinds.isl ?? 0) > 0 || f.kind === "isl").map((k) => ({ value: k, label: kindLabel[k], count: kinds[k] ?? 0 }))} />
         <Chips label="Fabric" value={f.fabric} onChange={(v) => set({ fabric: v })} options={[{ value: "A", label: "Fabric A" }, { value: "B", label: "Fabric B" }]} />
         <Select size="sm" label="Window" prefix="Window" value={f.window} onChange={(v) => set({ window: v })} options={[{ value: "1h", label: "Last hour" }, { value: "24h", label: "Last 24 h" }]} />
       </ListFilters>

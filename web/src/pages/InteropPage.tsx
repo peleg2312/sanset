@@ -109,13 +109,13 @@ function HostLine({ h }: { h: HostRow }) {
   return (
     <Fragment>
       <tr className="adv-row" onClick={() => setOpen(!open)}>
-        <td className="mono"><Link to={hostLink(h.Host)} onClick={(e) => e.stopPropagation()}>{h.Name}</Link><small className="rp-sub">{h.VC}</small></td>
+        <td className="ip-host"><Link to={hostLink(h.Host)} onClick={(e) => e.stopPropagation()}>{h.Name}</Link><small className="rp-sub">{h.VC}</small></td>
         <td>{objectHref("cluster", { vc: h.VC, cluster: h.Cluster }) ? <Link to={objectHref("cluster", { vc: h.VC, cluster: h.Cluster })} onClick={(e) => e.stopPropagation()}>{h.Cluster}</Link> : "–"}</td>
         <td><Verdict v={h.Verdict} /></td>
         <td>{hba ? hba.have : <span className="note">{`ESXi ${h.ESXi || "unknown"}`}</span>}</td>
         <td>
           <button type="button" className="linkish" aria-expanded={open} onClick={(e) => { e.stopPropagation(); setOpen(!open); }}>
-            {issues.length ? issues.slice(0, 2).map((c) => `${COMP[c.component]}${c.target ? " " + c.target : ""}: ${VERDICT[c.verdict]?.[0] ?? c.verdict}`).join("; ") + (issues.length > 2 ? ` +${issues.length - 2}` : "") : `${h.Checks.length} checks listed`}
+            {issues.length ? issues.slice(0, 2).map((c) => `${COMP[c.component]}${c.target ? " " + c.target : ""}: ${VERDICT[c.verdict]?.[0] ?? c.verdict}`).join("; ") + (issues.length > 2 ? ` +${issues.length - 2}` : "") : h.Checks.length ? `${num(h.Checks.length)} checks listed` : <span className="muted">nothing to check against</span>}
           </button>
         </td>
       </tr>

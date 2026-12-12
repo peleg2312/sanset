@@ -88,10 +88,12 @@ function times(now: number, normal: number): string {
   return normal > 0 ? ratio(now / normal) : "";
 }
 
-function stressText(r: Resource): string {
+function stressText(r: Resource, short = false): string {
   const s = r.Stress;
   if (!s) return "";
   // An aggregate is measured against its optimal point (Harvest headroom), so it can pass 100%: not "busy".
+  // short: the list's Load column (the pill was cut at 1180: "91% busy (15-min av"); the full text is its hover.
+  if (s.Unit === "%" && short) return r.Kind === "aggr" ? `headroom ${s.Now.toFixed(0)}%` : `${s.Now.toFixed(0)}% busy`;
   if (s.Unit === "%") return r.Kind === "aggr" ? `aggregate headroom ${headroomText(s.Now, "15m")}` : `${s.Now.toFixed(0)}% busy (${windowLabel("15m")})`;
   if (s.Unit === "ms") return s.Normal > 0 ? `${ms(s.Now)} ${ratio(s.Now / s.Normal)} normal` : ms(s.Now);
   return `${rateBytes(s.Now)} rebuild`;
@@ -304,7 +306,7 @@ function Summary({ rs, onJump }: { rs: Resource[]; onJump: () => void }) {
                     <button type="button" className="linkish nb-jump" title={`${sys(r, r.Platform)}${r.ID ? ` · ${r.ID}` : ""}: jump to its card`} onClick={() => jump(r)}>{sys(r, r.Platform)}{r.ID ? ` · ${idText(r.ID, r.Kind)}` : ""}</button>
                   </div>
                 </td>
-                <td>{r.Stress ? <span className={`tag ${r.Stress.Bad ? "crit" : "warn"}`}>{stressText(r)}</span> : <span className="muted">–</span>}</td>
+                <td>{r.Stress ? <span className={`tag ${r.Stress.Bad ? "crit" : "warn"}`} title={stressText(r)}>{stressText(r, true)}</span> : <span className="muted">–</span>}</td>
                 <td>{cause ? <>{name(cause)} <span className={r.Greedy.length ? "nb-x warn" : "nb-x"}>{r.Greedy.length ? `grew ${times(cause.IOPS, cause.IOPSNormal)}` : "biggest user"}</span></> : <span className="muted">–</span>}</td>
                 <td className="r">{r.VictimsTotal ? <b className="crit">{num(r.VictimsTotal)}</b> : <span className="muted">0</span>}</td>
               </tr>

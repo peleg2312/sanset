@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { GUIDE, guideFor } from "../src/guide/content.ts";
-import { sections } from "../src/components/pages.ts";
+import { hubs, sections } from "../src/components/pages.ts";
 
 const main = readFileSync(join(import.meta.dirname, "..", "src", "main.tsx"), "utf8");
 const routes = new Set([...main.matchAll(/path="([^"]+)"/g)].map((m) => m[1].split("/")[0]));
@@ -32,4 +32,10 @@ test("guide links open real pages and sections", () => {
 test("every menu page has a guide section", () => {
   const missing = sections.flatMap((s) => s.pages).map((p) => p.path).filter((p) => p !== "/guide" && !guideFor(p));
   assert.deepEqual(missing, []);
+});
+
+test("the guide's menu table uses the menu's own names", () => {
+  const menu = all.find((s) => s.id === "menu")!.body;
+  const names = [...sections.map((s) => s.title), ...Object.values(hubs).map((h) => h.label)];
+  assert.deepEqual(names.filter((n) => !menu.includes(n)), []);
 });

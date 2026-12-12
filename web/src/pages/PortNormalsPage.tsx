@@ -11,6 +11,7 @@ import { ArrayLink, ArrayPortLink } from "../components/ArrayLink";
 import { ErrText } from "../components/ErrText";
 import { rate } from "../components/PortTraffic";
 import { Answer, type Tone } from "../components/Answer";
+import { ratio } from "../format";
 
 // Ports off normal (docs/port-normals.md): each port against its own normal for this hour of the week.
 const kindLabel: Record<string, string> = { switch: "Switch ports", powermax: "PowerMax ports", netapp: "NetApp ports" };
@@ -46,7 +47,12 @@ function WhoCell({ p }: { p: PortOff }) {
   return <span className="muted">{p.Attached || "nothing logged in"}{more}</span>;
 }
 
-function PortAnswer({ d, unread }: { d: PortOffResp; unread: boolean }) {
+function PortAnswer({ d, unread, young }: { d: PortOffResp; unread: boolean; young: boolean }) {
+  if (young) return (
+    <Answer tone="none" headline={<>No normal for {d.Hour} yet.</>} lines={[
+      { label: "Why", body: <>Each port is judged against the same hour of the week over the last 4 weeks. The port numbers are read; the first answers come a week after SANset started storing them.</> },
+    ]} />
+  );
   if (unread) return (
     <Answer tone="none" headline={<>No port numbers read for this hour.</>} lines={[
       { label: "Why", body: <>No switch or array port counters are stored now: the sources were not read yet or fail. <Link to="/sources">Sources</Link> says which. A port not read is not judged.</> },
@@ -74,21 +80,26 @@ export function PortNormalsPage() {
   const d = q.data;
   const kinds = d.Kinds ?? {};
   const unread = d.Judged === 0 && !f.q && !f.kind && !f.fabric;
+  // A fresh install: numbers are read, but no earlier week of this hour is stored (portnormals.go portNoNormal).
+  // (older servers say "no port history read: " with nothing after it for the same case)
+  const noNormal = (e: string) => e.startsWith("no normal yet") || /^no port history read:\s*$/.test(e);
+  const young = unread && !d.Unread?.length && (d.Errors ?? []).some(noNormal);
+  const errs = (d.Errors ?? []).filter((e) => !noNormal(e));
   // The window named (UX audit F136): now is the last 15 minutes, the normal is this hour of the week over 4 weeks.
-  const sub = `${num(d.Judged)} port numbers, last 15 min against the normal for ${d.Hour} (same hour, last 4 weeks)${d.Learning ? ` · ${num(d.Learning)} still learning` : ""}`;
+  const sub = young ? "no normal yet" : unread ? "nothing read" : `${num(d.Off)} of ${num(d.Judged)} port numbers off · last 15 min against ${d.Hour}, last 4 weeks${d.Learning ? ` · ${num(d.Learning)} still learning` : ""}`;
   return (
     <div className="fz tp">
       <div className="fz-head">
         <div><h1>Ports off normal<small>{sub}</small></h1><Purpose /></div>
       </div>
       <StaleNote types={["mds", "unisphere"]} />
-      <PortAnswer d={d} unread={unread} />
+      <PortAnswer d={d} unread={unread} young={young} />
       <ListFilters f={f} set={set} clear={["kind", "fabric"]} className="solo" placeholder="Switch, port, host or array"
         count={d.Total > d.Rows.length ? `worst ${num(d.Rows.length)} of ${num(d.Total)}` : undefined}>
         <Chips label="Port" value={f.kind} onChange={(v) => set({ kind: v })} options={["switch", "powermax", "netapp"].map((k) => ({ value: k, label: kindLabel[k], count: kinds[k] ?? 0 }))} />
         <Chips label="Fabric" value={f.fabric} onChange={(v) => set({ fabric: v })} options={[{ value: "A", label: "Fabric A" }, { value: "B", label: "Fabric B" }]} />
       </ListFilters>
-      {d.Errors?.length ? <p className="note warn">Some numbers could not be read: <ErrText list={d.Errors} /></p> : null}
+      {errs.length ? <p className="note warn">Some numbers could not be read: <ErrText list={errs} /></p> : null}
       {!d.Rows.length ? (
         !unread && <section className="pn cg-empty"><p>No port is off its normal{f.kind || f.fabric || f.q ? " that matches these filters" : ""}. Good news.</p></section>
       ) : (
@@ -100,7 +111,7 @@ export function PortNormalsPage() {
                   <th>Port</th><th>Connected to</th><th>What</th>
                   <th className="r" title="Last 15 minutes (error counts: last hour)">Now</th>
                   <th className="r" title={`Median of ${d.Hour} over the past weeks`}>Usual</th>
-                  <th className="r" title="Now against the usual">x usual</th>
+                  <th className="r" title="Now against the usual">× usual</th>
                 </tr>
               </thead>
               <tbody>
@@ -111,7 +122,7 @@ export function PortNormalsPage() {
                     <td title={p.Text}>{p.What}{p.Dir === "low" ? " (drop)" : ""}{p.Also?.length ? <div className="note">also {p.Also.join(", ")}</div> : null}</td>
                     <td className={`r${p.Dir === "high" ? " warn" : ""}`}>{val(p.Now, p.Unit)}</td>
                     <td className="r">{p.Normal > 0 ? val(p.Normal, p.Unit) : "none"}<div className="note">{p.Seasons} weeks</div></td>
-                    <td className="r">{p.Ratio > 0 ? `${p.Ratio.toFixed(1)}x` : "new"}</td>
+                    <td className="r">{p.Ratio > 0 ? ratio(p.Ratio) : "new"}</td>
                   </tr>
                 ))}
               </tbody>

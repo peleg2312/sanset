@@ -66,7 +66,9 @@ function GroupMap({ g, sel, pick, utilShown }: { g: Group; sel: string; pick: (k
   g.switches.forEach((s, i) => {
     const n = g.switches.length;
     const a = n === 1 ? 0 : (2 * Math.PI * i) / n - Math.PI / 2;
-    pos.set(s.Name, n === 1 ? [cx, cy] : n === 2 ? [cx + (i ? 1 : -1) * (W / 2 - 110), cy] : [cx + (W / 2 - 96) * Math.cos(a), cy + R * Math.sin(a)]);
+    // Three switches with no ISL (Gilad's MDS link only to FIs, hosts and arrays) sit in a row: a triangle of unlinked boxes left a blank band.
+    const row = n === 3 && !g.links.length;
+    pos.set(s.Name, n === 1 ? [cx, cy] : n === 2 ? [cx + (i ? 1 : -1) * (W / 2 - 110), cy] : row ? [cx + (i - 1) * 186, cy] : [cx + (W / 2 - 96) * Math.cos(a), cy + R * Math.sin(a)]);
   });
   // Centre the drawing (a triangle leaves the bottom empty).
   if (g.switches.length > 2) {
@@ -240,11 +242,11 @@ export function FabricMapPage() {
         {gs.map((g) => (
           <section key={g.key} className={`pn fm-group ${g.fabric === "B" ? "fb" : "fa"}`} aria-label={`Fabric ${g.fabric}${g.site ? ` ${g.site}` : ""}`}>
             <div className="ph"><h2><span className={g.fabric === "B" ? "lane-b" : "lane-a"}>Fabric {g.fabric}</span>{g.site && <span className="note"> · {g.site}</span>}</h2>
-              <span className="note">{plural(g.switches.length, "switch", "switches")} · {plural(g.links.length, "ISL")}{g.links.some((l) => l.Level !== "ok") ? ` · ${num(g.links.filter((l) => l.Level !== "ok").length)} to look at` : ""}{g.fis.length ? ` · ${plural(new Set(g.fis.map((f) => f.FI)).size, "UCS FI")}` : ""}</span></div>
+              <span className="note">{plural(g.switches.length, "switch", "switches")}{g.links.length ? ` · ${plural(g.links.length, "ISL")}` : ""}{g.links.some((l) => l.Level !== "ok") ? ` · ${num(g.links.filter((l) => l.Level !== "ok").length)} to look at` : ""}{g.fis.length ? ` · ${plural(new Set(g.fis.map((f) => f.FI)).size, "UCS FI")}` : ""}</span></div>
             {g.switches.length > 0 && <GroupMap g={g} sel={u.isl} pick={(k) => set({ isl: k })} utilShown={d.Metrics} />}
             {(() => {
-              const fis = (fq.data?.FIs ?? []).filter((f) => f.Side === g.fabric && (!g.site || (f.Site ?? "") === g.site));
-              if (!fis.length) return g.links.length === 0 && <p className="note pad">{g.switches.length > 1 ? "No ISL read between these switches yet." : "One switch: no ISLs inside this fabric."}</p>;
+              const fis = (fq.data?.FIs ?? []).filter((f) => f.Side === g.fabric && (!g.site || (f.Site ?? "") === g.site)).sort((x, y) => x.Domain.localeCompare(y.Domain, undefined, { numeric: true }));
+              if (!fis.length) return g.links.length === 0 && <p className="note pad">{g.switches.length > 1 ? d.Known ? "No ISLs between these switches." : "No ISL read between these switches yet." : "One switch: no ISLs inside this fabric."}</p>;
               return (
                 <div className="fm-fis">
                   <small>Uplinks to UCS fabric interconnects</small>

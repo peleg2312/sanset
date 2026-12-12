@@ -6,13 +6,14 @@ import { Link, useLocation, useParams } from "react-router-dom";
 import { useUrlState } from "../components/urlState";
 import { useQuery } from "@tanstack/react-query";
 import uPlot from "uplot";
+import { UPlot24 } from "../uplot24";
 import { hoverTip } from "../components/hoverTip";
-import { api, num, type DefMarker, type ObjCapacity, type ObjCell, type ObjMetric, type ObjPageResp, type ObjSeriesSet, type ObjTable } from "../api";
+import { api, num, serialsShort, type DefMarker, type ObjCapacity, type ObjCell, type ObjMetric, type ObjPageResp, type ObjSeriesSet, type ObjTable } from "../api";
 import { Failed, Loading } from "../components/Status";
-import { fmtDateTime, ratio, windowLabel } from "../format";
+import { fmtDateTime, rateBytes, ratio, windowLabel } from "../format";
 import { DefMarkNote, defMarkPlugin, defPlatform, useDefMarks } from "../components/DefMarks";
 import { StaleNote } from "../components/Stale";
-import { axisMBs, fitAxis } from "../axis";
+import { axisMBs, fitAxis, xAxis24 } from "../axis";
 
 // One page for every object SANset knows that has no page of its own (NetApp volume,
 // aggregate, node, SVM; PowerMax SRP, director, port; PowerFlex pool, SDS, SDC;
@@ -31,7 +32,7 @@ export function fmtObj(v: number | null | undefined, unit?: string): string {
     case "%": return `${v < 10 ? v.toFixed(1) : Math.round(v)}%`;
     case "ratio": return `${(v * 100).toFixed(v < 0.1 ? 1 : 0)}%`;
     case "iops": return `${short(v)} IOPS`;
-    case "MB/s": return `${v < 10 ? v.toFixed(1) : num(Math.round(v))} MB/s`;
+    case "MB/s": return v >= 1000 ? rateBytes(v * 1e6) : `${v < 10 ? v.toFixed(1) : num(Math.round(v))} MB/s`; // 176 GB/s, not 176,161 MB/s
     case "bytes": return bytes(v);
     case "x": return `×${v < 10 ? v.toFixed(1) : Math.round(v)}`;
     case "/s": return `${short(v)}/s`;
@@ -47,6 +48,7 @@ export function fmtObj(v: number | null | undefined, unit?: string): string {
 
 /** A y-axis tick: big rates in k/M units so the label stays short (120 GB/s). */
 function axisVal(v: number, unit?: string): string {
+  if (unit === "%" && v > 0 && v < 0.1) return `${+v.toPrecision(1)}%`; // a tiny TxWait axis read "0.0%, 0.0%, 0.0%"
   return unit === "MB/s" ? axisMBs(v) : fmtObj(v, unit);
 }
 
@@ -85,7 +87,7 @@ function Tile({ m }: { m: ObjMetric }) {
       <small>{m.Label}{/headroom/i.test(m.Label) ? <span className="muted"> · {windowLabel("now")}</span> : null}</small>
       <b className={m.Tone === "crit" ? "crit" : m.Tone === "warn" ? "warn" : undefined}>{fmtObj(m.Now, m.Unit)}</b>
       <span className="ob-sub">
-        avg {fmtObj(m.Avg, m.Unit)} · {m.Lower ? "low" : "peak"} {fmtObj(m.Peak, m.Unit)}{m.PeakAt ? <span className="muted" title={fmtDateTime(m.PeakAt * 1000)}> @{new Date(m.PeakAt * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span> : null}
+        avg {fmtObj(m.Avg, m.Unit)} · {m.Lower ? "low" : "peak"} {fmtObj(m.Peak, m.Unit)}{m.PeakAt ? <span className="muted" title={fmtDateTime(m.PeakAt * 1000)}> @{new Date(m.PeakAt * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}</span> : null}
       </span>
       {m.Normal != null && <span className="ob-sub">normal {fmtObj(m.Normal, m.Unit)}{m.Now != null && m.Normal > 0 && m.Now / m.Normal >= 1.5 ? <b className="ob-x"> ×{(m.Now / m.Normal).toFixed(1)}</b> : null}</span>}
       {lim != null && (
@@ -126,9 +128,9 @@ function Chart({ ms, title, defs = [], win }: { ms: ObjMetric[]; title: string; 
     const series: uPlot.Series[] = [{}];
     ms.forEach((m, i) => series.push({ label: m.Label, stroke: COLORS[i % COLORS.length], width: 1.5, value: (_u, v) => fmtObj(v, unit) }));
     ms.filter((m) => m.Limit).forEach((m) => series.push({ label: `${m.LimitLabel ?? "limit"}`, stroke: "#b4350f", dash: [6, 4], width: 1, value: (_u, v) => fmtObj(v, unit) }));
-    const u = new uPlot({
+    const u = new UPlot24({
       width: el.clientWidth || 600, height: 170, series,
-      axes: [{}, { size: fitAxis(56), values: (_u, vs) => vs.map((v) => axisVal(v, unit)), ...countAxis(unit) }],
+      axes: [xAxis24, { size: fitAxis(56), values: (_u, vs) => vs.map((v) => axisVal(v, unit)), ...countAxis(unit) }],
       legend: { live: true }, cursor: { drag: { x: false, y: false } }, plugins: [defMarkPlugin(marks)],
       // Every chart on the page spans the page's range, whatever its own samples cover.
       scales: { ...(win ? { x: { time: true, range: (): uPlot.Range.MinMax => [win[0], win[1]] } } : {}), y: { range: (_u, lo, hi) => [Math.min(0, lo), hi > 0 ? hi * 1.1 : 1] } },
@@ -230,9 +232,9 @@ function TotalChart({ ms, title, win, marks = [] }: { ms: ObjMetric[]; title: st
     const bands: uPlot.Band[] = data.banded.map(({ i }, k) => ({ series: [bandBase + 2 * k, bandBase + 2 * k + 1], fill: TOTAL_COLORS[i % TOTAL_COLORS.length] + "1f" }));
     const lo = Math.min(0, ...ms.map((m) => m.NormalLo ?? 0));
     const hiData = Math.max(...ms.map((m) => Math.max(m.NormalHi ?? 0, m.Limit && m.Limit < 3 * (m.Peak ?? 0) ? m.Limit : 0, m.Peak ?? 0)));
-    const u = new uPlot({
+    const u = new UPlot24({
       width: el.clientWidth || 400, height: 150, series, bands, legend: { show: false },
-      axes: [{}, { size: fitAxis(56), values: (_u, vs) => vs.map((v) => axisVal(v, unit)), ...countAxis(unit) }],
+      axes: [xAxis24, { size: fitAxis(56), values: (_u, vs) => vs.map((v) => axisVal(v, unit)), ...countAxis(unit) }],
       cursor: { drag: { x: false, y: false } }, plugins: [markPlugin(marks)],
       hooks: { setCursor: [(uu) => setAt(uu.cursor.idx ?? null)] },
       scales: { ...(win ? { x: { time: true, range: (): uPlot.Range.MinMax => [win[0], win[1]] } } : {}), y: { range: (_u, _lo, hi) => [lo, Math.max(hi, hiData) > 0 ? Math.max(hi, hiData) * 1.08 : 1] } },
@@ -290,10 +292,10 @@ export function CapacityPanel({ c }: { c: ObjCapacity }) {
       for (let d = 7; d <= days; d += 7) { ts.push(last[0] + d * 86400); used.push(null); ahead.push(Math.min(c.Size, last[1] + c.PerDay * d)); }
     }
     const size = ts.map(() => c.Size);
-    const u = new uPlot({
+    const u = new UPlot24({
       width: el.clientWidth || 400, height: 150, legend: { show: false },
       series: [{}, { label: "used", stroke: "#4b3a9c", width: 1.75, fill: "#4b3a9c18" }, { label: "trend", stroke: "#4b3a9c", dash: [4, 4], width: 1.25 }, { label: "size", stroke: "#b4350f", dash: [6, 4], width: 1 }],
-      axes: [{}, { size: fitAxis(56), values: (_u, vs) => vs.map((v) => fmtObj(v, "bytes")) }],
+      axes: [xAxis24, { size: fitAxis(56), values: (_u, vs) => vs.map((v) => fmtObj(v, "bytes")) }],
       cursor: { drag: { x: false, y: false } }, plugins: [hoverTip({ fmt: (v) => fmtObj(v, "bytes"), skip: () => false, time: (t) => new Date(t * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) })],
       scales: { y: { range: (): uPlot.Range.MinMax => [0, c.Size * 1.05] } },
     }, [ts, used, ahead, size] as uPlot.AlignedData, el);
@@ -539,9 +541,9 @@ export function MemberChart({ set, win }: { set: ObjSeriesSet; win?: [number, nu
     const el = ref.current;
     const series: uPlot.Series[] = [{}];
     lines.forEach((l, i) => series.push({ label: l.Name, stroke: color(i), width: i < 5 ? 2 : 1, value: (_u, v) => fmtObj(v, set.Unit) }));
-    const u = new uPlot({
+    const u = new UPlot24({
       width: el.clientWidth || 600, height: 160, series, legend: { show: false },
-      axes: [{}, { size: fitAxis(56), values: (_u, vs) => vs.map((v) => axisVal(v, set.Unit)) }],
+      axes: [xAxis24, { size: fitAxis(56), values: (_u, vs) => vs.map((v) => axisVal(v, set.Unit)) }],
       cursor: { drag: { x: false, y: false }, focus: { prox: 16 } }, focus: { alpha: 0.25 },
       plugins: [hoverTip({ fmt: (v) => fmtObj(v, set.Unit), skip: () => false })],
       scales: { ...(win ? { x: { time: true, range: (): uPlot.Range.MinMax => [win[0], win[1]] } } : {}), y: { range: (_u, lo, h) => [Math.min(0, lo), h > 0 ? h * 1.1 : 1] } },
@@ -600,7 +602,7 @@ export function Heatmap({ set }: { set: ObjSeriesSet }) {
   const lines = set.Lines ?? [];
   const hours = [...new Set(lines.flatMap((l) => l.Points.map((p) => p[0])))].sort((a, b) => a - b).slice(-25);
   if (!lines.length || !hours.length) return null;
-  const hh = (t: number) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit" });
+  const hh = (t: number) => `${String(new Date(t * 1000).getHours()).padStart(2, "0")}:00`; // 24 h ("21:00"), never "09 PM"
   return (
     <div className="ob-heat">
       <h3>{set.Title}{set.Note && <span className="ob-i" title={set.Note}>i</span>}</h3>
@@ -767,7 +769,7 @@ export function ObjectPage({ kindOf }: { kindOf?: string } = {}) {
         {vlines.length > 0 && (
           <ul>
             {vlines.map((l, i) => (
-              <li key={i}><Tone t={l.Tone} /> <span>{l.Text}{l.Href && <> <Link to={l.Href}>{l.LinkText || "Open"}</Link></>}</span></li>
+              <li key={i}><Tone t={l.Tone} /> <span>{serialsShort(l.Text)}{l.Href && <> <Link to={l.Href}>{l.LinkText || "Open"}</Link></>}</span></li>
             ))}
           </ul>
         )}
@@ -782,7 +784,7 @@ export function ObjectPage({ kindOf }: { kindOf?: string } = {}) {
         <section className="pn ob-probs" aria-labelledby="ob-h-prob">
           <div className="ph"><h2 id="ob-h-prob">{problems.length === (d.Problems?.length ?? 0) ? "Problems" : "Other problems"}</h2><span className="count">{problems.length}</span></div>
           <ul className="ob-lines">
-            {problems.map((p, i) => <li key={i}><Tone t={p.Tone} /> <span>{p.Text}{p.Href && <> <Link to={p.Href}>{p.LinkText || "Open"}</Link></>}</span></li>)}
+            {problems.map((p, i) => <li key={i}><Tone t={p.Tone} /> <span>{serialsShort(p.Text)}{p.Href && <> <Link to={p.Href}>{p.LinkText || "Open"}</Link></>}</span></li>)}
           </ul>
         </section>
       )}

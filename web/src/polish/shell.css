@@ -107,6 +107,17 @@ button.grp .chev { transition: transform var(--dur-1) var(--ease-out); }
   .nav .grp, .nav .sec .grp, .nav .sec:first-child .grp { padding: 5px 12px 1px; font-size: 10.5px; }
   .nav .sec + .sec { margin-top: 2px; }
 }
+/* uxr-shell: the menu grew to 23 entries and scrolled inside itself on 760-1000 px tall windows (1366 x 768, 1440 x 900).
+   Rows now share the height left after the header (59 px), the nav padding and the section headings (26 px each):
+   --nav-rows and --nav-grps come from Layout.tsx (navFit). Rows stay between 22 and 30 px. */
+@media (min-width: 1101px) and (max-height: 1000px) {
+  .nav { padding-top: 4px; padding-bottom: 6px; }
+  .nav .sec { gap: 0; }
+  .nav a { --nav-row: clamp(22px, calc((100vh - 59px - 12px - var(--nav-grps, 5) * 26px) / var(--nav-rows, 23)), 30px);
+    min-height: var(--nav-row); padding-top: 0; padding-bottom: 0; line-height: 19px; }
+  .nav .grp, .nav .sec .grp, .nav .sec:first-child .grp { padding: 5px 12px 2px; font-size: 10.5px; line-height: 14px; }
+  .nav .sec + .sec { margin-top: 3px; padding-top: 1px; }
+}
 
 /* ---- Hub tabs: a sunset underline that glides to the picked tab (Layout.tsx useSlider, transform only). ---- */
 .hubtabs { position: relative; }
@@ -144,3 +155,10 @@ html { scrollbar-color: #d3c6b5 transparent; }
 .top .search input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
 .top .help-pick { text-decoration: none; }
 .top .help-pick .ic { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+
+/* Header freshness: one calm dot instead of the "Read-only · inventory · updated" line (times on hover/focus). */
+.top .meta .fresh-dot { display: inline-flex; align-items: center; gap: 8px; padding: 6px; border-radius: 999px; outline-offset: 2px; }
+.top .meta .fresh-dot > i { display: block; width: 8px; height: 8px; border-radius: 50%; background: #b9b0c9; box-shadow: 0 0 0 3px rgba(185, 176, 201, .18); }
+.top .meta .fresh-dot.late > i { background: #f0b45a; box-shadow: 0 0 0 3px rgba(240, 180, 90, .22); }
+.top .meta .fresh-dot:focus-visible { outline: 2px solid #f0b45a; }
+@media (forced-colors: active) { .top .meta .fresh-dot > i { background: CanvasText; } .top .meta .fresh-dot.late > i { background: Highlight; } }

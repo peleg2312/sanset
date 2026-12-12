@@ -65,7 +65,7 @@ export function DecayPage() {
   return (
     <>
       <div className="st-head">
-        <div><h1>Slowly getting worse<small>{all ? `${num(all)} found` : "nothing found"}</small></h1><Purpose everySite /></div>
+        <div><h1>Slowly getting worse<small>{all ? `${num(all)} found` : checked ? "nothing found" : "no history yet"}</small></h1><Purpose everySite /></div>
         <details className="fz-how">
           <summary>How this works</summary>
           <ul className="fz-expl">
@@ -86,7 +86,7 @@ export function DecayPage() {
       {d.DefChanged?.length ? <p className="note" title={d.DefChanged.join("\n")}>{d.DefChanged.length} left out: their rise is a step from a new definition at an upgrade (<Link to="/defchanges">Definition changes</Link>).</p> : null}
       <div className="dc-filters">
         {opts.length > 1 && <Chips label="Kind" multi value={kind} options={opts} onChange={(v) => setUrl({ kind: v, offset: 0 })} />}
-        <FilterInput className="dc-q" value={q} onCommit={(v) => setUrl({ q: v, offset: 0 })} placeholder="Filter by name" aria-label="Filter by name" />
+        <FilterInput className="inp dc-q" value={q} onCommit={(v) => setUrl({ q: v, offset: 0 })} placeholder="Filter by name" aria-label="Filter by name" />
       </div>
       <section className="pn" aria-label="Slowly getting worse">
         <div className="ph"><h2>Worse than 4 weeks ago<span className="count">{num(d.Total)}</span></h2><span className="note">worst first, against its own past</span></div>

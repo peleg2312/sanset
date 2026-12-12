@@ -59,6 +59,8 @@ type Metrics struct {
 	vmLoadOnce sync.Once
 	devVMs     map[string][]vmShare // array/device -> the VMs on it (vmLoad.go)
 	groupVMs   map[string][]vmShare // array/storage group -> the VMs on its devices
+	sumMu      sync.Mutex
+	sumMemo    map[sumKey]float64 // groupVMIOPS' sums of VMs that never rise, per group and time (vmload.go)
 
 	hostOnce sync.Once
 	hostVMs  map[string][]VMInfo // vc/host -> its VMs on FC (vmload.go)

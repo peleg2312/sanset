@@ -84,8 +84,8 @@ export function CongestionTable({ rows, d, href = (sw, port) => `/fabric/${enc(s
         <tbody>
           {rows.map((p) => (
             <tr key={`${p.Switch}/${p.Port}`} title={p.Text}>
-              <td className="mono"><Link to={href(p.Switch, p.Port)}>{noSwitch ? p.Port : `${p.Switch} ${p.Port}`}</Link>{!noSwitch && <> <span className={p.Fabric === "B" ? "lane-b" : "lane-a"} title={`Fabric ${p.Fabric}`}>{p.Fabric}</span></>}</td>
-              <td className="cg-to" title={p.Drainer ? `${p.Attached}: ${p.Drainer}` : p.Attached}><AttachedCell p={p} />{p.Drainer && <span className={`sub${p.Drainer.startsWith("likely") ? " crit" : ""}`}>{p.Drainer}</span>}</td>
+              <td className="mono cg-port"><Link to={href(p.Switch, p.Port)}>{noSwitch ? <span>{p.Port}</span> : <><span>{p.Switch}</span> <span>{p.Port}</span></>}</Link>{!noSwitch && <> <span className={p.Fabric === "B" ? "lane-b" : "lane-a"} title={`Fabric ${p.Fabric}`}>{p.Fabric}</span></>}</td>
+              <td className="cg-to" title={p.Drainer ? `${p.Attached}: ${p.Drainer}` : p.Attached}><AttachedCell p={p} />{p.Drainer && <span className="sub">{p.Drainer.startsWith("likely") && <span className="fz-sdot crit" aria-hidden="true" />}{p.Drainer}</span>}</td>
               <td><span className={`tag ${p.Cause === "slow-drain" ? "crit" : "warn"}`} title={causeWhy[p.Cause]}>{causeText[p.Cause] ?? p.Cause}</span></td>
               <td className={`r${p.TxWaitPct >= 10 ? " crit" : ""}`}>{txWaitText(p.TxWaitPct, !d.NoTxWait?.includes(p.Switch))}</td>
               <td className="r">{waitPct(p.RxWaitPct)}</td>

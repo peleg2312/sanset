@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ErrLine, LoadingRows } from "./Status";
 import uPlot from "uplot";
+import { UPlot24 } from "../uplot24";
 import { api, arrayLabel, bytes, fmtDateTime, num, type AskChart, type AskTable, type LUNRow, type PVRow, type Reclaim, type VMRow } from "../api";
 import { PagedTable, useWide } from "./PagedTable";
 import { loadPins, savePins } from "./pins";
@@ -128,7 +129,7 @@ export function QueryChart({ c, height = 170 }: { c: AskChart; height?: number }
   }, [c]);
   useEffect(() => {
     if (!box.current || !c.Series.length) return;
-    const u = new uPlot({
+    const u = new UPlot24({
       width: box.current.clientWidth || 600, height,
       legend: { show: c.Series.length > 1 },
       cursor: { drag: { x: false, y: false } },

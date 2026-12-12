@@ -87,6 +87,8 @@ function Lat({ now, normal }: { now: number | null; normal: number | null }) {
 function Days({ d, young }: { d: number | null | undefined; young?: boolean }) {
   // No date because the pools are under 7 days old: no trend yet, not "not growing" (as on Capacity).
   if (d == null && young) return <span className="muted" title="Under 7 days of history: no forecast yet">no trend yet</span>;
+  // Past a year it is not a date to act on: "over a year", not "1,959 days" (narrower at 1180, too).
+  if (d != null && d > 365 && d <= 3650) return <span className="muted" title={`${fmtDays(d)} at the 90-day trend`}>over a year</span>;
   const t = fmtDays(d);
   return d == null || d > 3650 ? <span className="muted">{t}</span> : <>{t}</>;
 }
@@ -143,7 +145,7 @@ export function ArrayList() {
                   {th("name", "Array", "", "")}{th("health", "Health", "", "")}{th("used", "Used", "-", "")}
                   {th("days", "Full in", "", "n", "Days until the soonest pool is full, from its 90-day trend")}
                   {th("slow", "Slow now", "-", "n", "Storage groups or volumes slow now (write latency over the limit and its normal)")}
-                  {th("lat", "Worst latency", "-", "n", "Worst write latency of its groups or volumes, last 15 minutes, against its normal")}
+                  {th("lat", "Worst latency", "-", "n", "Write latency of its slow group or volume furthest above its own normal, last 15 minutes (another can be slower in ms but nearer its normal)")}
                   {th("iops", "IOPS")}
                   {th("busy", "FE busy", "-", "n", "Busiest front-end director, last 15 minutes (PowerMax)")}
                   {th("hosts", "Hosts", "-", "n", "ESXi hosts that see its LUNs; for PowerFlex, its SDCs (ESXi hosts, OpenShift nodes and other hosts)")}
@@ -295,7 +297,7 @@ export function ArrayPage() {
           sub2={d.Total > 0 ? (d.DaysLeft == null && d.NoTrend ? "no trend yet" : d.DaysLeft == null || d.DaysLeft > 3650 ? fmtDays(d.DaysLeft) : `full in ${fmtDays(d.DaysLeft)}${d.SoonestPool ? ` (${d.SoonestPool})` : ""}`) : undefined}
           title={d.DaysLeft == null ? (d.NoTrend ? "Under 7 days of history: no forecast yet" : "No pool is growing") : undefined} go={() => go("capacity")} on={cur === "capacity"} />
         <Tile head="Performance" v={d.WorstNow != null ? ms(d.WorstNow) : "–"} tone={worse(latTone(d.WorstNow, d.WorstNormal), d.Slow ? "crit" : "")}
-          sub={d.WorstNow == null ? "no latency read" : d.WorstNormal ? `worst write, ${ratio(d.WorstNow / Math.max(d.WorstNormal, 0.5))} normal` : "worst write latency"}
+          sub={d.WorstNow == null ? "no latency read" : d.WorstNormal ? `write, ${ratio(d.WorstNow / Math.max(d.WorstNormal, 0.5))} normal (most off)` : "worst write latency"}
           sub2={d.Measured ? <>{d.Slow ? <em className="crit" title={sOf(d.Slow, `slow ${uw}`)}>{num(d.Slow)} slow</em> : `none slow`}{d.IOPS != null ? ` · ${iopsShort(d.IOPS)} IOPS` : ""}</> : undefined}
           title={d.Worst ? `Worst ${uw}: ${d.Worst}` : undefined} go={() => go("groups")} on={cur === "groups"} />
         {pm ? <Tile head="Front end" v={d.Busy != null ? `${pct(d.Busy)} busy` : "–"} tone={busyTone(d.Busy)}
