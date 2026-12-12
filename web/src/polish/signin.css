@@ -224,3 +224,31 @@
 @keyframes signin-card { from { opacity: 0; transform: translateY(18px) scale(.985); } }
 .signin-brand::after { transform-origin: left center; animation: signin-spread-l 700ms cubic-bezier(.2, .7, .2, 1) 450ms both; }
 @keyframes signin-spread-l { from { transform: scaleX(0); } }
+
+/* Way in (after a correct sign-in, about 1 s, components/Auth.tsx): the button turns to a tick and "Welcome", the card
+   lifts away, the sun rises and its light spreads from the horizon over the whole screen, then header, menu and page
+   come in (body.ss-enter). Transform and opacity only, once; reduced motion skips it (the app shows at once). */
+.dusk-flood { position: absolute; z-index: 2; left: 50%; bottom: max(9.03vw, 14.44vh); width: 300vmax; height: 300vmax; margin: 0 0 -150vmax -150vmax; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle, var(--sand) 0 34%, #f8e6d2 42%, #f6c79a 47%, rgba(246, 170, 110, 0) 50%); opacity: 0; transform: scale(0); }
+.signin-entering .dusk-flood { animation: signin-flood 720ms cubic-bezier(.55, 0, .3, 1) 330ms both; }
+.signin-entering .signin-card { animation: signin-away 420ms cubic-bezier(.4, 0, .2, 1) 260ms both; }
+.signin-entering .dusk-sunrise { animation: signin-sun-up 900ms cubic-bezier(.3, .7, .2, 1) both; }
+.signin-entering .dusk-paths path, .signin-entering .dusk-nodes { animation: signin-fade-out 380ms ease-out 200ms both; }
+.signin-go.ok, .signin-go.ok:disabled { background: #1e1b2e; opacity: 1; }
+.signin-go.ok .signin-tick path { stroke-dasharray: 1; animation: signin-draw 320ms cubic-bezier(.4, 0, .2, 1) both; }
+.signin-go.ok .signin-tick { color: #f7b13c; }
+@keyframes signin-flood { 0% { opacity: 1; transform: scale(.04); } 100% { opacity: 1; transform: scale(1); } }
+@keyframes signin-away { to { opacity: 0; transform: translateY(-22px) scale(.97); } }
+@keyframes signin-sun-up { to { transform: translateY(-70px) scale(1.12); } }
+@keyframes signin-fade-out { to { opacity: 0; } }
+[data-theme="dark"] .dusk-flood { background: radial-gradient(circle, #16141f 0 34%, #2a1b2c 42%, #7a3a2c 47%, rgba(122, 58, 44, 0) 50%); }
+[data-theme="dark"] .signin-go.ok, [data-theme="dark"] .signin-go.ok:disabled { background: #f3ece2; }
+
+body.ss-enter .top { animation: ss-enter-top 520ms cubic-bezier(.2, .8, .2, 1) both; }
+body.ss-enter .hz { transform-origin: left center; animation: signin-spread-l 700ms cubic-bezier(.2, .7, .2, 1) 120ms both; }
+body.ss-enter .nav { animation: ss-enter-nav 560ms cubic-bezier(.2, .8, .2, 1) 140ms both; }
+body.ss-enter main { animation: ss-enter-main 620ms cubic-bezier(.2, .8, .2, 1) 220ms both; }
+@keyframes ss-enter-top { from { opacity: 0; transform: translateY(-100%); } }
+@keyframes ss-enter-nav { from { opacity: 0; transform: translateX(-14px); } }
+@keyframes ss-enter-main { from { opacity: 0; transform: translateY(14px); } }
+body.signin-on .demo-tag, body.signin-on .demo-boot { display: none; }
