@@ -99,6 +99,11 @@ normal array puts it in the fabric or the host.
 | `vm-iops-limit` | An IOPS limit on one of the VM's virtual disks (vCenter) holds its I/O back | the VM's IOPS at 90 % or more of a disk's limit (`sanset_vm_disk_iops_limit`); before the queue causes |
 | `host-cpu` | The VM waits for CPU | CPU ready warn or bad |
 | `host-guest` | Inside the host or guest, SAN clean | the VM slow and nothing above |
+| `ocp-node-over-device` | OpenShift PV (PV page, not a VM): the PV is slow on its node while its array object is fine; the time is lost in the node's multipath, HBA or iSCSI NIC, or the fabric (the OpenShift twin of `host-over-group`) | the node's dm-multipath device of the PV waits 10 ms or more and 3x the array object's latency (PowerMax device or group, NetApp LUN or namespace) at 20 IOPS or more (`sanset_ocp_node_dev_await_ms`, node-exporter through the cluster's Thanos, 5 min) |
+| `ocp-path-lost` | OpenShift PV: a node lost some paths to the PV's LUN and runs on the rest; the next failure takes the PV offline | the node reaches the LUN on fewer sd devices than at least 2 other nodes reach the same target ports, gone for 15 minutes (`node_disk_info` ID_PATH, hourly; topology `ocp_node_luns`); named instead of `ocp-node-over-device` on the same node |
+| `ocp-no-multipath` | OpenShift PV: the node uses the PV's LUN through one sd device with no dm-multipath device (multipathd off or `find_multipaths` not `no` on its MachineConfigPool) | 2 or more sd devices of the LUN, no `node_disk_device_mapper_info{uuid="mpath-<wwid>"}`, on a cluster where other nodes have multipath devices (same hourly read) |
+| `ocp-node-fenced` | OpenShift PV: a node holding the PV is fenced (`node.kubernetes.io/out-of-service`, Dell CSM podmon taint); its pods are being force-detached | the node's `spec.taints` (hourly nodes list) and the PV in its `status.volumesAttached` or paths |
+| `ocp-attach-stale` | OpenShift PV: still attached to a node none of its pods runs on; moving the pod can fail with Multi-Attach | the PV in the node's `status.volumesAttached` with no pod of its claim on that node (`spec.nodeName`), for 30 minutes over two reads |
 
 "A group slow" means bad, or off normal and carrying at least half the VM's
 latency. A bad array-side fault (rebuild, slow disk, busy director, queue full)

@@ -46,6 +46,10 @@ Page: **Health checks** (`/checks`). API: `GET /api/checks?area=`,
 | source_field_drift | critical | a source's answers dropped or retyped a field SANset reads (read from the collector's sampled answers, not the topology; docs/drift.md) |
 | mds_port_monitor | warning | MDS switch and port type with a critical or warning port-monitor audit finding: no policy, a slow-drain counter missing or ×2 looser, portguard errordisable, slowport-monitor off (read from the config backups; [port-monitor.md](port-monitor.md)) |
 | na_ha_no_takeover | critical | NetApp node its HA partner cannot take over (HA interconnect down, NVRAM log not synchronized, failover off): if it fails, its LUNs go offline. Read from Harvest's Health template (`health_ha_alerts{takeover_possible="false"}`, in the same VictoriaMetrics as the other Harvest series; SANset's own Harvest config does not poll Health, a site's stock Harvest does); nothing found without it (internal/api/hacheck.go) |
+| ocp_path_lost | critical | OpenShift node that reaches a PV's LUN on fewer paths than its peers reach the same array ports, with the missing target ports or portals (node-exporter `node_disk_info` through the cluster's Thanos, hourly; [openshift.md](openshift.md) "Node paths and latency") |
+| ocp_no_multipath | critical | OpenShift node that uses a PV's LUN through 2 or more sd devices with no dm-multipath device, on a cluster where other nodes have multipath (same hourly read) |
+| ocp_attach_stale | warning | PV still in a node's `status.volumesAttached` for more than 30 minutes while no pod of its claim runs there (Multi-Attach on the next move) |
+| ocp_node_fenced | critical | OpenShift node with PVs attached that carries `node.kubernetes.io/out-of-service` or a Dell CSM resiliency (podmon) taint |
 
 Two owners is data corruption: neither side knows the other. A Released PV
 counts too (a Delete policy would remove the volume under the other owner).

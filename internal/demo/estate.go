@@ -122,6 +122,10 @@ type Estate struct {
 	hostBad map[string]float64
 	// slowHBA: the host whose vmhba3 is slow (vc/host, esxhosts.go SlowHBAHost).
 	slowHBA string
+	// PVScenarios names one OpenShift PV per PV cause (cases_ocp.go).
+	PVScenarios []PVScenario
+	// ocpNodeLats: node-side await of the PVs' devices (cases_ocp.go).
+	ocpNodeLats []ocpNodeLat
 }
 
 // FlowInfo is one initiator-to-target flow seen by SAN Analytics.
@@ -772,6 +776,7 @@ func Build(sc Scale) *Estate {
 	}
 	// OpenShift after every VMware device, so their NAAs stay the same.
 	e.openShift(sc, newDev, group)
+	e.ocpNodeCases() // node paths, multipath, attachments and the PV causes (cases_ocp.go)
 	for _, inv := range invs {
 		e.Inputs.PowerMax = append(e.Inputs.PowerMax, inv)
 	}

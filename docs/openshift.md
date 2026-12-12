@@ -25,7 +25,7 @@ kind: ClusterRole
 metadata: {name: sanset-reader}
 rules:
   - apiGroups: [""]
-    resources: [persistentvolumes, pods]
+    resources: [persistentvolumes, pods, nodes]
     verbs: [get, list]
   - apiGroups: [storage.k8s.io]
     resources: [storageclasses]
@@ -88,6 +88,36 @@ The querier's route is signed by the ingress CA, not the API server's: set
 `thanos_ca_file` (default `ca_file`). An error answer or a partial response
 (`warnings`) is logged once when it starts and once when it ends, and shown on
 the Sources page.
+
+## Node paths and latency (optional, with Thanos)
+
+The PV page's "why is it slow / at risk" (docs/diagnosis.md, `ocp-*` causes) and four
+health checks read what the nodes themselves see of the PVs' SAN devices, from the
+cluster's own node-exporter through the same Thanos querier and token as the PVC fullness:
+
+- Hourly, with the inventory, one instant query: every sd device's udev `path` and
+  `serial` (`node_disk_info`) and every dm-multipath device (`node_disk_device_mapper_info`,
+  `uuid` `mpath-<wwid>`), seen in the last 15 minutes. Saved in the inventory as
+  `node_luns`: per node and NAA, the ID_PATH of each sd device and whether multipath holds
+  it. The topology compares each node's paths with the other nodes reaching the same target
+  ports (`ocp_node_luns`: paths, expected, missing targets).
+- Every 5 minutes, one instant query: await (ms) and IOPS of each multipath device doing
+  20 IOPS or more, stored as `sanset_ocp_node_dev_await_ms` and `sanset_ocp_node_dev_iops`
+  `{instance=<cluster>, node, naa}` with Thanos' evaluation time.
+- From the hourly lists already made: the nodes' `spec.taints`, `status.volumesAttached`
+  and Ready condition, and the pods' `spec.nodeName` (which node each claim's pods run on).
+  A PV attached to a node where none of its pods runs is kept with the time first seen
+  (`stale_attach`), judged only when nodes and pods were both read fresh.
+
+Checks: `ocp_path_lost`, `ocp_no_multipath`, `ocp_attach_stale`, `ocp_node_fenced`
+(docs/checks.md). A failed read keeps the last paths and shows as the `node_paths` source
+problem; it never fails the cycle. `sanset probe` reads both queries once and warns when no
+SAN device comes back (node-exporter without /run/udev).
+
+Check on site: node-exporter's `instance` label is the node name on OpenShift (a `node`
+label wins when present); `serial` is ID_SERIAL_SHORT, the device's NAA (else a 128-bit
+`wwn`). NVMe/TCP namespaces under native NVMe multipath have no sd devices: their paths are
+not counted and their node-side latency is not read.
 
 ## PV to device
 
