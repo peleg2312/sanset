@@ -26,6 +26,10 @@ type listPaging struct {
 	Token     string
 	Total     int
 	Remaining int
+	// NoRemaining: the answer has a token but no readable remaining count
+	// (a release that sends only total or only the token): the next page is
+	// asked for while objects are missing from the total, or the token lasts.
+	NoRemaining bool
 }
 
 // getList reads every page of an enhanced-API list and returns the objects
@@ -43,7 +47,7 @@ func (c *Client) getList(ctx context.Context, path string, out *json.RawMessage)
 		return nil
 	}
 	seen := map[string]bool{}
-	for n := 1; pg.Remaining > 0 && pg.Token != ""; n++ {
+	for n := 1; pg.Token != "" && (pg.Remaining > 0 || pg.NoRemaining && (pg.Total == 0 || len(items) < pg.Total)); n++ {
 		if seen[pg.Token] || n >= maxListPages {
 			return fmt.Errorf("%s: paging did not end after %d pages (resume_token repeats); %d of %d objects read", stripQ(path), n, len(items), pg.Total)
 		}
@@ -61,6 +65,9 @@ func (c *Client) getList(ctx context.Context, path string, out *json.RawMessage)
 			return fmt.Errorf("%s page %d: no %q list in the answer", stripQ(path), n+1, key)
 		}
 		items = append(items, more...)
+		if len(more) == 0 && pg2.NoRemaining {
+			break // an empty page and no count to say more: the end
+		}
 		pg = pg2
 	}
 	if pg.Total > 0 && len(items) < pg.Total {
@@ -146,5 +153,6 @@ func pagingOf(raw json.RawMessage) listPaging {
 		f, _ := numOf(m[k])
 		return int(f)
 	}
-	return listPaging{Token: strOf(m["resume_token"]), Total: num("total_instances"), Remaining: num("remaining_instances")}
+	_, hasRem := numOf(m["remaining_instances"])
+	return listPaging{Token: strOf(m["resume_token"]), Total: num("total_instances"), Remaining: num("remaining_instances"), NoRemaining: !hasRem}
 }
