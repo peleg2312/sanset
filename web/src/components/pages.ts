@@ -73,6 +73,7 @@ export const sections: Section[] = [
       { path: "/failure-pairs", hub: "risks", label: "Two failures", icon: "impact", purpose: "Which two parts failing together cut VMs off their storage, and which clusters are one failure from an outage.", needs: ["VMware", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS"] },
       { path: "/interop", hub: "risks", label: "Interop", icon: "interop", purpose: "Is each host's HBA driver, firmware, ESXi build and UCS release on the vendors' lists for the arrays and switches it uses? And where do they differ inside a cluster?", needs: ["VMware", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS"] },
       { path: "/advisories", hub: "risks", label: "Advisories", icon: "advisories", purpose: "Vendor advisories, known bugs and end-of-support dates that hit the versions you run.", needs: ["VMware", "PowerMax", "PowerFlex", "NetApp", "MDS", "UCS"] },
+      { path: "/qos", label: "QoS", icon: "qos", purpose: "IOPS limit tiers that fit your VMs, the VMs that go above them, and every limit already set on vCenter disks and the arrays.", needs: ["VMware", "Aria", "PowerMax", "PowerFlex", "NetApp"] },
       { path: "/capacity", hub: "capacity", label: "Capacity", icon: "capacity", purpose: "How full each pool is, when it runs out, and pools that grew suddenly.", needs: ["PowerMax", "PowerFlex", "NetApp"] },
       { path: "/reclaim", hub: "capacity", label: "Reclaim and risks", icon: "reclaim", purpose: "Storage nobody uses that you can take back, and risky leftovers.", needs: ["VMware", "PowerMax", "PowerFlex", "NetApp", "OpenShift"] },
     ],
@@ -99,6 +100,7 @@ export const sections: Section[] = [
       { path: "/tuner", hub: "alerts", label: "Tune rules", icon: "alerts", purpose: "Thresholds your team keeps snoozing: a backtested new value that still catches every confirmed incident." },
       { path: "/settings", hub: "settings", label: "Settings", icon: "settings", purpose: "Sources, owners, thresholds and the metrics database." },
       { path: "/api-docs", hub: "settings", label: "API reference", icon: "report", purpose: "Every API route with its parameters and answer, for scripts and Grafana." },
+      { path: "/guide", label: "Guide", icon: "report", purpose: "How to use SANset: everyday jobs, every page, how it works, install and upgrades. The ? button opens the part about the page you are on." },
     ],
   },
 ];

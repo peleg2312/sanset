@@ -79,6 +79,7 @@ func (s *Server) inventoryRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/vms/{vc}/{name}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		return s.vmDetail(t, r.PathValue("vc"), r.PathValue("name"))
 	}))
+	mux.HandleFunc("GET /api/vms/{vc}/{name}/pflexlimits", s.snap(s.vmPflexLimits)) // PowerFlex per-host I/O limits vs last-hour peak
 	mux.HandleFunc("GET /api/facets", s.snap(s.facets))
 	mux.HandleFunc("GET /api/groupstats", s.groupStats)
 	mux.HandleFunc("GET /api/lunstats", s.lunStats)
@@ -95,12 +96,14 @@ func (s *Server) inventoryRoutes(mux *http.ServeMux) {
 		// paths=problem: hosts with no path, one fabric only, or an HBA down (sort=paths puts them first).
 		rows, total, err := t.ListHostsFilter(r.Context(), topology.HostFilter{Q: q.Get("q"), VC: q.Get("vc"), Cluster: q.Get("cluster"),
 			Site: site, Paths: q.Get("paths")}, page(r))
+		addHostReleases(r.Context(), t, rows)
 		return list(rows, total), err
 	}))
 	mux.HandleFunc("GET /api/hosts/{vc}/{name}", s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
 		d, err := t.Host(r.Context(), r.PathValue("vc"), r.PathValue("name"))
 		if d != nil {
 			d.URL = s.vcenterLink(d.VC, d.URL)
+			d.ESXi, _ = t.HostESXiOf(r.Context(), d.VC, d.Name)
 		}
 		return d, err
 	}))

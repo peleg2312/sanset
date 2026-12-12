@@ -156,3 +156,19 @@ func TestCancelledCycleDoesNotCountForBreaker(t *testing.T) {
 		t.Errorf("breaker opened=%v fails=%d after the source was stopped", opened, br.Fails())
 	}
 }
+
+// An hourly source's cooldown is its interval (1 h), above MaxCooldown (30 min):
+// the second opening used to shrink it to 30 min.
+func TestBreakerCooldownNeverShrinks(t *testing.T) {
+	b := &Breaker{Threshold: 1, Cooldown: time.Hour, MaxCooldown: 30 * time.Minute}
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	var prev time.Duration
+	for i := 0; i < 4; i++ {
+		b.Record(now, errors.New("down"))
+		d := b.OpenUntil().Sub(now)
+		if d < prev || d < time.Hour {
+			t.Fatalf("opening %d: cooldown %v after %v, want it never below 1h", i, d, prev)
+		}
+		prev = d
+	}
+}

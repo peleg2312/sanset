@@ -206,3 +206,23 @@ func TestMemoryDemo(t *testing.T) {
 		t.Errorf("no open incident shows Seen before: %+v", list.Incidents)
 	}
 }
+
+// A note written at 23:30 UTC on 4 Dec is 01:30 on 5 Dec in Jerusalem: the
+// context pack gives the site's date, not the UTC one.
+func TestMemoryContextNoteDateLocal(t *testing.T) {
+	loc, err := time.LoadLocation("Asia/Jerusalem")
+	if err != nil {
+		t.Skip("no tz database")
+	}
+	old := time.Local
+	time.Local = loc
+	defer func() { time.Local = old }()
+	at := time.Date(2026, 12, 4, 23, 30, 0, 0, time.UTC)
+	srv := &Server{Memory: &MemoryConf{Engine: &memory.Engine{Store: &MemStore{}, ReadEvery: time.Nanosecond, Now: func() time.Time { return at }}}}
+	if _, err := srv.Memory.Engine.AddNote(t.Context(), memory.NoteIn{Object: "array:0123", Text: "Backups at night"}, "me"); err != nil {
+		t.Fatal(err)
+	}
+	if got := srv.MemoryContext(t.Context(), []string{"array:0123"}, nil); !strings.Contains(got, "2026-12-05") || strings.Contains(got, "2026-12-04") {
+		t.Errorf("note date: %q", got)
+	}
+}

@@ -26,7 +26,7 @@ func TestPortKind(t *testing.T) {
 		{"no-mode port-channel, F members", PortFacts{Name: "port-channel3", State: "up", MemberModes: []string{"F", "F"}, Logins: 12}, KindFI},
 		{"no-mode port-channel, F members, no login", PortFacts{Name: "port-channel3", State: "up", MemberModes: []string{"--", "F"}}, KindOther},
 		{"no-mode port-channel, TE members", PortFacts{Name: "port-channel4", State: "up", MemberModes: []string{"TE", "--"}}, KindISL},
-		{"no-mode port-channel, nothing known, no logins", PortFacts{Name: "Port-Channel 5", State: "up"}, KindISL},
+		{"no-mode port-channel, nothing known, no logins", PortFacts{Name: "Port-Channel 5", State: "up"}, KindOther},
 		{"no-mode port-channel with logins", PortFacts{Name: "port-channel6", State: "up", Logins: 3, WWPN: "20:00:00:25:b5:00:00:02"}, KindFI},
 		{"FI own login, one vHBA", PortFacts{Name: "fc1/5", Mode: "F", State: "up", Logins: 1, WWPN: "20:01:00:de:fb:00:00:01", FIUplink: true}, KindFI},
 		{"TF port with vHBAs", PortFacts{Name: "fc1/6", Mode: "TF", State: "up", Logins: 30, WWPN: "20:00:00:25:b5:00:00:03", Host: "vc/esx2"}, KindFI},

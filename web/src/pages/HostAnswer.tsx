@@ -1,17 +1,22 @@
 import { Answer, worst, type Check, type Stop, type Tone } from "../components/Answer";
 import { Term } from "../components/Term";
 import type { ReactNode } from "react";
-import { arrayLink, num } from "../api";
+import { arrayLink, num, type HostESXi } from "../api";
 import { teamName } from "../plain";
 
 // The ESXi host page's plain-language answer and simple path, for people who are not storage experts.
 
 const short = (h: string) => h.split(".")[0];
 
-export function HostAnswer({ name, known, hbas, working, unknown = 0, unknownWhy = "", fabrics, lost, blind, used, luns, vms, fcVMs, broken, ports, portsRead, issues }: {
+export function HostAnswer({ name, known, hbas, working, unknown = 0, unknownWhy = "", fabrics, lost, blind, used, luns, vms, fcVMs, broken, ports, portsRead, issues, hbaLoad, cpu, cpuNormal, esx }: {
   name: string; known: boolean; hbas: number; working: number; unknown?: number; unknownWhy?: string; fabrics: string[]; lost: string[];
   blind: number; used: number; luns: number; vms: number; fcVMs: string; broken: string[];
   ports: { tone: "crit" | "warn" | ""; text: string }[]; portsRead: boolean; issues: number;
+  /** One HBA carrying over 3x the other's MB/s (aria-paths HBAImbalance). */
+  hbaLoad?: string;
+  /** Host CPU usage % now (15 min) and its 7-day median (aria-paths). */
+  cpu?: number; cpuNormal?: number;
+  /** ESXi release and LUN / path counts against the maximum; null = not read. */ esx?: HostESXi | null;
 }) {
   const h = short(name);
   const badPorts = ports.filter((p) => p.tone);
@@ -32,6 +37,12 @@ export function HostAnswer({ name, known, hbas, working, unknown = 0, unknownWhy
     {
       k: "ports", label: "Switch ports", tone: !known ? "none" : badPorts.some((p) => p.tone === "crit") ? "crit" : badPorts.length ? "warn" : portsRead ? "ok" : "pending",
       text: !known ? "No HBA is logged in on a polled switch" : badPorts.length ? badPorts.map((p) => p.text).join("; ") : portsRead ? "No errors, optics and congestion fine" : "checking…",
+    },
+    ...(hbaLoad ? [{ k: "hbaload", label: "HBA load", tone: "warn" as Tone, text: hbaLoad, to: "#h-hba", open: "Paths" }] : []),
+    ...(cpu != null ? [{ k: "cpu", label: "CPU", tone: (cpu >= 90 ? "crit" : cpu >= 80 ? "warn" : "ok") as Tone, text: `${cpu.toFixed(0)}% used${cpuNormal != null ? `, usually ${cpuNormal.toFixed(0)}%` : ""}` }] : []),
+    {
+      k: "max", label: "ESXi maximum", tone: !esx ? "none" : esx.State === "over" ? "crit" : esx.State === "near" ? "warn" : "ok",
+      text: !esx ? "Not read (needs the ESXi version and LUN list)" : <>{num(esx.LUNs)} of {num(esx.MaxLUNs)} LUNs{esx.Paths == null ? ", paths not read" : `, ${num(esx.Paths)} of ${num(esx.MaxPaths)} paths`}</>,
     },
     { k: "vms", label: "VMs on it", tone: "ok", text: `${num(vms)} VM${vms === 1 ? "" : "s"}`, to: "#h-vms", open: "List" },
     { k: "setup", label: "Setup", tone: issues ? "warn" : "ok", text: issues ? `${issues} other finding${issues > 1 ? "s" : ""}` : "No setup problems found", to: issues ? "#h-prob" : undefined, open: "See" },
@@ -64,9 +75,15 @@ export function HostAnswer({ name, known, hbas, working, unknown = 0, unknownWhy
     headline = working + unknown < hbas ? `${h} works, with less redundancy: ${hbas - working - unknown} of its ${hbas} HBAs is down.` : `${h} works. Its switch ports need a look.`;
     lines.push({ label: "Who can fix it", body: teamName.san });
     lines.push({ label: "What to do", body: "Fix it when you can; storage survives one more single failure." });
+  } else if (esx?.State === "over") {
+    tone = "warn";
+    headline = `${h}'s paths are fine, but it is over the ESXi maximum (${num(esx.LUNs)} of ${num(esx.MaxLUNs)} LUNs${esx.Paths != null ? `, ${num(esx.Paths)} of ${num(esx.MaxPaths)} paths` : ""}).`;
+    lines.push({ label: "What it means", body: "After a reboot or rescan some LUNs or paths may not be claimed: VMs on them would not start." });
+    lines.push({ label: "What to do", body: "Unmask LUNs it does not use or cut paths per LUN before rebooting it." });
   } else {
     tone = "ok";
     headline = `${h} is healthy: both storage networks are up and it sees all its disks.`;
+    if (esx?.State === "near") lines.push({ label: "Watch", body: `It is near the ESXi maximum: ${num(esx.LUNs)} of ${num(esx.MaxLUNs)} LUNs${esx.Paths != null ? `, ${num(esx.Paths)} of ${num(esx.MaxPaths)} paths` : ""}.` });
     lines.push({ label: "Before a reboot", body: `Move its ${num(vms)} VM${vms === 1 ? "" : "s"} off; nothing else to fix first.` });
   }
   return <Answer tone={tone} headline={headline} lines={lines} checks={checks} />;

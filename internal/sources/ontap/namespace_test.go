@@ -62,3 +62,21 @@ func TestNamespacesFrom(t *testing.T) {
 		t.Errorf("b = %+v", b)
 	}
 }
+
+// Namespaces without a uuid label take their size by path, never from another
+// uuid-less namespace's size series.
+func TestNamespaceSizeWithoutUUID(t *testing.T) {
+	ns := namespacesFrom(
+		[]metrics.Series{
+			ser(1, "cluster", "c", "svm", "s", "volume", "v", "path", "/vol/v/ns1"),
+			ser(1, "cluster", "c", "svm", "s", "volume", "v", "path", "/vol/v/ns2"),
+		},
+		[]metrics.Series{ser(500, "cluster", "c", "svm", "s", "path", "/vol/v/ns1")})
+	got := map[string]int64{}
+	for _, n := range ns {
+		got[n.Name] = n.SizeBytes
+	}
+	if got["ns1"] != 500 || got["ns2"] != 0 {
+		t.Errorf("sizes %v", got)
+	}
+}

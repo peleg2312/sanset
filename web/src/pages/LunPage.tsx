@@ -25,9 +25,10 @@ import { PathChanges } from "../components/ChangeList";
 import { OntapEvents } from "../components/OntapEvents";
 import { StaleNote } from "../components/Stale";
 import { Purpose } from "../components/Purpose";
-import { practice } from "../practice";
+import { blindPractice, practice } from "../practice";
 import { TeamNotes, notesQuery } from "../components/TeamNotes";
 import { LiveCheck } from "../components/LiveCheck";
+import { NaLunQoS } from "../components/NaLunQoS";
 import { Select } from "../components/Select";
 import { PathStrip } from "../components/Answer";
 import { TargetPorts } from "../components/TargetPorts";
@@ -136,13 +137,27 @@ function layers(h: DeviceHealth, platform: Plat): Layer[] {
 }
 
 function Mark({ st, primary }: { st: St; primary?: boolean }) {
-  if (st === "crit" && !primary) return <b className="warn" style={{ whiteSpace: "nowrap" }}>◆ Also off</b>;
+  if (st === "crit" && !primary && !blindPractice()) return <b className="warn" style={{ whiteSpace: "nowrap" }}>◆ Also off</b>; // detective game: which one is the cause stays hidden
   const c = st === "crit" ? "crit" : st === "warn" ? "warn" : undefined;
   return <b className={c} style={{ whiteSpace: "nowrap", color: st === "ok" ? "var(--ok)" : st === "none" ? "var(--muted)" : undefined }}>{st === "crit" ? "▲ " : st === "warn" ? "◆ " : st === "ok" ? "● " : ""}{st === "crit" && practice() ? "Off" : verdictText[st]}</b>;
 }
 
-function why(ls: Layer[], h: DeviceHealth, dev: string): string {
+/** What a NetApp LUN's own numbers say the time goes to: misaligned writes, or the biggest delay center ("" when neither stands out). */
+function naWhy(v?: { Delay?: string; DelayMs?: number; Misaligned?: number }): string {
+  if (!v) return "";
+  if (v.Misaligned != null && v.Misaligned >= 10)
+    return ` ${Math.round(v.Misaligned)}% of its writes do not start on a 4 KB block, so ONTAP reads each block before it writes it: check the LUN's OS type and the guest's partition offset.`;
+  if (v.Delay && v.DelayMs != null && v.DelayMs >= 1) return ` Most of its time inside ONTAP is ${v.Delay.replace(/^./, (c) => c.toLowerCase())} (${ms(v.DelayMs)}).`;
+  return "";
+}
+
+function why(ls: Layer[], h: DeviceHealth, dev: string, blind = blindPractice()): string {
   const cause = ls.find((l) => l.primary);
+  if (cause && blind) {
+    // A detective game: numbers, not SANset's reading of them.
+    const off = ls.filter((l) => l.st === "crit" || l.st === "warn").length;
+    return `${dev} is slower than its normal. ${off === 1 ? "One layer is" : `${off} layers are`} off normal in the table below: read the numbers and decide where the time goes.`;
+  }
   if (!cause) {
     // Without 3 days of history there is no normal to be within.
     if ((h.Groups ?? []).some((g) => g.Now != null && g.Normal == null)) return `Nothing is slow. The storage group's normal is not known yet: under 3 days of history.`;
@@ -158,6 +173,8 @@ function why(ls: Layer[], h: DeviceHealth, dev: string): string {
   }
   if (cause.name === "NetApp LUN" || cause.name === "PowerFlex volume") {
     const on = cause.where.replace(/ \(.*\)$/, "");
+    const own = cause.name === "NetApp LUN" ? naWhy((h.Volumes ?? []).find((v) => v.Platform === "netapp")) : "";
+    if (own) return `${cause.name} ${on} writes at ${cause.now} (${normalPhrase(cause.normal)}).${own}${tail}`;
     return `${cause.name} ${on} writes at ${cause.now} (${normalPhrase(cause.normal)}). ${rest.length ? `${cap(rest.map((r) => (r === "guest and host" ? "hosts" : r)).join(" and "))} ${rest.length > 1 || rest[0] === "guest and host" ? "are" : "is"} normal: ` : ""}check the ${cause.name === "NetApp LUN" ? "cluster: its node, aggregate and the other volumes there" : "pool: its SDSs and the other volumes there"}.${tail}`;
   }
   if (cause.name === "VMs") return `The VMs write at ${cause.now} (${normalPhrase(cause.normal)}). This array is not polled for latency, so check the hosts and the array itself.${tail}`;
@@ -166,15 +183,16 @@ function why(ls: Layer[], h: DeviceHealth, dev: string): string {
 }
 
 function LayerTable({ ls, children }: { ls: Layer[]; children?: ReactNode }) {
+  const blind = blindPractice(); // a detective game: no row is marked as the cause
   return (
     <table className="st-tbl">
       <thead><tr><th>Layer</th><th>Measure</th><th className="n">Now</th><th className="n">Normal</th><th>Verdict</th></tr></thead>
       <tbody>
         {ls.map((l, i) => (
-          <tr key={i} className={l.primary ? "hot" : undefined}>
+          <tr key={i} className={l.primary && !blind ? "hot" : undefined}>
             <td><b><Plain text={l.name} /></b><span className="sub">{l.where}</span></td>
             <td><Plain text={l.measure} />{l.note && <span className="sub">{l.note}</span>}</td>
-            <td className={`n ${l.primary ? "crit" : l.st === "crit" ? "warn" : ""}`}>{l.now}</td>
+            <td className={`n ${l.primary && !blind ? "crit" : l.st === "crit" ? "warn" : ""}`}>{l.now}</td>
             <td className="n">{l.normal}</td>
             <td><Mark st={l.st} primary={l.primary} /></td>
           </tr>
@@ -341,7 +359,7 @@ function ObjLatency({ naa, platform, system }: { naa: string; platform: string; 
         <span className="note">{banded ? "Shaded: normal for this hour of the week" : "No hour-of-week normal yet (learning)"}</span>
         <RangePicker value={range} onChange={setRange} />
       </div>
-      <div className="pb"><LatencyChart vc="" name={d.ID ?? naa} range={range} query={objLatencyQ(naa, range)} lines={objLines} empty={`No samples for ${d.ID}`} defMarks={defs} /></div>
+      <div className="pb"><LatencyChart vc="" name={d.ID ?? naa} range={range} query={objLatencyQ(naa, range)} lines={objLines} empty={`No samples for ${d.ID}`} defMarks={defs} win={chartWindow(range)} /></div>
     </section>
   );
 }
@@ -530,14 +548,18 @@ function LunPageNow() {
   );
   return (
     <>
-      <div className="st-head" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
-        <Crumbs steps={[{ label: "LUNs", to: "/luns" }, ...(pm ? [{ label: arrayLabel(pm.Array), to: arrayHref(pm.Array, undefined, "powermax") }] : na ? [{ label: `NetApp ${na.Cluster}`, to: arrayHref(na.Cluster, undefined, "ontap") }] : pf ? [{ label: `PowerFlex ${pf.System}`, to: arrayHref(pf.System, undefined, "powerflex") }] : []), { label: pm ? `LUN ${pm.Device}` : pf ? `Volume ${pf.Name}` : na ? `LUN ${na.LUN}` : `LUN ${dev}` }]} />
-        <div><h1 className="st-title">{title}</h1><Purpose text="Who uses this LUN, why it is slow, and if you can remove it." /></div>
-        <div className="st-meta">
-          <span className="mono">{d.NAA}</span>
-          <button type="button" className="btn xs" onClick={copy} aria-live="polite">{copied ? "Copied" : "Copy"}</button>
+      <Crumbs steps={[{ label: "LUNs", to: "/luns" }, ...(pm ? [{ label: arrayLabel(pm.Array), to: arrayHref(pm.Array, undefined, "powermax") }] : na ? [{ label: `NetApp ${na.Cluster}`, to: arrayHref(na.Cluster, undefined, "ontap") }] : pf ? [{ label: `PowerFlex ${pf.System}`, to: arrayHref(pf.System, undefined, "powerflex") }] : d.VAST ? [{ label: `VAST ${d.VAST.Cluster}`, to: objLink("vast-cluster", { cluster: d.VAST.Cluster }) }] : []), { label: pm ? `LUN ${pm.Device}` : pf ? `Volume ${pf.Name}` : na ? `LUN ${na.LUN}` : d.VAST ? `Volume ${d.VAST.Name}` : `LUN ${dev}` }]} />
+      {/* One object header on every object page (VM, host, LUN): title, actions on the title line, purpose, labelled fields. */}
+      <header className="vmhead lunhead">
+        <div className="vmtitle"><h1 className="st-title">{title}</h1></div>
+        <div className="vmacts">
           <InvestigateButton req={{ Kind: "lun", Name: d.NAA }} label="Investigate" />
           <AsOfButton />
+        </div>
+        <Purpose text="Who uses this LUN, why it is slow, and if you can remove it." />
+        <div className="st-meta">
+          <span className="lun-naa"><span className="mono">{d.NAA}</span>
+          <button type="button" className="btn xs" onClick={copy} aria-live="polite" title="Copy the NAA">{copied ? "Copied" : "Copy"}</button></span>
           <span>{[ds.length ? "" : unusedLabel(ioState) || klabel, d.SizeBytes ? bytes(d.SizeBytes) : "", pm?.Name && !ds.some((x) => x.endsWith(`/${pm.Name}`)) ? pm.Name : ""].filter(Boolean).join(" · ")}</span>
           {d.RDMNoHosts && <b className="crit">stale RDM, no host sees it</b>}
           {d.NotRead && <Link className="ent" to={arrayLink(d.NotRead.Array)} title={d.NotRead.Reason}><small>Array</small><b className="warn">{d.NotRead.Array} not read</b></Link>}
@@ -560,7 +582,7 @@ function LunPageNow() {
           {pm && <span className="ent static"><small>Unisphere</small><b>{pm.Unisphere}</b></span>}
           <a className="ent" href="#h-del" title="Can I remove it?"><small>Remove?</small><b className={vtone === "ok" ? undefined : vtone}>{vtitle.split(":")[0]}</b></a>
         </div>
-      </div>
+      </header>
 
       {d.NotRead && (
         <div className="pn pb note warn" role="status">
@@ -615,6 +637,7 @@ function LunPageNow() {
         </> },
         { key: "load", label: "Load and VMs", node: <>
           <LoadBlock naa={d.NAA} h={h} kind={ds.length ? "datastore" : rdms.length ? "rdm" : "other"} vmRefs={rdms.length && !ds.length ? d.RDMVMRefs : d.VMRefs} />
+          {na && !na.NVMe && <NaLunQoS naa={d.NAA} />}
           <LunVMGraphs naa={d.NAA} />
         </> },
         { key: "paths", label: "Paths", ids: ["h-mask"], node: <>

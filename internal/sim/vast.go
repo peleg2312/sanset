@@ -206,6 +206,7 @@ func (e *Estate) VAST(k int) http.Handler {
 		}
 		pvQuotas = append(pvQuotas, map[string]any{"id": p.QuotaID, "name": p.PV, "path": p.Path, "tenant_name": "default", "hard_limit": 100 << 30, "used_effective_capacity": 20 << 30})
 	}
+	setVASTViewQoS(k, release, views)
 	mux := http.NewServeMux()
 	for _, root := range roots {
 		mux.HandleFunc("POST "+root+"/token/", func(w http.ResponseWriter, r *http.Request) {
@@ -258,6 +259,8 @@ func (e *Estate) VAST(k int) http.Handler {
 				page(w, r, []map[string]any{{"id": 1, "name": "data", "role": "PROTOCOLS"}})
 			case "views":
 				page(w, r, views)
+			case "qospolicies":
+				page(w, r, vastQoSPolicies(release))
 			case "quotas":
 				page(w, r, append([]map[string]any{{"id": 1, "name": "home", "path": "/nfs/home", "tenant_name": "default", "hard_limit": 40 << 40, "used_effective_capacity": 30 << 40},
 					{"id": 2, "name": "ml", "path": "/s3/ml-data", "tenant_name": "ai", "hard_limit": 85 << 40, "used_effective_capacity": 80 << 40}}, pvQuotas...))
@@ -334,7 +337,7 @@ func (e *Estate) VAST(k int) http.Handler {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
-			e.vastAdHoc(w, r, x, release, cnodes, views, slowView)
+			e.vastAdHoc(w, r, k, x, release, cnodes, views, slowView)
 		})
 		mux.HandleFunc("GET "+root+"/monitors/topn/", func(w http.ResponseWriter, r *http.Request) {
 			if !auth(r) {
@@ -383,7 +386,7 @@ func vastLat(v SimVASTVol, t int64) float64 {
 
 // vastAdHoc answers monitors/ad_hoc_query: one row per object per minute of
 // the window, [timestamp, object id, values in prop_list order].
-func (e *Estate) vastAdHoc(w http.ResponseWriter, r *http.Request, x SimVAST, release int, cnodes []string, views []map[string]any, slowView map[string]bool) {
+func (e *Estate) vastAdHoc(w http.ResponseWriter, r *http.Request, k int, x SimVAST, release int, cnodes []string, views []map[string]any, slowView map[string]bool) {
 	q := r.URL.Query()
 	typ := q.Get("object_type")
 	if release == 1 && (typ == "view" || typ == "volume") {
@@ -425,14 +428,15 @@ func (e *Estate) vastAdHoc(w http.ResponseWriter, r *http.Request, x SimVAST, re
 		id   string
 		lat  func(int64) float64
 		iops float64
+		hot  float64 // > 0: read+write IOPS held near this (a view at its QoS cap)
 	}
 	var objs []object
 	switch typ {
 	case "cluster":
-		objs = append(objs, object{"1", func(t int64) float64 { return 500 + 300*noise(x.Name, t/60) }, 60000})
+		objs = append(objs, object{"1", func(t int64) float64 { return 500 + 300*noise(x.Name, t/60) }, 60000, 0})
 	case "cnode":
 		for i := range cnodes {
-			objs = append(objs, object{strconv.Itoa(i + 1), func(t int64) float64 { return 450 + 300*noise(x.Name+cnodes[i], t/60) }, 15000})
+			objs = append(objs, object{strconv.Itoa(i + 1), func(t int64) float64 { return 450 + 300*noise(x.Name+cnodes[i], t/60) }, 15000, 0})
 		}
 	case "view":
 		for _, v := range views {
@@ -442,14 +446,27 @@ func (e *Estate) vastAdHoc(w http.ResponseWriter, r *http.Request, x SimVAST, re
 					return 7000 + 3000*noise(x.Name+id, t/60) // 7-10 ms: a slow OpenShift NFS PV
 				}
 				return 400 + 400*noise(x.Name+id, t/60)
-			}, 2000})
+			}, 2000, 0})
+			if e.vastQoSHot(k, id) {
+				objs[len(objs)-1].hot = VASTQoSIOPS * 0.97
+			}
 		}
 	case "volume":
+		var hot float64
+		if e.vastQoSHot(k, "4") {
+			n := 0
+			for _, v := range x.Vols {
+				if len(v.Hosts) > 0 {
+					n++
+				}
+			}
+			hot = VASTQoSIOPS * 0.97 / float64(max(n, 1)) // every volume is on view 4
+		}
 		for _, v := range x.Vols {
 			if len(v.Hosts) == 0 {
 				continue // an unmapped volume does no I/O: no row
 			}
-			objs = append(objs, object{v.ID, func(t int64) float64 { return vastLat(v, t) }, 800})
+			objs = append(objs, object{v.ID, func(t int64) float64 { return vastLat(v, t) }, 800, hot})
 		}
 	default:
 		w.WriteHeader(http.StatusBadRequest)
@@ -482,6 +499,13 @@ func (e *Estate) vastAdHoc(w http.ResponseWriter, r *http.Request, x SimVAST, re
 			row := []any{t.UTC().Format("2006-01-02T15:04:05Z"), json1(o.id)}
 			for _, p := range props {
 				m := p[strings.LastIndex(p, ",")+1:]
+				if o.hot > 0 { // at the cap: 2/3 reads, within 1%
+					rd, wr := o.hot*2/3*(0.99+0.02*noise(o.id+"r", ts)), o.hot/3*(0.99+0.02*noise(o.id+"w", ts))
+					if v, ok := map[string]float64{"rd_iops": rd, "wr_iops": wr, "rd_bw": rd * 16384, "wr_bw": wr * 16384}[m]; ok {
+						row = append(row, v)
+						continue
+					}
+				}
 				switch m {
 				case "rd_iops":
 					row = append(row, o.iops*(0.5+noise(o.id+"r", ts)))

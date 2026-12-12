@@ -108,12 +108,12 @@ func rootVolLatency(avg, w, r float64) []Rule {
 }
 
 // vmVolLatency: the VM's own volume; last, so it wins. Its own page asks
-// volume="..."; a max(...) over a list of volumes that holds it (the
-// aggregate's "Worst volume latency", volume=~"a|b|c") is the VM's volume too.
+// volume="..."; a max(...) or an I/O-weighted latency over a list of volumes
+// that holds it (the aggregate's "Worst volume latency", volume=~"a|b|c")
+// folds it with the others (Overlay aggCovers).
 func vmVolLatency(avg, w, r float64) []Rule {
 	l := map[string]string{"cluster": "{{na_cluster}}", "volume": "{{na_volume}}"}
-	return slices.Concat(volLatency(l, []string{`volume="{{na_volume}}"`}, avg, w, r),
-		volLatency(l, []string{`volume=~`, "{{na_volume}}"}, avg, w, r))
+	return volLatency(l, []string{`volume="{{na_volume}}"`}, avg, w, r)
 }
 
 // daily marks a rule as a routine at this hour every day ("usual at this hour").
@@ -125,31 +125,41 @@ func daily(r Rule) Rule {
 // txwaitTicks is TxWait (2.5 µs ticks) for pct % of 15 minutes.
 func txwaitTicks(pct float64) float64 { return pct / 100 * 900 / 2.5e-6 }
 
-const herringCRC = "A few CRC errors on a port in the other fabric: real, but too few to slow anything."
+const herringCRC = "A few CRC errors on another host's port in the other fabric (Top ports, by errors): real, but too few to slow anything, and not on this VM's path."
 
 var catalogue = []Scenario{
 	{
 		ID: "quiet-throttle", Title: "The quiet throttle", Level: "easy", Platforms: []string{"netapp"}, Minutes: 10,
 		Story: "\"{{vm}} has been slow for about an hour. Nothing changed, we swear.\"",
 		Cause: "na-throttle", Where: "array",
-		Fix:     "Take the QoS policy off the LUN (or raise its max throughput).",
-		Explain: "Someone put a QoS policy with a low max throughput on the LUN. ONTAP holds every I/O back on purpose, so the LUN's latency is almost all in the QoS (throttle) delay center while disks, node and fabric are quiet.",
+		NoRoot: "The policy sits on the VM's own LUN: the cause (a QoS limit) and its fix name the one object it can be on. " +
+			"The specific facts (which policy, its max, since when) are on the LUN's QoS card; every VM on the datastore loses I/O with it.",
+		Fix: "Take the QoS policy off the LUN (or raise its max throughput) after asking who set it and why.",
+		Explain: "Someone put a QoS policy with a low max throughput (300 IOPS) on the LUN. ONTAP holds every I/O back on purpose: the LUN does no more than the max, " +
+			"each VM on the datastore gets a share of it, and the LUN's latency is almost all in the QoS (throttle) delay center while disks, node and fabric are quiet.",
 		Hints: []string{
 			"The VM is slow and the switch ports on its path are quiet. Look at the storage.",
 			"Open the LUN: where does ONTAP spend the time? (Why is it slow > NetApp LUN > Where ONTAP spends the time)",
 			"One delay center is not hardware at all: it is a policy.",
 		},
 		Herrings: []string{herringCRC},
-		Sim: append(vmSlow(22, 14),
+		Spread:   []Spread{{Scope: SpreadDevice}},
+		Sim: slices.Concat(vmSlow(22, 14), []Rule{
 			naLUN("lun_avg_write_latency", 21), naLUN("lun_avg_read_latency", 13),
 			Rule{Metric: "qos_detail", Labels: map[string]string{"cluster": "{{na_cluster}}", "svm": "{{na_svm}}", "volume": "{{na_volume}}", "resource": "throttle"}, Value: 18, Add: true},
-			port("sanset_mds_port_crc_errors_total", "{{other_switch}}", "{{other_port}}", 6),
-			// The policy itself, as Harvest's QoS templates show it: on the LUN, 300 IOPS max, and the LUN held at it.
-			naLUN("lun_total_ops", 300),
+			davg(20),
+			herring(port("sanset_mds_port_crc_errors_total", "{{other_switch}}", "{{other_port}}", 6), -2*time.Hour),
+			// The policy itself, as Harvest's QoS templates show it: on the LUN, 300 IOPS max, and the LUN held at it
+			// (read + write = total, 16 KB reads and 8 KB writes as the LUN's usual mix).
+			naLUN("lun_read_ops", 180), naLUN("lun_write_ops", 120), naLUN("lun_total_ops", 300),
+			naLUN("lun_read_data", 180*16384), naLUN("lun_write_data", 120*8192),
+			// every VM on the datastore shares the 300 IOPS (Spread device copies these to them)
+			vmFactor("sanset_vm_read_iops", 0.12), vmFactor("sanset_vm_write_iops", 0.12),
+			vmFactor("sanset_vm_read_kbps", 0.12), vmFactor("sanset_vm_write_kbps", 0.12),
 			Rule{Metric: "qos_workload_labels", Labels: map[string]string{"cluster": "{{na_cluster}}", "svm": "{{na_svm}}", "volume": "{{na_volume}}", "lun": "{{na_lun}}", "policy_group": "pg_sql_std"}, Value: 1, Add: true},
 			Rule{Metric: "qos_policy_fixed_labels", Labels: map[string]string{"cluster": "{{na_cluster}}", "policy_group": "pg_sql_std", "max_throughput": "300IOPS"}, Value: 1, Add: true},
 			Rule{Metric: "qos_policy_fixed_max_throughput_iops", Labels: map[string]string{"cluster": "{{na_cluster}}", "policy_group": "pg_sql_std"}, Value: 300, Add: true},
-		),
+		}),
 		Lab: &Lab{
 			Needs: []string{"na_svm", "na_path"},
 			Asks:  []VarSpec{askQoS, askDir, askDirWin},
@@ -174,19 +184,27 @@ var catalogue = []Scenario{
 	},
 	{
 		ID: "crooked-writes", Title: "Crooked writes", Level: "medium", Platforms: []string{"netapp"}, Minutes: 15,
-		Story: "\"A new app went live on {{vm}} about an hour ago and writes slower than the old server did on the same storage.\"",
+		Story: "\"Writes on {{vm}} got slower about an hour ago. Its own load and its app did not change.\"",
 		Cause: "na-misaligned", Where: "guest", AcceptWhere: []string{"array"},
-		Fix:     "Align the I/O to 4 KB: right LUN OS type, partitions starting on a 4 KB boundary, the app writing whole 4 KB blocks.",
-		Explain: "The writes start half a kilobyte off ONTAP's 4 KB blocks, so every write touches two blocks and ONTAP must read before it writes. The LUN shows a high share of partial (misaligned) writes.",
+		Root: &Root{Kind: "device-vm", Ask: "Which VM on the datastore sends the misaligned writes?"},
+		Fix:  "Align that VM's I/O to 4 KB: right LUN OS type, partitions starting on a 4 KB boundary, the app writing whole 4 KB blocks.",
+		Explain: "A VM that shares {{vm}}'s datastore started a new app about an hour ago. Its writes start half a kilobyte off ONTAP's 4 KB blocks, so every one touches two blocks and ONTAP must read before it writes. " +
+			"The LUN's share of partial (misaligned) writes jumped, and the read-modify-write work slows every write on the LUN, {{vm}}'s too, while its own I/O never changed. " +
+			"The root is the VM whose write IOPS rose at that minute: it is also the slowest writer on the datastore.",
 		Hints: []string{
 			"Latency is in the array, but the array is not busy: node, aggregate and ports are fine.",
 			"Look at the NetApp LUN's own numbers, not its neighbours.",
-			"How do the writes fit ONTAP's 4 KB blocks?",
+			"How do the writes fit ONTAP's 4 KB blocks, and who sends them?",
 		},
-		Herrings: []string{"A switch port in the other fabric runs at about 75% busy: busy, not full."},
-		Sim: append(vmSlow(11, 4),
-			naLUN("lun_avg_write_latency", 10), naLUN("lun_write_partial_blocks", 46),
-			port("sanset_mds_port_utilization_ratio", "{{other_switch}}", "{{other_port}}", 0.75),
+		Herrings: []string{"A switch port in the other fabric runs at about 75% busy: busy, not full, and busy for hours already."},
+		Spread:   []Spread{{Scope: SpreadDevice}},
+		Sim: slices.Concat(vmSlow(9, 1.3), []Rule{
+			naLUN("lun_avg_write_latency", 9), naLUN("lun_write_partial_blocks", 46),
+			davg(8),
+			herring(port("sanset_mds_port_utilization_ratio", "{{other_switch}}", "{{other_port}}", 0.75), -3*time.Hour),
+		},
+			rootLoad(0, 2400, 4), // the new app: 2.4k writes of 4 KB, each half a KB off the grid
+			[]Rule{rootVM("sanset_vm_write_latency_ms", 14), rootVM("sanset_vm_write_latency_peak_ms", 22.4), rootVM("sanset_vm_latency_peak_ms", 22.4)},
 		),
 		Lab: &Lab{
 			Needs: []string{"na_svm", "na_path"},
@@ -195,7 +213,7 @@ var catalogue = []Scenario{
 				{Where: "ONTAP CLI", Say: "Note the LUN's OS type (nothing is changed on the array)", Cmd: "lun show -vserver {{na_svm}} -path {{na_path}} -fields ostype"},
 			},
 			Do: []Step{
-				{Where: "Test VM (Linux)", Say: "Write 4 KB blocks that start 512 bytes off the 4 KB grid (fio, 30 minutes)",
+				{Where: "Test VM (Linux)", Say: "On a SECOND test VM on the same datastore (the neighbour the player must find): write 4 KB blocks that start 512 bytes off the 4 KB grid (fio, 30 minutes)",
 					Cmd: "mkdir -p {{test_dir}} && fio --name=gd-load-2 --filename={{test_dir}}/gd-load-2.fio --size=8G --offset=512 --blockalign=512 --direct=1 --ioengine=libaio --rw=randwrite --bs=4k --iodepth=32 --numjobs=2 --time_based --runtime=1800 --group_reporting"},
 			},
 			Undo:   stopLoad[:1],
@@ -207,18 +225,36 @@ var catalogue = []Scenario{
 		ID: "wrong-side", Title: "Wrong side of the cluster", Level: "hard", Platforms: []string{"netapp", "fc"}, Minutes: 25,
 		Story: "\"Since the network work about an hour ago, {{vm}} is slower. The network team says their side is fine.\"",
 		Cause: "na-indirect", Accept: []string{"path-dead-events", "na-ems-port"}, Where: "array-port",
-		Fix:     "Bring the LIFs on the LUN's own node back up (or move them home), so I/O takes the optimized paths again.",
-		Explain: "The FC LIFs on the node that owns the LUN are down. ESXi still has paths through the partner node (ALUA non-optimized), so I/O works but crosses the cluster interconnect: the LUN shows a big share of I/O through the partner node. The dead-path log lines are a symptom, not the cause.",
+		Root: &Root{Kind: "path-lif", Ask: "Which FC LIF is down?", Also: []string{"{{lif_owner_a}}", "{{lif_owner_b}}"}},
+		Fix:  "Fix the ports or cables under those LIFs and set them up again, so I/O takes the optimized paths; then rescan the hosts.",
+		Explain: "The work took the FC LIFs of the node that owns the LUN ({{na_node}}) down: first {{root}}, which cost nothing yet because the owner's LIF in the other fabric still " +
+			"carried the I/O, then that one too. ESXi still has paths through the partner node (ALUA non-optimized), so I/O works but crosses the cluster interconnect: " +
+			"the LUN shows most of its I/O through the partner node, at its usual IOPS. Either of the owner's two LIFs is the root (both are down, and both must come back). " +
+			"The dead-path log lines are a symptom, not the cause.",
 		Hints: []string{
 			"The host logged paths going dead, yet the VM still runs: which paths are left?",
 			"Look at the NetApp LUN step: how much I/O arrives through the partner node?",
-			"Which node owns the LUN, and are its LIFs up?",
+			"Which node owns the LUN, and are its LIFs up? Which one went first?",
 		},
 		Herrings: []string{"Dead-path lines in the ESXi log look like the cause; they are what the LIFs going down left behind."},
-		Sim: append(vmSlow(9, 7),
+		Sim: slices.Concat(vmSlow(9, 7), []Rule{
 			naLUN("lun_avg_write_latency", 8), naLUN("lun_avg_read_latency", 6),
-			naLUN("lun_total_ops", 4200), Rule{Metric: "lun_remote_ops", Labels: map[string]string{"cluster": "{{na_cluster}}", "volume": "{{na_volume}}", "lun": "{{na_lun}}"}, Value: 2900, Add: true},
-		),
+			davg(8),
+			// the same load as always, nearly all of it through the partner node (base about 1%)
+			{Metric: "lun_remote_ops", Labels: map[string]string{"cluster": "{{na_cluster}}", "volume": "{{na_volume}}", "lun": "{{na_lun}}"}, Factor: 85},
+			// the LIFs' live state (Harvest fc_lif_labels): the root first, then the owner's other LIF
+			{Metric: "fc_lif_labels", Labels: map[string]string{"cluster": "{{na_cluster}}", "svm": "{{na_svm}}", "lif": "{{root}}", "state": "down"}, Value: 1, Add: true, From: -15 * time.Minute},
+			{Metric: "fc_lif_labels", Labels: map[string]string{"cluster": "{{na_cluster}}", "svm": "{{na_svm}}", "lif": "{{lif_owner_a}}", "state": "down"}, Value: 1, Add: true},
+			{Metric: "fc_lif_labels", Labels: map[string]string{"cluster": "{{na_cluster}}", "svm": "{{na_svm}}", "lif": "{{lif_owner_b}}", "state": "down"}, Value: 1, Add: true},
+		}, ownerLIFsIdle(-15*time.Minute)),
+		Inv: []InvRule{
+			{Kind: InvLIFDown, Args: map[string]string{"cluster": "{{na_cluster}}", "lif": "{{lif_owner_a}}", "host": "{{host}}", "vc": "{{vc}}"}},
+			{Kind: InvLIFDown, Args: map[string]string{"cluster": "{{na_cluster}}", "lif": "{{lif_owner_b}}", "host": "{{host}}", "vc": "{{vc}}"}},
+		},
+		Changes: []ChangeRow{
+			{At: -15 * time.Minute, Kind: "ems", Action: "changed", Object: "{{na_cluster}} {{root}}", Detail: "lif.down (FC LIF) on {{na_cluster}}:{{root}}, node {{root_node}} port {{root_port}}, error", Refs: []string{"lun:{{naa}}"}},
+			{At: 0, Kind: "ems", Action: "changed", Object: "{{na_cluster}} {{root_mate}}", Detail: "lif.down (FC LIF) on {{na_cluster}}:{{root_mate}}, node {{root_node}}, error", Refs: []string{"lun:{{naa}}"}},
+		},
 		Logs: []LogLine{{App: "vobd", Msg: "[esx.problem.storage.redundancy.degraded] Path redundancy to storage device {{naa}} degraded. Path vmhba2:C0:T2:L4 is down.", Every: 20 * time.Minute}},
 		Lab: &Lab{
 			Needs: []string{"na_svm", "lif_owner_a"},
@@ -252,25 +288,26 @@ var catalogue = []Scenario{
 		ID: "busy-neighbour", Title: "The busy neighbour", Level: "hard", Platforms: []string{"netapp"}, Minutes: 25,
 		Story: "\"{{vm}} got slow about an hour ago. The app team swears its own load is the same as every day.\"",
 		Cause: "na-neighbour", Accept: []string{"na-aggr", "na-disk", "na-disks-busy"}, Where: "backend",
-		Root:    &Root{Kind: "aggr-volume", Ask: "Which volume on the aggregate is behind it?"},
-		Fix:     "Find the volume that rose first on the same aggregate and limit it (QoS max) or move one of them to another aggregate.",
-		Explain: "Another volume on the same aggregate ({{root}}) started a heavy write job. The aggregate went past its optimal point, so every LUN on it slowed down, including this one, whose own I/O never changed.",
+		Root: &Root{Kind: "aggr-volume", Ask: "Which volume on the aggregate makes the load?"},
+		Fix:  "Find the volume that rose first on the same aggregate and limit it (QoS max) or move one of them to another aggregate.",
+		Explain: "Another volume on the same aggregate ({{root}}) started a heavy write job: {{root_vm}} writes about 650 MB/s of 32 KB writes to its LUN. " +
+			"The aggregate went past its optimal point, so every volume on it slowed down a little and this LUN a lot, whose own I/O never changed. The writer itself stays fast: NVRAM acknowledges its writes.",
 		Hints: []string{
 			"Compare the LUN's IOPS with its normal: did its own load grow?",
 			"Go one level down from the LUN: the aggregate it lives on.",
 			"Who else is on that aggregate, and who rose first? (Who is hurting)",
 		},
-		Herrings: []string{"A switch port in the other fabric flapped a few times in the last hour: unrelated, it carries none of this VM's I/O."},
+		Herrings: []string{"A switch port in the other fabric flapped a few times in the last hours: unrelated, it is another host's port and carries none of this VM's I/O."},
 		Sim: slices.Concat(vmSlow(16, 12), []Rule{
 			naLUN("lun_avg_write_latency", 15), naLUN("lun_avg_read_latency", 11),
-			Rule{Metric: "headroom_aggr_current_utilization", Labels: map[string]string{"cluster": "{{na_cluster}}", "aggr": "{{na_aggr}}"}, Value: 138},
-			// The neighbour: another volume on the aggregate writes many times its normal.
-			Rule{Metric: "volume_write_ops", Labels: map[string]string{"cluster": "{{na_cluster}}", "volume": "{{root}}"}, Value: 23500},
-			Rule{Metric: "volume_total_ops", Labels: map[string]string{"cluster": "{{na_cluster}}", "volume": "{{root}}"}, Value: 26000},
-			Rule{Metric: "sanset_vm_write_iops", Labels: map[string]string{"vm": "{{root_vm}}", "vc": "{{root_vc}}"}, Value: 21000},
+			davg(15),
+			naAggr("headroom_aggr_current_utilization", 138), naAggr("headroom_aggr_current_latency", 1.6),
 			naAggr("aggr_disk_busy", 78), naAggr("aggr_disk_max_busy", 83),
-			Rule{Metric: "sanset_mds_port_up", Query: []string{"changes("}, Labels: map[string]string{"instance": "{{other_switch}}", "port": "{{other_port}}"}, Value: 6},
+			herring(Rule{Metric: "sanset_mds_port_up", Query: []string{"changes("}, Labels: map[string]string{"instance": "{{other_switch}}", "port": "{{other_port}}"}, Value: 6}, -2*time.Hour),
 		},
+			// The neighbour: a LUN of another volume on the aggregate (and its VM) writes 21k IOPS of 32 KB
+			// (about 650 MB/s) on top of its usual load, at every level: LUN, volume, node, VM, HBAs.
+			rootLoad(1500, 21000, 32),
 			aggrVolLatency(4, 4.5, 3.2),   // every volume on the busy aggregate waits a little more
 			rootVolLatency(1.2, 1.4, 0.8), // the writer itself: its writes are acknowledged from NVRAM, its latency stays low
 			vmVolLatency(13, 15, 11),      // the VM's own volume: as slow as its LUN
@@ -296,61 +333,86 @@ var catalogue = []Scenario{
 		},
 	},
 	{
-		ID: "narrow-pipe", Title: "Narrow pipe", Level: "medium", Platforms: []string{"fc"}, Minutes: 20,
-		Story: "\"Backups on {{vm}} crawl, and other VMs on {{host}} complain when they run.\"",
-		Cause: "fab-overload", Accept: []string{"fab-slow-drain-host", "fab-slow-drain-array"}, Where: "switch",
-		Fix:     "Move the backup to a quiet time or limit it, and make sure the host's link runs at full speed and the load spreads over more links: the port to the host is full.",
-		Explain: "The backup on {{vm}} reads in big blocks and fills the MDS port on the host's path ({{switch}} {{port}}; behind a UCS fabric interconnect this port is shared by every host on the FI). The link runs near line rate: the array sends faster than it can carry, frames wait for credits and the port spends a big share of its time at zero transmit credits (TxWait). A full link, not a slow host (that would be TxWait on a quiet link). The array itself answers fast. In the lab version the port is also forced to a lower speed, which makes the pipe narrower still.",
+		ID: "narrow-pipe", Title: "Narrow pipe", Level: "medium", Platforms: []string{"fc", "ucs"}, Minutes: 20,
+		Story: "\"For about an hour backups on {{vm}} crawl, and other VMs on {{host}} and its neighbours complain while they run.\"",
+		Cause: "fi-pc-imbalance", AcceptFull: []string{"fab-overload", "fi-uplink-busy"}, Accept: []string{"fab-slow-drain-host"}, Where: "fi", AcceptWhere: []string{"switch"},
+		Root:    &Root{Kind: "pc-member", Ask: "Which link between the fabric interconnect and the switch runs full?"},
+		Fix:     "Bring that link of the FI's SAN port-channel back to the speed of the others (speed setting, optic), check the channel's load balancing spreads exchanges, and give the job a quieter window.",
+		Explain: "The FI's vHBAs reach the switch over one SAN port-channel (NPV). One of its member links runs near line rate and waits for credits (TxWait) while the other members are under a third busy: it carries more than its share (it came up at a lower speed, or the balancing pins the big reader's exchanges to it). The backup on {{vm}} reads in big blocks; every vHBA whose frames land on that member waits behind it, on this blade and the ones next to it. The port-channel as a whole looks fine, and the array answers fast.",
 		Hints: []string{
 			"The array answers in about a millisecond. The time is lost before it.",
-			"Look at the switch ports on the host side of the path.",
-			"What is TxWait, and what speed is that port running at?",
+			"The blades behind one fabric interconnect share its uplinks to the switch.",
+			"Compare the members of that port-channel with each other.",
 		},
-		Herrings: []string{"The VM's CPU ready is a bit high (6%): it waits a little for CPU, but that is not where the seconds go."},
-		Sim: append(vmSlow(19, 24),
-			port("sanset_mds_port_txwait_total", "{{switch}}", "{{port}}", txwaitTicks(18)),
-			port("sanset_mds_port_utilization_ratio", "{{switch}}", "{{port}}", 0.97),
-			// The load that fills it: the backup's big reads, on the VM, on the host's HBA in this fabric and on the port.
-			Rule{Metric: "sanset_mds_port_tx_bytes_per_second", Labels: map[string]string{"instance": "{{switch}}", "port": "{{port}}"}, Value: 3.1e9, Add: true},
-			Rule{Metric: "sanset_vm_read_kbps", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 3.3e6},
-			Rule{Metric: "sanset_vm_read_iops", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 3300},
-			Rule{Metric: "sanset_esx_hba_read_kbps", Labels: map[string]string{"wwpn": "{{hba_wwpn}}"}, Value: 3.0e6},
-			Rule{Metric: "sanset_esx_hba_read_iops", Labels: map[string]string{"wwpn": "{{hba_wwpn}}"}, Value: 3000},
-			daily(Rule{Metric: "sanset_vm_cpu_ready_pct", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 6}), // a busy hour every day
-		),
+		Herrings: []string{"The VM's CPU ready is a bit high (4.5%): it waits a little for CPU every day at this hour, but that is not where the milliseconds go."},
+		Spread:   []Spread{{Scope: SpreadFIPC, Factor: 0.45}},
+		Sim: slices.Concat(vmSlow(19, 24), []Rule{davg(17)},
+			// the backup: 9,600 reads/s of 256 KB, over both HBAs
+			[]Rule{
+				{Metric: "sanset_vm_read_iops", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Query: []string{`vm="{{vm}}"`}, Value: 9600, Plus: true},
+				{Metric: "sanset_vm_read_kbps", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Query: []string{`vm="{{vm}}"`}, Value: 9600 * 256, Plus: true},
+				plusRule("sanset_esx_hba_read_iops", map[string]string{"vc": "{{vc}}", "host": "{{host}}"}, 4800),
+				plusRule("sanset_esx_hba_read_kbps", map[string]string{"vc": "{{vc}}", "host": "{{host}}"}, 4800*256),
+			},
+			// the members under a third busy, the root member full and waiting for credits; the channel their average
+			pcEach("sanset_mds_port_utilization_ratio", 0.28),
+			[]Rule{
+				pcRoot("sanset_mds_port_utilization_ratio", 0.97),
+				pcRoot("sanset_mds_port_txwait_total", txwaitTicks(7)),
+				{Metric: "sanset_mds_port_tx_bytes_per_second", Labels: map[string]string{"instance": "{{root_switch}}", "port": "{{root_member}}"}, Value: 3.05e9, Add: true},
+				port("sanset_mds_port_utilization_ratio", "{{switch}}", "{{port}}", (0.28*7+0.97)/8),
+				port("sanset_mds_port_txwait_total", "{{switch}}", "{{port}}", txwaitTicks(7.0/8)),
+				daily(Rule{Metric: "sanset_vm_cpu_ready_pct", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 4.5}), // a busy hour every day
+			}),
 		Lab: &Lab{
-			Needs: []string{"switch", "port"},
+			Needs: []string{"pc_switch", "pc_member"},
 			Asks:  []VarSpec{askSpeed, askSlow, askDir, askDirWin},
 			Before: []Step{
-				{Where: "MDS CLI", Say: "Write down the port's speed setting now", Cmd: "show interface {{port}} brief"},
-				{Where: "MDS CLI", Say: "Check it is the test host's HBA ({{hba_wwpn}})", Cmd: "show flogi database interface {{port}}"},
+				{Where: "MDS CLI", Say: "Write down the port's speed setting now", Cmd: "show interface {{pc_member}} brief"},
+				{Where: "MDS CLI", Say: "Check it is a member of the test FI's port-channel ({{pc_channel}})", Cmd: "show port-channel database interface {{pc_channel}}"},
 			},
 			Do: []Step{
-				{Where: "MDS CLI", Say: "Force the port to a low speed (it flaps once)", Cmd: "configure terminal\ninterface {{port}}\nswitchport speed {{slow_speed}}\nend",
-					Act: &Act{Kind: "mds-port-speed", System: "{{switch}}", Params: map[string]string{"port": "{{port}}", "speed": "{{slow_speed}}"}}},
+				{Where: "MDS CLI", Say: "Force the port to a low speed (it flaps once)", Cmd: "configure terminal\ninterface {{pc_member}}\nswitchport speed {{slow_speed}}\nend",
+					Act: &Act{Kind: "mds-port-speed", System: "{{pc_switch}}", Params: map[string]string{"port": "{{pc_member}}", "speed": "{{slow_speed}}"}}},
 				{Where: "Test VM (Linux)", Say: "Big sequential reads for 30 minutes",
 					Cmd: "mkdir -p {{test_dir}} && fio --name=gd-load-8 --directory={{test_dir}} --size=16G --direct=1 --ioengine=libaio --rw=read --bs=1m --iodepth=32 --numjobs=4 --time_based --runtime=1800 --group_reporting"},
 				winLoad("read", "1M", 32, 4),
 			},
 			Undo: append([]Step{
-				{Where: "MDS CLI", Say: "Put the speed back (it flaps once)", Cmd: "configure terminal\ninterface {{port}}\nswitchport speed {{prev_speed}}\nend"},
-				{Where: "MDS CLI", Say: "Check it came back at full speed", Cmd: "show interface {{port}} brief"},
+				{Where: "MDS CLI", Say: "Put the speed back (it flaps once)", Cmd: "configure terminal\ninterface {{pc_member}}\nswitchport speed {{prev_speed}}\nend"},
+				{Where: "MDS CLI", Say: "Check it came back at full speed", Cmd: "show interface {{pc_member}} brief"},
 			}, stopLoad...),
-			Safety: []string{"Port {{port}} on {{switch}} must carry only the test host's HBA: check the FLOGI line in Before.", "The other fabric keeps the host connected while the port flaps."},
+			Safety: []string{"{{pc_member}} on {{pc_switch}} is one link of the FI's port-channel: every blade behind that FI shares it. Use a test FI or a quiet window.", "The other fabric keeps the host connected while the port flaps."},
 			Wait:   "MDS counters every 5 minutes: SANset sees TxWait at the next pull, within 5-10 minutes.",
 		},
 	},
 	{
 		ID: "one-leg-short", Title: "One leg short", Level: "medium", Platforms: []string{"fc", "ucs"}, Minutes: 20,
-		Story: "\"VMs on {{host}} and the hosts next to it feel sluggish at peak hours since yesterday.\"",
-		Cause: "fi-uplink-down", Accept: []string{"fi-uplink-busy", "fab-overload"}, Where: "fi",
-		Fix:     "Bring the port-channel member back up (no shutdown, or reseat the cable), so the FI uplinks carry the load on every member again.",
-		Explain: "One member of the SAN port-channel between the fabric interconnect and the MDS is down. Every vHBA pinned to that port-channel now shares fewer links, which run near line rate at peak.",
+		Story: "\"For about an hour VMs on {{host}} and on the blades next to it feel sluggish.\"",
+		Cause: "fi-uplink-down", AcceptFull: []string{"fi-uplink-busy"}, Accept: []string{"fab-overload", "fi-pc-imbalance"}, Where: "fi", AcceptWhere: []string{"switch"},
+		Root:    &Root{Kind: "pc-member", Ask: "Which link between the fabric interconnect and the switch is missing?"},
+		Fix:     "Bring the missing port-channel member back up (its SFP and cable at both ends, then no shutdown), so the FI's uplinks carry the load on every member again.",
+		Explain: "One member of the SAN port-channel between the fabric interconnect and the MDS is down (the switch logged the port going down about an hour ago, and UCS shows the FI uplink at its other end down). Every vHBA behind the FI now shares fewer links, which run near line rate at the busy hour: frames wait in the FI for room on the members that are left, so every blade behind the FI slows, not one VM.",
 		Hints: []string{
-			"Many VMs on the same chassis slow together: look above the host.",
+			"Many VMs on several blades slow together: look above the host.",
 			"The fabric interconnect step: how many uplinks does the lane have, and how many work?",
-			"Port-channel members on the MDS side.",
+			"Port-channel members on the MDS side: which one is not up?",
 		},
+		Spread: []Spread{{Scope: SpreadFIPC, Factor: 0.6}},
+		Inv:    []InvRule{{Kind: InvPCMemberDown, Args: map[string]string{"switch": "{{root_switch}}", "member": "{{root_member}}"}}},
+		Changes: []ChangeRow{{At: 0, Kind: "port", Action: "changed", Object: "{{root_switch}} {{root_member}}", Detail: "state up → down",
+			Refs: []string{"port:{{root_switch}}/{{root_member}}", "port:{{switch}}/{{port}}"}}},
+		Sim: slices.Concat(vmSlow(11, 9), []Rule{davg(9)},
+			// the members left carry the FI's load; the one down carries nothing; the channel their average
+			pcEach("sanset_mds_port_utilization_ratio", 0.88),
+			pcEach("sanset_mds_port_txwait_total", txwaitTicks(3)),
+			[]Rule{
+				pcRoot("sanset_mds_port_utilization_ratio", 0),
+				pcRoot("sanset_mds_port_txwait_total", 0),
+				{Metric: "sanset_mds_port_up", Labels: map[string]string{"instance": "{{root_switch}}", "port": "{{root_member}}"}, Value: 0, Add: true},
+				port("sanset_mds_port_utilization_ratio", "{{switch}}", "{{port}}", 0.88),
+				port("sanset_mds_port_txwait_total", "{{switch}}", "{{port}}", txwaitTicks(3)),
+			}),
 		Lab: &Lab{
 			Needs: []string{"pc_switch", "pc_member"},
 			Asks:  []VarSpec{askDir},
@@ -372,21 +434,32 @@ var catalogue = []Scenario{
 		},
 	},
 	{
-		ID: "ghost-path", Title: "Ghost path", Level: "easy", Platforms: []string{"fc"}, Minutes: 10,
-		Story: "\"{{vm}} had a hiccup a short while ago and still feels slower. The app team wants to know if it will happen again.\"",
+		ID: "ghost-path", Title: "Ghost path", Level: "medium", Platforms: []string{"fc"}, Minutes: 15,
+		Story: "\"{{vm}} had a hiccup about an hour ago and still feels slower. The app team wants to know if it will happen again.\"",
 		Cause: "path-dead-events", Accept: []string{"na-ems-port"}, Where: "switch",
-		Fix:     "Put the HBA back in its zone and activate the zoneset.",
-		Explain: "The host's HBA was taken out of its zone. The switch told the host its targets were gone, ESXi marked those paths dead, and the LUN runs on the other fabric only: no redundancy left.",
+		Root:    &Root{Kind: "zone-member", Ask: "Which zone lost a member, and so took the paths away?"},
+		Fix:     "Put the HBA's WWPN back in that zone, activate the zoneset and rescan the host; until then the host has no second fabric to fall back on.",
+		Explain: "Someone took the host's HBA out of its zone about an hour ago. The switch told the host its targets were gone (an RSCN), ESXi marked those paths dead in one burst, and the device now runs on the other fabric only: half the paths, and no redundancy left. The link and the port are healthy; only the zoning changed.",
 		Hints: []string{
-			"Read what the host logged in the last hour.",
-			"Paths died in one fabric only. What decides which targets an HBA may reach?",
-			"Zoning.",
+			"Read what the host logged about an hour ago.",
+			"Paths died in one fabric only, with no errors on the port. What decides which targets an HBA may reach?",
+			"Compare the zones of the host's HBAs.",
 		},
 		Herrings: []string{herringCRC},
-		Sim:      append(vmSlow(8, 6), port("sanset_mds_port_crc_errors_total", "{{other_switch}}", "{{other_port}}", 4)),
+		Inv: []InvRule{
+			{Kind: InvZoneMemberRemoved, Args: map[string]string{"zone": "{{root}}", "wwpn": "{{root_member}}"}},
+			{Kind: InvPathDead, Args: map[string]string{"host": "{{host}}", "vc": "{{vc}}", "wwpn": "{{root_member}}"}},
+		},
+		Changes: []ChangeRow{{At: 10 * time.Minute, Kind: "zone", Action: "changed", Object: "{{root}}", Detail: "member {{root_member}} removed (VSAN {{root_vsan}})",
+			Refs: []string{"host:{{vc}}/{{host}}"}}},
+		// the zone change, the burst of dead paths and the slowdown at the same minute, 50 minutes before the game
+		// (the ESXi log counts the last hour); the herring has its own time
+		Sim: append(startAt(10*time.Minute, append(vmSlow(8, 6), davg(6.5))...), port("sanset_mds_port_crc_errors_total", "{{other_switch}}", "{{other_port}}", 4)),
+		// one burst, 10 minutes after the overlay's start (Before is counted from it; negative: after)
 		Logs: []LogLine{
-			{App: "vobd", Msg: "[esx.problem.storage.redundancy.degraded] Path redundancy to storage device {{naa}} degraded. Path vmhba2:C0:T1:L4 is down.", Every: 10 * time.Minute},
-			{App: "vobd", Msg: "[vob.scsi.scsipath.pathstate.dead] scsiPath vmhba2:C0:T1:L4 changed state from on to dead", Every: 10 * time.Minute},
+			{App: "vobd", Msg: "[vob.scsi.scsipath.pathstate.dead] scsiPath vmhba2:C0:T0:L4 changed state from on to dead", Once: true, Before: -10 * time.Minute},
+			{App: "vobd", Msg: "[vob.scsi.scsipath.pathstate.dead] scsiPath vmhba2:C0:T1:L4 changed state from on to dead", Once: true, Before: -10 * time.Minute},
+			{App: "vobd", Msg: "[esx.problem.storage.redundancy.degraded] Path redundancy to storage device {{naa}} degraded. Path vmhba2:C0:T1:L4 is down. Affected datastores: {{datastore}}.", Once: true, Before: -10 * time.Minute},
 		},
 		Lab: &Lab{
 			Needs: []string{"switch", "zone", "vsan"},
@@ -410,15 +483,26 @@ var catalogue = []Scenario{
 	},
 	{
 		ID: "one-lane-road", Title: "One lane road", Level: "medium", Platforms: []string{"fc"}, Minutes: 20,
-		Story: "\"{{vm}} hits a ceiling at about the same throughput every time, no matter what we do.\"",
-		Cause: "host-psp-not-rr", Where: "host",
-		Fix:     "Set the device's path policy back to Round Robin (vSphere Client: Edit Multipathing > Round Robin), and fix the default policy for the array type.",
-		Explain: "The device's path selection policy was set to MRU, so ESXi sends all I/O down one path while the other paths sit idle. One HBA and one array port carry everything.",
+		Story: "\"For about an hour {{vm}} hits a ceiling at about the same throughput every time, no matter what we do.\"",
+		Cause: "host-psp-not-rr", Accept: []string{"host-hba-one", "host-kavg"}, Where: "host",
+		NoRoot:  "one device of the game VM on its own host, the one the multipathing step names; most VMs have one or two devices, too few to pick from.",
+		Fix:     "Set that device's path selection back to Round Robin on the host (vSphere Client: Edit Multipathing), and fix the claim rule's default for the array type so new devices get it too.",
+		Explain: "One of the VM's devices on this host was switched to Most Recently Used (MRU), so ESXi sends all of its I/O down one path while the other paths sit idle: one HBA and one array port carry everything, and its queue there fills. The array and the fabric answer normally; the other devices of the VM are on Round Robin and fine.",
 		Hints: []string{
 			"Array and fabric are fine. Look at how the host uses its paths.",
-			"How many of the device's paths carry I/O?",
-			"Path selection policy.",
+			"How many of each device's paths carry I/O?",
+			"Read the path policy of every device of the VM.",
 		},
+		Inv: []InvRule{{Kind: InvPSP, Args: map[string]string{"host": "{{host}}", "vc": "{{vc}}", "naa": "{{naa}}", "value": "VMW_PSP_MRU"}}},
+		Changes: []ChangeRow{{At: 0, Kind: "config", Action: "changed", Object: "{{host}} {{naa}}", Detail: "path selection policy VMW_PSP_RR → VMW_PSP_MRU",
+			Refs: []string{"host:{{vc}}/{{host}}", "lun:{{naa}}"}}},
+		Sim: slices.Concat(vmSlow(9, 11),
+			[]Rule{
+				davg(9),
+				// one HBA takes the device's whole load
+				{Metric: "sanset_esx_hba_read_kbps", Labels: map[string]string{"vc": "{{vc}}", "host": "{{host}}", "wwpn": "{{hba_wwpn}}"}, Value: 380000, Plus: true},
+				{Metric: "sanset_esx_hba_read_iops", Labels: map[string]string{"vc": "{{vc}}", "host": "{{host}}", "wwpn": "{{hba_wwpn}}"}, Value: 1500, Plus: true},
+			}),
 		Lab: &Lab{
 			Needs: []string{"naa"},
 			Asks:  []VarSpec{askPSP, askDir, askDirWin},
@@ -441,23 +525,32 @@ var catalogue = []Scenario{
 	},
 	{
 		ID: "queue-jam", Title: "Queue jam", Level: "medium", Platforms: []string{"fc"}, Minutes: 15,
-		Story: "\"{{vm}} is slow, but the storage team says the array is idle.\"",
-		Cause: "host-queue", Accept: []string{"host-guest"}, Where: "host",
-		Fix:     "Take the IOPS limit off the VM's disk (VM > Edit Settings > the disk > Limit - IOPs: Unlimited).",
-		Explain: "The VM's virtual disk has an IOPS limit. ESXi holds the VM's I/O back in its own queue to keep it under the limit, so the VM sees long waits while the array answers fast and sits nearly idle.",
+		Story: "\"{{vm}} has been slow for about an hour, but the storage team says the array is idle.\"",
+		Cause: "vm-iops-limit", AcceptFull: []string{"host-queue"}, Accept: []string{"host-guest", "host-kavg"}, Where: "host",
+		Root:    &Root{Kind: "vmdk-limit", Ask: "Which of the VM's virtual disks is capped?"},
+		Fix:     "Take the IOPS limit off that virtual disk in vCenter (Edit Settings > the disk > Limit - IOPs: Unlimited), or raise it to what the application needs.",
+		Explain: "One virtual disk of the VM has an IOPS limit of 150. ESXi's scheduler holds every I/O over the limit back, so the VM never does more than 150 IOPS however much it asks, and each I/O waits its turn: the latency the VM sees is that wait, while the array answers in about a millisecond and sits nearly idle. The VM's IOPS fell to a flat line at the minute it was set; few I/Os are in flight (150 IOPS at 14 ms is about 2), so it is not a full queue but a cap.",
 		Hints: []string{
 			"The array answers fast and the switch ports are quiet.",
-			"How much I/O does the VM have in flight, and where does it wait?",
-			"Look at the VM's own settings in vCenter, disk by disk.",
+			"The VM does far less I/O than usual, and the line is flat.",
+			"Look at the VM's own settings, disk by disk.",
 		},
 		Herrings: []string{herringCRC},
+		// vCenter's own event (a vcenter source reads VmReconfiguredEvent): who set the limit, and when.
+		Changes: []ChangeRow{{At: 0, Kind: "vcevent", Action: "reconfigured", Object: "{{vm}}", Detail: "Reconfigure VM by CORP\\app-admin: disk {{root}} IOPS limit unlimited → 150",
+			Refs: []string{"vm:{{vc}}/{{vm}}", "host:{{vc}}/{{host}}"}}},
 		Sim: append(vmSlow(14, 12),
-			Rule{Metric: "sanset_vm_outstanding_io", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 92},
+			Rule{Metric: "sanset_vm_outstanding_io", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 2},
 			// a flat ceiling: 150 IOPS in all, never more, peaks included
-			Rule{Metric: "sanset_vm_read_iops", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 62},
-			Rule{Metric: "sanset_vm_write_iops", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 88},
-			Rule{Metric: "sanset_vm_read_iops_peak", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 62},
-			Rule{Metric: "sanset_vm_write_iops_peak", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 88},
+			Rule{Metric: "sanset_vm_read_iops", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Query: []string{`vm="{{vm}}"`}, Value: 62},
+			Rule{Metric: "sanset_vm_write_iops", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Query: []string{`vm="{{vm}}"`}, Value: 88},
+			Rule{Metric: "sanset_vm_read_iops_peak", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Query: []string{`vm="{{vm}}"`}, Value: 62},
+			Rule{Metric: "sanset_vm_write_iops_peak", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Query: []string{`vm="{{vm}}"`}, Value: 88},
+			Rule{Metric: "sanset_vm_read_kbps", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Query: []string{`vm="{{vm}}"`}, Value: 62 * 8},
+			Rule{Metric: "sanset_vm_write_kbps", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Query: []string{`vm="{{vm}}"`}, Value: 88 * 8},
+			// the setting itself, from vCenter's inventory
+			Rule{Metric: "sanset_vm_disk_iops_limit", Labels: map[string]string{"vc": "{{vc}}", "vm": "{{vm}}", "disk": "{{root}}"}, Value: 150, Add: true},
+			esx("sanset_esx_lun_device_latency_ms", map[string]string{"naa": "{{root_disk_naa}}"}, 0.9),
 			port("sanset_mds_port_crc_errors_total", "{{other_switch}}", "{{other_port}}", 3),
 		),
 		Lab: &Lab{
@@ -480,16 +573,20 @@ var catalogue = []Scenario{
 	},
 	{
 		ID: "starved-cpu", Title: "Starved", Level: "easy", Platforms: []string{}, Minutes: 10,
-		Story: "\"{{vm}} feels slow. Disk latency in the guest looks high too.\"",
+		Story: "\"{{vm}} has felt slow for about an hour. Disk latency in the guest looks high too.\"",
 		Cause: "host-cpu", Accept: []string{"host-guest"}, Where: "host",
-		Fix:     "Remove the CPU limit on the VM (and look for CPU contention on the host).",
-		Explain: "The VM has a CPU limit far below what it needs. It waits for CPU (CPU ready), and even its disk I/O completes late because the guest cannot run to handle it.",
+		NoRoot:  "the cause is a setting on the game VM itself (its CPU limit): the VM step shows it next to CPU ready, and the fix names it; there is no other object to pick.",
+		Fix:     "Remove the CPU limit on the VM in vCenter (Edit Settings > CPU > Limit: Unlimited), or raise it to what the guest needs.",
+		Explain: "The VM has a CPU limit far below what it uses. It waits for CPU (CPU ready about 17%) while the host itself has CPU to spare and its other VMs do not wait: not an overcommitted host, not too many vCPUs, but a cap on this VM. The guest also handles its I/O completions late, so disk latency inside the guest looks high, while ESXi's own disk latency for the VM (vSCSI) rose only a little and the SAN is clean.",
 		Hints: []string{
 			"The SAN is clean all the way down.",
 			"Look at the VM and host step, beyond latency.",
-			"CPU ready.",
+			"Is the host short of CPU, or only this VM?",
 		},
-		Sim: append(vmSlow(7, 6), Rule{Metric: "sanset_vm_cpu_ready_pct", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 17}),
+		Sim: append(vmSlow(7, 6),
+			Rule{Metric: "sanset_vm_cpu_ready_pct", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 17},
+			Rule{Metric: "sanset_vm_cpu_limit_mhz", Labels: map[string]string{"vc": "{{vc}}", "vm": "{{vm}}"}, Value: 600, Add: true},
+		),
 		Lab: &Lab{
 			Asks: []VarSpec{askCPU, askDir},
 			Before: []Step{
@@ -509,83 +606,102 @@ var catalogue = []Scenario{
 		},
 	},
 	{
-		ID: "dirty-fibre", Title: "Dirty fibre", Level: "hard", Platforms: []string{"fc"}, Minutes: 20,
+		ID: "dirty-fibre", Title: "Dirty fibre", Level: "hard", Platforms: []string{"fc", "ucs"}, Minutes: 20,
 		Story: "\"{{vm}} has been slower for about an hour, with short freezes now and then.\"",
-		Cause: "fab-crc", Accept: []string{"path-dead-events"}, Where: "switch",
-		Fix:     "Clean or replace the fibre and the SFP on that port; check the light levels (Optics page) on both ends.",
-		Explain: "The link between the host and its switch port corrupts frames. Every bad frame is a CRC error; the I/O times out and is retried, which shows as short freezes rather than steady slowness.",
+		Cause: "fi-port-errors", AcceptFull: []string{"fab-crc"}, Accept: []string{"path-dead-events", "fab-credit-loss"}, Where: "fi", AcceptWhere: []string{"switch"},
+		Root:    &Root{Kind: "pc-member", Ask: "Which link between the fabric interconnect and the switch corrupts frames?"},
+		Fix:     "Clean or replace the fibre and the optics of that port-channel member at both ends (the MDS port and the FI uplink); the light level tells which end. Until then, shut that member so the others carry its share.",
+		Explain: "One member link of the SAN port-channel between the fabric interconnect and the switch corrupts frames: its receive light is far below the others' (a dirty connector or a failing optic), and every bad frame is a CRC error. The port-channel counts the errors of its members, so it shows them too; only one member has them. Each damaged frame fails an I/O that ESXi retries after a timeout, which shows as short freezes rather than steady slowness, for every vHBA whose exchanges ride that member.",
 		Hints: []string{
 			"Freezes, not steady slowness: something fails and is retried.",
-			"Look at the error counters of the ports on the path.",
-			"Which port, and what do its optics say?",
+			"Look at the error counters of the links on the path, member by member.",
+			"Which link, and what do its optics say?",
 		},
 		Herrings: []string{"A port in the other fabric runs about 72% busy: high, but it never waits for credits, and it is that busy at this hour every day.",
 			"The VM's own backup reads about 600 MB/s: it runs at this hour every day (\"usual at this hour\" in What changed). The load is usual; the pain is new."},
-		Sim: append(vmSlow(12, 9),
-			port("sanset_mds_port_crc_errors_total", "{{switch}}", "{{port}}", 640),
+		Spread: []Spread{{Scope: SpreadFIPC, Factor: 0.4}},
+		Sim: append(vmSlow(12, 9), davg(10),
+			pcRoot("sanset_mds_port_crc_errors_total", 640),
+			Rule{Metric: "sanset_mds_sfp_rx_power_dbm", Labels: map[string]string{"instance": "{{root_switch}}", "port": "{{root_member}}"}, Value: -11.6},
+			port("sanset_mds_port_crc_errors_total", "{{switch}}", "{{port}}", 640), // the channel sums its members
 			daily(port("sanset_mds_port_utilization_ratio", "{{other_switch}}", "{{other_port}}", 0.72)),
 			// the VM's nightly backup: usual at this hour, every day
 			daily(Rule{Metric: "sanset_vm_read_kbps", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 600 * 1024}),
-			daily(Rule{Metric: "sanset_vm_read_iops", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 1200}),
+			daily(Rule{Metric: "sanset_vm_read_iops", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 2400}),
 		),
 		Lab: &Lab{
-			Needs: []string{"switch", "port"},
+			Needs: []string{"pc_switch", "pc_member"},
 			Asks:  []VarSpec{askDir},
 			Before: []Step{
-				{Where: "MDS CLI", Say: "Note the port's error counters and light levels now", Cmd: "show interface {{port}} counters detailed | include CRC\nshow interface {{port}} transceiver details"},
+				{Where: "MDS CLI", Say: "Note the port's error counters and light levels now", Cmd: "show interface {{pc_member}} counters detailed | include CRC\nshow interface {{pc_member}} transceiver details"},
 			},
 			Do: []Step{
-				{Where: "By hand", Say: "Swap the patch cable on {{switch}} port {{port}} for a known-bad test cable (or a dirty connector), so frames get corrupted. Do not bend or damage production fibre."},
+				{Where: "By hand", Say: "Swap the patch cable on {{pc_switch}} port {{pc_member}} for a known-bad test cable (or a dirty connector), so frames get corrupted. Do not bend or damage production fibre."},
 				linuxLoad("gd-load-3", "randrw --rwmixread=50", "64k", 16, 4),
 			},
 			Undo: append([]Step{
 				{Where: "By hand", Say: "Put the good cable back (clean both connectors)."},
-				{Where: "MDS CLI", Say: "Check the errors stopped growing", Cmd: "show interface {{port}} counters detailed | include CRC"},
+				{Where: "MDS CLI", Say: "Check the errors stopped growing", Cmd: "show interface {{pc_member}} counters detailed | include CRC"},
 			}, stopLoad[0]),
-			Safety: []string{"Only on a test host's port; the other fabric keeps it connected."},
+			Safety: []string{"Only on a member of a test FI's port-channel: the other members and the other fabric keep the blades connected."},
 			Wait:   "MDS counters every 5 minutes.",
 		},
 	},
 	{
-		ID: "queue-full", Title: "The array says wait", Level: "hard", Platforms: []string{"fc"}, Minutes: 20,
-		Story: "\"{{vm}} gets slow in bursts. The array graphs look fine on average.\"",
-		Cause: "host-queue-full", Where: "array-port", AcceptWhere: []string{"host"},
-		Fix:     "Spread the hosts over more array ports, or lower the HBA queue depth on the hosts that flood the port.",
-		Explain: "The array port is out of command slots: it answers QUEUE FULL (D:0x28), and ESXi halves the device's queue each time. Averages hide it; the host log shows it.",
+		ID: "queue-full", Title: "The array says wait", Level: "hard", Platforms: []string{"fc", "pmax"}, Minutes: 20,
+		Story: "\"For about an hour {{vm}} gets slow in bursts. The array graphs look fine on average.\"",
+		Cause: "host-queue-full", Accept: []string{"host-queue", "host-kavg"}, Where: "array-port", AcceptWhere: []string{"host"},
+		Root:    &Root{Kind: "arrayport-vm", Ask: "Which VM, on any host using the same array port, floods it?"},
+		Fix:     "Cap the flooding VM's I/O (a disk IOPS limit) or move its devices to other array ports, and turn on adaptive queue depth on the hosts that use the port so they back off together.",
+		Explain: "A VM on one of the hosts zoned to the same array port keeps more commands in flight than the port has slots for (bursts of more than a hundred outstanding I/Os). The port answers QUEUE FULL (D:0x28) to every host that sends it more, and ESXi's adaptive queue depth halves the device's queue each time and grows it back slowly, so every VM behind the port, {{vm}} too, waits in bursts. Averages hide it; the host logs and the VMs' peaks show it.",
 		Hints: []string{
 			"Averages look fine. Read the host's log.",
-			"What does SCSI status D:0x28 mean?",
-			"Who answers QUEUE FULL: the host, the switch or the array?",
+			"What does SCSI status D:0x28 mean, and who sends it?",
+			"Who else uses that array port, and whose peaks are huge?",
 		},
-		Sim: vmSlow(13, 10),
+		Sim: slices.Concat(vmSlow(13, 10), []Rule{davg(11)},
+			rootLoad(5200, 3800, 8),
+			[]Rule{rootVM("sanset_vm_write_iops_peak", 61000), rootVM("sanset_vm_read_iops_peak", 24000), rootVM("sanset_vm_outstanding_io", 96)}),
 		Logs: []LogLine{{App: "vmkernel", Msg: "NMP: nmp_ThrottleLogForDevice:3893: Cmd 0x2a (0x45d8c, 20998#N) to dev \"{{naa}}\" on path \"vmhba2:C0:T1:L4\" Failed: H:0x0 D:0x28 P:0x0 Invalid sense data: 0x0 0x0 0x0. Act:NONE",
-			Every: 20 * time.Second, Before: 20 * time.Minute}},
+			Every: 20 * time.Second, Hosts: "{{host}},{{root_host}}"}},
 	},
 	{
 		ID: "the-ceiling", Title: "The ceiling", Level: "easy", Platforms: []string{"pmax"}, Minutes: 10,
 		Story: "\"For about an hour {{vm}} has not got past a fixed number of IOPS, however hard the app pushes.\"",
 		Cause: "pmax-io-limit", Where: "array",
-		Fix:     "Raise or remove the host I/O limit on the storage group.",
-		Explain: "The storage group has a host I/O limit. PowerMax delays I/O on purpose whenever the group goes over it.",
-		Hints:   []string{"The array is where the time goes.", "Look at the storage group step.", "Time over its limit."},
-		Sim: append(vmSlow(10, 7),
-			Rule{Metric: "sanset_powermax_storage_group_host_io_limit_percent_time_exceeded", Labels: map[string]string{"array": "{{pmax_array}}", "id": "{{pmax_sg}}"}, Value: 41},
-			Rule{Metric: "sanset_powermax_storage_group_write_response_time", Labels: map[string]string{"array": "{{pmax_array}}", "id": "{{pmax_sg}}"}, Value: 9},
-			// the setting itself: a host I/O limit someone put on the storage group
-			Rule{Metric: "sanset_powermax_sg_host_io_limit_iops", Labels: map[string]string{"array": "{{pmax_array}}", "sg": "{{pmax_sg}}"}, Value: 2000, Add: true},
-		),
+		NoRoot: "The cause names the setting (the host I/O limit on the VM's own storage group); the root question is its value and when it was set, " +
+			"read on the storage group step (\"Load against its host I/O limit\") and in What changed.",
+		Fix: "Raise the storage group's host I/O limit above what its devices need at their busiest (their usual peak plus a margin), or remove it.",
+		Explain: "Someone set a host I/O limit on the storage group about an hour ago, well under what the group usually does. The group's devices together want more than that, so PowerMax holds every I/O " +
+			"over the limit back on purpose: the group's IOPS sit flat at the limit, and each VM in it, {{vm}} too, gets only its share. No port, director or disk is busy.",
+		Hints:  []string{"The array is where the time goes.", "Look at the storage group step.", "Its load against its limit."},
+		Spread: []Spread{{Scope: SpreadSG, Factor: 0.8}},
+		Sim: slices.Concat(vmSlow(10, 7), []Rule{davg(9)},
+			// the setting itself: a host I/O limit someone put on the storage group, 40% under its usual load
+			pmCeiling(0.6)),
 	},
 	{
 		ID: "rebuild", Title: "After the failure", Level: "medium", Platforms: []string{"pflex"}, Minutes: 15,
 		Story: "\"{{vm}} and a few others got slower an hour ago. Nobody touched anything.\"",
 		Cause: "pf-rebuild", Accept: []string{"pf-degraded"}, Where: "backend",
-		Fix:     "Let the rebuild finish (or lower its I/O priority), and replace the failed disk or SDS.",
-		Explain: "A disk or SDS failed. PowerFlex rebuilds the lost copies, and the rebuild traffic competes with application I/O in the pool.",
-		Hints:   []string{"Many volumes slow at once, in one pool.", "Look at the PowerFlex pool step.", "Rebuild traffic."},
-		Sim: append(vmSlow(9, 8),
-			Rule{Metric: "sanset_powerflex_pool_rebuild_bytes_per_second", Labels: map[string]string{"system": "{{pf_system}}", "pool": "{{pf_pool}}"}, Value: 420e6},
-			Rule{Metric: "sanset_powerflex_volume_write_latency_ms", Labels: map[string]string{"system": "{{pf_system}}", "volume": "{{pf_volume}}"}, Value: 8},
-			Rule{Metric: "sanset_powerflex_volume_read_latency_ms", Labels: map[string]string{"system": "{{pf_system}}", "volume": "{{pf_volume}}"}, Value: 7},
-		),
+		Root: &Root{Kind: "sds", Ask: "Which SDS failed?"},
+		Fix:  "Let the rebuild finish (or lower its I/O priority), and bring the failed node back or replace it.",
+		Explain: "One SDS of the protection domain dropped out about an hour ago. PowerFlex rebuilds the copies it held on the other SDSs: the data with one copy only shrinks " +
+			"as the rebuild runs, and the rebuild traffic competes with application I/O on every volume of the pool, {{vm}}'s too.",
+		Hints:  []string{"Many volumes slow at once, in one pool.", "Look at the PowerFlex pool step.", "Then the SDS rows: which one is not up?"},
+		Spread: []Spread{{Scope: SpreadPool, Factor: 0.7}},
+		Inv:    []InvRule{{Kind: InvSDSDown, Args: map[string]string{"system": "{{pf_system}}", "sds": "{{root}}"}}},
+		Sim: slices.Concat(vmSlow(9, 8), []Rule{
+			davg(8),
+			{Metric: "sanset_powerflex_pool_rebuild_bytes_per_second", Labels: map[string]string{"system": "{{pf_system}}", "pool": "{{pf_pool}}"}, Value: 420e6},
+			// the data with one copy only shrinks as the rebuild runs
+			{Metric: "sanset_powerflex_pool_degraded_bytes", Labels: map[string]string{"system": "{{pf_system}}", "pool": "{{pf_pool}}"}, Value: 1400 << 30, Add: true, Until: 20 * time.Minute},
+			{Metric: "sanset_powerflex_pool_degraded_bytes", Labels: map[string]string{"system": "{{pf_system}}", "pool": "{{pf_pool}}"}, Value: 900 << 30, Add: true, From: 20 * time.Minute, Until: 40 * time.Minute},
+			{Metric: "sanset_powerflex_pool_degraded_bytes", Labels: map[string]string{"system": "{{pf_system}}", "pool": "{{pf_pool}}"}, Value: 450 << 30, Add: true, From: 40 * time.Minute},
+			// the failed SDS stops reporting its disks
+			{Metric: "sanset_powerflex_sds_disk_write_latency_ms", Labels: map[string]string{"system": "{{pf_system}}", "sds": "{{root}}"}, Drop: true},
+			{Metric: "sanset_powerflex_volume_write_latency_ms", Labels: map[string]string{"system": "{{pf_system}}", "volume": "{{pf_volume}}"}, Value: 8},
+			{Metric: "sanset_powerflex_volume_read_latency_ms", Labels: map[string]string{"system": "{{pf_system}}", "volume": "{{pf_volume}}"}, Value: 7},
+		}),
 	},
 }

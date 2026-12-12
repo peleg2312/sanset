@@ -10,7 +10,8 @@ import (
 // ESXi hosts from Aria (aria hosts.go) in the demo: every host's path
 // counts and policy, and for the host a page asks about, its two FC HBAs'
 // latency and IOPS and its LUNs' DAVG/KAVG. One host in 97 has fewer active
-// paths than paths; the first of them also has a slow vmhba3.
+// paths than paths; one of them (SlowHBAHost: in a UCS domain a fault
+// already spoils, so no case and no game VM meets it) also has a slow vmhba3.
 
 var reHostSel = regexp.MustCompile(`host="([^"]+)"`)
 var reHostSetSel = regexp.MustCompile(`host=~"([^"]+)"`)
@@ -35,7 +36,7 @@ func (m *Metrics) esxSeries(name, q string) ([]gen, bool) {
 	}
 	var out []gen
 	idx := 0
-	slowDone := false
+	slowHost := m.E.SlowHBAHost()
 	for _, ex := range m.E.Exports {
 		names := make([]string, 0, len(ex.ESX))
 		for n := range ex.ESX {
@@ -47,8 +48,7 @@ func (m *Metrics) esxSeries(name, q string) ([]gen, bool) {
 			i := idx
 			idx++
 			inactive := i%97 == 5
-			slow := inactive && !slowDone
-			slowDone = slowDone || slow
+			slow := ex.VC+"/"+hn == slowHost
 			if onlySet != nil {
 				if !onlySet[hn] {
 					continue
@@ -62,6 +62,9 @@ func (m *Metrics) esxSeries(name, q string) ([]gen, bool) {
 			switch {
 			case name == "sanset_esx_paths":
 				out = append(out, gen{labels: l, f: c(paths)})
+			case name == "sanset_esx_paths_active" && strings.Contains(q, "changes(sanset_esx_paths_active"):
+				vc, hn := ex.VC, hn // a link down and back (rollouts.go)
+				out = append(out, gen{labels: l, f: func(t float64) float64 { return m.hostFlaps(vc, hn, t) }})
 			case name == "sanset_esx_paths_active":
 				a := paths
 				if inactive {
@@ -76,10 +79,16 @@ func (m *Metrics) esxSeries(name, q string) ([]gen, bool) {
 					key := hn + hba + name
 					f := 0.5 + 0.4*frac(key)
 					switch {
-					case strings.HasSuffix(name, "_iops"):
-						f = 400 + 900*frac(key)
-					case strings.HasSuffix(name, "_kbps"): // 30-200 MB/s
-						f = 30*1024 + 170*1024*frac(key)
+					case strings.HasSuffix(name, "_iops"), strings.HasSuffix(name, "_kbps"):
+						// The host's VMs' I/O over its HBAs (vmload.go), as Aria sums it.
+						vc, hn, w, n, read, kb := ex.VC, hn, w, len(h.PWWNs), strings.Contains(name, "_read_"), strings.HasSuffix(name, "_kbps")
+						out = append(out, gen{labels: with(with(l, "hba", hba), "wwpn", w), f: func(t float64) float64 {
+							if kb {
+								return m.hbaKBps(vc, hn, n, read, t)
+							}
+							return m.hbaIOPS(vc, hn, w, n, read, t)
+						}})
+						continue
 					case name == "sanset_esx_hba_queue_ms":
 						f = 0.02 + 0.05*frac(key)
 					}
@@ -112,6 +121,58 @@ func (m *Metrics) esxSeries(name, q string) ([]gen, bool) {
 		}
 	}
 	return out, true
+}
+
+// inactiveHosts are the hosts with fewer active paths than paths (vc/host),
+// one in 97 in the order the ESXi series are made.
+func (e *Estate) inactiveHosts() []string {
+	var out []string
+	idx := 0
+	for _, ex := range e.Exports {
+		for _, hn := range sortedNames(ex.ESX) {
+			if idx%97 == 5 {
+				out = append(out, ex.VC+"/"+hn)
+			}
+			idx++
+		}
+	}
+	return out
+}
+
+// SlowHBAHost is the host whose vmhba3 answers 25x slower (vc/host): the
+// first host with inactive paths whose UCS domain already carries a fault
+// on its FI (so the cases and the game-fit VMs never share it), else the
+// first one. Set at build (pickSlowHBA).
+func (e *Estate) SlowHBAHost() string { return e.slowHBA }
+
+func (e *Estate) pickSlowHBA() string {
+	hs := e.inactiveHosts()
+	if len(hs) == 0 {
+		return ""
+	}
+	bad := map[string]bool{}
+	for _, fi := range e.FIs {
+		if !e.portQuiet(fi.mdsPC) || len(fi.Faults) > 0 {
+			bad[fi.Domain] = true
+		}
+	}
+	caseHost := map[string]bool{}
+	for _, sc := range e.Scenarios {
+		for _, v := range e.VMs {
+			if v.VC == sc.VC && v.Name == sc.VM {
+				caseHost[v.VC+"/"+v.Host] = true
+			}
+		}
+	}
+	for _, h := range hs {
+		vc, hn, _ := strings.Cut(h, "/")
+		for _, ex := range e.Exports {
+			if ex.VC == vc && bad[ex.ESX[hn].FI] && !caseHost[h] {
+				return h
+			}
+		}
+	}
+	return hs[0]
 }
 
 func with(l map[string]string, k, v string) map[string]string {

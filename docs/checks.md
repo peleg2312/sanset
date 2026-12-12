@@ -35,6 +35,7 @@ Page: **Health checks** (`/checks`). API: `GET /api/checks?area=`,
 | zone_no_target | warning | zone with one member, or only initiators (ESXi HBAs, UCS vHBAs, PowerMax initiator group members) |
 | zone_member_offline | warning | zone member logged in nowhere |
 | array_port_fan_in | note | array port zoned with more than 64 host HBAs |
+| wwpn_dup_flogi | critical | same WWPN logged in on two ports of one fabric and VSAN at the same sync (cloned vHBA WWPN pool, a moved vHBA still logged in, a copied WWPN) ([Duplicate FLOGI](#duplicate-flogi)) |
 | wwpn_two_fabrics | warning | one WWPN logged in on both fabrics (shared UCS WWPN pool, array port cabled into both) |
 | hba_speed_mismatch | warning | a host's HBAs on switch ports of different speeds |
 | vm_one_fabric | critical | VM whose working paths are all on one fabric |
@@ -42,13 +43,30 @@ Page: **Health checks** (`/checks`). API: `GET /api/checks?area=`,
 | cluster_datastore_partial | warning | datastore in use in a cluster but not seen by every host of it (vMotion/HA) |
 | cluster_rdm_partial | warning | RDM not seen by every host of the VM's cluster |
 | ucs_fi_fabric_mismatch | warning | vHBA on FI A logging in to fabric B (or the reverse) |
+| vhba_vsan_not_trunked | critical | vHBA not logged in whose VSAN (UCS dcxVc/vnicFcIf vnet) no MDS port of its FI carries (trunk VSANs up, or the F port VSAN); not known on either side: no finding (docs/ucs.md) |
 | volume_two_owners | critical | one PowerFlex volume, PowerMax device or NetApp LUN bound by PVs in two OpenShift clusters, or by a PV and an ESXi datastore or RDM (needs OpenShift) |
 | mp_not_rr, mp_rr_iops, mp_satp, mp_paths_down, mp_paths_uneven, mp_queue_depth | crit to note | ESXi multipathing per host and LUN: not Round Robin, PowerMax IOPS limit not 1, wrong SATP, dead or standby paths, fewer paths than cluster peers, low queue depth ([multipath.md](multipath.md); "no data" when the kuparashit export lacks the field) |
 | hba_mixed_ucs | note | UCS domain whose servers run more than one HBA driver or firmware for the same VIC model ([interop.md](interop.md); "no data" without HBA details) |
 | hba_mixed_cluster | warning | compute cluster whose hosts run more than one HBA driver or firmware for the same HBA model ([multipath.md](multipath.md); "no data" when the kuparashit export has no HBA details) |
 | pflex_unmapped_in_use | warning | PowerFlex volume ESXi uses (datastore, RDM, or hosts see it) that PowerFlex maps to no SDC (needs PowerFlex) |
+| pmax_pg_one_director | warning | PowerMax port group whose ports all sit on one front-end director: a director reboot drops every path of its views (needs masking read; [powermax-alerts.md](powermax-alerts.md)) |
+| pmax_pg_one_fabric | warning | PowerMax port group whose ports all log in to one fabric (needs masking read and the switches) |
+| pmax_ig_clusters | warning | PowerMax initiator group holding WWPNs of hosts in different ESXi clusters |
+| pmax_host_split_igs | warning | one ESXi host whose WWPNs sit in several initiator groups on one array |
+| pmax_sg_several_pgs | note | storage group in several masking views with different port groups |
+| pmax_sg_mixed_srdf | warning | storage group with SRDF groups in different modes (Synchronous and Asynchronous) |
+| pflex_pd_no_fault_sets | note | PowerFlex protection domain with 3+ SDSs and no fault sets |
+| pflex_spare_below_sds | critical | PowerFlex pool whose spare is below the raw capacity of its largest SDS: losing that SDS leaves data with one copy |
+| pflex_mixed_versions | note | PowerFlex system whose SDCs or MDMs run more than one version |
 | source_field_drift | critical | a source's answers dropped or retyped a field SANset reads (read from the collector's sampled answers, not the topology; docs/drift.md) |
+| ontap_lif_not_home | warning | NetApp FC LIF not on its home node or port (from `fc_lif_labels`; not checked without the current node) |
+| ontap_lunmap_not_owner | critical | NetApp LUN map whose reporting nodes leave out the node that holds the LUN's volume (ALUA has no optimized path after a move; needs `reporting_nodes`) |
+| ontap_lun_volume_full | critical | NetApp volume holding LUNs 90% used with no autosize room, or full within 7 days (API-side, docs/netapp-health.md) |
 | mds_port_monitor | warning | MDS switch and port type with a critical or warning port-monitor audit finding: no policy, a slow-drain counter missing or ×2 looser, portguard errordisable, slowport-monitor off (read from the config backups; [port-monitor.md](port-monitor.md)) |
+| ds_full, ds_filling | critical, warning | datastore used (as vSphere sees it: capacity minus free) at or over 95% / 85% (`collector.vsphere.*`; "not read" without a vCenter source; [vsphere-facts.md](vsphere-facts.md)) |
+| ds_overcommit | warning | thin overcommit: provisioned (capacity − free + uncommitted) over 150% of capacity |
+| esx_config_max_over, esx_config_max_near | critical, warning | ESXi host over / at 85% of its LUN (1,024) or path (4,096) maximum; 8.0 U3 and 9.0 values check on site |
+| ds_vmfs5, ds_unmap_off | warning | VMFS 5 datastore (no automatic UNMAP, gone in vSphere 9); automatic UNMAP priority none |
 
 Two owners is data corruption: neither side knows the other. A Released PV
 counts too (a Delete policy would remove the volume under the other owner).
@@ -137,3 +155,19 @@ Assumptions:
 - A PowerMax view's devices are the devices whose storage group list names the
   view's storage group (a parent storage group is counted when Unisphere lists
   it on the device).
+
+## Duplicate FLOGI
+
+`wwpn_dup_flogi` (critical): one WWPN in the FLOGI database of two ports (one or
+two switches) of the same fabric (site + letter) and VSAN in one build. Read from the
+FLOGI lists already collected and the stored port-channel membership: no new switch call.
+Not reported (never a false alarm):
+
+- NPIV through an F port-channel: the WWPN on a port-channel and on one of its
+  members, or on two members of one channel (logins are folded by `port_channel_members`;
+  port and channel spellings such as `fc01/01`, `san-port-channel5` are the same port).
+- A switch that is stale (not read for 3 hours) or whose FLOGI read failed, was refused or is
+  NPV: its last known list may still name where a vHBA was before it moved.
+- Two switches read more than 15 minutes apart (the vHBA may have moved between the reads).
+- Two different VSANs (a login with no VSAN joins either).
+- Two fabrics: that is `wwpn_two_fabrics` (warning), a WWPN pool shared across fabrics.

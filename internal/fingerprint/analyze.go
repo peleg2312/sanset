@@ -87,8 +87,12 @@ type Result struct {
 	Changes  []ChangePoint
 	Since    time.Time // start of the change (first CUSUM start among the top features, else first day over ZEnter)
 	Material bool
-	Profile  [weekHours]float64 // last 7 days, share of the week's I/O per local hour of week (Monday 00:00 first)
-	BaseProf [weekHours]float64 // median of the 4 baseline weeks, same scale
+	// The weekly shapes are float32: the engine keeps every object's Result
+	// for the detail view (~125k objects at full scale), and two float64
+	// shapes were 2.7 KB of each, 330 MB, twice during a run. The shares
+	// come from 8-bit history and are shown to 5 decimals.
+	Profile  [weekHours]float32 // last 7 days, share of the week's I/O per local hour of week (Monday 00:00 first)
+	BaseProf [weekHours]float32 // median of the 4 baseline weeks, same scale
 	BusyNow  string             // busiest 3 hours of the last day, "01:00-04:00" or "all day"
 	BusyBase string             // the same of the baseline's average day
 	BaseIOPS float64
@@ -703,11 +707,12 @@ func (r *Result) since(pr *prep, p Params) {
 func (r *Result) profiles(o *Object, pr *prep) {
 	var sn, sb float64
 	var dayNow, dayBase [24]float64
+	var prof, base [weekHours]float64
 	for i := 0; i < weekHours; i++ {
 		h := pr.end - weekHours + int64(i)
 		bin := pr.c.hourOfWeek(h)
 		if x := o.Hour(h); !math.IsNaN(x) {
-			r.Profile[bin] = x
+			prof[bin] = x
 			sn += x
 			if i >= weekHours-24 {
 				dayNow[bin%24] += x
@@ -718,30 +723,31 @@ func (r *Result) profiles(o *Object, pr *prep) {
 			b[w] = o.Hour(pr.back[i][w])
 		}
 		if m := median(b); !math.IsNaN(m) {
-			r.BaseProf[bin] = m
+			base[bin] = m
 			sb += m
 			dayBase[bin%24] += m
 		}
 	}
 	r.BusyNow, r.BusyBase = busy(dayNow), busy(dayBase)
-	for i := range r.Profile {
+	for i := range prof {
 		if sn > 0 {
-			r.Profile[i] /= sn
+			prof[i] /= sn
 		}
 		if sb > 0 {
-			r.BaseProf[i] /= sb
+			base[i] /= sb
 		}
+		r.Profile[i], r.BaseProf[i] = float32(prof[i]), float32(base[i])
 	}
 }
 
 // weekendRatio is log2(mean weekend hour / mean weekday hour) of a profile.
-func weekendRatio(p [weekHours]float64) float64 {
+func weekendRatio(p [weekHours]float32) float64 {
 	var wd, we float64
 	for i, v := range p {
 		if i >= 5*24 {
-			we += v
+			we += float64(v)
 		} else {
-			wd += v
+			wd += float64(v)
 		}
 	}
 	if wd <= 0 {

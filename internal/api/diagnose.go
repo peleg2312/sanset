@@ -83,6 +83,11 @@ type Diagnosis struct {
 	tsel          map[string]string // selectors for the timing range queries
 	ranked        []rankedCand      // the last ranking, for finishRigor
 	ipOnly        bool              // every disk goes over IP (PowerFlex SDC): no HBA, FI or SAN switch
+
+	// naPorts: cluster/node/port -> queue full and link errors (diagnose_platforms.go), for the tport step.
+	naPorts map[string]naPortNums
+	// naLIFState: cluster/lif -> the LIF's live oper state (fc_lif_labels), for the tport step.
+	naLIFState map[string]string
 }
 
 // DiagVM is the VM's own latency.
@@ -305,6 +310,11 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		if p.Switch != "" {
 			hostPorts[portKey{p.Switch, p.SwitchPort, p.Fabric}] = true
 			flapWhat[portKey{p.Switch, p.SwitchPort, p.Fabric}] = "HBA …" + tail(p.WWPN, 5)
+			// NPV: the FI's F port-channel stays up when one of its links
+			// flaps; the member port does.
+			for _, m := range p.SwitchPCMembers {
+				flapWhat[portKey{p.Switch, m, p.Fabric}] = "The FI uplink of HBA …" + tail(p.WWPN, 5)
+			}
 		} else if p.FabricPolled {
 			loggedOut++
 			outHBAs = append(outHBAs, p.WWPN)
@@ -693,6 +703,8 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 			ect.State, dal.State, dal.Note = "bad", "bad", "most of the time is spent in the array"
 		case "fabric":
 			ect.State, gap.State, gap.Note = "bad", "bad", "time is lost between the host and the array"
+		case "unsplit": // slow, but the switch gives no DAL: say slow, blame neither side
+			ect.State, ect.Note = "warn", "slow, and the switch gives no DAL to say where"
 		case "normal":
 			ect.State = "ok"
 		}
@@ -941,7 +953,7 @@ func diagVerdict(d *Diagnosis) Verdict {
 		pmaxDeepBack(d, resp, arraySlow, find, set) // back-end directors, compression, drives: before the pool
 		if it, c := find("pool", "Pool response", "bad"); it != nil {
 			set("pool", "pmax-pool", fmt.Sprintf("The array's back end is slow: pool response time %s", msText(c.Now)),
-				fmt.Sprintf("The whole pool on %s is slower than its normal (%s), so every group on it suffers.", it.Sub, msText(c.Normal)),
+				poolSlowText(it.Sub, c.Normal),
 				"Check the array in Unisphere: drive or engine faults, rebuilds, write pending near its limit, compression or replication load.")
 		}
 		pmaxDeepWrite(d, resp, arraySlow, find, set) // write-pending limit hits, group write pending, SRDF directors
@@ -959,7 +971,7 @@ func diagVerdict(d *Diagnosis) Verdict {
 				set("vm", "host-over-group", fmt.Sprintf("Most of the delay is before the array (%s); storage group %s is slow too (%s)", msText(g.Now), it.Name, msText(c.Now)),
 					fmt.Sprintf("The VM sees %s and its storage group answers in %s%s, so about %s is added in the guest, the ESXi queue or the fabric. Fixing the group alone would leave most of the delay.", msText(vmNow), msText(c.Now), againstNorm(c.Normal), msText(g.Now)),
 					"Check the VM and its ESXi host first: the guest's own queue, CPU ready, the host's HBAs and queues.",
-					"Tell the storage team the storage group name too: it is slower than its normal.")
+					"Tell the storage team the storage group name too: "+slowerThanNormal(c.Normal)+".")
 			} else {
 				title := fmt.Sprintf("Storage group %s is slow, and nothing else on the path is", it.Name)
 				if fe, _ := hopBad(d, "fe"); fe != nil {
@@ -1032,8 +1044,11 @@ func diagVerdict(d *Diagnosis) Verdict {
 			fmt.Sprintf("SAN Analytics (%s) measures the exchange taking much longer than the array's share, %s", strings.TrimPrefix(it.Sub, "seen on "), bt),
 			bn...)
 	}
-	// Flows: the array is slow for this VM's devices though the group average is not.
-	if arraySlow == nil {
+	// Flows: the array is slow for this VM's devices though the group average
+	// is not. PowerMax only: a NetApp or PowerFlex VM's LUNs are measured one
+	// by one (na-lun, pf-volume), so "the storage group looks normal" and
+	// "check Unisphere" would send the wrong team.
+	if arraySlow == nil && hopListed(d, "group") {
 		if it, c := find("flows", "Of which in the array", "bad"); it != nil && slow {
 			set("flows", "pmax-few-devices", "The array is slow for this VM's LUNs, though its storage group looks normal",
 				fmt.Sprintf("SAN Analytics (%s) measures %s in the array for this VM's flow: one or a few LUNs are slow.", strings.TrimPrefix(it.Sub, "seen on "), msText(c.Now)),
@@ -1053,6 +1068,14 @@ func diagVerdict(d *Diagnosis) Verdict {
 
 	// 5. Host or guest: the VM is slow and the SAN is not.
 	if slow {
+		// An IOPS limit on one of its virtual disks (vCenter): ESXi holds the
+		// I/O over the limit back on purpose, the SAN answers fast.
+		if _, c := find("vm", "Virtual disk IOPS limit", "bad"); c != nil {
+			set("vm", "vm-iops-limit", "An IOPS limit on the VM's virtual disk holds it back: "+c.Note,
+				"vCenter caps one of its virtual disks (Limit - IOPs). ESXi holds every I/O over the limit back in its own scheduler, so the VM waits while the array and the fabric answer fast and sit nearly idle.",
+				"In vCenter: VM > Edit Settings > the disk > Limit - IOPs: raise it or set it to Unlimited (or check the storage policy that sets it).",
+				"Ask who set it and why (Events: Reconfigure VM).")
+		}
 		// Queue depth too small, one LUN of several, one HBA of several: before
 		// the general KAVG/DAVG causes they make precise (diagnose_hostfab.go).
 		hostFabHostVerdict(vmNow, find, set)
@@ -1169,7 +1192,7 @@ func diagVerdict(d *Diagnosis) Verdict {
 		// Flows that point the same way as the verdict back it up rather than add a second problem.
 		if h.Key == "flows" && st == "suspect" && v.Layer != "" {
 			fabricSide := v.Layer == "host-port" || v.Layer == "array-port" || v.Layer == "fi"
-			arraySide := v.Layer == "fe" || v.Layer == "group" || v.Layer == "pool"
+			arraySide := v.Layer == "fe" || v.Layer == "group" || v.Layer == "pool" || slices.Contains(arrayHops, v.Layer)
 			if _, c := find("flows", "Between host and array", "bad"); c != nil && fabricSide {
 				h.Status = "confirms"
 			}
@@ -1489,6 +1512,17 @@ func hopBad(d *Diagnosis, key string) (*DiagItem, *Check) {
 	return nil, nil
 }
 
+// hopListed says whether the step key lists any item (the VM has that
+// platform's objects on its path: "group" only for PowerMax LUNs).
+func hopListed(d *Diagnosis, key string) bool {
+	for _, h := range d.Hops {
+		if h.Key == key && len(h.Items) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // hopsRead says whether any check of the given hops has a number: a hop with
 // none was not read (its source is not configured or did not answer).
 // arrayHops are the steps that carry the array's latency for the VM's LUNs.
@@ -1581,6 +1615,24 @@ func msText(v *float64) string {
 		return fmt.Sprintf("%.1f ms", *v)
 	}
 	return fmt.Sprintf("%.0f ms", *v)
+}
+
+// slowerThanNormal is "it is slower than its normal", or "it is slow too"
+// when there is no 4-week normal yet: no comparison is claimed then.
+func slowerThanNormal(norm *float64) string {
+	if norm == nil {
+		return "it is slow too"
+	}
+	return "it is slower than its normal"
+}
+
+// poolSlowText is the PowerMax pool verdict's detail, against its normal
+// only when it has one.
+func poolSlowText(pool string, norm *float64) string {
+	if norm == nil {
+		return fmt.Sprintf("The whole pool on %s is slow (no 4-week normal yet), so every group on it suffers.", pool)
+	}
+	return fmt.Sprintf("The whole pool on %s is slower than its normal (%s), so every group on it suffers.", pool, msText(norm))
 }
 
 // againstNorm is " against 1.2 ms normally", or " (no 4-week normal yet)":

@@ -75,6 +75,7 @@ func TestGameDaySimulated(t *testing.T) {
 			busy[g.Array+"/"+g.Name] = true
 		}
 	}
+	unfit := e.Unfit() // VMs on a demo case's or a permanent fault's path (demo permanent.go)
 	for _, sc := range gameday.All() {
 		if !sc.HasSim {
 			continue
@@ -83,7 +84,7 @@ func TestGameDaySimulated(t *testing.T) {
 			var vm demo.VMInfo
 			tried := 0
 			for _, v := range e.VMs {
-				if v.Hot > 0 || v.OIO > 0 || v.Ready > 0 || busy[v.Array+"/"+v.Group] {
+				if v.Hot > 0 || v.OIO > 0 || v.Ready > 0 || busy[v.Array+"/"+v.Group] || unfit[v.VC+"/"+v.Name] != "" {
 					continue
 				}
 				tried++
@@ -127,9 +128,18 @@ func TestGameDaySimulated(t *testing.T) {
 				}
 			}
 			gameClues(t, h, sc, view, d, full)
+			if runs, err := srv.games().runs(context.Background()); err == nil {
+				for _, g := range runs {
+					if g.ID == view.Run.ID {
+						consistent(t, srv, sc, g)
+					}
+				}
+			}
 			if sc.ID == "busy-neighbour" {
 				busyNeighbourVolumes(t, h, srv, sc, view, full)
 			}
+			pmaxGroupPage(t, h, sc, view, full)
+			lunLatencyChart(t, h, sc, view, full)
 			// The player's view names no answer (the network tab shows it all).
 			if view.Run.Scenario == sc.ID || !strings.HasPrefix(view.Run.Scenario, "case-") || view.Run.NAA != "" || len(view.Run.Vars) > 3 {
 				t.Errorf("%s: the player's run shows scenario %q, naa %q, vars %v", sc.ID, view.Run.Scenario, view.Run.NAA, view.Run.Vars)
@@ -185,6 +195,44 @@ func TestGameDaySimulated(t *testing.T) {
 				t.Errorf("POST in practice view: %d, want 403", rec.Code)
 			}
 		})
+	}
+}
+
+// pmaxGroupPage: a host I/O limit game's storage group page shows the key
+// clue, "Time over its host I/O limit", and the group's write response time
+// as the VM page's storage group step does (max(...) of one group).
+func pmaxGroupPage(t *testing.T, h http.Handler, sc gameday.Scenario, view gameView, full map[string]string) {
+	t.Helper()
+	want := map[string][2]float64{"the-ceiling": {88, 9}, "pm-greedy-device": {62, 10}}[sc.ID]
+	if want[0] == 0 {
+		return
+	}
+	var p ObjPage
+	if c := getH(t, h, "/api/obj/pmax-sg?array="+url.QueryEscape(full["pmax_array"])+"&sg="+url.QueryEscape(full["pmax_sg"]), map[string]string{practiceHeader: view.Run.ID}, &p); c != 200 {
+		t.Fatalf("%s: storage group page: %d", sc.ID, c)
+	}
+	if m := metricOf(p.Metrics, "over"); m == nil || m.Now == nil || *m.Now < want[0]-0.5 {
+		t.Errorf("%s: Time over its host I/O limit %+v, want %.0f%% (not nodata)", sc.ID, m, want[0])
+	}
+	if m := metricOf(p.Metrics, "wrt"); m == nil || m.Now == nil || *m.Now < want[1]-0.5 {
+		t.Errorf("%s: storage group write response time %+v, want %.0f ms", sc.ID, m, want[1])
+	}
+}
+
+// lunLatencyChart: the LUN's latency chart (max(...) of one LUN) reads the
+// game's LUN latency, as the diagnosis does.
+func lunLatencyChart(t *testing.T, h http.Handler, sc gameday.Scenario, view gameView, full map[string]string) {
+	t.Helper()
+	if sc.ID != "quiet-throttle" {
+		return
+	}
+	var resp struct{ Series map[string][]Series }
+	if c := getH(t, h, "/api/luns/"+full["naa"]+"/latency", map[string]string{practiceHeader: view.Run.ID}, &resp); c != 200 {
+		t.Fatalf("%s: LUN latency: %d", sc.ID, c)
+	}
+	w := resp.Series["write"]
+	if len(w) == 0 || len(w[0].Points) == 0 || w[0].Points[len(w[0].Points)-1][1] < 20 {
+		t.Errorf("%s: LUN latency chart write %+v, want the game's 21 ms", sc.ID, w)
 	}
 }
 
@@ -259,7 +307,7 @@ func TestGameDayFlow(t *testing.T) {
 	var vm demo.VMInfo
 	for _, v := range e.VMs {
 		var p gamePlan
-		if v.Hot == 0 && get(t, h, "/api/gameday/plan?mode=lab&scenario=quiet-throttle&vm="+v.VC+"/"+v.Name, &p) == 200 && p.Fits {
+		if v.Hot == 0 && get(t, h, "/api/gameday/plan?mode=lab&master=1&scenario=quiet-throttle&vm="+v.VC+"/"+v.Name, &p) == 200 && p.Fits {
 			vm = v
 			if len(p.Missing) > 0 {
 				t.Fatalf("missing %v", p.Missing)
@@ -316,7 +364,7 @@ func TestGameDayFlow(t *testing.T) {
 }
 
 func TestGameScore(t *testing.T) {
-	sc, _ := gameday.Get("narrow-pipe")
+	sc, _ := gameday.Get("one-eye-shut") // a case with no root: cause, where and fix make the whole score
 	r := GameRun{ID: "x", Start: time.Now().Add(-5 * time.Minute), Hints: 1}
 	var fix string
 	for _, o := range fixOptions(sc, r.ID) {
@@ -337,15 +385,15 @@ func TestGameScore(t *testing.T) {
 	if near.CauseOK || !near.CauseNear || full.Points-near.Points < 25+20 || !strings.Contains(strings.Join(near.Lines, "|"), "close:") {
 		t.Fatalf("near %+v full %+v", near, full)
 	}
-	// the tempting wrong fixes (for the causes next to it) are always offered
+	// a fix for a cause this case accepts is fair here too: never a decoy (docs/gamedays.md "Scoring")
 	for _, seed := range []string{"a", "b", "c"} {
 		var labels []string
 		for _, o := range fixOptions(sc, seed) {
 			labels = append(labels, o.Label)
 		}
 		for _, o := range gameday.All() {
-			if o.Cause == sc.Accept[0] && o.Fix != sc.Fix && !slices.Contains(labels, o.Fix) {
-				t.Errorf("seed %s: no decoy fix for %s", seed, o.Cause)
+			if o.Cause == sc.Accept[0] && o.Fix != sc.Fix && slices.Contains(labels, o.Fix) {
+				t.Errorf("seed %s: the fix of %s (a near cause) is a decoy", seed, o.ID)
 			}
 		}
 	}

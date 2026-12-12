@@ -45,6 +45,17 @@ type CapRow struct {
 	// DaysLeft is (the array is "full" when its first pool is, whatever
 	// space the others have). "" when the array's own sum is sooner.
 	FirstPool string `json:",omitempty"`
+	// Note and Tone: NetApp LUN volume rows say why they fill (netapp_volfill.go); VAST quota rows their path.
+	Note string `json:",omitempty"`
+	Tone string `json:",omitempty"`
+	// Datastores and datastore clusters with vSphere's numbers (capds_vsphere.go):
+	// Used is then capacity - free (UsedBy "vsphere"), ArrayUsed what the array
+	// holds for the LUN, Provisioned what thin disks may grow to, Overcommit
+	// Provisioned / Size. nil = not read.
+	ArrayUsed   *float64 `json:",omitempty"`
+	Provisioned *float64 `json:",omitempty"`
+	Overcommit  *float64 `json:",omitempty"`
+	vs          *dsAgg
 }
 
 type capIndex struct {
@@ -202,8 +213,11 @@ func (s *Server) capIndex(t *topology.Snapshot, win string) (*capIndex, error) {
 					slog.Warn("capacity search: NetApp LUN used space", "err", err)
 				}
 			}
+			capOvercommit.Store(t.VSphereLimitsOf(ctx).OvercommitPct / 100)
 			ix.rows = append(ix.rows, datastoreRows(ds, naUsed)...)
 		}
+		ix.rows = append(ix.rows, naVolCapRows(s.naVolFillFor(t))...) // NetApp LUN volumes that fill (netapp_volfill.go)
+		ix.rows = append(ix.rows, s.vastQuotaCapRows()...)            // VAST quotas near their hard limit (capacity_netapp.go)
 		return ix, nil
 	}))
 }
@@ -262,6 +276,9 @@ func poolRows(pools []Pool) []CapRow {
 			if *a.Growth > 0 {
 				a.DaysLeft = fp(free / (*a.Growth / 30))
 			}
+			if a.DaysLeft != nil && *a.DaysLeft > maxForecastDays { // nearly flat: not growing (dell_cap.go)
+				a.DaysLeft = nil
+			}
 		}
 		// The array runs out when its first pool does, whatever the sum says.
 		for _, p := range out {
@@ -312,6 +329,7 @@ func datastoreRows(ds []topology.CapDatastore, naUsed map[string]float64) []CapR
 			r.Used = fp(v)
 		}
 		r.Pct = pct(r.Used, r.Size)
+		vsDatastore(&r, d)
 		out = append(out, r)
 		if d.Cluster == "" {
 			continue
@@ -324,6 +342,7 @@ func datastoreRows(ds []topology.CapDatastore, naUsed map[string]float64) []CapR
 			order = append(order, k)
 		}
 		c.Size += d.Size
+		vsClusterAdd(c, &r)
 		c.Count++
 		c.VMs += d.VMs
 		if r.Used != nil {
@@ -341,6 +360,7 @@ func datastoreRows(ds []topology.CapDatastore, naUsed map[string]float64) []CapR
 	}
 	for _, k := range order {
 		c := cl[k]
+		vsClusterEnd(c)
 		c.Pct = pct(c.Used, c.Size)
 		out = append(out, *c)
 	}
@@ -358,6 +378,8 @@ func capStatus(r *CapRow, status string, warn int) bool {
 		return r.Growth != nil && *r.Growth >= 1<<30
 	case "shrinking":
 		return r.Growth != nil && *r.Growth <= -(1<<30)
+	case "overcommit": // datastores thin overcommitted past the configured line
+		return r.Overcommit != nil && *r.Overcommit > capOvercommit.Load().(float64)
 	}
 	return true
 }
@@ -498,6 +520,8 @@ func sortCapPtr(rows []*CapRow, sort string) {
 			c = fcmp(a.Used, b.Used, desc)
 		case "free":
 			c = fcmp(a.Free, b.Free, desc)
+		case "overcommit":
+			c = fcmp(a.Overcommit, b.Overcommit, desc)
 		case "growth":
 			c = fcmp(a.Growth, b.Growth, desc)
 		case "size":
@@ -543,6 +567,8 @@ func holds(r *CapRow) int64 {
 	case "datastore", "dscluster":
 		return int64(r.VMs)
 	case "group":
+		return int64(r.Count)
+	case "volume":
 		return int64(r.Count)
 	}
 	return -1

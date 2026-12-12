@@ -150,7 +150,7 @@ func TestGameLab(t *testing.T) {
 		{"g3", "ghost-path", "lab-mds-01", map[string]string{"switch": "lab-mds-01", "zone": "lab_z_esx02", "vsan": "20", "zone_member": "member fcalias esx02_hba0", "zoneset": "lab_zs_b"},
 			func() bool { return !slices.Contains(gear.MDS.Zone("lab_z_esx02", "20"), "member fcalias esx02_hba0") },
 			func() bool { return slices.Contains(gear.MDS.Zone("lab_z_esx02", "20"), "member fcalias esx02_hba0") }},
-		{"g4", "narrow-pipe", "lab-mds-01", map[string]string{"switch": "lab-mds-01", "port": "fc1/3", "slow_speed": "4000"},
+		{"g4", "narrow-pipe", "lab-mds-01", map[string]string{"pc_switch": "lab-mds-01", "pc_member": "fc1/3", "slow_speed": "4000"},
 			func() bool { sp, _ := gear.MDS.Port("fc1/3"); return sp == "4000" },
 			func() bool { sp, _ := gear.MDS.Port("fc1/3"); return sp != "4000" }},
 	} {

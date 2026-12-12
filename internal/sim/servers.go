@@ -665,6 +665,9 @@ func (e *Estate) unisphereBase(idx int) http.Handler {
 	if h := e.uniHunt2(idx, arrays, mux); h != nil { // faults_unisphere2.go
 		return h
 	}
+	if h := e.uniGaps(idx, arrays, mux); h != nil { // alerts, SRP efficiency (dellgaps.go)
+		return h
+	}
 	return mux
 }
 
@@ -1350,6 +1353,8 @@ func (e *Estate) ucsCentralBase() http.Handler {
 							1001+host.UCSDomain, host.Blade, side, 2000+2*h+f, 2000+2*h+f, side, f, 10*(f+1))
 					}
 				}
+			case "etherSwitchIntFIo", "etherServerIntFIo", "etherErrStats", "etherTxStats", "adaptorVnicStats":
+				e.ucsServerPorts(&b, req.ClassID, time.Now())
 			case "fcStats", "fcErrStats":
 				if e.Fault(FaultUCSNoStats) {
 					break
@@ -1462,6 +1467,17 @@ func (e *Estate) powerFlexBase(idx int) http.Handler {
 			if n%10 != 0 && v.ancestor == "" { // every tenth volume is mapped to nothing
 				maps = []any{map[string]any{"sdcId": fmt.Sprintf("sdc%04x%08x", idx, n%40), "sdcIp": fmt.Sprintf("10.2.%d.%d", idx, n%40+1)}}
 				maps = append(maps, e.pfESXiMaps(idx, n, "")...)
+				// Per-SDC I/O limits (3.x/4.x mappedSdcInfo): some capped, some 0 =
+				// unlimited, the rest without the fields (not known). 5.x sends none.
+				for i, mp := range maps {
+					switch m := mp.(map[string]any); (n + i) % 5 {
+					case 1:
+						m["limitIops"], m["limitBwInMbps"] = 5000, 200
+					case 2:
+						m["limitIops"], m["limitBwInMbps"] = 0, 0
+					}
+				}
+				e.pfAddLimit(idx, n, maps) // QoS page cases (pflexqos.go) on the first mapping
 			}
 			m := map[string]any{"id": v.id, "name": v.name, "sizeInKb": 104857600, "storagePoolId": pool, "volumeType": "ThinProvisioned",
 				"vtreeId": "77" + v.id[2:], "mappedSdcInfo": maps}
@@ -1591,6 +1607,9 @@ func (e *Estate) powerFlexBase(idx int) http.Handler {
 					if s.Type == "Volume" && unmapped[id] {
 						n = 0
 					}
+					if lim, hot := e.PFQoSHot(idx, id); hot && s.Type == "Volume" && (p == "userDataReadBwc" || p == "userDataWriteBwc") {
+						n = int64(pfQoSHotIOPS(lim) * 5) // numSeconds 5
+					}
 					w := int64(8 + 400*noise(id, 0))
 					if reb && strings.Contains(p, "Latency") {
 						w = int64(3000 + 6000*noise(id+p, now/60))
@@ -1607,6 +1626,9 @@ func (e *Estate) powerFlexBase(idx int) http.Handler {
 		return h
 	}
 	if h := e.pfExpiring(idx, mux); h != nil {
+		return h
+	}
+	if h := e.pfGaps(idx, mux); h != nil { // MDM cluster, SDS maintenance, disk errors (dellgaps.go)
 		return h
 	}
 	return mux

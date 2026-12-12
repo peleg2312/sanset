@@ -1,0 +1,8 @@
+<configResolveClass cookie="c1" response="yes" classId="etherErrStats"><outConfigs>
+<etherErrStats dn="sys/switch-A/slot-1/switch-ether/port-1/err-stats" fcs="12" rcv="12" xmit="0" outDiscard="3" align="0" underSize="0" timeCollected="2026-12-08T21:55:00.000"/>
+<etherErrStats dn="sys/switch-A/slot-1/switch-ether/port-2/err-stats" fcs="0" rcv="0" xmit="0" outDiscard="0" timeCollected="2026-12-08T21:55:00.000"/>
+<etherErrStats dn="sys/switch-A/slot-1/switch-ether/port-40/err-stats" fcs="99" rcv="99" xmit="0" outDiscard="0" timeCollected="2026-12-08T21:55:00.000"/>
+<etherErrStats dn="sys/chassis-1/slot-1/fabric/port-1/err-stats" fcs="0" rcv="0" xmit="0" outDiscard="0" timeCollected="2026-12-08T21:55:00.000"/>
+<etherErrStats dn="sys/chassis-1/slot-1/host/port-1/err-stats" fcs="840" rcv="840" xmit="0" outDiscard="0" timeCollected="2026-12-08T21:55:00.000"/>
+<etherErrStats dn="sys/chassis-1/slot-1/host/port-3/err-stats" fcs="5" rcv="5" xmit="0" outDiscard="0" timeCollected="2026-12-08T21:55:00.000"/>
+</outConfigs></configResolveClass>

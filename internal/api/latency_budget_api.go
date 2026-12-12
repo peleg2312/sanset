@@ -168,7 +168,7 @@ func (s *Server) vmBudget(w http.ResponseWriter, r *http.Request) {
 // or "" for the one with the higher average latency over the range.
 func (s *Server) budgetHistory(ctx context.Context, t *topology.Snapshot, vm *topology.VMDetail, rng time.Duration, kind string) (*BudgetHistory, error) {
 	step := max(rng/budgetPoints, 5*time.Minute).Truncate(time.Minute)
-	end := evalAt(ctx).Truncate(step)
+	end := stepEnd(evalAt(ctx), step) // the last point covers now
 	start := end.Add(-rng)
 	var vi vmIndex = s.vmNameIndex(t)
 	sel := vi.sel1(vm.VC, vm.Name)

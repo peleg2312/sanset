@@ -33,10 +33,11 @@ before it leaves the collector.
 |---|---|---|
 | Once per process | `RetrieveServiceContent`, `Login` | version, build, API version; one session, reused (keep-alive). A new login only after `NotAuthenticated`; `Logout` on stop. A refused password waits 15 minutes (no AD lockout). |
 | Once per process | `RetrievePropertiesEx` `perfCounter`; `QueryOptions` `config.vpxd.stats.maxQueryMetrics` (and `VirtualCenter.FQDN` only when the URL is an IP) | counter ids by `group.name.rollup`; vCenter's query limit, kept as the fallback batch size (256 when unreadable, 1,024 when -1) |
-| First cycle (new session) | `CreateContainerView` + two `CreatePropertyCollector`/`CreateFilter`, then `WaitForUpdatesEx` pages | VMs: name, host, power, uuid, instance uuid, template, CPUs, memory, virtual disks (backing file, datastore, RDM device and LUN uuid). Hosts: name, parent, connection state, maintenance, version, build. Datastores: name, type, capacity, free, VMFS extents, NFS remote, parent pod. Clusters, pods, datacenters: name. The heavy host storage properties (`config.storageDevice.hostBusAdapter`, `.scsiLun`, `.multipathInfo`) come from a second collector in pages of 20 hosts, the light properties in pages of 1,000 objects. Exact property paths only, never a whole object. |
+| First cycle (new session) | `CreateContainerView` + two `CreatePropertyCollector`/`CreateFilter`, then `WaitForUpdatesEx` pages | VMs: name, host, power, uuid, instance uuid, template, CPUs, memory, virtual disks (backing file, datastore, RDM device and LUN uuid). Hosts: name, parent, connection state, maintenance, version, build. Datastores: name, type, capacity, free, uncommitted (thin provisioning; same filter, no extra call), VMFS extents, version and UNMAP settings (all in `info`), NFS remote, parent pod. Virtual disks also keep their controller unit, thin/thick, RDM mode, sharing and the controller's bus sharing (all in `config.hardware.device`; [vsphere-facts.md](vsphere-facts.md)). Clusters, pods, datacenters: name. The heavy host storage properties (`config.storageDevice.hostBusAdapter`, `.scsiLun`, `.multipathInfo`) come from a second collector in pages of 20 hosts, the light properties in pages of 1,000 objects. Exact property paths only, never a whole object. |
 | Once a day | `WaitForUpdatesEx` from the empty version on the same two collectors | everything again (catches anything an update missed); no new view, collector or filter |
 | Every cycle | `WaitForUpdatesEx` (version token, `maxWaitSeconds` 0, `maxObjectUpdates` paging) on both collectors | only what changed since the last cycle, property by property: 2 calls when nothing did |
 | Every cycle | `QueryPerf`, interval 20 s, CSV, explicit counter ids, `startTime` = end of the last stored 5-minute bucket | see the counters below; VMs and hosts in the same batches of up to 250 entities and 4,000 metric ids, 2 calls at once |
+| Every cycle (`events`, default on) | `EventManager.QueryEvents`, four event types, `beginTime` = end of the last successful read minus 2 minutes, `endTime` = now, `maxCount` 1,000, `disableFullMessage` | VM reconfigurations that changed a resource setting and vMotion / relocate moves: see "Events" below. Only when a window holds 1,000 or more events: `CreateCollectorForEvents`, `RewindCollector`, `ReadNextEvents` (1,000 a page, at most 10 a cycle), `DestroyCollector` |
 
 Every answer is asked with `Accept-Encoding: gzip` and decoded as it streams in (XML compresses about 10x; the
 property collector's multipath tables are most of the first read). Calls go through govmomi's raw `methods.*`
@@ -63,6 +64,23 @@ this folder. The topology merges it (`kuparashit.MergeDirect`):
 The VM page's SAN path then uses the real ESXi path list (which array ports the host actually uses, and their
 state) where it exists, and the old inference elsewhere.
 
+**ESXi target number (exact path to array port).** Each `fc_paths` pair also carries `"target": T`, ESXi's target
+number of that array port on that HBA (the T of `vmhba2:C0:T1:L5`). It is read from each path's key
+(`key-vim.host.MultipathInfo.Path-vmhba2:C0:T1:L5`) or, on older ESXi, its name, in the same `multipathInfo` property
+SANset already reads: no extra call, no extra property. ESXi numbers targets per HBA, one T per array port, the same
+on every device, so the topology keeps it on each HBA-to-array-port pair (`esx_its.target`, NULL when not known; an
+older snapshot has no such column). With it:
+
+- the diagnosis' ESXi log step maps a log line's `vmhba2:C0:T1:L5` to exactly one array port and its zone
+  ("vmhba2 T1 = FA-1D:4 (zone z_esx01_hba0)") instead of every port the HBA reaches ("one of FA-1D:4, FA-2D:4");
+- the multipathing step names each path that is not active ("dead: vmhba2 T1 = FA-1D:4");
+- the host's per-path I/O table (Path I/O) shows `vmhba2 T1` next to the array port, with the zone in its tooltip;
+- the VM path's targets carry `ESXHBA`/`ESXT` in the API.
+
+A kuparashit export that carries `fc_paths` with `target` (or `target_number`, `t`) is read the same way; kuparashit's
+own esx exports have no per-path records today, so without a vcenter source the log step lists every port the HBA
+reaches, as before.
+
 ### Counters (real-time, 20 s)
 
 | Object | Counters | Series |
@@ -73,6 +91,45 @@ state) where it exists, and the old inference elsewhere.
 
 Every 5-minute bucket gets its average and its worst 20-second sample (`*_peak`), stamped with the bucket's end
 (vCenter's own sample times). Per-path I/O (`storagePath.*`) is off by default (`path_luns`).
+
+## Events
+
+Who changed a VM's resource settings, and which host it moved from and to, with the time vCenter recorded:
+
+| Event | Kept as | Example (What changed, History) |
+|---|---|---|
+| `VmReconfiguredEvent` that changed a virtual disk's IOPS limit, the CPU limit or reservation, memory, the memory limit or reservation, or vCPUs | `reconfigure` | Reconfigure VM by CORP\jdoe: disk scsi0:1 IOPS limit unlimited → 150 |
+| `VmMigratedEvent`, `DrsVmMigratedEvent` (vMotion) | `vmotion` | vMotion by DRS: host esx-r35-11 → esx-r35-16 |
+| `VmRelocatedEvent` (relocate, cold migration) | `relocate` | Relocate VM by CORP\jdoe: host esx02 → esx04, datastore ds-07 → ds-09 |
+
+Other reconfigurations (a backup proxy hot-adding a disk, a renamed VM, notes) are not kept. The old value comes from
+the event's `configChanges` (vSphere 6.7 and later: `config.hardware.device(2001).storageIOAllocation.limit: -1 -> 150`);
+without it, from SANset's inventory as read before the event (only when that read is older than the event); else the
+row says "set to 150". The disk is named by its performance instance (scsi0:1), from the inventory by device key.
+The user is the event's `userName`; a DRS move with none reads "DRS".
+
+How it is read (`events.go`): one `QueryEvents` per cycle, after the inventory changes, filtered to the four types,
+from the end of the last successful read minus 2 minutes (events are committed a little late and clocks differ; the
+event key removes the overlap) to now. The first read of a source covers the last 24 hours; after an outage the read
+starts at the last successful end (no-gap rule 3; vCenter keeps events 30 days by default, SANset reads at most 7 days
+back). Times are the events' own `createdTime` (rule 2). `QueryEvents` answers the newest 1,000 matches at most: a
+window with that many is paged oldest first with a history collector of this session (`CreateCollectorForEvents`,
+`RewindCollector`, `ReadNextEvents` of 1,000, `DestroyCollector`), at most 10 pages a cycle; past that the read ends at
+the last event read and the next cycle goes on from there. Every call goes through the source's budget (sessions,
+calls per second, the 429/503 slow-down, backoff), inside the cycle and its deadline, never overlapping it. A failed
+read is a warning on the Sources page (the cycle's numbers are still stored) and moves nothing: the next cycle asks the
+same window again. `sanset_vcenter_events_lag_seconds{source,instance}` is how far behind the last good read is.
+
+Where it goes: `<inventory dir>/vcevents/<source>.json` (the last 7 days, at most 20,000 events, one per event key).
+Each topology build adds the events it has not recorded yet to the change history (kind `vcevent`, at the event's
+time, touching the VM, both hosts and datastores), like ONTAP EMS events: they show on What changed (`/history`), the
+VM page's What changed (and its latency chart's change marks) and the hosts' pages from the next build (hourly, or
+sooner when the inventory changed: a vMotion does). Turn it off per vCenter with `vcenter.events: false`.
+
+Cost (measured, `TestFullScale` with sansim's meter, 2026-12-12): one `QueryEvents` per vCenter per 5 minutes, +0.2
+calls/min per vCenter (steady 14–15 calls per cycle, 2.8–3.0 a minute; first cycle 35–37), a few KB
+(`disableFullMessage`). A busy DRS vCenter (30 events an hour in the fake) answers about 3 events per cycle. Off
+switch: `vcenter.events: false`.
 
 ## No gaps
 
@@ -90,9 +147,9 @@ sansim's meter counting every call, budget 5 calls/s per vCenter, all 14 at once
 |---|---|---|
 | | Before (2026-12-10 morning) | Now |
 |---|---|---|
-| Steady 5-minute cycle, calls per vCenter | 45–167 (2 `WaitForUpdatesEx` + 43–165 `QueryPerf`) | 14 (2 `WaitForUpdatesEx` + 12 `QueryPerf`, 250 a call, one at a time; see "Least load on vCenter" below) |
-| Calls per minute, steady | 9–33 | 2.8 |
-| First cycle, calls per vCenter | 69–193 | 34–36 (1 `RetrieveServiceContent`, 1 `Login`, 1 view, 2 collectors, 2 filters, 13–14 `WaitForUpdatesEx`, 1 `RetrievePropertiesEx`, 2 `QueryOptions`, 12 `QueryPerf`) |
+| Steady 5-minute cycle, calls per vCenter | 45–167 (2 `WaitForUpdatesEx` + 43–165 `QueryPerf`) | 14–15 (2 `WaitForUpdatesEx` + 11–12 `QueryPerf`, 250 a call, one at a time, + 1 `QueryEvents`; 13–14 with `vcenter.events: false`; see "Least load on vCenter" below) |
+| Calls per minute, steady | 9–33 | 2.8–3.0 |
+| First cycle, calls per vCenter | 69–193 | 35–37 (1 `RetrieveServiceContent`, 1 `Login`, 1 view, 2 collectors, 2 filters, 13–14 `WaitForUpdatesEx`, 1 `RetrievePropertiesEx`, 2 `QueryOptions`, 11–12 `QueryPerf`, 1 `QueryEvents`) |
 | Answer bytes, steady cycle per vCenter | 14–17 MB | 2.7–3.3 MB (gzip) |
 | Answer bytes, first cycle per vCenter | 295–358 MB | 11–14 MB (gzip) |
 | Request bytes, steady cycle per vCenter | ~3 MB | ~3 MB (the metric ids of every entity; vCenter is not known to take gzip requests) |
@@ -208,6 +265,11 @@ Gilad's vCenters are mostly 7.0 and 8.0, moving to 9.0. The collector needs no s
   answers works on all three.
 - **Tested:** the fake vCenters answer as 8.0.3, 7.0.3, 6.7.0 and 9.0.0 in turn (full-scale test covers all four);
   `TestSpeakVersion` checks the version cap.
+
+QoS: each virtual disk's `storageIOAllocation` (already in `config.hardware.device`, no extra call): a disk with
+`limit` > 0 gets `sanset_vm_disk_iops_limit{vc,vm,disk,datastore,naa}` (plus `moid`, `instance`; `naa` for an RDM),
+and `sanset_vm_disk_iops_limits{vc}` counts them (0 = read, none). Shares level kept in the inventory. Unverified on site.
+Sim: one VM in 40 has its home disk limited, one `sql-*`/`db*` VM in three about half of its first six data disks (500, 1000, 2000, 5000).
 
 ## Simulator
 

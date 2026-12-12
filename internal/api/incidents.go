@@ -403,6 +403,7 @@ func (s *Server) incidentSignals(ctx context.Context, t *topology.Snapshot, idx 
 		}
 		ha, _ := s.haTakeoverEvents(24*time.Hour, "24h") // unplanned ONTAP takeovers (takeover.go)
 		out[incidents.SrcTakeover] = takeoverSignals(ha, now, &paths)
+		out[SrcArrayAlert] = s.pmaxAlertSignals(&paths) // PowerMax array alerts (dell_alerts.go)
 	}
 	if sig, ok := s.findingSignals(t, &paths, known, now); ok {
 		out[incidents.SrcCheck] = sig
@@ -810,6 +811,13 @@ func findingSubjects(check string, refs []string) (el string, subj []string) {
 		}
 	}
 	if narrow := slices.DeleteFunc(slices.Clone(subj), func(r string) bool { return incidents.Level(r) >= broadLevel }); len(narrow) > 0 {
+		// A finding about one volume (a LUN, a PowerFlex volume) names its
+		// OpenShift clusters and storage system for context: as subjects they
+		// would join it with findings on other systems that share only the
+		// cluster, and count every VM and PV of them.
+		if slices.ContainsFunc(narrow, func(r string) bool { return incidents.Level(r) <= 2 }) {
+			narrow = slices.DeleteFunc(narrow, func(r string) bool { return findingContextKinds[incidents.Kind(r)] })
+		}
 		return "", narrow
 	}
 	if len(subj) > 0 {
@@ -819,7 +827,10 @@ func findingSubjects(check string, refs []string) (el string, subj []string) {
 }
 
 // findingRefKinds are the change-history ref kinds that are also elements.
-var findingRefKinds = map[string]bool{"host": true, "vm": true, "lun": true, "array": true, "fabric": true, "fi": true, "ds": true, "wwpn": true, "ocp": true}
+var findingRefKinds = map[string]bool{"host": true, "vm": true, "lun": true, "array": true, "fabric": true, "fi": true, "ds": true, "wwpn": true, "ocp": true, "pfvol": true}
+
+// findingContextKinds: whole systems a finding about one volume names for context.
+var findingContextKinds = map[string]bool{"ocp": true, "array": true, "ontap": true, "pfsystem": true}
 
 func parseTime(s string) time.Time {
 	for _, f := range []string{time.RFC3339Nano, "2006-01-02 15:04:05", "2006-01-02T15:04:05"} {

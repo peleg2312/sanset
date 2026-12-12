@@ -1,0 +1,106 @@
+/* UI polish pass (Dec 12): across. Motion = transform/opacity only; prefers-reduced-motion turns it off (styles.css top). */
+/* Pages: Why slow, Fabric, Risks, Capacity, What changed, Plan a change. Classes prefixed ac- are new here. */
+@keyframes ac-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ac-grow { from { transform: scaleX(0); } to { transform: none; } }
+@keyframes ac-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes ac-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+/* ---------- Page heads: one look for the fz-, st- and cp2- heads. ---------- */
+main .fz-head h1 small, main .st-head h1 small, main .cp2-head h1 small { font: 500 15px Inter, sans-serif; color: var(--muted); margin-left: 8px; letter-spacing: 0; }
+main .fz-head > div > .purpose, main .cp2-head .purpose { margin-top: 4px; }
+
+/* ---------- Card heads: same height, title size and padding on every page. ---------- */
+main .fz .ph { padding: 10px 16px; min-height: 44px; }
+main .fz .ph h2, main .fz-card h2 { font-size: 15px; }
+main .fz .pb { padding: 12px 16px; }
+main .fz-card { padding: 10px 16px; }
+
+/* ---------- Latency heatmap: cells fade in once, row by row (first six rows staggered). ---------- */
+main .fz-heat .hc { animation: ac-fade 280ms cubic-bezier(.2,.7,.2,1) both; animation-delay: 210ms; }
+main .fz-heat > [role="row"]:nth-child(2) .hc { animation-delay: 0ms; }
+main .fz-heat > [role="row"]:nth-child(3) .hc { animation-delay: 35ms; }
+main .fz-heat > [role="row"]:nth-child(4) .hc { animation-delay: 70ms; }
+main .fz-heat > [role="row"]:nth-child(5) .hc { animation-delay: 105ms; }
+main .fz-heat > [role="row"]:nth-child(6) .hc { animation-delay: 140ms; }
+main .fz-heat > [role="row"]:nth-child(7) .hc { animation-delay: 175ms; }
+/* The picked cell keeps its own short pick animation. */
+main .fz-heat .hc.on { animation: fz-pick .22s ease-out; }
+/* Row hover: the row's name turns the link orange, its cells get a faint outline on hover only. */
+main .fz-heat [role="row"]:hover .hy b, main .fz-heat .hy.on b { color: var(--fabric-b-ink); }
+main .fz-heat .hy b { transition: color var(--dur-1, 140ms) var(--ease-out, ease-out); }
+main .fz-heat .hx { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* ---------- Switch page: port grid and ports table. ---------- */
+main .fz-pmrow > span:first-child { font-variant-numeric: tabular-nums; }
+main .fz-ports td { vertical-align: top; }
+main .fz-ports tbody tr:hover td { background: #fbf6ef; }
+
+/* ---------- Fabric map: fabric colours, links draw in once, hover a switch to see only its links. ---------- */
+main .fm-a .fm-link.lv-ok .fm-line { stroke: #b4a8da; }
+main .fm-b .fm-link.lv-ok .fm-line { stroke: #f0c08e; }
+main .fm-link:not(.lv-down) .fm-line { stroke-dasharray: 1; animation: ac-draw 360ms cubic-bezier(.2,.7,.2,1) both; }
+main .fm-tag { animation: ac-fade 220ms 220ms cubic-bezier(.2,.7,.2,1) both; }
+main .fm-node { animation: ac-fade 220ms cubic-bezier(.2,.7,.2,1) backwards; } /* backwards: the fill must not pin opacity, the hover dim sets it */
+main .fm-link, main .fm-node { transition: opacity var(--dur-2, 220ms) var(--ease-out, ease-out); }
+main .fm-hov .fm-link:not(.near) { opacity: .18; }
+main .fm-hov .fm-node:not(.near) { opacity: .45; }
+main .fm-a.fm-hov .fm-link.near.lv-ok .fm-line { stroke: var(--fabric-a); }
+main .fm-b.fm-hov .fm-link.near.lv-ok .fm-line { stroke: var(--fabric-b); }
+/* Calm: the busy % on a red line is ink in an outlined pill, not red text. */
+main .fm-link.lv-warn .fm-tag text, main .fm-link.lv-bad .fm-tag text, main .fm-link.lv-down .fm-tag text { fill: var(--ink); }
+main .fm-link.lv-warn .fm-tag rect { stroke: #d39a2a; stroke-width: 1.5; }
+main .fm-link.lv-bad .fm-tag rect, main .fm-link.lv-down .fm-tag rect { stroke: var(--critical); stroke-width: 1.5; }
+main .fm-node rect.bad { fill: var(--sand-2); }
+/* "Fine" swatch: half fabric A, half fabric B. */
+main .fm-legend i.lv-ok { border-top-color: transparent; height: 4px; border-top-width: 0; background: linear-gradient(90deg, #b4a8da 50%, #f0c08e 50%); }
+main .fm-fis a { transition: border-color var(--dur-1, 140ms) var(--ease-out, ease-out), color var(--dur-1, 140ms) var(--ease-out, ease-out); }
+
+/* ---------- Capacity: usage bars grow once from the left (transform, not width). ---------- */
+main .cp2-head ~ * .dbar > .dfill, main .wi-track > .wi-after, main .wi-track > .wi-before { transform-origin: 0 50%; animation: ac-grow 360ms cubic-bezier(.2,.7,.2,1) both; }
+main .cp2-head ~ * tr:nth-child(2) .dbar > .dfill { animation-delay: 30ms; }
+main .cp2-head ~ * tr:nth-child(3) .dbar > .dfill { animation-delay: 60ms; }
+main .cp2-head ~ * tr:nth-child(4) .dbar > .dfill { animation-delay: 90ms; }
+main .cp2-head ~ * tr:nth-child(5) .dbar > .dfill { animation-delay: 120ms; }
+main .cp2-head ~ * tr:nth-child(n+6) .dbar > .dfill { animation-delay: 150ms; }
+main .wi-track > .wi-after { animation-delay: 120ms; }
+
+/* ---------- What if and Maintenance impact: results rise in gently. ---------- */
+main .wi-out > * { animation: ac-rise 320ms cubic-bezier(.2,.7,.2,1) both; }
+main .wi-out > *:nth-child(2) { animation-delay: 35ms; }
+main .wi-out > *:nth-child(3) { animation-delay: 70ms; }
+main .wi-out > *:nth-child(4) { animation-delay: 105ms; }
+main .wi-out > *:nth-child(n+5) { animation-delay: 140ms; }
+main .wi-cards > .wi-card { animation: ac-rise 320ms cubic-bezier(.2,.7,.2,1) both; }
+main .wi-cards > .wi-card:nth-child(2) { animation-delay: 35ms; }
+main .wi-cards > .wi-card:nth-child(3) { animation-delay: 70ms; }
+main .wi-cards > .wi-card:nth-child(n+4) { animation-delay: 105ms; }
+main .fz-verdict { animation: ac-rise 320ms cubic-bezier(.2,.7,.2,1) both; }
+main .fz-verdict ~ .pn, main .fz-verdict ~ .fz-fold { animation: ac-rise 320ms 60ms cubic-bezier(.2,.7,.2,1) both; }
+
+/* Impact: the three "how it works" steps sit side by side as small numbered cards (the picker comes up ~70 px). */
+main .imp-how { list-style: none; counter-reset: imp; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+main .imp-how > li { counter-increment: imp; position: relative; padding: 9px 12px 9px 42px; background: #fff; border: 1px solid var(--line-2); border-radius: 10px; font-size: 13.5px; line-height: 1.4; color: var(--ink-2); }
+main .imp-how > li::before { content: counter(imp); position: absolute; left: 12px; top: 9px; width: 20px; height: 20px; border-radius: 50%; background: var(--sand-2); color: var(--ink); font: 600 12px/20px Sora, Inter, sans-serif; text-align: center; }
+main .imp-how + .note { margin: -4px 0 0; font-size: 13px; }
+@media (max-width: 1000px) { main .imp-how { grid-template-columns: 1fr; } }
+
+/* ---------- What changed: a quiet vertical rail through the When column, a dot per change. ---------- */
+main .chg-tbl .chg-when { position: relative; padding-left: 28px; }
+main .chg-tbl .chg-row > td.chg-when::before, main .chg-tbl .chg-day > td.chg-when::before { content: ""; position: absolute; left: 13px; top: 0; bottom: 0; border-left: 2px solid var(--line-2); }
+main .chg-tbl .chg-day > td.chg-when::before { top: 50%; }
+main .chg-tbl .chg-row > td.chg-when::after { content: ""; position: absolute; left: 10px; top: 50%; margin-top: -4px; width: 4px; height: 4px; border-radius: 50%; background: #fff; border: 2px solid #b4a8c4; }
+main .chg-tbl .chg-row.t-crit > td.chg-when::after { border-color: var(--critical); background: var(--critical); }
+main .chg-tbl .chg-day > td.chg-when::after { content: ""; position: absolute; left: 9px; top: 50%; margin-top: -5px; width: 10px; height: 10px; border-radius: 50%; background: var(--ink-2); }
+main .chg-tbl tbody tr.chg-row { transition: background-color var(--dur-1, 140ms) var(--ease-out, ease-out); }
+main .chg-tbl tbody tr.chg-row:hover td { background: #fbf6ef; }
+main .chg-tbl .chg-row td { font-variant-numeric: tabular-nums; }
+
+/* Events and "Logged by" cards: log lines on the same rail. */
+main .ev-lines li { position: relative; padding-left: 18px; border-top-color: var(--line-2); }
+main .ev-lines li::before { content: ""; position: absolute; left: 4px; top: 0; bottom: 0; border-left: 2px solid var(--line-2); }
+main .ev-lines li:hover { background: #fbf6ef; }
+main .ev-lines .ev-t { display: inline-block; min-width: 86px; }
+
+/* Capacity overview: the filter row sat inside the card's padding twice (pb + ss-bar); one padding, one row at 1280. */
+main .pn.pb.st-1l > .ss-bar { padding: 0 0 10px; }
+main .pn.pb.st-1l > .ss-bar .search { width: 210px; flex: 0 1 210px; }

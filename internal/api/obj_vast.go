@@ -61,6 +61,8 @@ func objVastCluster(ctx context.Context, s *Server, t *topology.Snapshot, q url.
 	if lb := rowFloat(x, "logical_bytes"); lb > 0 {
 		p.Facts = append(p.Facts, ObjFact{Label: "Logical used", Value: fmt.Sprintf("%s of %s", objBytes(rowFloat(x, "logical_used_bytes")), objBytes(lb))})
 	}
+	// The Capacity panel: the cluster's physical space is its one pool (Capacity page).
+	p.Capacity = objCapacityOf(s.objCapPool("vast", c, ""))
 	if d := rowFloat(x, "drr"); d > 0 {
 		p.Facts = append(p.Facts, ObjFact{Label: "Data reduction", Value: fmt.Sprintf("%.1f:1", d)})
 	}
@@ -225,7 +227,7 @@ func objVastVolume(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 			p.Actions = append(p.Actions, ObjLink{Name: "LUN page", Href: lunHref(naa)})
 		}
 		hosts, _ := t.Rows(ctx, `SELECT m.host, COALESCE(h.name,'') AS name, COALESCE(h.nqn,'') AS nqn, COALESCE(e.name,'') AS esx, COALESCE(c.name,'') AS vc FROM vast_maps m
- LEFT JOIN vast_hosts h ON h.cluster = ? AND h.host_ref = m.host LEFT JOIN hosts e ON e.id = h.host_id LEFT JOIN vcenters c ON c.id = e.vc_id WHERE m.volume = ? ORDER BY 2`, c, rowInt(x, "id"))
+ LEFT JOIN vast_hosts h ON h.cluster = ? AND h.name = m.host LEFT JOIN hosts e ON e.id = h.host_id LEFT JOIN vcenters c ON c.id = e.vc_id WHERE m.volume = ? ORDER BY 2`, c, rowInt(x, "id"))
 		ht := ObjTable{Key: "hosts", Title: "Mapped to", Cols: []ObjCol{{Key: "h", Label: "VAST host"}, {Key: "nqn", Label: "NQN"}, {Key: "esx", Label: "ESXi host"}}}
 		for _, h := range hosts {
 			e := ObjCell{}

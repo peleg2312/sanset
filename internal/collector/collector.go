@@ -156,6 +156,8 @@ type Collector struct {
 	schemaSum string        // checksum schemaVer was read for
 	schemaVer int           // schema version of the snapshot on disk
 
+	elector *sched.Elector // nil without election (selfhealth.go)
+
 	srcMu     sync.Mutex
 	srcs      []config.Source
 	names     map[string]bool   // every configured source, disabled ones too (topology inputs)
@@ -380,6 +382,7 @@ func (c *Collector) Run(ctx context.Context) error {
 	srv := &http.Server{Addr: c.cfg.Collector.Listen, Handler: c.Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
 	defer serveUntil(ctx, srv, 5*time.Second)()
 	defer c.serveTelemetry(ctx)()
+	go c.watchVolume(ctx)
 
 	elect := c.cfg.Collector.Election == nil || *c.cfg.Collector.Election
 	if _, err := os.Stat("/var/run/secrets/kubernetes.io/serviceaccount/token"); err != nil && c.cfg.Collector.Election == nil {
@@ -395,8 +398,10 @@ func (c *Collector) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("leader election: %w", err)
 	}
+	el.OnTransition(countTransition(el.Name))
 	c.mu.Lock()
 	c.holder = el.Holder
+	c.elector = el
 	c.mu.Unlock()
 	el.Run(ctx, c.lead)
 	return ctx.Err()
@@ -732,9 +737,13 @@ func (c *Collector) lead(ctx context.Context) {
 	})
 	reemit := c.cfg.Collector.Reemit.Duration
 	start(ctx, "reemit", reemit, reemit/2, func(ctx context.Context, now time.Time) error {
-		s := c.lv.Reemit(now, reemit)
-		metrics.Gauge("sanset_reemit_series", float64(len(s)))
-		return c.sink.Write(ctx, s)
+		// In batches of the writer's size: the whole re-emit as one slice
+		// was ~150 MB at the 5-minute mark, when the source cycles peak.
+		n, err := c.lv.ReemitEach(now, reemit, reemitBatch, func(s []metrics.Sample) error {
+			return c.sink.Write(ctx, s)
+		})
+		metrics.Gauge("sanset_reemit_series", float64(n))
+		return err
 	})
 	for { // until leadership or the process ends; then the deferred Wait drains every job
 		select {
@@ -745,6 +754,9 @@ func (c *Collector) lead(ctx context.Context) {
 		}
 	}
 }
+
+// reemitBatch is the re-emit's batch (the metrics writer's request size).
+const reemitBatch = 50000
 
 // gapMetric is the metric each source writes for every object every cycle;
 // the gap checker counts its series per bucket. Inventory-only sources have none.
@@ -1184,6 +1196,7 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 		}
 		in.MinQueueDepth = c.cfg.Collector.MinQueueDepth
 		in.PortMonitor = c.cfg.Collector.PortMonitor
+		in.VSphere = topology.VSphereLimitsFrom(c.cfg.Collector.VSphere)
 		expectSources(&in, allSrcs)
 		key := in.Key()
 		for _, e := range ex {
@@ -1296,6 +1309,7 @@ func (c *Collector) Handler() http.Handler {
 	// PowerMax telemetry: pushes a standby proxied here, and the hub's view (telemetry.go).
 	mux.HandleFunc("POST /v1/metrics", c.otlpMetrics)
 	mux.HandleFunc("GET /status/telemetry", c.telemetryStatus)
+	mux.HandleFunc("GET /status/self", c.selfStatus) // Settings > System health strip (selfhealth.go)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		c.mu.RLock()
 		defer c.mu.RUnlock()

@@ -70,6 +70,9 @@ func (s *Server) fabricRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/impact/pairs", s.snap(s.impactPairs))
 	mux.HandleFunc("GET /api/impact", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
+		if k := q.Get("kind"); k == "portchannel" || k == "port-channel" {
+			q.Set("kind", "port") // a port-channel is a port of its switch (the UI asks kind=port)
+		}
 		if !slices.Contains(topology.ImpactKinds, q.Get("kind")) {
 			writeErr(w, http.StatusBadRequest, errors.New("kind must be one of "+strings.Join(topology.ImpactKinds, ", ")))
 			return
@@ -102,6 +105,9 @@ func (s *Server) fabricRoutes(mux *http.ServeMux) {
 			}
 			if q.Get("kind") == "node" {
 				out["Takeover"] = nodeTakeoverLine
+				if tl := s.naTakeoverText(r.Context(), q.Get("value")); tl != "" { // the partner's load (netapp_ha.go)
+					out["Takeover"] = nodeTakeoverLine + " " + tl
+				}
 			}
 			// A switch, FI or fabric: say which losing hosts already had a path down (their other fabric).
 			if k := q.Get("kind"); len(im.LoseAccess) > 0 && k != "host" && k != "array" && im.PowerFlex == nil {

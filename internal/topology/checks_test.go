@@ -59,9 +59,13 @@ func TestHealthChecks(t *testing.T) {
 		got[r.ID] = r
 		if !r.Ran && r.ID != "ucs_fi_fabric_mismatch" && r.ID != "zoned_no_devices" && // no UCS or Unisphere ports in this estate
 			r.ID != "volume_two_owners" && r.ID != "pflex_unmapped_in_use" && // nor OpenShift or PowerFlex
+			!strings.HasPrefix(r.ID, "ontap_") && // nor NetApp LIFs or LUN maps (TestNetAppChecks)
+			r.ID != "vhba_vsan_not_trunked" && // nor UCS (TestVHBAVSANNotTrunked)
 			r.ID != "mds_port_monitor" && // nor switch config backups (TestDemoPortMonitorAudit)
 			r.ID != "zone_smart_no_role" && r.ID != "zone_smart_off" && !strings.HasPrefix(r.ID, "fcalias_") && // nor smart zoning or fcalias reads (TestSmartZoningChecks)
 			r.ID != "masked_not_zoned" && r.ID != "masked_one_fabric" && r.ID != "zoned_not_masked" && // nor masking (TestZoneMask)
+			!strings.HasPrefix(r.ID, "pmax_") && !strings.HasPrefix(r.ID, "pflex_") && // nor Unisphere masking or PowerFlex SDSs (checks_dell_test.go)
+			!strings.HasPrefix(r.ID, "ds_") && // nor vSphere datastore numbers (TestVSphereFacts)
 			!strings.HasPrefix(r.ID, "mp_") && !strings.HasPrefix(r.ID, "hba_mixed_") { // nor multipath records or HBA details (TestMultipathChecks, TestHBAInfo; hba_mixed_ucs: TestInteropHosts)
 			t.Errorf("%s did not run: %s", r.ID, r.Note)
 		}

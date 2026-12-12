@@ -121,6 +121,9 @@ func (t *TeamConfigMap) Write(ctx context.Context, data []byte, version string) 
 	obj.Metadata.Labels = t.Labels
 	obj.Metadata.Annotations = map[string]string{"sanset.io/what": "SANset team state (docs/triage.md); written by the api, not Helm"}
 	obj.Data = map[string]string{teamCMKey: string(data)}
+	if err := checkCMRoom(t.Where(), teamCMKey, obj.Data); err != nil {
+		return "", err
+	}
 	method, u := http.MethodPut, t.CM.url()
 	if version == "" {
 		method, u = http.MethodPost, t.coll()

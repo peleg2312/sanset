@@ -121,3 +121,35 @@ func TestPagesOf(t *testing.T) {
 		}
 	}
 }
+
+// An older NX-OS refuses or reshapes the JSON of "show flogi database" and
+// "show zoneset active"; the collector reads their printed text instead.
+// The text answer (cli_show_ascii, body a string) supplied the fields: they
+// are found, not "MDS answers lack show flogi database: port_name".
+func TestFieldWatchMDSTextFallback(t *testing.T) {
+	w := NewFieldWatch(config.Source{Type: config.TypeMDS, Name: "mds-b3"}, "")
+	w.Begin(time.Unix(0, 0))
+	// The JSON try answered 200 with other keys, then the printed form.
+	js := `{"ins_api":{"outputs":{"output":[{"input":"show flogi database","code":"200","body":{"TABLE_flogi_entry":{"ROW_flogi_entry":[{"if":"fc1/1"}]}}}]}}}`
+	txt := `{"ins_api":{"type":"cli_show_ascii","outputs":{"output":[` +
+		`{"input":"show flogi database","code":"200","body":"fc1/1  10  0x010000  10:00:00:00:c9:00:00:01 20:00:00:00:c9:00:00:01\n"},` +
+		`{"input":"show zoneset active","code":"200","body":"zoneset name zs1 vsan 10\n  zone name z1 vsan 10\n    pwwn 10:00:00:00:c9:00:00:01\n"}]}}}`
+	w.Observe(httpx.Response{Path: "/ins", Status: 200, Body: []byte(js)})
+	w.Observe(httpx.Response{Path: "/ins", Status: 200, Body: []byte(txt)})
+	sts := w.End(true)
+	for _, f := range []string{"mds:show flogi database: port_name", "mds:show flogi database: node_name", "mds:show zoneset active: zone_name", "mds:show zoneset active: ~wwn"} {
+		if s := stateOf(sts, f); s.Status != Found {
+			t.Errorf("%s: %+v", f, s)
+		}
+	}
+	if s := stateOf(sts, "mds:show interface: rx_bytes"); s.Status != NotAsked {
+		t.Errorf("unrelated command marked: %+v", s)
+	}
+	// A JSON switch that really lacks the key is still missing.
+	w2 := NewFieldWatch(config.Source{Type: config.TypeMDS, Name: "mds-a1"}, "")
+	w2.Begin(time.Unix(0, 0))
+	w2.Observe(httpx.Response{Path: "/ins", Status: 200, Body: []byte(js)})
+	if s := stateOf(w2.End(true), "mds:show flogi database: port_name"); s.Status != Missing {
+		t.Errorf("JSON without the key: %+v", s)
+	}
+}

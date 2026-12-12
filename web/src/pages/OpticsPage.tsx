@@ -20,6 +20,7 @@ const opticSort: Record<string, (p: OpticPort) => string | number> = {
 };
 import { setFilters } from "../components/urlState";
 import { AttachedCell } from "./CongestionPage";
+import { fabricQ } from "../queries";
 
 // Per-switch sums; sent by newer APIs only (estate view), so optional here.
 type OpticSwitch = { Name: string; Fabric: string; Total: number; Bad: number; Weak: number; Dropping: number; MinMargin: number; HasMargin: boolean; CRC24h: number };
@@ -116,7 +117,7 @@ function GettingWorse({ match, open, toggle }: { match: (p: { Switch: string; Fa
           <span className="note">a steady trend over the last {cfg.days} days that reaches the optic's own level within {cfg.horizon_days} days</span></div>
         {d.Notes?.length ? <p className="note warn">Some history is missing: <ErrText list={d.Notes} /></p> : null}
         {!opt.length ? (
-          <p className="note op-fc-none">{d.Fitted ? `No optic is heading for its limits (${num(d.Fitted)} with enough history).` : `Not enough history yet: an optic needs ${cfg.min_days} days of readings.`}</p>
+          <p className="note op-fc-none">{d.Fitted ? `No optic is heading for its limits (${num(d.Fitted)} with enough history).` : d.Note ?? `Not enough history yet: an optic needs ${cfg.min_days} days of readings.`}</p>
         ) : (
           <div className="scroll">
             <table className="fixed cg-tbl op-fc">
@@ -148,6 +149,7 @@ function GettingWorse({ match, open, toggle }: { match: (p: { Switch: string; Fa
             </table>
           </div>
         )}
+        {d.ErrorsNote && <p className="note op-fc-none">{d.ErrorsNote}</p>}
         {opt.length > 12 && (
           <div className="fz-pager">
             <span>{num(shown.length)} of {num(opt.length)}</span>
@@ -202,9 +204,14 @@ export function OpticsPage() {
   };
   const [f, set] = useListFilters("", { fabric: "", sw: "" });
   const q = useQuery({ queryKey: ["optics"], queryFn: ({ signal }) => api<OpticsWithSwitches>("/api/fabric/optics", signal), refetchInterval: 300_000 });
+  // The same answer as "Getting worse" below (one fetch): the header counts every section (WP8 F142).
+  const fq = useQuery({ queryKey: ["optics-forecast"], queryFn: ({ signal }) => api<OpticsForecastResp>("/api/fabric/optics/forecast", signal), refetchInterval: 900_000 });
+  // The fabric pages' one port universe (UX audit F136): optics are the ports that report light levels, said against it.
+  const fab = useQuery(fabricQ());
   if (q.isPending) return <Loading what="optics" />;
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
+  const switchPorts = (fab.data?.Switches ?? []).reduce((n, x) => n + (x.Ports ?? 0), 0);
   const problems = d.Bad + d.Weak + d.Dropping;
   const flagged = d.Ports.filter((p) => p.State !== "ok");
   const sws = d.Switches ?? [];
@@ -222,7 +229,7 @@ export function OpticsPage() {
   return (
     <div className="fz">
       <div className="fz-head">
-        <div><h1>Optics<small>{problems ? `${num(problems)} of ${num(d.Total)} need a look` : d.Total ? `${num(d.Total)} optics, all fine` : "no readings yet"}, read hourly</small></h1><Purpose /></div>
+        <div><h1>Optics<small>{problems ? `${num(problems)} of ${num(d.Total)} optics need a look` : d.Total ? `${num(d.Total)} optics, ${fq.data?.Optics.length || fq.data?.Errors.length ? "none weak or dropping" : "all fine"}` : "no readings yet"}{switchPorts > d.Total && d.Total > 0 ? <span title="The fabric pages' port count (physical ports of the polled switches, as on Fabrics and Switch inventory); a port with no optic, or one that reports no light levels, has no row here"> · {num(switchPorts - d.Total)} of {num(switchPorts)} switch ports report no optic</span> : null}{opticsHeaderParts(d, fq.data)}, read hourly</small></h1><Purpose /></div>
       </div>
       <StaleNote types={["mds"]} />
       <details className="fz-how">
@@ -304,4 +311,14 @@ export function OpticsPage() {
       )}
     </div>
   );
+}
+
+/** " (2 weak · 2 dropping · 4 getting worse · 4 errors growing)": every section of the page in the header. */
+function opticsHeaderParts(d: { Bad: number; Weak: number; Dropping: number }, fc?: OpticsForecastResp): string {
+  const parts: string[] = [];
+  if (d.Bad + d.Weak) parts.push(`${num(d.Bad + d.Weak)} weak`);
+  if (d.Dropping) parts.push(`${num(d.Dropping)} dropping`);
+  if (fc?.Optics.length) parts.push(`${num(fc.Optics.length)} getting worse`);
+  if (fc?.Errors.length) parts.push(`${num(fc.Errors.length)} errors growing`);
+  return parts.length > 1 || (parts.length === 1 && !(d.Bad + d.Weak + d.Dropping)) ? ` (${parts.join(" · ")})` : "";
 }

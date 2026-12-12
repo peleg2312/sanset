@@ -1,11 +1,11 @@
 import { PageTabs } from "../components/PageTabs";
-import { fiQ, hostPortsQ, hostQ } from "../queries";
+import { fiQ, hostAriaQ, hostPortsQ, hostQ } from "../queries";
 import { NvmePaths } from "../components/NvmePaths";
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { fpinCell, hostFPINQ, type FPINResp } from "../data/fpin";
-import { api, arrayLabel, arrayLink, enc, fiLink, issueText, num, type CongestionResp, type FIDetail, type HBAHop, type HostArray, type OpticsResp, portLink } from "../api";
+import { api, arrayLabel, arrayLink, enc, fiLink, issueText, num, type CongestionResp, type FIDetail, type HBAHop, type HostArray, type HostESXi, type OpticsResp, portLink } from "../api";
 import { isUp, pinText } from "../fistate";
 import { Failed } from "../components/Status";
 import { loadStats } from "../components/Stats";
@@ -15,6 +15,7 @@ import "./vm.css";
 import { LogEvents } from "../components/LogEvents";
 import { PathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
+import { DegradedNote } from "../components/Degraded";
 import { Purpose } from "../components/Purpose";
 import { TeamNotes, notesQuery } from "../components/TeamNotes";
 import { ObjectNotes } from "../components/Memory";
@@ -24,6 +25,7 @@ import { PathLatencyBlock } from "../components/PathLatency";
 import { Term } from "../components/Term";
 import { HostAnswer, hostStops } from "./HostAnswer";
 import { HostPathsCard } from "./HostPaths";
+import { BladeLinksCard } from "./HostBlade";
 import { PathIOCard } from "../components/PathIO";
 import { HostVMs } from "./HostVMs";
 import { congestionCauseText, objLink } from "../api";
@@ -146,6 +148,7 @@ function HostPageNow() {
   const fiqs = useQueries({ queries: fiKeys.map((k) => { const [dom, side] = k.split("\u0000"); return fiQ(dom, side); }) });
   const fiOf = (h: HBAHop) => fiqs[fiKeys.indexOf(`${h.UCSDomain}\u0000${h.FISide}`)]?.data;
   const tq = useQuery({ ...hostPortsQ(vc, name), enabled: !!q.data?.VMList?.length });
+  const aria = useQuery({ ...hostAriaQ(vc, name), enabled: !!q.data }); // HBA balance and host CPU for the answer (same cache as the Paths tab)
   if (q.isPending) return <HostSkeleton name={name} />;
   if (q.isError) return <Failed error={q.error} />;
   const d = q.data;
@@ -161,6 +164,9 @@ function HostPageNow() {
   const unknownHBAs = states.filter((s) => s.unknown);
   const broken = states.filter((s) => !s.ok && !s.unknown);
   const ready = knownFabric && fabrics.size >= 2 && blind === 0 && working.length >= 2;
+  // Over the ESXi LUN or path maximum: a reboot can come back with devices missing, so never "ready" without saying it.
+  const esx = d.ESXi;
+  const overMax = esx?.State === "over";
   const lost = ["A", "B"].filter((f) => !fabrics.has(f));
   const vms = d.VMList ?? [];
   const arrays = d.Arrays ?? [];
@@ -210,13 +216,14 @@ function HostPageNow() {
         <div>
           <div className="ttl">
             <h1>{d.Name}</h1>
-            <span className={`status ${ready ? "ok" : (fabrics.size < 2 && !unknownHBAs.length) || blind ? "" : "warn"}`}>{ready ? "Ready for maintenance" : unknownHBAs.length && fabrics.size < 2 ? "Not known" : "Not ready for maintenance"}</span>
+            <span className={`status ${ready && !overMax ? "ok" : (fabrics.size < 2 && !unknownHBAs.length) || blind ? "" : "warn"}`} title={ready && overMax ? "Both fabrics are fine, but the host is over the ESXi LUN or path maximum: after a reboot some devices or paths may not come back" : undefined}>{ready && overMax ? "Paths ready, over the ESXi maximum" : ready ? "Ready for maintenance" : unknownHBAs.length && fabrics.size < 2 ? "Not known" : "Not ready for maintenance"}</span>
           </div>
           <div className="ents">
             <Link className="ent" to={objLink("vm-cluster", { vc: d.VC, cluster: d.Cluster })}><small>Cluster</small><b>{d.Cluster}</b></Link>
             <Link className="ent" to={objLink("vcenter", { name: d.VC })}><small>vCenter</small><b>{d.VC}</b></Link>
             {d.FI && <span className="ent static"><small>UCS</small><b>{d.FI}</b></span>}
             {profile && <span className="ent static"><small title="UCS service profile">Profile</small><b>{profile}</b></span>}
+            <EsxiEnts x={esx} />
             <HealthBadge kind="host" name={`${d.VC}/${d.Name}`} />
           </div>
           <Purpose text={HOST_PURPOSE} />
@@ -230,14 +237,16 @@ function HostPageNow() {
       </div>
 
       <StaleNote types={["mds"]} switches={hops.map((h) => h.Switch).filter(Boolean)} />
+      <DegradedNote d={d.Degraded} />
       <HostAnswer name={d.Name} known={knownFabric} hbas={hops.length} working={working.length} fabrics={[...fabrics].sort()} lost={lost}
         unknown={unknownHBAs.length} unknownWhy={unknownHBAs[0]?.hop.LoginUnknown ?? ""} blind={blind} used={d.UsedLUNs} luns={d.LUNs} vms={vms.length} fcVMs={fcVMs} broken={broken.map((x) => x.short)}
-        ports={states.filter((x) => x.hop.Switch).map((x) => portHealth(x.hop, oq.data, cq.data, fq.data))} portsRead={!!(oq.data && cq.data)} issues={issues.length} />
+        ports={states.filter((x) => x.hop.Switch).map((x) => portHealth(x.hop, oq.data, cq.data, fq.data))} portsRead={!!(oq.data && cq.data)} issues={issues.length}
+        hbaLoad={aria.data?.HBAImbalance} cpu={aria.data?.CPUUsage} cpuNormal={aria.data?.CPUUsageNormal} esx={esx} />
       <PathStrip label="This host's storage path, simply" stops={hostStops(d.Name, d.FI, hops.map((h) => ({ fabric: h.Fabric, ok: hbaState(h).ok, sw: h.Switch, unknown: hbaState(h).unknown })), arrays.map((a) => ({ name: a.Name, label: arrayName(a), luns: a.LUNs, platform: a.Platform })), blind)} />
       <HostPerf vc={d.VC} name={d.Name} />
       <PageTabs label="About this host" first={broken.length || blind ? "paths" : "vms"} tabs={[
         { key: "vms", label: "VMs and datastores", ids: ["h-vms"], node: <>
-          <HostVMs vc={d.VC} vms={vms} />
+          <HostVMs vc={d.VC} host={d.Name} vms={vms} />
         <section className="pn" aria-labelledby="h-vms">
           <div className="ph"><h2 id="h-vms">Datastores of its VMs</h2><span className="note">its VMs grouped by datastore</span></div>
           <div className="scroll">
@@ -312,6 +321,7 @@ function HostPageNow() {
             </div>
           )}
         </section>
+      <BladeLinksCard vc={d.VC} name={d.Name} enabled={(d.Fabric ?? []).some((f) => f.UCSDomain && f.Server)} />
       <TargetPorts ports={tq.data?.Ports} notes={tq.data?.Notes} />
       <PathLatencyBlock host={`${d.VC}/${d.Name}`} />
       <HostPathsCard vc={d.VC} name={d.Name} />
@@ -384,4 +394,20 @@ function groupBy<T>(v: T[], key: (x: T) => string): Map<string, T[]> {
   const m = new Map<string, T[]>();
   for (const x of v) m.set(key(x), [...(m.get(key(x)) ?? []), x]);
   return m;
+}
+
+/** The host's ESXi release and its LUN and path counts against the ESXi configuration maximum. */
+function EsxiEnts({ x }: { x?: HostESXi | null }) {
+  if (!x) return <span className="ent static" title="The ESXi version and the LUN maximum come from the vCenter export"><small>ESXi</small><b className="muted">not read</b></span>;
+  const tone = (n: number, m: number) => (n > m ? "crit" : n >= 0.85 * m ? "warn" : undefined);
+  const why = `ESXi maximum per host: ${num(x.MaxLUNs)} LUNs, ${num(x.MaxPaths)} paths${x.LimitNote ? ` (${x.LimitNote})` : ""}. Over it, a rescan or reboot leaves devices or paths unclaimed. Counts are SAN devices SANset sees; local disks add to the LUN count.`;
+  return (
+    <>
+      <span className="ent static" title={x.Version}><small>ESXi</small><b>{x.Release || "not read"}{x.Build && <span className="muted"> build {x.Build}</span>}</b></span>
+      <Link className="ent" to={`/checks?open=${x.State === "over" ? "esx_config_max_over" : "esx_config_max_near"}`} title={why}>
+        <small>LUNs and paths of max</small>
+        <b><span className={tone(x.LUNs, x.MaxLUNs)}>{num(x.LUNs)} / {num(x.MaxLUNs)}</span> · {x.Paths == null ? <span className="muted">paths not read</span> : <span className={tone(x.Paths, x.MaxPaths)}>{num(x.Paths)} / {num(x.MaxPaths)}</span>}</b>
+      </Link>
+    </>
+  );
 }

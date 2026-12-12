@@ -12,6 +12,13 @@ import "./pages/vm.css";
 import "./pages/storage.css";
 import "./pages/fabric.css";
 import "./pages/settings.css";
+import "./polish/motion.css";
+import "./polish/signin.css";
+import "./polish/shell.css";
+import "./polish/home.css";
+import "./polish/objects.css";
+import "./polish/lists.css";
+import "./polish/across.css";
 import { StrictMode, lazy, useState, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -20,7 +27,7 @@ import { liveEvery, trackUpdates } from "./live";
 import { ApiError } from "./api";
 import { basename, demo } from "./base";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
-import { Moved } from "./components/Moved";
+import { DeviceMoved, Moved } from "./components/Moved";
 import { Layout } from "./components/Layout";
 import { AuthGate } from "./components/Auth";
 import { Home } from "./pages/Home";
@@ -48,6 +55,7 @@ const ReclaimPage = page(pages.ReclaimPage, "ReclaimPage");
 const HeatmapPage = page(pages.HeatmapPage, "HeatmapPage");
 const SourcesPage = page(pages.SourcesPage, "SourcesPage");
 const ApiDocsPage = page(pages.ApiDocsPage, "ApiDocsPage");
+const GuidePage = page(pages.GuidePage, "GuidePage");
 const VmList = page(pages.VmList, "VmList");
 const VmPage = page(pages.VmPage, "VmPage");
 const HostPage = page(pages.HostPage, "HostPage");
@@ -66,6 +74,7 @@ const DefChangesPage = page(pages.DefChangesPage, "DefChangesPage");
 const ChecksPage = page(pages.ChecksPage, "ChecksPage");
 const GamedayPage = page(pages.GamedayPage, "GamedayPage");
 const NeighboursPage = page(pages.NeighboursPage, "NeighboursPage");
+const QosPage = page(pages.QosPage, "QosPage");
 const CongestionPage = page(pages.CongestionPage, "CongestionPage");
 const OpticsPage = page(pages.OpticsPage, "OpticsPage");
 const ZonesPage = page(pages.ZonesPage, "ZonesPage");
@@ -95,6 +104,7 @@ const MigrationList = page(pages.MigrationPage, "MigrationList");
 const MigrationPage = page(pages.MigrationPage, "MigrationPage");
 const FIPage = page(pages.FIPage, "FIPage");
 const FIListPage = page(pages.FIPage, "FIListPage");
+const FIDomainPage = page(pages.FIPage, "FIDomainPage");
 const TopPortsPage = page(pages.TopPortsPage, "TopPortsPage");
 const PortNormalsPage = page(pages.PortNormalsPage, "PortNormalsPage");
 const FabricMapPage = page(pages.FabricMapPage, "FabricMapPage");
@@ -145,6 +155,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="fabric/:name" element={<SwitchPage />} />
               <Route path="fabric/fi/:domain/:side" element={<FIPage />} />
               <Route path="fabric/fi" element={<FIListPage />} />
+              <Route path="fabric/fi/:domain" element={<FIDomainPage />} />
               <Route path="o/array-load" element={<Moved to="/array-ports" />} />
               <Route path="o/lun-vms" element={<Moved to={(sp) => (sp.get("naa") ? `/luns/${encodeURIComponent(sp.get("naa")!)}` : "/luns")} />} />
               <Route path="flows" element={<FlowsPage />} />
@@ -157,6 +168,7 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="switch-inventory" element={<SwitchInventoryPage />} />
               <Route path="zones" element={<ZonesPage />} />
               <Route path="devices" element={<DevicesPage />} />
+              <Route path="devices/:naa" element={<DeviceMoved />} />
               <Route path="replication" element={<ReplicationPage />} />
               <Route path="advisories" element={<AdvisoriesPage />} />
               <Route path="interop" element={<InteropPage />} />
@@ -179,10 +191,12 @@ const render = () => createRoot(document.getElementById("root")!).render(
               <Route path="health" element={<HealthPage />} />
               <Route path="heatmap" element={<HeatmapPage />} />
               <Route path="neighbours" element={<NeighboursPage />} />
+              <Route path="qos" element={<QosPage />} />
               <Route path="capacity" element={<CapacityPage />} />
               <Route path="report" element={<ReportPage />} />
               <Route path="sources" element={<SourcesPage />} />
               <Route path="api-docs" element={<ApiDocsPage />} />
+              <Route path="guide" element={<GuidePage />} />
               <Route path="reclaim" element={<ReclaimPage />} />
               <Route path="alerts" element={<AlertsPage />} />
               <Route path="tuner" element={<TunerPage />} />

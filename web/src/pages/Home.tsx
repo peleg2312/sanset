@@ -6,7 +6,7 @@ import { RolloutAlert } from "../components/RolloutAlert";
 import { api, apiDown, arrayHref, fiLink, elemName, serialsShort, notReached, srcName, arrayLabel, fmtDateTime, fmtTime, fmtWhen, infoIssues, issueText, kilo, latState, ms, naLoneVolume, num, ratio, slowCount, type ArrayHealth, type Capacity, type ChangePage, type Count, type Estate, type TriageResp, type TriageState, type IncidentsResp, type Insights, type OCPSummary, type OpticsResp, type Present, type Summary, POOL_FULL } from "../api";
 import type { FabricHealth } from "./FabricPage";
 import { Failed, Loading, LoadingRows } from "../components/Status";
-import { Sev } from "../components/Sev";
+import { Sev, StatusMark } from "../components/Sev";
 import { objLink } from "../data/objects";
 import { objectHref, poolHref, unitHref } from "../links";
 import { ChangeList, historyStart } from "../components/ChangeList";
@@ -52,6 +52,10 @@ const heatPlatform: Record<string, string> = { ontap: "ontap", pflex: "powerflex
 // Arrays by IOPS: small tiles (serial, signal, IOPS bar), busiest first, edged by how far their worst storage group is
 // from normal. Every off-normal array gets a tile; on a calm day the six busiest show; the calm tail folds into one line.
 function Treemap({ e }: { e: Estate }) {
+  // The bars grow in once, when the tiles first draw; polling re-sorts tiles (moving a node restarts its animation),
+  // so the intro class comes off after the first run.
+  const [intro, setIntro] = useState(true);
+  useEffect(() => { const t = setTimeout(() => setIntro(false), 900); return () => clearTimeout(t); }, []);
   // Arrays whose Unisphere is stale show faded, with the age in the tooltip: their IOPS is not live.
   const f = useFreshness().data;
   const oldSrc = new Map((f?.Sources ?? []).filter((x) => x.Stale && x.Type === "unisphere").map((x) => [x.Name, x]));
@@ -61,7 +65,8 @@ function Treemap({ e }: { e: Estate }) {
   // Off normal only when the worst group is past the slow line too (latState, as everywhere else): "×5 normal" on a
   // 1.2 ms group is noise, and 20 of 25 arrays carried it (review O11). Otherwise the tile is just its IOPS.
   const drift = (a: ArrayHealth) => a.SlowGroups > 0 || worstOverSlow(a, e.SlowMs, e.SlowRatio);
-  const off = arrays.filter(drift);
+  // An array without numbers (a missing metric field, a broken array) gets a tile too: never folded into "all normal".
+  const off = arrays.filter((a) => drift(a) || a.NoNumbers);
   const target = Math.max(off.length, 6);
   const big = arrays.filter((a) => !off.includes(a)).slice(0, Math.max(0, target - off.length));
   const shown = [...off, ...big].sort((a, b) => b.IOPS - a.IOPS);
@@ -70,10 +75,20 @@ function Treemap({ e }: { e: Estate }) {
   const max = arrays[0].IOPS || 1;
   return (
     <>
-      <div className="hm-arrs">
+      <div className={`hm-arrs${intro ? " hm-intro" : ""}`}>
         {shown.map((a) => {
           // Red for a saturated front end (the array is the cause); amber for slow groups of their own or drift.
           const st = a.Cause === "director" ? "crit" : drift(a) ? "warn" : "";
+          if (a.NoNumbers) {
+            return (
+              <Link key={a.Array} className="hm-arr old" to={objectHref("array", { name: a.Array, platform: "powermax" })}
+                title={`PowerMax ${a.Array}: no storage group latency now (its Unisphere does not send it, or the array answers nothing). Sources says why.`}>
+                <span className="hm-arr-t"><b>{arrayLabel(a.Array)}</b></span>
+                <span className="hm-arr-s"><span>no numbers</span><span className="hm-arr-io">{a.IOPS ? `${kilo(a.IOPS)} IOPS` : ""}</span></span>
+                <i className="hm-arr-bar" aria-hidden="true"><i style={{ width: `${Math.max(2, (a.IOPS / max) * 100)}%` }} /></i>
+              </Link>
+            );
+          }
           const o = old(a.Array);
           return (
             // The tile names the array: it opens the array (a saturated front end on its Front end tab; an off-normal one on its worst group).
@@ -81,18 +96,24 @@ function Treemap({ e }: { e: Estate }) {
               title={`PowerMax ${a.Array}: ${kilo(a.IOPS)} IOPS${e.ArraysAsOf?.[a.Array] ? ` as of ${fmtTime(e.ArraysAsOf[a.Array])}` : ""}. ${o ? `Stale: numbers ${ageText(o.AgeSeconds ?? 0)} old (${o.Name}). ` : ""}${st === "crit" ? `Front end ${Math.round(a.Busy ?? 0)}% busy. ` : ""}${a.Groups} storage groups${a.SlowGroups ? `, ${a.SlowGroups} slow` : ""}, worst ${a.Worst} at ${ms(a.WorstNow)}${st && knownRatio(a) ? `, ${ratio(a.Ratio)} normal` : ""}`}>
               <span className="hm-arr-t"><b>{arrayLabel(a.Array)}</b></span>
               <span className="hm-arr-s">{st === "crit" ? <em>FE {Math.round(a.Busy ?? 0)}% busy</em> : st ? <em>{tileSignal(a)}</em> : <span>normal</span>}<span className="hm-arr-io">{kilo(a.IOPS)} IOPS</span></span>
-              <i className="hm-arr-bar" aria-hidden="true"><i style={{ width: `${Math.max(2, (a.IOPS / max) * 100)}%` }} /></i>
+              <i className="hm-arr-bar" aria-hidden="true"><i style={{ transform: `scaleX(${Math.max(0.02, a.IOPS / max).toFixed(3)})` }} /></i>
             </Link>
           );
         })}
       </div>
-      {rest.length > 0 && (
-        <div className="hm-foot"><Link className="more" to="/heatmap">{num(rest.length)} more arrays, {kilo(restIOPS)} IOPS, all normal</Link></div>
+      {/* The grid shows three rows of tiles (home polish CSS; TILES_MIN); the rest are one click away. */}
+      {(rest.length > 0 || shown.length > TILES_MIN) && (
+        <div className="hm-foot hm-foot-row">
+          {shown.length > TILES_MIN && <Link className="more" to="/arrays">All {num(arrays.length)} arrays</Link>}
+          {rest.length > 0 && <Link className="more" to="/heatmap">{num(rest.length)} more, {kilo(restIOPS)} IOPS, all normal</Link>}
+        </div>
       )}
     </>
   );
 }
 
+// Tiles drawn on Home: 3 rows of 3 at 1366 px and up, 4 rows of 2 under it (polish/home.css hides the rest).
+const TILES_MIN = 8;
 // A ratio of 1 is "no normal known yet" (first weeks, or a new group): say how many groups are slow instead of "×1.0".
 const knownRatio = (a: ArrayHealth) => a.Ratio > 1.05;
 /** The array's worst storage group is over the slow line (latState "crit": past SlowMs and, with a normal, SlowRatio times it). */
@@ -238,7 +259,8 @@ function Problems({ rows: allRows, pending, noMetrics, inc, muted, canTriage, no
           {acked > 0 && <button type="button" className="tog" aria-pressed={unacked} onClick={() => setUnacked(!unacked)} title="Leave out problems someone acknowledged">Unacknowledged<small>{num(allRows.length - acked)}</small></button>}
         </span>
       </div>
-      {rows.length === 0 ? (pending ? <LoadingRows what="open problems" rows={TOP_ROWS} /> : <div className="empty">{noMetrics ? `No topology problems. Latency is unknown: ${apiDown(noMetrics) ? "SANset's API is not answering" : "metrics are not reachable"}.` : unacked ? "Every open problem is acknowledged." : noLat ? "No open problems in the topology. Latency is not read: no Aria, array or switch is configured." : "Nothing is off normal right now."}</div>) : (
+      {label?.How && rows.length > 0 && <p className="note hm-how">{label.How}</p>}
+      {rows.length === 0 ? (pending ? <LoadingRows what="open problems" rows={TOP_ROWS} /> : <div className="empty">{noMetrics ? `No topology problems. Latency is unknown: ${apiDown(noMetrics) ? "SANset's API is not answering" : "metrics are not reachable"}.` : unacked ? "Every open problem is acknowledged." : noLat ? "No open problems in the topology. Latency is not read: no Aria, array or switch is configured." : <AllClear />}</div>) : (
         <>
           <div className="hm-list" tabIndex={0} aria-label="Open problems, worst first">
             <ul className="hm-rows hm-dense hm-short">{shown.map((p) => <ProbRow key={p.key} p={p} canTriage={canTriage} />)}</ul>
@@ -246,6 +268,20 @@ function Problems({ rows: allRows, pending, noMetrics, inc, muted, canTriage, no
         </>
       )}
     </section>
+  );
+}
+
+/** Needs you now with nothing in it: a small sun on the horizon (the logo's shape) and one calm line. */
+function AllClear() {
+  return (
+    <span className="hm-clear">
+      <svg width="44" height="28" viewBox="0 0 44 28" aria-hidden="true">
+        <path className="hm-clear-sun" d="M10 22a12 12 0 0 1 24 0z" />
+        <path className="hm-clear-ray" d="M22 3v3M9.5 8.5l2 2M34.5 8.5l-2 2M4 16h3M37 16h3" />
+        <path className="hm-clear-line" d="M2 22.5h40M9 26h26" />
+      </svg>
+      <span><b>All clear.</b> Nothing is off normal right now.</span>
+    </span>
   );
 }
 
@@ -260,7 +296,7 @@ function LayerCard({ title, to, figs, sub, pending, unmeasured }: { title: strin
   const st: Tone = layerTone(fs, !!pending, !!unmeasured);
   return (
     <Link to={to} className={`hm-layer ${st}`} title={[sub, ...fs.filter((f) => f[3]).map((f) => `${f[1]}: ${f[3]}`)].filter(Boolean).join("\n") || undefined}>
-      <span className="hm-layer-h"><i className={`hm-dot ${st}`} aria-hidden="true" /><b>{title}</b><span className="hm-go" aria-hidden="true">›</span></span>
+      <span className="hm-layer-h"><StatusMark s={st} /><b>{title}</b><span className="hm-go" aria-hidden="true">›</span></span>
       <span className="hm-figs">
         {pending ? <><span className="skel" style={{ width: "70%" }} /><span className="skel" style={{ width: "50%" }} /></> : !fs.length ? <span className="hm-fig">{sub}</span> : fs.map(([n, l, t, tip], i) => (
           <span key={i} className={`hm-fig${t === "crit" || t === "warn" ? ` is-${t}` : ""}`}><b>{n}</b> {tip ? <span className="hm-term">{l}</span> : l}</span>
@@ -578,7 +614,7 @@ export function Home() {
   const band = (
     <section className={`hm-band ${verdict[0]}`} aria-labelledby="h-home">
       <div className="hm-band-top">
-        <h1 id="h-home"><span className="sr-only">Home: </span><i className={`hm-dot ${verdict[0]}`} aria-hidden="true" />{rows.length ? <a href="#problems" onClick={(ev) => { ev.preventDefault(); document.getElementById("problems-panel")?.scrollIntoView({ block: "start", behavior: smooth() }); }}>{verdict[1]}</a> : verdict[1]}</h1>
+        <h1 id="h-home"><span className="sr-only">Home: </span><StatusMark s={verdict[0]} size={17} />{rows.length ? <a href="#problems" onClick={(ev) => { ev.preventDefault(); document.getElementById("problems-panel")?.scrollIntoView({ block: "start", behavior: smooth() }); }}>{verdict[1]}</a> : verdict[1]}</h1>
         <span className="hm-fresh note">{e?.At && !noLat ? `Latency as of ${fmtTime(e.At)}` : ""}{e?.At && !noLat && fresh ? " · " : ""}{fresh}</span>
       </div>
       <RolloutAlert ready={!q.isPending && !est.isPending} />
@@ -679,7 +715,7 @@ export function Home() {
         </div>
         <div className="hm-rail">
           {slowPane(4)}
-          {spacePane(3)}
+          {spacePane(5)}
         </div>
       </div>
       {/* A side with nothing to show folds to one line and the other takes the whole row. */}

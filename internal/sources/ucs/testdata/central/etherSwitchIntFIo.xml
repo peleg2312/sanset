@@ -1,0 +1,5 @@
+<configResolveClass cookie="c1" response="yes" classId="etherSwitchIntFIo"><outConfigs>
+<etherSwitchIntFIo dn="compute/sys-1008/chassis-1/slot-1/fabric/port-1" chassisId="1" slotId="1" portId="1" switchId="A" peerDn="compute/sys-1008/switch-A/slot-1/switch-ether/port-5" operState="up" operSpeed="40gbps"/>
+<etherSwitchIntFIo dn="compute/sys-1008/chassis-1/slot-2/fabric/port-1" chassisId="1" slotId="2" portId="1" switchId="B" peerDn="compute/sys-1008/switch-B/slot-1/switch-ether/port-5" operState="up" operSpeed="40gbps"/>
+<etherSwitchIntFIo dn="compute/sys-1999/chassis-1/slot-1/fabric/port-1" chassisId="1" slotId="1" portId="1" switchId="A" peerDn="compute/sys-1999/switch-A/slot-1/switch-ether/port-5" operState="up" operSpeed="40gbps"/>
+</outConfigs></configResolveClass>

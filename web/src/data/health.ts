@@ -17,7 +17,7 @@ export type HealthDeduction = {
 };
 export type HealthScore = {
   Kind: HealthKindName; Name: string; Label: string; Link: string; Score: number; Color: HealthColor; Worst: string;
-  Categories: { Name: string; Score: number; Issues: number }[]; Issues: number; Top: string; Uncertain: boolean; Note: string;
+  Categories: { Name: string; Score: number; Issues: number; NotRead?: boolean }[]; Issues: number; Top: string; Uncertain: boolean; Note: string;
   Deductions?: HealthDeduction[];
 };
 export type HealthKind = { Kind: HealthKindName; Label: string; Total: number; Good: number; Fair: number; Poor: number; Uncertain: number; Lowest: number | null };

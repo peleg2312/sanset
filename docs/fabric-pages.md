@@ -87,6 +87,37 @@ Not covered: per-flow I/O (needs MDS SAN analytics).
 
 ## Port traffic and top ports (NDFC "Performance")
 
+Aggregates (UX audit WP2, 2026-12-11):
+
+- Port-channels: Rx and Tx are the sum of their members (NX-OS reports them so;
+  the demo now does too; sansim not changed), the speed is the members that are up times
+  their speed, busy % is the busier direction against that. The port card's
+  "links side by side" table has each member's Rx and Tx MB/s and a port-channel
+  row with the sum ("8 × 32G = 256G"); the switch ISL table shows "(n × 32G)".
+- Totals charts (F131): the switch page ("Switch traffic"), the FI page ("FI
+  traffic") and the Fabric page (fabric A and B, of the chosen site) draw the
+  WP3 Totals row: `GET /api/obj/mds-switch?name=`, `/api/obj/fi?domain=&side=`,
+  `/api/obj/fabric?fabric=A[&fsite=]` (`internal/api/obj_fabrictotals.go`).
+  Rx and Tx are the sum of the physical ports (`port!~"(san-)?port-channel.*"`,
+  `port_kind!="portchannel"`: a channel counted once, through its members), busy
+  is max(Rx, Tx) over the line rate of the ports that are up, plus the busiest
+  port, the worst TxWait and CRC errors an hour, each with its usual range. An
+  FI's lines are its MDS member ports (its uplinks' far end), with the line rate
+  drawn; a switch's or fabric's sum of every port is not drawn as a limit.
+- "Who drives the load" (F130): each VM's share on the link, its MB/s and IOPS
+  times its host's HBA on the link over all the host's HBAs, scaled so a host's
+  VMs never add up to more than that HBA; the VM's total over all paths stays as
+  a muted column. Totals rows: the listed VMs on the link, every host's HBA on
+  the link (`HostsMBps`, `HostsIOPS`), and the link's own Rx + Tx from the switch
+  (`PortMBps`).
+- Top ports (F132): a port-channel member carries `Member` and its channel's
+  link, FI and hosts: "member of port-channel102 → UCS FI ucs-dc2/A", both links.
+- Fabric page cards (F129): a site's card counts only its own switches (health,
+  hardware, ISLs, problem ports, optics, congestion); a fabric's problem ports are
+  the sum of its sites; the Zones link carries the site (`fabric=dr/A`).
+- Switch page Connected tab (F127): the FI list holds every FI a host row says it
+  comes through ("Via"), also one whose uplinks are not on this switch.
+
 Both read the MDS counters already in VictoriaMetrics (docs/mds.md); no new
 switch command.
 

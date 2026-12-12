@@ -5,7 +5,8 @@ import type { ArrayUnread } from "./arrays";
 
 // Types mirror the Go JSON (field names as in internal/topology).
 export type VMRow = { VC: string; Name: string; Cluster: string; Host: string; Datastore: string; DatastoreNAA: string; RDMs: number; Paths: number; BlindPaths: number; Fabrics: number; Site?: string };
-export type HostRow = { VC: string; Name: string; Cluster: string; FI: string; HBAs: number; LUNs: number; VMs: number; Site?: string };
+export type HostRow = { VC: string; Name: string; Cluster: string; FI: string; HBAs: number; LUNs: number; VMs: number; Site?: string;
+  /** Hosts list: ESXi release and config-max state; null = not read. */ ESXi?: HostESXi | null };
 export type LUNRow = {
   /** Its array or cluster is not read: array, size and groups are unknown, not absent. */
   NotRead?: ArrayUnread; NAA: string; Kind: string; RDMNoHosts: boolean; Hosts: number; Datastores: number; RDMVMs: number; VMs: number; DatastoreNames: string; SizeBytes: number; Array: string; Device: string; Group: string; RDMNames: string;
@@ -20,6 +21,8 @@ export type Platform = "powermax" | "powerflex" | "netapp" | "vast" | "";
 export type PathRow = {
   VM: string; VC: string; Host: string; Cluster: string; FI: string; WWPN: string; NAA: string; Via: string; LUNKind: string; HostSeesLUN: boolean;
   Fabric: string; Switch: string; SwitchPort: string; VSAN: number; Targets: Target[] | null; ZonesRead: boolean; UCSDomain: string; FISide: string;
+  /** The site of Switch ("" without sites): each site has its own fabrics A and B, so zone links carry it (fsite). */
+  FabricSite?: string;
   FIPortChannel?: string; FIUplinks?: string[]; SwitchPCMembers?: string[];
   /** How FIUplinks was found: "ucs" (FI pinning), "logins" (matched by fabric login), "only" (the FI's only port-channel). */
   FIPinnedBy?: "ucs" | "logins" | "only" | "";
@@ -91,12 +94,27 @@ export type VMDetail = {
   Datastores?: VMDatastore[] | null;
   /** Per device: its paths and, for NetApp, how many are optimized (ALUA). */
   PathCounts?: PathCount[] | null;
+  /** The VM's host already runs with a path down (see HostDegraded). */
+  HostDegraded?: HostDegraded | null;
 };
 export type VMDatastore = { Name: string; Cluster: string; Home: boolean; SizeBytes: number; NAAs: string[] | null; NotSAN?: string };
-export type HBAHop = { WWPN: string; Fabric: string; Switch: string; Port: string; Zones: number; UCSDomain: string; FISide: string; Profile: string; Model?: string; Driver?: string; Firmware?: string;
+export type HBAHop = { WWPN: string; Fabric: string; Switch: string; Port: string; Zones: number; UCSDomain: string; FISide: string; Profile: string; /** UCS server of the vHBA, "chassis-1/blade-3". */ Server?: string; Model?: string; Driver?: string; Firmware?: string;
   PortState?: string; PortSpeed?: string; FIUplinks?: number; FIUplinksUp?: number; LoginUnknown?: string };
 export type HostDetail = HostRow & { URL: string; WWPNs: string[] | null; Fabric: HBAHop[] | null; VMNames: string[] | null; Issues: Issue[] | null; UsedLUNs: number; SeenLUNs: number; VMList: { Name: string; Datastore: string; DatastoreNAA?: string; RDMs: number; FC?: boolean }[] | null;
-  Arrays?: HostArray[] | null };
+  Arrays?: HostArray[] | null;
+  /** The host already runs with a path down (one fabric, no path, or an HBA down); absent when not, or not known. */
+  Degraded?: HostDegraded | null;
+  /** ESXi release and LUN / path counts against the config maximum; null = not read. */
+  ESXi?: HostESXi | null };
+/** Why a host is already one failure from losing storage (api topology/degraded.go). Line: one plain sentence. */
+export type HostDegraded = { State: "none" | "one" | "degraded"; Line: string; Down?: DownHBA[] | null };
+/** An HBA that carries no path. Switch/Port only when it logs in; UCSDomain/FISide its fabric interconnect. */
+export type DownHBA = { WWPN: string; Fabric: string; Why: string; Switch?: string; Port?: string; UCSDomain?: string; FISide?: string };
+/** A host's ESXi release ("8.0U3", build) and its LUNs and paths against the ESXi configuration maximum. */
+export type HostESXi = { Version: string; Release: string; Build: string; LUNs: number; Paths: number | null; MaxLUNs: number; MaxPaths: number; LimitNote?: string; State: "ok" | "near" | "over" };
+/** One virtual disk of a VM (GET /api/vsphere/vm-disks). */
+export type VDisk = { Unit: string; Datastore: string; SizeKB: number | null; Provision: string; RDM: string; RDMMode: string; Sharing: string; BusSharing: string; Mode: string };
+export type VMDisksResp = { Read: boolean; Disks: VDisk[] };
 /** An array a host reaches (behind the LUNs it sees): PowerMax serial, NetApp cluster or PowerFlex system. */
 export type HostArray = { Name: string; Platform: "powermax" | "netapp" | "powerflex"; LUNs: number };
 export type DeleteCheck = { Verdict: string; Reason: string; Checked: string[]; Missing: string[]; Hold?: string[] };
@@ -178,3 +196,15 @@ export type Facets = {
   Arrays: { Name: string; Platform: string; LUNs: number; VMs: number }[];
   Clusters: { VC: string; Name: string; VMs: number; Hosts: number }[];
 };
+
+/** GET /api/vms/{vc}/{name}/pflexlimits: the PowerFlex I/O limit each of a VM's PowerFlex disks has on its host
+ * (the host's SDC), with the volume's last-hour peak. Limits: 0 = unlimited, absent = not known. */
+export type PFDiskLimit = {
+  NAA: string; System: string; Volume: string; SDC: string;
+  LimitIOPS?: number; LimitMBps?: number; PeakIOPS?: number; PeakMBps?: number;
+  /** SDCs the volume is mapped to; Exact: one, so the peak is this host's own. */
+  Hosts: number; Exact: boolean;
+  /** Last-hour peak IOPS or MB/s at or past 90% of the limit (only when Exact). */
+  Near: boolean; Note?: string;
+};
+export type PFLimits = { Host: string; Disks: PFDiskLimit[] };

@@ -101,3 +101,18 @@ footer { margin-top: 80px; font-size: 13px; color: var(--mute); }
   h2 { break-before: page; }
   figure, .job, .page { break-inside: avoid; }
 }
+
+/* Generated from the in-app Guide text (build/standalone.cjs). */
+.hero .inapp { font-size: 15px; color: #c9c2da; margin-top: 12px; }
+.hero .inapp b { color: #fff; }
+.sec { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 4px 26px 16px; margin: 16px 0; scroll-margin-top: 16px; }
+.sec h3 { margin-top: 18px; }
+.sec figure { margin-bottom: 8px; }
+b.pg { color: var(--ink); border-bottom: 1px dotted var(--mute); }
+.gd-path { display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: 13px; }
+.gd-path span { background: var(--sand2); border: 1px solid var(--line); padding: 3px 10px; border-radius: 999px; color: var(--ink); }
+.gd-path span { position: relative; }
+.gd-path span + span::before { content: "\2192"; position: absolute; left: -17px; color: var(--fb); }
+dl:not(.faq) dt { font-weight: 600; color: var(--ink); margin-top: 10px; }
+dl:not(.faq) dd { margin: 2px 0 0; color: var(--ink2); }
+@media print { .sec { break-inside: auto; } h2 { break-before: auto; } }

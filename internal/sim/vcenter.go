@@ -7,7 +7,8 @@ package sim
 // RetrieveServiceContent, Login, Logout, CreateContainerView,
 // CreatePropertyCollector, CreateFilter, WaitForUpdatesEx (paged by
 // MaxObjectUpdates, then no changes), RetrievePropertiesEx (the performance
-// counters), QueryOptions and QueryPerf (CSV), gzip when asked (as vCenter). The VMs, hosts, HBA WWPNs,
+// counters), QueryOptions and QueryPerf (CSV), the event reads (QueryEvents and
+// a paged history collector, vcenter_events.go), gzip when asked (as vCenter). The VMs, hosts, HBA WWPNs,
 // datastores and devices are the estate's, so the other fakes and the
 // kuparashit exports agree with it. vCenter idx serves vc<idx+1>.
 
@@ -20,6 +21,7 @@ import (
 	"math"
 	"net/http"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -51,6 +53,7 @@ func VCenterName(idx int) string { return fmt.Sprintf("vc%02d", idx+1) }
 type fvcSession struct {
 	pcs   map[string]*fvcPC
 	views map[string]bool
+	evc   map[string]*fvcEvColl // event history collectors (vcenter_events.go)
 }
 
 type fvcPC struct {
@@ -378,6 +381,8 @@ func (f *fakeVC) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.queryOptions(w, q)
 	case *types.QueryPerf:
 		f.queryPerf(w, q)
+	case *types.QueryEvents, *types.CreateCollectorForEvents, *types.RewindCollector, *types.ReadNextEvents, *types.DestroyCollector:
+		f.eventCall(w, s, c.Value, name, req)
 	default:
 		vimFault(w, "not supported by the fake: "+name, &types.NotSupported{})
 	}
@@ -386,9 +391,10 @@ func (f *fakeVC) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (f *fakeVC) serviceContent(w http.ResponseWriter) {
 	ver, build, api := VCenterVersion(f.idx)
 	sm, pm, vm, opt := ref("SessionManager", "SessionManager"), ref("PerformanceManager", "PerfMgr"), ref("ViewManager", "ViewManager"), ref("OptionManager", "VpxSettings")
+	em := ref("EventManager", "EventManager")
 	sc := types.ServiceContent{
 		RootFolder: ref("Folder", "group-d1"), PropertyCollector: ref("PropertyCollector", "propertyCollector"),
-		ViewManager: &vm, SessionManager: &sm, PerfManager: &pm, Setting: &opt,
+		ViewManager: &vm, SessionManager: &sm, PerfManager: &pm, Setting: &opt, EventManager: &em,
 		About: types.AboutInfo{Name: "VMware vCenter Server", FullName: "VMware vCenter Server " + ver + " build-" + build, Vendor: "VMware, Inc.",
 			Version: ver, Build: build, ApiType: "VirtualCenter", ApiVersion: api, InstanceUuid: VCID(f.vc), ProductLineId: "vpx",
 			OsType: "linux-x64", LicenseProductName: "VMware VirtualCenter Server", LicenseProductVersion: ver[:1] + ".0"},
@@ -542,6 +548,7 @@ func (f *fakeVC) objects(want map[string][]string) []func() *types.ObjectUpdate 
 	for _, d := range f.ds {
 		id := f.dsID[d.Name]
 		cs := []types.PropertyChange{change("name", d.Name), change("summary.capacity", d.Size), change("summary.freeSpace", d.Size*3/10)}
+		cs = append(cs, change("summary.uncommitted", simUncommitted(d.Name, d.Size))) // thin overcommit (vsphere_facts.go)
 		parent := ref("Folder", "group-s4")
 		if pod := f.pods[d.Cluster]; pod != "" {
 			parent = ref("StoragePod", pod)
@@ -566,7 +573,7 @@ func (f *fakeVC) objects(want map[string][]string) []func() *types.ObjectUpdate 
 			}
 			cs = append(cs, change("summary.type", "VMFS"), change("summary.url", "ds:///vmfs/volumes/"+id+"/"),
 				change("info", &types.VmfsDatastoreInfo{DatastoreInfo: types.DatastoreInfo{Name: d.Name},
-					Vmfs: &types.HostVmfsVolume{HostFileSystemVolume: types.HostFileSystemVolume{Type: "VMFS", Name: d.Name, Capacity: d.Size}, Extent: pe}}))
+					Vmfs: simVmfs(d.Name, &types.HostVmfsVolume{HostFileSystemVolume: types.HostFileSystemVolume{Type: "VMFS", Name: d.Name, Capacity: d.Size}, Extent: pe})}))
 		}
 		enter(ref("Datastore", id), cs)
 	}
@@ -601,8 +608,10 @@ func (f *fakeVC) devices(v *VM) []types.BaseVirtualDevice {
 		out = append(out, &types.ParaVirtualSCSIController{VirtualSCSIController: types.VirtualSCSIController{
 			VirtualController: types.VirtualController{VirtualDevice: types.VirtualDevice{Key: int32(1000 + c)}, BusNumber: int32(c)}}})
 	}
+	simBusSharing(v, out)
 	slot := 0
 	disk := func(backing types.BaseVirtualDeviceBackingInfo, kb int64) {
+		lim := DiskIOPSLimit(v.Name, slot)
 		c, u := slot/15, slot%15
 		if u >= 7 {
 			u++ // unit 7 is the controller's own
@@ -612,25 +621,48 @@ func (f *fakeVC) devices(v *VM) []types.BaseVirtualDevice {
 			return
 		}
 		unit := int32(u)
+		alloc := &types.StorageIOAllocationInfo{Limit: &lim, Shares: &types.SharesInfo{Shares: 1000, Level: types.SharesLevelNormal}}
+		if lim > 0 {
+			alloc.Shares = &types.SharesInfo{Shares: 2000, Level: types.SharesLevelHigh}
+		}
 		out = append(out, &types.VirtualDisk{VirtualDevice: types.VirtualDevice{Key: int32(2000 + slot), ControllerKey: int32(1000 + c), UnitNumber: &unit,
-			Backing: backing}, CapacityInKB: kb})
+			Backing: backing}, CapacityInKB: kb, StorageIOAllocation: alloc})
 	}
 	dsRef := func(name string) *types.ManagedObjectReference {
 		r := ref("Datastore", f.dsID[name])
 		return &r
 	}
-	disk(&types.VirtualDiskFlatVer2BackingInfo{VirtualDeviceFileBackingInfo: types.VirtualDeviceFileBackingInfo{FileName: "[" + v.Datastore + "] " + v.Name + "/" + v.Name + ".vmdk",
-		Datastore: dsRef(v.Datastore)}, DiskMode: "persistent"}, 80<<20)
+	disk(simFlat(v.Name, 0, &types.VirtualDiskFlatVer2BackingInfo{VirtualDeviceFileBackingInfo: types.VirtualDeviceFileBackingInfo{FileName: "[" + v.Datastore + "] " + v.Name + "/" + v.Name + ".vmdk",
+		Datastore: dsRef(v.Datastore)}, DiskMode: "persistent"}), 80<<20)
 	for i, d := range v.DataDS {
-		disk(&types.VirtualDiskFlatVer2BackingInfo{VirtualDeviceFileBackingInfo: types.VirtualDeviceFileBackingInfo{FileName: fmt.Sprintf("[%s] %s/%s_%d.vmdk", d, v.Name, v.Name, i+1),
-			Datastore: dsRef(d)}, DiskMode: "persistent"}, 200<<20)
+		disk(simFlat(v.Name, i+1, &types.VirtualDiskFlatVer2BackingInfo{VirtualDeviceFileBackingInfo: types.VirtualDeviceFileBackingInfo{FileName: fmt.Sprintf("[%s] %s/%s_%d.vmdk", d, v.Name, v.Name, i+1),
+			Datastore: dsRef(d)}, DiskMode: "persistent"}), 200<<20)
 	}
 	for i, n := range v.RDMs {
 		disk(&types.VirtualDiskRawDiskMappingVer1BackingInfo{VirtualDeviceFileBackingInfo: types.VirtualDeviceFileBackingInfo{
 			FileName: fmt.Sprintf("[%s] %s/%s_rdm%d.vmdk", v.Datastore, v.Name, v.Name, i+1), Datastore: dsRef(v.Datastore)},
-			LunUuid: lunUUID(n), DeviceName: "/vmfs/devices/disks/" + n, CompatibilityMode: "physicalMode"}, 100<<20)
+			LunUuid: lunUUID(n), DeviceName: "/vmfs/devices/disks/" + n, CompatibilityMode: simRDMMode(v.Name, i)}, 100<<20)
 	}
 	return out
+}
+
+// diskIOPSLimits are the IOPS limits the sim gives limited disks.
+var diskIOPSLimits = []int64{500, 1000, 2000, 5000}
+
+// DiskIOPSLimit is the StorageIOAllocation limit of a VM's disk (slot 0 is
+// the home disk), -1 = unlimited as vCenter sends it. One VM in 40 has its
+// home disk limited; one sql-* or db* VM in three has about half of its
+// first six data disks limited. Stable per VM and slot.
+func DiskIOPSLimit(vm string, slot int) int64 {
+	pick := func(k string) int64 { return diskIOPSLimits[fnvIdx(k, len(diskIOPSLimits))] }
+	if slot == 0 && fnvIdx(vm+"#iolim", 40) == 0 {
+		return pick(vm + "#iolim/v")
+	}
+	if slot > 0 && slot <= 6 && (strings.HasPrefix(vm, "sql-") || strings.HasPrefix(vm, "db")) && fnvIdx(vm+"#iolim/db", 3) == 0 &&
+		fnvIdx(fmt.Sprintf("%s#iolim/%d", vm, slot), 2) == 0 {
+		return pick(fmt.Sprintf("%s#iolim/%d/v", vm, slot))
+	}
+	return -1
 }
 
 // lunUUID is the ScsiLun uuid ESXi gives a device: 02 00 00 00 00, its id, the product.
@@ -674,7 +706,7 @@ func (f *fakeVC) hostStorage(h *Host) ([]types.BaseHostHostBusAdapter, []types.B
 		luns = append(luns, &types.HostScsiDisk{ScsiLun: types.ScsiLun{HostDevice: types.HostDevice{DeviceName: "/vmfs/devices/disks/" + naa, DeviceType: "disk"},
 			Key: key, Uuid: lunUUID(naa), CanonicalName: naa, LunType: "disk", Vendor: "EMC", Model: "SYMMETRIX", QueueDepth: qd},
 			Capacity: types.HostDiskDimensionsLba{BlockSize: 512, Block: 1 << 31}})
-		var targets [2][]string
+		var targets, all [2][]string // all: every port the HBA reaches, in ESXi's target order (T)
 		satp := "VMW_SATP_SYMM"
 		switch {
 		case strings.HasPrefix(naa, "naa.6000097"):
@@ -683,8 +715,9 @@ func (f *fakeVC) hostStorage(h *Host) ([]types.BaseHostHostBusAdapter, []types.B
 					targets[fab] = fe[fab][t : t+n]
 				}
 			}
+			all = fe
 		case strings.HasPrefix(naa, "naa.600a0980"):
-			targets, satp = lifs, "VMW_SATP_ALUA"
+			targets, all, satp = lifs, lifs, "VMW_SATP_ALUA"
 		default:
 			continue // PowerFlex: the SDC, not the FC multipath table
 		}
@@ -693,8 +726,9 @@ func (f *fakeVC) hostStorage(h *Host) ([]types.BaseHostHostBusAdapter, []types.B
 			StorageArrayTypePolicy: &types.HostMultipathInfoLogicalUnitStorageArrayTypePolicy{Policy: satp}}
 		var paths []types.HostMultipathInfoPath
 		for fab := 0; fab < 2; fab++ {
-			for k, tw := range targets[fab] {
+			for _, tw := range targets[fab] {
 				st := "active"
+				k := slices.Index(all[fab], tw) // ESXi numbers targets per HBA: one T per array port, the same on every LUN
 				paths = append(paths, types.HostMultipathInfoPath{Key: fmt.Sprintf("key-vim.host.MultipathInfo.Path-vmhba%d:C0:T%d:L%d", fab+2, k, i),
 					// ESXi's runtime name: fc.<hba wwnn>:<hba wwpn>-fc.<target wwnn>:<target wwpn>-<device>.
 					Name: fmt.Sprintf("fc.%s:%s-fc.%s:%s-%s", strings.ReplaceAll("20"+h.HBA[fab][2:], ":", ""), strings.ReplaceAll(h.HBA[fab], ":", ""),

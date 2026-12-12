@@ -31,3 +31,40 @@ func TestOverlayVMList(t *testing.T) {
 		t.Fatalf("another VM's page: %v", g)
 	}
 }
+
+// A rule with labels and no Query applies to a query rolled into one series
+// (max(...), sum(...)) when the query's own matchers select the rule's object
+// (the LUN latency chart, the storage group page), folds into a max over
+// members that hold it, and leaves every other object alone.
+func TestOverlayAggregateByMatchers(t *testing.T) {
+	start := time.Unix(1_000_000, 0)
+	o := &Overlay{Start: start, Rules: []Rule{
+		{Metric: "lun_avg_write_latency", Labels: map[string]string{"cluster": "c1", "volume": "v1", "lun": "l1"}, Value: 21},
+		{Metric: "sanset_powermax_storage_group_write_response_time", Labels: map[string]string{"array": "000120000003", "id": "SG_CL-003"}, Value: 9},
+	}}
+	one := func() []metrics.Series {
+		return []metrics.Series{{Points: [][2]float64{{float64(start.Unix() + 60), 0.4}}}}
+	}
+	for _, c := range []struct {
+		q    string
+		want float64
+	}{
+		{`max((lun_avg_write_latency{cluster="c1",svm="s",volume="v1",lun="l1" or cluster="c1",vserver="s",volume="v1",lun="l1"} or lun_average_write_latency{cluster="c1",svm="s",volume="v1",lun="l1"})) * 0.001`, 21},
+		{`max(sanset_powermax_storage_group_write_response_time{array="000120000003",id="SG_CL-003"})`, 9},
+		{`sum(sanset_powermax_storage_group_write_response_time{array="000120000003",id=~"SG_CL-003"})`, 9},
+		// a max over members that hold the object (the volume's LUNs, a list
+		// of groups) reads at least the object's value (aggCovers)
+		{`max(lun_avg_write_latency{cluster="c1",volume="v1"}) * 0.001`, 21},
+		{`max(sanset_powermax_storage_group_write_response_time{array="000120000003",id=~"SG_CL-003|SG_CL-004"})`, 9},
+		// other objects, a negation: left alone
+		{`max(lun_avg_write_latency{cluster="c1",svm="s",volume="v1",lun="l2"}) * 0.001`, 0.4},
+		{`max(sanset_powermax_storage_group_write_response_time{array="000120000003",id=~"SG_CL-004|SG_CL-005"})`, 0.4},
+		{`max(sanset_powermax_storage_group_write_response_time{array="000120000003",id!="SG_CL-003"})`, 0.4},
+		{`max(sanset_powermax_storage_group_write_response_time{array="000120000004",id="SG_CL-003"})`, 0.4},
+		{`max(sanset_powermax_storage_group_write_response_time)`, 0.4},
+	} {
+		if g := o.Apply(c.q, one(), start, start, time.Minute); g[0].Points[0][1] != c.want {
+			t.Errorf("%s: %v, want %v", c.q, g[0].Points[0][1], c.want)
+		}
+	}
+}

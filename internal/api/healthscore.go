@@ -82,6 +82,9 @@ type HealthDeduction struct {
 	Link     string // the UI page that shows it
 	// Triage: who acknowledged or owns a check finding (docs/triage.md).
 	Triage *TriageState `json:",omitempty"`
+	// subject is the object the deduction is about ("Pool SP_ESX"), for the
+	// neutral title of a detective game day (blindHealth).
+	subject string
 }
 
 // HealthCategory is one category's own score.
@@ -89,6 +92,9 @@ type HealthCategory struct {
 	Name   string
 	Score  int
 	Issues int
+	// NotRead: nothing of this category is read for the object (components
+	// of an array whose alerts SANset cannot read): not a clean 100.
+	NotRead bool `json:",omitempty"`
 }
 
 // HealthScore is one object's score.
@@ -221,6 +227,8 @@ type healthInputs struct {
 	capr     *capacityResp
 	neigh    *neighboursResp
 	napress  *naPressureResp // NetApp headroom and consistency points (netapp_pressure.go)
+	nabox    *naBox          // NetApp disks, aggregate and RAID state, takeover (netapp_box.go)
+	navol    *naVolFill      // NetApp LUN volumes that fill (netapp_volfill.go)
 	repl     *replSet
 	cong     *congestionResp
 	opt      *opticsResp
@@ -228,6 +236,7 @@ type healthInputs struct {
 	fab      *FabricHealth
 	fresh    *freshnessResp
 	notes    map[string][]string // kind -> what could not be read
+	dell     *dellHealthIn       // PowerMax alerts, PowerFlex MDM/SDS/disk states (dell_alerts.go)
 }
 
 type healthSet struct {
@@ -345,9 +354,11 @@ func buildHealth(in healthInputs) *healthSet {
 				link += url.QueryEscape(x.worst.System)
 			}
 			title := fmt.Sprintf("%s slow", nWord(x.n, f.what))
-			detail := fmt.Sprintf("%s: %.1f ms write latency, %.1fx its normal %.1f ms", x.worst.ID, x.worst.NowMs, x.worst.Ratio, x.worst.NormalMs)
+			// The same numbers in the same words as the array page's table
+			// and the object pages (normal.go: one normal, written alike).
+			detail := fmt.Sprintf("%s: %s write latency, %s its normal %s", x.worst.ID, msWords(x.worst.NowMs), ratioText(x.worst.Ratio), msWords(x.worst.NormalMs))
 			if x.worst.NoNormal {
-				detail = fmt.Sprintf("%s: %.1f ms write latency, normal not known yet", x.worst.ID, x.worst.NowMs)
+				detail = fmt.Sprintf("%s: %s write latency, normal not known yet", x.worst.ID, msWords(x.worst.NowMs))
 			}
 			add(f.kind, x.worst.System, HealthDeduction{Category: catPerf, Severity: sev, Rule: "slow_storage", Title: title, Link: link, Detail: detail})
 		}
@@ -386,12 +397,15 @@ func buildHealth(in healthInputs) *healthSet {
 			if r.VictimsTotal > 0 {
 				detail += fmt.Sprintf("; %d slowed", r.VictimsTotal)
 			}
-			add(kind, r.System, HealthDeduction{Category: cat, Severity: sev, Rule: "stress_" + r.Kind, Title: title, Detail: detail, Link: "/neighbours"})
+			add(kind, r.System, HealthDeduction{Category: cat, Severity: sev, Rule: "stress_" + r.Kind, Title: title, Detail: detail, Link: "/neighbours",
+				subject: strings.TrimSpace(map[string]string{"director": "FE director", "port": "FE port", "array": "Array", "pool": "Pool"}[r.Kind] + " " + r.ID)})
 		}
 	}
 
 	// NetApp: nodes and aggregates past their optimal point, CP trouble (netapp_pressure.go).
 	naPressureDeductions(in.napress, add)
+	naBoxDeductions(in.nabox, add)
+	naVolDeductions(in.navol, add)
 
 	// Arrays: pools filling up (Capacity's trend line).
 	if in.capr != nil {
@@ -705,11 +719,14 @@ func buildHealth(in healthInputs) *healthSet {
 		}
 	}
 
+	dellDeductions(in, add) // PowerMax alerts, PowerFlex MDM, SDS maintenance, disk errors (dell_alerts.go)
+
 	// Stale data and unread inputs: uncertain, never lower.
 	stale := map[string]string{} // type/name -> note
 	var aria []string            // notes for every host
 	var as ariaStale             // an Aria marks only the hosts of the vCenters it reports
 	ariaNote := map[string]string{}
+	var allAria []string // every stale Aria, when their reach is not known: hosts of vCenters no vcenter source feeds
 	if in.fresh != nil {
 		as = in.fresh.ariaStale()
 		for _, a := range in.fresh.Sources {
@@ -718,8 +735,10 @@ func buildHealth(in healthInputs) *healthSet {
 			}
 			stale[a.Type+"/"+a.Name] = a.Note
 			switch {
-			case a.Type == "kuparashit" || a.Type == config.TypeAria && as.all:
+			case a.Type == "kuparashit":
 				aria = append(aria, a.Note)
+			case a.Type == config.TypeAria && as.all:
+				allAria = append(allAria, a.Note)
 			case a.Type == config.TypeAria:
 				ariaNote[a.Name] = a.Note
 			}
@@ -742,6 +761,9 @@ func buildHealth(in healthInputs) *healthSet {
 			}
 		case hkHost:
 			notes = append(notes, aria...)
+			if vc, _, _ := strings.Cut(o.Name, "/"); len(allAria) > 0 && as.covers(vc) {
+				notes = append(notes, allAria...)
+			}
 			if vc, _, _ := strings.Cut(o.Name, "/"); len(ariaNote) > 0 && as.covers(vc) {
 				if n := ariaNote[in.fresh.Aria[vc]]; n != "" {
 					notes = append(notes, n)
@@ -753,11 +775,15 @@ func buildHealth(in healthInputs) *healthSet {
 			}
 		}
 		notes = append(notes, in.notes[o.Kind]...)
+		if o.Kind == hkNetApp && in.nabox != nil {
+			notes = append(notes, naBoxNotes(in.nabox, o.Name)...)
+		}
 		if len(notes) > 0 {
 			o.Uncertain, o.Note = true, strings.Join(notes, "; ")
 		}
 		sort.SliceStable(o.Deductions, func(i, j int) bool { return o.Deductions[i].Points > o.Deductions[j].Points })
 		o.Score, o.Categories, o.Color, o.Worst = scoreObject(o.Deductions)
+		dellNotRead(in, o)
 		o.Issues = len(o.Deductions)
 		o.Top = topIssue(o.Deductions, o.Worst)
 		set.all = append(set.all, o)
@@ -863,6 +889,7 @@ func (s *Server) loadHealth(ctx context.Context, t *topology.Snapshot) (*healthS
 			note("fabric ports", err, hkSwitch, hkHost)
 		},
 	}
+	loads = append(loads, func() { in.dell = s.loadDellHealth(ctx, t) })
 	if s.Metrics == nil {
 		for _, k := range healthKinds {
 			in.notes[k.Kind] = append(in.notes[k.Kind], "metrics store not configured: only the topology's findings count")
@@ -909,6 +936,13 @@ func (s *Server) loadHealth(ctx context.Context, t *topology.Snapshot) (*healthS
 					return s.loadNAPressure(ctx, t)
 				})
 				note("NetApp headroom and consistency points", err, hkNetApp)
+			},
+			func() {
+				in.nabox = s.naBox(ctx)
+				if in.nabox == nil {
+					note("NetApp disks, aggregate and RAID state", errors.New("no answer"), hkNetApp)
+				}
+				in.navol = s.naVolFillFor(t)
 			},
 			func() {
 				var err error
@@ -993,8 +1027,50 @@ func (s *Server) health(t *topology.Snapshot) (*healthSet, error) {
 	return s.healthCache.get(sha, func() (*healthSet, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
-		return s.loadHealth(ctx, t)
+		set, err := s.loadHealth(ctx, t)
+		if err == nil && s.gameBlind {
+			blindHealth(set) // a practice server's own cache: the normal one keeps its words
+		}
+		return set, err
 	})
+}
+
+// healthSymptoms are the rules whose titles say what is seen, not why
+// ("3 volumes slow", "1 port down", "full in 20 days"): they stay in a
+// detective game day.
+var healthSymptoms = map[string]bool{"slow_storage": true, "slow_vms": true, "pool_runway": true, "port_down": true}
+
+// blindHealth takes SANset's reading off the health scores for a detective
+// game day (gameday_routes.go): a deduction that names a cause ("Pool SP_ESX
+// rebuilding", "FE director busy", a check's title) says only which object
+// to look at; scores, severities and categories stay.
+func blindHealth(set *healthSet) {
+	for _, o := range set.all {
+		for i := range o.Deductions {
+			d := &o.Deductions[i]
+			if healthSymptoms[d.Rule] {
+				if d.Rule == "slow_vms" {
+					d.Detail = "" // it says where to look ("nothing slow on the array: the host queue")
+				}
+				continue
+			}
+			what := d.subject
+			if what == "" && d.Category != "" {
+				what = strings.ToUpper(d.Category[:1]) + d.Category[1:]
+			}
+			if what == "" {
+				what = "An open issue"
+			}
+			d.Title, d.Detail = what+": see the numbers", ""
+			if strings.HasPrefix(d.Rule, "check:") { // the check's id names it
+				d.Rule = "check"
+			}
+			if l, _, ok := strings.Cut(d.Link, "?"); ok && strings.HasPrefix(l, "/checks") {
+				d.Link = l
+			}
+		}
+		o.Top = topIssue(o.Deductions, o.Worst)
+	}
 }
 
 // HealthKind is one tile: how many objects of a kind are in each band.

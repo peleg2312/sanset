@@ -1,8 +1,10 @@
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 import { api, enc, qs, type DeviceHealth, type Diagnosis, type FabricOverview, type HopHealth, type HostDetail, type Latency, type LUNDetail, type PortPerf, type SlowList, type VMDetail } from "./api";
 import { type FIDetail, type LunLoad } from "./api";
+import { type SwitchFILoad } from "./api";
 import { type ArrayView } from "./api";
 import { type ESXPaths } from "./api";
+import { type HostBladeLinks } from "./api";
 
 // Queries that a page and the link prefetcher (prefetch.ts) both ask for: one key and one URL each,
 // so a prefetched answer is the one the page reads.
@@ -28,6 +30,9 @@ export const slowListFilteredQ = (p: SlowParams) => {
 };
 export const hopsQ = (vc: string, name: string) =>
   queryOptions({ queryKey: ["hops", vc, name], queryFn: ({ signal }) => api<HopHealth>(`/api/vms/${enc(vc)}/${enc(name)}/hops`, signal), retry: false });
+/** The UCS blade side of a host's HBAs: VIC, IOM host port, the chassis' FI server ports (docs/ucs.md). */
+export const hostBladeQ = (vc: string, name: string) =>
+  queryOptions({ queryKey: ["hostblade", vc, name], queryFn: ({ signal }) => api<HostBladeLinks>(`/api/hosts/${enc(vc)}/${enc(name)}/ucs-links`, signal), retry: false, staleTime: 60_000 });
 export const hostPortsQ = (vc: string, name: string) =>
   queryOptions({ queryKey: ["hostports", vc, name], queryFn: ({ signal }) => api<PortPerf>(`/api/hosts/${enc(vc)}/${enc(name)}/target-ports`, signal), retry: false, staleTime: 60_000 });
 /** The host's paths and HBA and per-LUN latency from Aria (host page, VM path view's HBA hop). */
@@ -64,6 +69,10 @@ export const fabricQ = () =>
 /** One UCS fabric interconnect (FI page; the host page reads it for each HBA's port-channel). */
 export const fiQ = (domain: string, side: string) =>
   queryOptions({ queryKey: ["fi", domain, side], queryFn: ({ signal }) => api<FIDetail>(`/api/fabric/fi/${enc(domain)}/${enc(side)}`, signal), staleTime: 60_000, retry: false });
+
+// The FI uplink load and "one down" of every FI landing on a switch (switch page, FI rows).
+export const switchFILoadQ = (sw: string) =>
+  queryOptions({ queryKey: ["fi-load", sw], queryFn: ({ signal }) => api<SwitchFILoad[]>(`/api/fabric/fi-load${qs({ switch: sw })}`, signal), staleTime: 300_000, retry: false });
 
 // A VM a vcenter source reads (no call to vCenter): the VM chart draws its 1 h view at vCenter's 20 s.
 export type VmLiveCheck = { Covered: boolean; Source?: string };

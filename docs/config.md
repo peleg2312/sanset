@@ -317,6 +317,12 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `collector.port_monitor.reference[].falling` | | Falling threshold. |
 | `collector.port_monitor.reference[].event` | | Event level of both thresholds. |
 | `collector.port_monitor.reference[].off` | false | The reference does not monitor this counter. |
+| `collector.vsphere` | | Datastore space and ESXi config-max checks ([docs/vsphere-facts.md](vsphere-facts.md)). Read at each topology build. |
+| `collector.vsphere.ds_warn_pct` | 85 | Datastore used % (as vSphere sees it) that `ds_filling` warns at. |
+| `collector.vsphere.ds_crit_pct` | 95 | Datastore used % that `ds_full` flags as critical. |
+| `collector.vsphere.overcommit_pct` | 150 | Provisioned / capacity % above which `ds_overcommit` flags a thin overcommitted datastore. |
+| `collector.vsphere.esx_max_luns` | 0 | LUNs per ESXi host maximum for every release; 0 = by release (1,024 on 7.0 and 8.0). |
+| `collector.vsphere.esx_max_paths` | 0 | Paths per ESXi host maximum for every release; 0 = by release (4,096 on 7.0 and 8.0). |
 | `collector.fingerprints` | | Workload fingerprints job ([docs/fingerprints.md](fingerprints.md)). |
 | `collector.fingerprints.off` | false | Stop the fingerprints job (no reads, no state). |
 | `collector.fingerprints.kinds` | all | Kinds fingerprinted: `sg`, `pflex`, `ontap`, `vm`, `dev`. |
@@ -379,6 +385,7 @@ One entry per system read. Common keys first, then the per-type blocks.
 | `sources[].vcenter.per_disk` | false | Per-virtual-disk series for VMs with more than one disk (the VM page's chart shows the VM's 20 s numbers without them). |
 | `sources[].vcenter.export_every` | 15m | Shortest time between two writes of a changed inventory file. |
 | `sources[].vcenter.full_every` | 168h | Full inventory re-read, a weekly safety net (every change is read every cycle). |
+| `sources[].vcenter.events` | true | Read VM reconfigure and vMotion events (one `QueryEvents` per cycle, docs/vcenter.md "Events"); `false` turns it off for this vCenter. |
 | `sources[].unisphere` | | Unisphere for PowerMax. |
 | `sources[].unisphere.arrays` | every local array | |
 | `sources[].unisphere.categories` | `StorageGroup, FEPort, SRP, FEDirector` | |
@@ -406,6 +413,7 @@ One entry per system read. Common keys first, then the per-type blocks.
 | `sources[].ucs` | | UCS Central or Manager ([docs/ucs.md](ucs.md)). |
 | `sources[].ucs.mode` | `central` | Or `manager` (one source per domain). |
 | `sources[].ucs.endpoint` | `/xmlIM/central-mgr` (manager: `/nuova`) | |
+| `sources[].ucs.server_ports` | `true` | The blade side of each path: FI server ports, IOM ports, VIC vHBA counters (2 calls an hour, 3 per 5 min where the source keeps counters; docs/ucs.md). `false` skips them. |
 | `sources[].kuparashit` | | kuparashit HTTP API ([docs/kuparashit.md](kuparashit.md)). |
 | `sources[].kuparashit.token_header` | `Authorization` | |
 | `sources[].kuparashit.token_prefix` | `Bearer ` with Authorization, else none | `""` = no prefix. |

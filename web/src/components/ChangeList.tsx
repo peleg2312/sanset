@@ -31,7 +31,7 @@ function mainLink(c: Change): string {
   // A config change opens the switch's config diff of that day.
   if (c.Kind === "config") return `/fabric/${encodeURIComponent(c.Object)}?tab=changes&cfg=${c.At.slice(0, 10)}`;
   for (const pre of ["vm:", "host:", "lun:", "switch:", "port:", "ocp:"]) {
-    const r = (c.Refs ?? []).find((x) => x.startsWith(pre));
+    const r = (c.Refs ?? []).find((x) => x.startsWith(pre) && !c.Gone?.includes(x));
     if (r) return changeRefLink(r);
   }
   return "";
@@ -69,6 +69,8 @@ function refTargets(c: Change): Map<string, string> {
     switch (kind) {
       case "vm": case "host": put(tail, refLink(kind, key)); break;
       case "lun": {
+        // An unpresented or deleted LUN has no page any more: its name stays plain text.
+        if (c.Gone?.includes(r)) break;
         const to = refLink("lun", key);
         put(`…${key.slice(-10)}`, to);
         // PowerMax NAAs end in the device ID ("…5346000001fa34" is device 1FA34), which details list.
@@ -133,12 +135,12 @@ export function ChangeList({ rows, compact = false, dim = false }: { rows: Chang
   return (
     <table className="st-tbl fixed chg-tbl" style={{ opacity: dim ? 0.5 : 1, transition: "opacity .18s" }}>
       <colgroup>
-        <col style={{ width: 64 }} />
+        <col style={{ width: 84 }} />
         {!compact && <col style={{ width: 200 }} />}
         <col style={{ width: 128 }} />
         <col />
       </colgroup>
-      <thead><tr><th>When</th>{!compact && <th>What</th>}<th>Change</th><th>Detail</th></tr></thead>
+      <thead><tr><th className="chg-when">When</th>{!compact && <th>What</th>}<th>Change</th><th>Detail</th></tr></thead>
       <tbody>
         {rows.map((c) => {
           const day = new Date(c.At).toDateString();
@@ -151,10 +153,10 @@ export function ChangeList({ rows, compact = false, dim = false }: { rows: Chang
           const parts = c.Kind === "config" ? null : linked(text, c);
           return [
             head ? (
-              <tr key={`d${c.ID}`} className="chg-day"><td colSpan={compact ? 3 : 4}>{fmtDayHeading(c.At)}</td></tr>
+              <tr key={`d${c.ID}`} className="chg-day"><td className="chg-when" colSpan={compact ? 3 : 4}>{fmtDayHeading(c.At)}</td></tr>
             ) : null,
-            <tr key={c.ID}>
-              <td title={`Seen between ${when(c.Since)} and ${when(c.At)} (two topology builds)`}>{when(c.At, false)}</td>
+            <tr key={c.ID} className={`chg-row t-${tone(c)}`}>
+              <td className="chg-when" title={`Seen between ${when(c.Since)} and ${when(c.At)} (two topology builds)`}>{when(c.At, false)}</td>
               {!compact && <td title={what !== kindName[c.Kind] ? kindName[c.Kind] : undefined}>{what}</td>}
               <td><span className={`tag ${tone(c)}`}>{lunWords(c.Action)}</span></td>
               <td className="chg-det" title={c.Detail}>

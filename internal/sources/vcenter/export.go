@@ -70,6 +70,8 @@ type expVM struct {
 	Datastores []string `json:"datastores"`
 	NAAs       []string `json:"naas"`
 	URL        string   `json:"url,omitempty"`
+	// VDisks: each virtual disk with its facts (kuparashit/vsphere.go).
+	VDisks []kuparashit.VDisk `json:"vdisks,omitempty"`
 }
 
 type expDS struct {
@@ -77,6 +79,13 @@ type expDS struct {
 	Cluster string `json:"cluster"`
 	Size    int64  `json:"size"`
 	URL     string `json:"url,omitempty"`
+	// vSphere's own space and VMFS facts (kuparashit/vsphere.go).
+	Free        *int64 `json:"free,omitempty"`
+	Uncommitted *int64 `json:"uncommitted,omitempty"`
+	VMFSVersion string `json:"vmfs_version,omitempty"`
+	VMFSMajor   int32  `json:"vmfs_major,omitempty"`
+	Unmap       string `json:"unmap_priority,omitempty"`
+	UnmapGranKB int32  `json:"unmap_granularity_kb,omitempty"`
 }
 
 type expDoc struct {
@@ -164,6 +173,10 @@ func Export(inv *Inventory, vc, base, uuid string) ([]byte, error) {
 					x.FCPaths = append(x.FCPaths, kuparashit.ITNexus{HBA: a.Device, HBAWWPN: a.PWWN, TargetWWPN: p.TargetWWPN, TargetWWNN: p.TargetWWNN})
 				}
 				n := &x.FCPaths[i]
+				if n.Target == nil && p.Target >= 0 {
+					t := int(p.Target) // ESXi's T of this HBA-to-array-port pair (the same on every device)
+					n.Target = &t
+				}
 				switch p.State {
 				case "active":
 					n.Active++
@@ -195,6 +208,7 @@ func Export(inv *Inventory, vc, base, uuid string) ([]byte, error) {
 		}
 		dsName[d.MOID] = d.Name
 		x := expDS{Cluster: inv.Pods[d.Parent], Size: d.Capacity, URL: link("Datastore", d.MOID, "datastore;nav=s")}
+		x.facts(d)
 		switch {
 		case len(d.Extents) == 1:
 			x.NAA = d.Extents[0]
@@ -231,6 +245,7 @@ func Export(inv *Inventory, vc, base, uuid string) ([]byte, error) {
 				}
 			}
 			add(dsName[d.Datastore])
+			x.VDisks = append(x.VDisks, vdiskOf(d, dsName[d.Datastore], lunByUUID))
 		}
 		doc.VMs[v.Name] = x
 	}

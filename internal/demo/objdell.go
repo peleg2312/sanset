@@ -1,5 +1,7 @@
 package demo
 
+import "math"
+
 // Series the PowerMax object pages read that the rest of the demo does not
 // make (internal/api/obj_powermax.go): the host I/O limit value of the
 // groups that run into it.
@@ -40,6 +42,11 @@ func (m *Metrics) dellObjSeries(name string) ([]gen, bool) {
 		var out []gen
 		for _, g := range m.E.Groups {
 			if g.IOLimit <= 0 {
+				// A quiet guard rail on one ordinary group in nine (the QoS page's "room" rows).
+				if g.Hot == 0 && g.Pattern == "" && g.IOPS > 0 && h32(g.Array+g.Name+"lim")%9 == 4 {
+					v := math.Max(1000, math.Ceil(g.IOPS*2.5/1000)*1000)
+					out = append(out, gen{labels: map[string]string{"array": g.Array, "sg": g.Name, "instance": "unis01"}, f: func(float64) float64 { return v }})
+				}
 				continue
 			}
 			g := g

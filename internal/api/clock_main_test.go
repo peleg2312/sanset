@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/peleg2312/sanset/internal/demo"
+	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/testclock"
 )
 
@@ -23,6 +24,10 @@ func TestMain(m *testing.M) {
 		demo.PinClock(ref)
 		line += "; demo curves read " + ref.Format("Mon 2006-01-02 15:04 -0700")
 	}
+	// The fake VictoriaMetrics here keeps no answer cache and some tests
+	// count queries: one query per chart, as before the two-part ask
+	// (internal/metrics freshCut, tested there against a real one).
+	metrics.FreshSplit.Store(false)
 	if os.Getenv(testclock.Env) != "" {
 		fmt.Fprintln(os.Stderr, line)
 	}

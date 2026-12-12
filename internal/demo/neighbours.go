@@ -103,7 +103,49 @@ func (e *Estate) islCase(portOf map[string]int) {
 		return
 	}
 	sort.SliceStable(hosts, func(i, j int) bool { return h32(hosts[i]+"isl") < h32(hosts[j]+"isl") })
-	hosts = hosts[:3]
+	// NPV: a host's switch-side port is its FI's F port-channel, shared by
+	// its UCS domain. The three hosts come from three domains, so the
+	// greedy host's growth shows on a port-channel of its own; the greedy
+	// one's domain holds no case or slow VM (its port-channel grows). A
+	// small estate (the browser demo's 420 hosts) may have only two domains
+	// on the switch: the two slowed hosts then share one, never the greedy
+	// host's.
+	domOf, domBusy := map[string]string{}, map[string]bool{}
+	for _, x := range e.Exports {
+		for name, h := range x.ESX {
+			domOf[x.VC+"/"+name] = h.FI
+			if busy[x.VC+"/"+name] {
+				domBusy[h.FI] = true
+			}
+		}
+	}
+	pick := func(shareSlowed bool) []string {
+		var pickd []string
+		seen := map[string]bool{}
+		for _, h := range hosts {
+			d := domOf[h]
+			switch {
+			case len(pickd) == 0 && domBusy[d], // the greedy host: a quiet domain
+				len(pickd) > 0 && d == domOf[pickd[0]], // never the greedy host's domain
+				seen[d] && !shareSlowed:
+				continue
+			}
+			seen[d] = true
+			pickd = append(pickd, h)
+			if len(pickd) == 3 {
+				break
+			}
+		}
+		return pickd
+	}
+	pickd := pick(false)
+	if len(pickd) < 3 {
+		pickd = pick(true)
+	}
+	if len(pickd) < 3 {
+		return
+	}
+	hosts = pickd
 	// Rezone: the far switch's ports of the same array, and the flows follow.
 	for _, h := range hosts {
 		for _, b := range cand[h] {
@@ -144,9 +186,17 @@ func (e *Estate) islCase(portOf map[string]int) {
 			p.Util, p.TxWait = 0.93, 0.02
 		case p.Switch == far && p.Port == "port-channel2": // the same link seen from the far end
 			p.Util = 0.93
-		case p.Switch == sw && p.Port == cand[hosts[0]][0].port:
-			p.Util, p.Grow, p.TxWait = 0.2, 4, 0
 		}
+	}
+	// The greedy host grew 4x: its FI's port-channel toward the switch (every
+	// member, and the FI uplinks at their other end) carries it.
+	if pi, ok := portOf[cand[hosts[0]][0].wwpn]; ok {
+		e.onMembers(pi, true, func(m *PortInfo, u *FIPort) {
+			m.Util, m.Grow, m.TxWait = 0.2, 4, 0
+			if u != nil {
+				u.Util = 0.2
+			}
+		})
 	}
 	for i := range e.VMs {
 		v := &e.VMs[i]

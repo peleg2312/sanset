@@ -179,6 +179,8 @@ var baseFields = []Field{
 	f(config.TypePowerFlex, "Volume/instances", docPF, "storagePoolId"),
 	f(config.TypePowerFlex, "Volume/instances", docPF, "volumeType"),
 	f(config.TypePowerFlex, "Volume/instances", docPF, "mappedSdcInfo.sdcId"),
+	f(config.TypePowerFlex, "Volume/instances", docPF+" (QoS, unverified)", "mappedSdcInfo.limitIops"),
+	f(config.TypePowerFlex, "Volume/instances", docPF+" (QoS, unverified)", "mappedSdcInfo.limitBwInMbps", "mappedSdcInfo.bandwidthLimitInKbps"),
 	f(config.TypePowerFlex, "Volume/instances", "reclaim (5.x: genType EC, no VTree)", "vtreeId", "genType"),
 	f(config.TypePowerFlex, "Sdc", docPF, "sdcIp"),
 	f(config.TypePowerFlex, "Sdc", docPF, "sdcGuid"),
@@ -282,6 +284,12 @@ var baseFields = []Field{
 	f(config.TypeUCS, "fcPIo", docUCS, "fcPIo.operState"),
 	f(config.TypeUCS, "fcPIo", docUCS+" (disabled ports are no uplink)", "fcPIo.adminState"),
 	f(config.TypeUCS, "fcPIo", docUCS+" (storage ports are no uplink)", "fcPIo.ifRole"),
+	f(config.TypeUCS, "etherSwitchIntFIo", docUCS+" (server ports: IOM fabric port to FI server port)", "etherSwitchIntFIo.peerDn"),
+	f(config.TypeUCS, "etherSwitchIntFIo", docUCS+" (server ports)", "etherSwitchIntFIo.operState"),
+	f(config.TypeUCS, "etherServerIntFIo", docUCS+" (IOM host port to blade)", "etherServerIntFIo.peerDn"),
+	f(config.TypeUCS, "etherErrStats", docUCS+" (server-port counters; Central 2.0+: none)", "etherErrStats.fcs"),
+	f(config.TypeUCS, "etherTxStats", docUCS+" (server-port load; Central 2.0+: none)", "etherTxStats.totalBytes"),
+	f(config.TypeUCS, "adaptorVnicStats", docUCS+" (VIC vHBA counters; Central 2.0+: none)", "adaptorVnicStats.errorsRx"),
 
 	// OpenShift.
 	f(config.TypeOCP, "version", docOCP, "gitVersion"),

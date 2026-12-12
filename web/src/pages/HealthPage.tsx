@@ -71,7 +71,7 @@ function Drill({ o }: { o: HealthScore }) {
       <div className="hs-cats">
         {d.Categories.map((c) => (
           <span key={c.Name} className={`hs-cat ${c.Issues ? (c.Score >= 95 ? "good" : c.Score >= 71 ? "fair" : "poor") : ""}`}>
-            {healthCats[c.Name]} <b>{c.Score}</b>
+            {healthCats[c.Name]} {c.NotRead ? <b title="Nothing of this kind is read for it: no score, not a finding">not read</b> : <b>{c.Score}</b>}
           </span>
         ))}
       </div>

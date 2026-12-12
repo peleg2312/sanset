@@ -9,7 +9,19 @@ const kindLabel: Record<string, string> = {
   pfvol: "PowerFlex volume", pfpool: "PowerFlex pool", sds: "PowerFlex SDS", svm: "NetApp SVM", ontap_volume: "NetApp volume", ontap_lun: "NetApp LUN", lif: "NetApp FC LIF", aggr: "NetApp aggregate", netapp_node: "NetApp node",
   igroup: "NetApp initiator group", pmax_ig: "PowerMax initiator group", mview: "PowerMax masking view",
   srp: "PowerMax SRP", director: "PowerMax director", pmax_pg: "PowerMax port group", pfpd: "Protection domain", sdc: "PowerFlex SDC", zone: "Zone",
+  vast_view: "VAST view", vast_volume: "VAST block volume",
 };
+
+/** A group heading: the kind in the plural ("PowerMax LUNs", "Switch ports"). */
+const kindPlural = (k: string) => { const l = kindLabel[k] ?? k; return /s$/i.test(l) ? l : `${l}s`; };
+
+/** Hits grouped by kind, kinds in the order of their best hit, the API's rank kept inside each group:
+ *  the first hit stays the first, so Enter still opens the best match. */
+function groupByKind(hits: Hit[]): Hit[] {
+  const order = new Map<string, number>();
+  for (const h of hits) if (!order.has(h.Kind)) order.set(h.Kind, order.size);
+  return hits.map((h, i) => ({ h, i })).sort((a, b) => order.get(a.h.Kind)! - order.get(b.h.Kind)! || a.i - b.i).map((x) => x.h);
+}
 
 /** Hits that open the same page, kept once (the first, which the API ranks as the owner). */
 function dedupeByLink(hits: Hit[]): Hit[] {
@@ -47,7 +59,7 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
     placeholderData: (prev) => prev,
   });
   // One row per page: an array port's WWPN is also a target and a switch port, all opening the same port.
-  const hits = dedupeByLink(res.data?.Hits ?? []);
+  const hits = groupByKind(dedupeByLink(res.data?.Hits ?? []));
   // The hits on screen are for what was typed: not the last answer while the next one loads.
   const fresh = res.isSuccess && !res.isPlaceholderData && dq === q.trim();
   // Enter pressed before the answer for the last keystrokes came: act on that answer when it comes,
@@ -67,6 +79,11 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [hero]);
+
+  // Arrow keys move past the bottom of a long list: keep the highlighted row in view.
+  useEffect(() => {
+    if (open) document.getElementById(`${id}-hit-${sel}`)?.scrollIntoView({ block: "nearest" });
+  }, [sel, open, id]);
 
   const go = (h: Hit) => {
     setOpen(false);
@@ -93,6 +110,7 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
   return (
     <div className={hero ? "search hero" : "search"}>
       <label htmlFor={id} className="sr">Search the estate</label>
+      {!hero && <svg className="ic search-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13z M15.5 15.5 20 20" /></svg>}
       <input
         id={id}
         ref={input}
@@ -131,7 +149,10 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
       {!hero && <kbd aria-hidden="true">/</kbd>}
       {open && dq.length >= 2 && (
         <div className="drop" id={`${id}-results`} role="listbox">
-          {hits.map((h, i) => (
+          {hits.map((h, i) => [
+            (i === 0 || hits[i - 1].Kind !== h.Kind) && (
+              <div key={`g-${h.Kind}-${i}`} className="drop-g" role="presentation">{kindPlural(h.Kind)}</div>
+            ),
             <a
               key={`${h.Kind}|${h.Ref}|${h.Name}|${h.Where ?? ""}|${i}`}
               id={`${id}-hit-${i}`}
@@ -143,11 +164,11 @@ export function SearchBox({ hero = false }: { hero?: boolean }) {
                 go(h);
               }}
             >
-              <span className="tag info">{kindLabel[h.Kind] ?? h.Kind}</span>
+              <span className="sr-only">{kindLabel[h.Kind] ?? h.Kind}: </span>
               <b className="mono">{h.Name}</b>
               <span className="muted">{h.Where ? serialsShort(h.Where) : (h.Kind === "lun" ? (h.System ? arrayLabel(h.System) : platformOf(h.Ref) ? platformName[platformOf(h.Ref)] : "") : h.Kind === "pvc" || h.Kind === "vcenter" ? "" : h.Ref.split("/")[0])}</span>
-            </a>
-          ))}
+            </a>,
+          ])}
           {res.data?.More && hits.length > 0 && <div className="drop-none" role="status">First {hits.length} matches shown. Type more of the name to narrow.</div>}
           {res.isPending && <div className="note" style={{ padding: "10px 14px" }} role="status">Searching…</div>}
           {res.isSuccess && !res.isPlaceholderData && hits.length === 0 && (

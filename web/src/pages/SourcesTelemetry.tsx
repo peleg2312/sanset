@@ -30,7 +30,7 @@ export function PowerMaxTelemetry() {
   // An array read from a late Unisphere has old numbers, whatever its stream says (docs/freshness.md).
   const fresh = useFreshness().data;
   const oldOf = (inst: string) => { const s = fresh?.Sources.find((x) => x.Type === "unisphere" && x.Name === inst && x.Stale); return s?.AgeSeconds != null ? ageText(s.AgeSeconds) : ""; };
-  if (!d || (d.Rows.length === 0 && !d.Receiver)) return null;
+  if (!d || d.Off || (d.Rows.length === 0 && !d.Receiver)) return null;
   const c = d.Counts ?? {};
   const rows = tel ? d.Rows.filter((r) => r.Via === tel) : d.Rows;
   const chips: [string, string, number][] = [["", "All", d.Rows.length], ["telemetry", "Stream", c.telemetry ?? 0], ["fallback", "Stream stopped", c.fallback ?? 0], ["waiting", "Waiting", c.waiting ?? 0], ["poll", "Polled", c.poll ?? 0]];

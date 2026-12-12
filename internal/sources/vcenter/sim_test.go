@@ -112,6 +112,29 @@ func TestCycleAgainstFake(t *testing.T) {
 	if n := len(byName(r.State, "sanset_esx_paths")); n != hosts {
 		t.Errorf("paths for %d hosts", n)
 	}
+	// Disk IOPS limits (StorageIOAllocation): the sim limits a stable share.
+	want := 0
+	for _, v := range e.VMs {
+		if v.VC != "vc01" {
+			continue
+		}
+		for slot := 0; slot < 1+len(v.DataDS)+len(v.RDMs); slot++ {
+			if sim.DiskIOPSLimit(v.Name, slot) > 0 {
+				want++
+			}
+		}
+	}
+	lims := byName(r.State, "sanset_vm_disk_iops_limit")
+	t.Logf("%d limited disks", want)
+	cnt := byName(r.State, "sanset_vm_disk_iops_limits")
+	if len(lims) != want || len(cnt) != 1 || cnt[0].Value != float64(want) || label(cnt[0], "vc") != "vc01.corp.local" {
+		t.Errorf("%d disk limit series, count %v, want %d", len(lims), cnt, want)
+	}
+	for _, s := range lims {
+		if label(s, "disk") == "" || label(s, "vm") == "" || (label(s, "datastore") == "" && label(s, "naa") == "") || s.Value <= 0 {
+			t.Errorf("disk limit %+v", s)
+		}
+	}
 	// The planted host with dead paths (vc01 only).
 	down := sim.New(sim.Small, 1).MPBadHosts()["mp_paths_down"]
 	dead := byName(r.State, "sanset_esx_path_state")

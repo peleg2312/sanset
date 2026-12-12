@@ -9,10 +9,10 @@ body.wall-body { overflow: hidden; }
 .wall-upd { font-size: clamp(16px, 1.35vw, 26px); color: var(--muted); }
 .wall-upd.down { color: var(--critical-ink); font-weight: 700; }
 
-.wall-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(14vw, 1fr)); gap: 1.4vw; }
+.wall-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(14vw, 1fr)); gap: 1.2vw; }
 .wall-tile { display: flex; flex-direction: column; align-items: flex-start; gap: .6vh; padding: 2vh 1.4vw 2.2vh; text-align: left; font: inherit; color: var(--ink);
   background: var(--panel, #fff); border: 2px solid var(--line); border-left-width: 1vw; border-radius: 14px; cursor: pointer; }
-.wall-tile .wall-n { font: 700 clamp(48px, 6vw, 120px)/1 Sora, sans-serif; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+.wall-tile .wall-n { max-width: 100%; overflow: hidden; text-overflow: clip; white-space: nowrap; font: 700 clamp(44px, 4.8vw, 112px)/1 Sora, sans-serif; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
 .wall-tile .wall-l { font-size: clamp(16px, 1.6vw, 32px); font-weight: 600; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .wall-tile.crit { border-left-color: var(--critical); }
 .wall-tile.crit .wall-n { color: var(--critical-ink); }
@@ -43,3 +43,25 @@ body.wall-body { overflow: hidden; }
 .wall-rows li.ok .wall-fig { color: var(--ok); }
 .wall-more, .wall-rows li.wall-more { color: var(--muted); border-left-color: transparent; font-size: clamp(16px, 1.6vw, 30px); }
 .wall-calm { margin: auto 0; font: 600 clamp(28px, 3.2vw, 64px) Sora, sans-serif; color: var(--ok); }
+
+/* UI polish (Dec 12): read from far, calm motion. Tiles rise once on load; each panel turn fades its rows in
+   (keyed on the panel in WallPage, so a data refresh does not replay it). Transform and opacity only. */
+.wall-tile { min-width: 0; overflow: hidden; transition: transform var(--dur-2) var(--ease-out), border-color var(--dur-1) var(--ease-out); animation: ss-rise var(--dur-3) var(--ease-out) backwards; }
+.wall-tile:nth-child(2) { animation-delay: 35ms; }
+.wall-tile:nth-child(3) { animation-delay: 70ms; }
+.wall-tile:nth-child(4) { animation-delay: 105ms; }
+.wall-tile:nth-child(n+5) { animation-delay: 140ms; }
+.wall-tile:hover { transform: translateY(-2px); }
+.wall-tile:focus-visible { outline: 4px solid var(--fabric-b); outline-offset: 3px; }
+.wall-tile .wall-l { letter-spacing: .005em; }
+.wall-panel { box-shadow: 0 1px 2px #1e1b2e0a; }
+.wall-rows > li { animation: ss-rise var(--dur-3) var(--ease-out) backwards; border-radius: 0 8px 8px 0; }
+.wall-rows > li:nth-child(even) { background: var(--sand-2); }
+.wall-rows > li.wall-more { background: none; }
+.wall-rows > li:nth-child(2) { animation-delay: 35ms; }
+.wall-rows > li:nth-child(3) { animation-delay: 70ms; }
+.wall-rows > li:nth-child(4) { animation-delay: 105ms; }
+.wall-rows > li:nth-child(5) { animation-delay: 140ms; }
+.wall-rows > li:nth-child(n+6) { animation-delay: 175ms; }
+.wall-calm { animation: ss-fade-in var(--dur-3) var(--ease-out) backwards; }
+.wall-dots i { transition: border-color var(--dur-2) var(--ease-out); }

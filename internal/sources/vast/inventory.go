@@ -35,6 +35,10 @@ type Inventory struct {
 	Quotas    []Quota   `json:"quotas,omitempty"`
 	Volumes   []Volume  `json:"volumes,omitempty"`
 	Hosts     []Host    `json:"hosts,omitempty"`
+	// QoSPolicies: VMS QoS policies (qospolicies/); QoSRead says the call
+	// answered (an empty list then means "read, none").
+	QoSPolicies []QoSPolicy `json:"qos_policies,omitempty"`
+	QoSRead     bool        `json:"qos_read,omitempty"`
 	// Mapping says how volume-to-host mappings were read: "blockmappings",
 	// "volume field", "per host" or "" (no block on this cluster/version).
 	Mapping string `json:"mapping,omitempty"`
@@ -77,6 +81,7 @@ type View struct {
 	Tenant    string   `json:"tenant,omitempty"`
 	Protocols []string `json:"protocols,omitempty"`
 	UsedBytes int64    `json:"used_bytes,omitempty"` // logical
+	QoSPolicy string   `json:"qos_policy,omitempty"` // the QoS policy's id or name as VMS sent it ("" = none)
 }
 
 // Block says whether the view is a block (NVMe/TCP) subsystem.
@@ -157,7 +162,7 @@ var (
 		"logical_space_in_use", "logical_space_in_use_tb", "drr", "drr_text", "data_reduction_ratio",
 		"rd_iops", "wr_iops", "rd_bw", "wr_bw", "rd_latency", "wr_latency", "iops", "bw", "latency"}
 	fNode   = []string{"id", "name", "hostname", "ip", "mgmt_ip", "data_ip", "state", "status", "enabled", "cbox", "dbox", "box"}
-	fView   = []string{"id", "path", "alias", "name", "share", "bucket", "tenant_name", "tenant", "protocols", "logical_capacity", "used_capacity"}
+	fView   = []string{"id", "path", "alias", "name", "share", "bucket", "tenant_name", "tenant", "protocols", "logical_capacity", "used_capacity", "qos_policy_id", "qos_policy"}
 	fQuota  = []string{"id", "name", "path", "tenant_name", "tenant", "hard_limit", "soft_limit", "used_capacity", "used_effective_capacity"}
 	fVolume = []string{"id", "name", "uuid", "nguid", "size", "capacity", "used", "used_capacity", "view_id", "view", "view_path", "full_path", "tenant_name", "state", "mapped_block_host_count", "block_hosts", "block_host_ids", "hosts"}
 	fHost   = []string{"id", "name", "nqn", "tenant_name", "os_type", "os", "mapped_volume_count"}
@@ -216,6 +221,7 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 		if b, ok := o.bytes("logical_capacity", "used_capacity"); ok {
 			v.UsedBytes = b
 		}
+		v.QoSPolicy = o.str("qos_policy_id", "qos_policy")
 		if v.Path == "" && v.ID == "" {
 			continue
 		}
@@ -271,6 +277,7 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 	if len(inv.Volumes) > 0 {
 		c.readMappings(ctx, inv)
 	}
+	c.readQoS(ctx, inv)
 	sort.Slice(inv.Volumes, func(i, j int) bool { return inv.Volumes[i].ID < inv.Volumes[j].ID })
 	return inv, nil
 }

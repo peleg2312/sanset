@@ -27,6 +27,8 @@ type Check struct {
 	// "ocp" (an OpenShift cluster read), "pflex" (a PowerFlex system read).
 	sql   string
 	needs string
+	// run, when set, finds the rows in Go instead of sql (same row shape).
+	run func(w *writer, at string) [][3]string
 }
 
 // Checks lists every rule in display order.
@@ -155,6 +157,7 @@ GROUP BY m2.wwpn HAVING count(DISTINCT m.wwpn) > 64`},
     ' (' || (SELECT pp.array || ' ' || pp.port FROM pmax_ports pp WHERE pp.wwpn = l.wwpn LIMIT 1) || ')', ''),
   'wwpn:' || l.wwpn
 FROM fabric_logins l GROUP BY l.wwpn HAVING count(DISTINCT l.fabric) > 1`},
+	checkDupFLOGI, // same WWPN logged in on two ports of one fabric (checks_dupflogi.go)
 	{ID: "hba_speed_mismatch", Area: "hosts", Severity: "warn", needs: "fabric",
 		Title: "Host HBAs at different speeds",
 		Why:   "When one path runs slower than the other, round robin sends half the I/O down the slow one: the host gets the slow path's speed.",
@@ -208,6 +211,14 @@ WHERE s.k > 0 AND s.k < cl.n`},
 		sql: `SELECT u.wwpn, 'vHBA ' || COALESCE(u.vhba, '') || ' of ' || COALESCE(u.profile, '') || ' is on FI ' || u.fi || ' but logs in to fabric ' || w.fabric || ' (' || w.switch || ' ' || w.port || ')',
   'wwpn:' || u.wwpn || ' fi:' || u.domain || '/' || u.fi
 FROM ucs_vhbas u JOIN wwpn_hop w ON w.wwpn = u.wwpn WHERE upper(u.fi) IN ('A', 'B') AND upper(w.fabric) IN ('A', 'B') AND upper(u.fi) <> upper(w.fabric)`},
+	{ID: "vhba_vsan_not_trunked", Area: "ucs", Severity: "crit", needs: "ucs",
+		Title: "vHBA's VSAN not carried by its FI uplink",
+		Why: "The vHBA is in a VSAN that no MDS port its fabric interconnect lands on carries (not in the port-channel's trunk VSANs that are up, or not the F port's VSAN), " +
+			"so it cannot log in: the host has one path fewer. Shown only when both the vHBA's VSAN (UCS) and the trunk VSANs (MDS show interface) are known.",
+		Fix: "Add the VSAN to the MDS port-channel's allowed trunk VSANs (switchport trunk allowed vsan add) and to the FI's SAN uplink, or put the vHBA in a VSAN the uplink carries.",
+		sql: `SELECT t.wwpn, 'vHBA ' || COALESCE(u.vhba, '') || ' of ' || COALESCE(u.profile, '') || ' (FI ' || t.fi || ') is in VSAN ' || t.vsan || '; ' || t.ports || ' carries ' || t.carried,
+  'wwpn:' || t.wwpn || ' fi:' || t.domain || '/' || t.fi
+FROM vhba_vsan_trunk t LEFT JOIN ucs_vhbas u ON u.wwpn = t.wwpn WHERE t.status = 'not_carried'`},
 	{ID: "volume_two_owners", Area: "storage", Severity: "crit", needs: "ocp",
 		Title: "Two owners write to one volume",
 		Why: "One PowerFlex volume, PowerMax device or NetApp LUN is bound by PVs in two OpenShift clusters, or by a PV and an ESXi datastore or RDM. " +
@@ -230,7 +241,8 @@ SELECT COALESCE(p.system || '/' || p.name, u.pm, u.na, u.naa),
   CASE WHEN u.nc > 1 THEN u.nc || ' OpenShift clusters' ELSE 'OpenShift and ESXi' END || ': PVs ' || u.pvs ||
   COALESCE('; datastore ' || u.ds, '') || COALESCE('; RDM of ' || u.rdm, ''),
   trim(COALESCE('lun:' || u.naa, '') || ' ' || u.ocp || COALESCE(' pflex:' || p.system, '') ||
-  COALESCE(' array:' || substr(u.pm, 1, instr(u.pm, ' ') - 1), '') || COALESCE(' ontap:' || substr(u.na, 1, instr(u.na, ' ') - 1), ''))
+  COALESCE(' array:' || substr(u.pm, 1, instr(u.pm, ' ') - 1), '') || COALESCE(' ontap:' || substr(u.na, 1, instr(u.na, ' ') - 1), '') ||
+  COALESCE(' pfvol:' || p.system || '/' || p.name, ''))
 FROM u LEFT JOIN pflex_volumes p ON p.id = u.pfv
 WHERE u.nc > 1 OR u.ds IS NOT NULL OR u.rdm IS NOT NULL`},
 	{ID: "pflex_unmapped_in_use", Area: "storage", Severity: "warn", needs: "pflex",
@@ -265,11 +277,15 @@ func runChecks(w *writer, at string) {
 	q("SELECT count(*) FROM ocp_clusters", &nOCP)
 	q("SELECT count(*) FROM pflex_volumes", &nPF)
 	mp := w.mpNeeds()
+	vs := w.vsNeeds()
 	var nPmon int
 	q("SELECT count(*) FROM pmon_switches", &nPmon)
 	var nSmart, nFCA int
 	q("SELECT count(*) FROM zone_smart", &nSmart)
 	q("SELECT count(*) FROM fcalias_db_read", &nFCA)
+	var nPmaxMask, nPFSDS int // Dell checks (checks_dell.go)
+	q("SELECT count(*) FROM pmax_masking_read", &nPmaxMask)
+	q("SELECT count(*) FROM pflex_sds", &nPFSDS)
 	var nMask int
 	q("SELECT (SELECT count(*) FROM pmax_masking_read) + (SELECT count(*) FROM (SELECT 1 FROM ontap_lun_maps LIMIT 1))", &nMask)
 	for _, c := range Checks {
@@ -295,11 +311,22 @@ func runChecks(w *writer, at string) {
 			ran, note = nSmart > 0 && nZones > 0, "needs smart zoning per VSAN (show zone status, or the running-config copy) and zones"
 		case "fcalias":
 			ran, note = nFCA > 0, "needs the fcalias database (show fcalias, or the running-config copy)"
+		case "pmaxmask":
+			ran, note = nPmaxMask > 0, "needs Unisphere masking views"
+		case "pflexsds":
+			ran, note = nPFSDS > 0, "needs the PowerFlex SDS list"
 		case "pmon":
 			ran, note = nPmon > 0, "needs a running-config backup of an MDS switch"
+		case "ontap_lifs": // checks_netapp.go
+			ran, note = w.has("SELECT 1 FROM ontap_lifs WHERE COALESCE(node, '') <> '' LIMIT 1"), "needs NetApp FC LIFs with their current node (fc_lif_labels)"
+		case "ontap_maps":
+			ran, note = w.has("SELECT 1 FROM ontap_lun_maps WHERE node <> '' LIMIT 1"), "needs NetApp LUN maps with reporting nodes (lun_map_labels)"
 		default:
 			if strings.HasPrefix(c.needs, "mp:") {
 				ran, note = mp[c.needs] > 0, mpNeedNote[c.needs]
+			}
+			if strings.HasPrefix(c.needs, "vs:") {
+				ran, note = vs[c.needs] > 0, vsNeedNote[c.needs]
 			}
 		}
 		if ran {
@@ -313,6 +340,17 @@ func runChecks(w *writer, at string) {
 // findings runs one check and stores its rows.
 func (w *writer) findings(c Check, at string) {
 	if w.err != nil {
+		return
+	}
+	if c.run != nil {
+		got := c.run(w, at)
+		if w.err != nil {
+			w.err = fmt.Errorf("check %s: %w", c.ID, w.err)
+			return
+		}
+		for _, f := range got {
+			w.exec("INSERT OR IGNORE INTO check_findings(check_id, object, detail, refs, first_seen) VALUES(?,?,?,?,?)", c.ID, f[0], f[1], f[2], at)
+		}
 		return
 	}
 	rows, err := w.tx.QueryContext(w.ctx, w.checkSQL(c))

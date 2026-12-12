@@ -315,7 +315,8 @@ func searchRows(w *writer) {
 	// LUNs, with the array and device behind them.
 	for _, r := range w.read(`SELECT l.naa, l.kind, l.pm_array, l.sys, l.vol,
   COALESCE((SELECT m.dev_id FROM pmax_volumes m WHERE m.lun_id = l.id ORDER BY m.id LIMIT 1), ''),
-  EXISTS(SELECT 1 FROM ontap_luns o WHERE o.lun_id = l.id) FROM luns l ORDER BY l.id`, 7) {
+  EXISTS(SELECT 1 FROM ontap_luns o WHERE o.lun_id = l.id),
+  EXISTS(SELECT 1 FROM vast_volumes x WHERE x.lun_id = l.id) FROM luns l ORDER BY l.id`, 8) {
 		naa, kind, arr, sys, vol, dev := r[0], r[1], r[2], r[3], r[4], r[5]
 		onta := r[6] == "1" // an NVMe namespace is eui.*, not naa.600a0980
 		place := ""
@@ -324,6 +325,8 @@ func searchRows(w *writer) {
 			place = "PowerMax " + arr + " · " + dev
 		case sys != "" && (onta || strings.HasPrefix(naa, ontap.NAAPrefix)):
 			place = "NetApp " + sys + " · " + vol
+		case sys != "" && r[7] == "1": // a VAST block volume (sys = its cluster)
+			place = "VAST " + sys + " · " + vol
 		case sys != "":
 			place = "PowerFlex " + sys + " · " + vol
 		}
@@ -357,6 +360,21 @@ func searchRows(w *writer) {
 	// PowerFlex volumes.
 	for _, r := range w.read(`SELECT f.system, f.name, COALESCE(f.pool,''), COALESCE(l.naa,''), f.vol_id FROM pflex_volumes f LEFT JOIN luns l ON l.id = f.lun_id ORDER BY f.id`, 5) {
 		w.searchAt("pfvol", objPage("pflex-volume", "system", r[0], "volume", r[1]), r[1], r[4]+" "+r[2], "PowerFlex "+r[0]+" · "+r[2])
+	}
+	// VAST views (by path and by name) and block volumes: their own pages.
+	for _, r := range w.read(`SELECT cluster, path, COALESCE(name,''), COALESCE(tenant,'') FROM vast_views ORDER BY cluster, path`, 4) {
+		name, extra := r[1], "view "+r[3]
+		if r[2] != "" && r[2] != r[1] {
+			name, extra = r[2], r[1]+" "+extra
+		}
+		w.searchAt("vast_view", objPage("vast-view", "cluster", r[0], "view", r[1]), name, extra, "VAST "+r[0]+" · view")
+	}
+	for _, r := range w.read(`SELECT cluster, name, vol_id, COALESCE(view,''), COALESCE(nguid,'') FROM vast_volumes ORDER BY cluster, name`, 5) {
+		place := "VAST " + r[0]
+		if r[3] != "" {
+			place += " · " + r[3]
+		}
+		w.searchAt("vast_volume", objPage("vast-volume", "cluster", r[0], "volume", r[1]), r[1], r[2]+" "+r[4], place)
 	}
 	// PowerFlex storage pools and SDSs: their own pages.
 	for _, r := range w.read(`SELECT system, name FROM pflex_pools ORDER BY system, name`, 2) {

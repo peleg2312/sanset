@@ -62,6 +62,7 @@ type Collector struct {
 	regAt               map[string]time.Time            // array -> when its performance registration was last asked (perf3.go)
 	notReg              map[string]bool                 // array -> its last registration answer said not registered
 	repSt               map[string]repStatus            // array -> last whole replication read (represult.go)
+	alerts              *alertState                     // Unisphere alerts between cycles (alerts.go)
 	// Tel: the array telemetry streams (telemetry.go); nil = no receiver, every array polled.
 	Tel *Telemetry
 }
@@ -436,6 +437,8 @@ arrays:
 			}
 		}
 	}
+	// Unisphere alerts: one list call per server, details for new ids only (alerts.go).
+	r.State = append(r.State, col.alertCycle(ctx, now, busy)...)
 	if suspect != "" && !busy {
 		msg := fmt.Sprintf("array %s answered 503 (busy) while the other arrays of this Unisphere answered: its performance calls were skipped this cycle", suspect)
 		keep(errors.New(msg))

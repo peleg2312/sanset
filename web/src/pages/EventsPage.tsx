@@ -1,5 +1,6 @@
 import "./fabric.css";
 import { ArrayFPIN } from "../components/ArrayFPIN";
+import { PmaxAlertTable } from "../components/Dell";
 import "./events.css";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -231,6 +232,7 @@ export function EventsPage() {
         </>
       )}
       {d.ArrayFPIN && (d.ArrayFPIN.RowsN > 0 || d.ArrayFPIN.Read > 0) && <ArrayFPIN r={d.ArrayFPIN} />}
+      {d.ArrayAlerts && <PmaxAlertTable r={d.ArrayAlerts} title="PowerMax alerts" showArray />}
     </div>
   );
 }

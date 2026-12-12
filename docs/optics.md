@@ -73,13 +73,15 @@ high temperature warning get no temperature forecast (SANset does not guess 70 �
 
 ## Demo
 
-Port 211 of the demo fabric is weak (-12.4 dBm, 1,284 CRC errors an hour), port 260's fibre has lost 4.6 dB
-over the week and has its first CRC errors, port 410 is falling with no errors yet, and the `app-fab-crc` case
-VM's host port is under its warning level.
+The demo's background optics faults sit on the members of one UCS domain's FI port-channels that no
+diagnosis case uses (NPV: a host has no switch port of its own; internal/demo/permanent.go): one member is
+weak (-12.4 dBm, 1,284 CRC errors an hour), one fibre has lost 4.6 dB over the week and has its first CRC
+errors, one is falling with no errors yet. The `fab-crc` case's switch port (facing a NetApp LIF of its
+own) and the `fi-port-errors#mds` case's FI port-channel member are under their warning level.
 
-Forecast: two host ports' Rx light falls slowly (warning in about 32 and 14 days, the second reaches its
+Forecast: two members' Rx light falls slowly (warning in about 32 and 14 days, the second reaches its
 alarm level in about 48), one port's Tx wears out, one optic warms 0.25 °C a day toward its 70 °C warning,
-and one host port's CRC errors grow week over week (`Estate.WearingPorts`). In sansim about one port in
+and one member's CRC errors grow week over week (`Estate.WearingPorts`). In sansim about one port in
 300 wears and one in 400 has growing CRC errors (docs/simulation.md).
 
 Down ports: a shut port turns its laser off, so its Tx (and often its Rx) reads

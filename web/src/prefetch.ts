@@ -26,6 +26,7 @@ export const pages = {
   HeatmapPage: once(() => import("./pages/HeatmapPage")),
   SourcesPage: once(() => import("./pages/SourcesPage")),
   ApiDocsPage: once(() => import("./pages/ApiDocsPage")),
+  GuidePage: once(() => import("./pages/GuidePage")),
   VmList: once(() => import("./pages/VmList")),
   VmPage: once(() => import("./pages/VmPage")),
   HostPage: once(() => import("./pages/HostPage")),
@@ -41,6 +42,7 @@ export const pages = {
   ChecksPage: once(() => import("./pages/ChecksPage")),
   GamedayPage: once(() => import("./pages/GamedayPage")),
   NeighboursPage: once(() => import("./pages/NeighboursPage")),
+  QosPage: once(() => import("./pages/QosPage")),
   CongestionPage: once(() => import("./pages/CongestionPage")),
   OpticsPage: once(() => import("./pages/OpticsPage")),
   ZonesPage: once(() => import("./pages/ZonesPage")),
@@ -108,6 +110,7 @@ function plan(path: string, search: URLSearchParams, qc: QueryClient): (() => un
     case "checks": return [pages.ChecksPage];
     case "gameday": return [pages.GamedayPage];
     case "neighbours": return [pages.NeighboursPage];
+    case "qos": return [pages.QosPage];
     case "congestion": return [pages.CongestionPage];
     case "optics": return [pages.OpticsPage];
     case "top-ports": return [pages.TopPortsPage];
@@ -137,6 +140,7 @@ function plan(path: string, search: URLSearchParams, qc: QueryClient): (() => un
     case "investigations": return [pages.InvestigationsPage];
     case "sources": return [pages.SourcesPage];
     case "api-docs": return [pages.ApiDocsPage];
+    case "guide": return [pages.GuidePage];
     case "ocp": return [pages.OcpPage];
     case "o": return [pages.ObjectPage];
     case "array-ports": return [pages.ObjectPage];

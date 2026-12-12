@@ -188,6 +188,11 @@ the api's CPU limit stops it from taking the whole node.
   (`dedupInterval`). **An external VictoriaMetrics needs the same flags** (single-node: on the binary;
   cluster: on vmselect, and `-dedup.minScrapeInterval=1m` on vmselect and vmstorage). Without them some pages
   fail with "query too long", "exceeds -search.maxUniqueTimeseries" or time out.
+  Late samples need no flag: SANset stores the source's time (Aria, Unisphere: 5-15 minutes old when it lands), and
+  VictoriaMetrics caches answers older than 5 minutes, so a chart range that reaches into the last 45 minutes is
+  asked in two parts, the older part from the cache and the last 45 minutes with `nocache=1`
+  (`internal/metrics/query.go` freshCut). Works on any VictoriaMetrics with its default flags, single-node or
+  cluster. The chart's own VictoriaMetrics also gets `-search.cacheTimestampOffset=30m` (`victoriametrics.search`).
 - **Metrics retention.** 1 year (`victoriametrics.retention: 1y`) is about 220 GB per copy at the assumed series
   mix and fits. Expected disk use per copy: ~0.6 GB/day, ~110 GB at 6 months, ~220 GB at 1 year. Measure after the
   first week (`vm_data_size_bytes`) and lower retention to `6M` if the real rate is higher. With an external

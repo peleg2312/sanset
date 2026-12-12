@@ -499,6 +499,10 @@ type Port struct {
 	Mode    string `json:"mode,omitempty"`
 	Speed   string `json:"speed,omitempty"`
 	PortWWN string `json:"port_wwn,omitempty"`
+	// TrunkUp: the VSANs up on this trunk ("show interface" trunk_vsans_up,
+	// trunkvsans.go); TrunkKnown false when the answer did not say.
+	TrunkUp    []int `json:"trunk_up,omitempty"`
+	TrunkKnown bool  `json:"trunk_known,omitempty"`
 }
 
 // FCPort reports whether an interface carries FC traffic (fc1/1, port-channel10,
@@ -553,6 +557,9 @@ func ParseInterfaces(bodies ...any) map[string]*Iface {
 		}
 		if v := str(f.Fields["port_wwn"]); v != "" {
 			p.PortWWN = kuparashit.NormWWPN(v)
+		}
+		if up, ok := trunkVSANs(f.Fields); ok {
+			p.TrunkUp, p.TrunkKnown = up, true
 		}
 	}
 	for _, b := range bodies {
