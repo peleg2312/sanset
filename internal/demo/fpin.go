@@ -6,7 +6,7 @@ import (
 )
 
 // FPIN notices the PowerMax arrays logged (Unisphere 10.5 REST,
-// docs/powermax-105.md): the slow-drain host (app-0420's) gets a
+// docs/powermax-105.md): the slow-drain host (the fab-slow-drain-host case's) gets a
 // congestion notice on its first HBA every 5 minutes since the incident,
 // three at a time; the healthy VM's host had one link-integrity notice
 // 6 hours ago. Its arrays' Unisphere reads them (sanset_powermax_fpin_read).

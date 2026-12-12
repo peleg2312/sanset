@@ -8,10 +8,14 @@ import { teamName } from "../plain";
 
 const short = (h: string) => h.split(".")[0];
 
-export function HostAnswer({ name, known, hbas, working, unknown = 0, unknownWhy = "", fabrics, lost, blind, used, luns, vms, fcVMs, broken, ports, portsRead, issues }: {
+export function HostAnswer({ name, known, hbas, working, unknown = 0, unknownWhy = "", fabrics, lost, blind, used, luns, vms, fcVMs, broken, ports, portsRead, issues, hbaLoad, cpu, cpuNormal }: {
   name: string; known: boolean; hbas: number; working: number; unknown?: number; unknownWhy?: string; fabrics: string[]; lost: string[];
   blind: number; used: number; luns: number; vms: number; fcVMs: string; broken: string[];
   ports: { tone: "crit" | "warn" | ""; text: string }[]; portsRead: boolean; issues: number;
+  /** One HBA carrying over 3x the other's MB/s (aria-paths HBAImbalance). */
+  hbaLoad?: string;
+  /** Host CPU usage % now (15 min) and its 7-day median (aria-paths). */
+  cpu?: number; cpuNormal?: number;
 }) {
   const h = short(name);
   const badPorts = ports.filter((p) => p.tone);
@@ -33,6 +37,8 @@ export function HostAnswer({ name, known, hbas, working, unknown = 0, unknownWhy
       k: "ports", label: "Switch ports", tone: !known ? "none" : badPorts.some((p) => p.tone === "crit") ? "crit" : badPorts.length ? "warn" : portsRead ? "ok" : "pending",
       text: !known ? "No HBA is logged in on a polled switch" : badPorts.length ? badPorts.map((p) => p.text).join("; ") : portsRead ? "No errors, optics and congestion fine" : "checking…",
     },
+    ...(hbaLoad ? [{ k: "hbaload", label: "HBA load", tone: "warn" as Tone, text: hbaLoad, to: "#h-hba", open: "Paths" }] : []),
+    ...(cpu != null ? [{ k: "cpu", label: "CPU", tone: (cpu >= 90 ? "crit" : cpu >= 80 ? "warn" : "ok") as Tone, text: `${cpu.toFixed(0)}% used${cpuNormal != null ? `, usually ${cpuNormal.toFixed(0)}%` : ""}` }] : []),
     { k: "vms", label: "VMs on it", tone: "ok", text: `${num(vms)} VM${vms === 1 ? "" : "s"}`, to: "#h-vms", open: "List" },
     { k: "setup", label: "Setup", tone: issues ? "warn" : "ok", text: issues ? `${issues} other finding${issues > 1 ? "s" : ""}` : "No setup problems found", to: issues ? "#h-prob" : undefined, open: "See" },
   ];

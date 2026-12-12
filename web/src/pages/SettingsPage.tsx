@@ -10,6 +10,7 @@ import { Failed } from "../components/Status";
 import { useUrlState } from "../components/urlState";
 import { MetricsTab, type MetricsView } from "./SettingsMetrics";
 import { UpgradeSection } from "./SettingsUpgrade";
+import { SelfHealthSection } from "./SettingsHealth";
 import { MetricsStorageSection } from "./SettingsMetricsStorage";
 import { TeamStoreSection } from "./SettingsTeam";
 import { BackupsSection } from "./SettingsBackups";
@@ -924,6 +925,7 @@ function SystemTab({ s }: { s: Settings }) {
   return (
     <>
     <UpgradeSection />
+    <SelfHealthSection />
     <MetricsStorageSection />
     <TeamStoreSection />
     <BackupsSection />

@@ -98,14 +98,30 @@ func impactPage(im *topology.Impact, cluster, clusterVC string, accessOff, redun
 // vCenter + name. A host there that loses access to a switch or FI lost its
 // other path before the change, not because of it.
 func degradedHosts(ctx context.Context, t *topology.Snapshot) (map[[2]string]bool, error) {
-	out := map[[2]string]bool{}
+	why, err := degradedHostReasons(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[[2]string]bool, len(why))
+	for k := range why {
+		out[k] = true
+	}
+	return out, nil
+}
+
+// degradedHostReasons is degradedHosts with why each host is degraded
+// (topology.DegradedOf from the list's path state; the host page names the HBAs).
+func degradedHostReasons(ctx context.Context, t *topology.Snapshot) (map[[2]string]*topology.HostDegraded, error) {
+	out := map[[2]string]*topology.HostDegraded{}
 	for off := 0; ; off += 500 {
 		rows, total, err := t.ListHostsFilter(ctx, topology.HostFilter{Paths: "problem"}, topology.Page{Offset: off, Limit: 500})
 		if err != nil {
 			return nil, err
 		}
 		for _, r := range rows {
-			out[[2]string{r.VC, r.Name}] = true
+			if d := topology.DegradedOf(r.Paths, nil); d != nil {
+				out[[2]string{r.VC, r.Name}] = d
+			}
 		}
 		if len(rows) == 0 || off+len(rows) >= total {
 			return out, nil

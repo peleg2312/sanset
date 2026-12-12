@@ -42,6 +42,7 @@ type LivePath struct {
 	Name, NAA    string
 	HBA, HBAWWPN string // vmhba2, its port WWN
 	TargetWWPN   string // the array port
+	T            *int   `json:",omitempty"` // ESXi's target number of that port on the HBA (vmhba2:C0:T1), nil unknown
 	State        string // active, standby, dead, off
 	Working      bool   // ESXi sends I/O down it now (Active (I/O))
 	Policy, SATP string // the device's path selection and array type plugins
@@ -213,8 +214,13 @@ func pickPaths(h *Host, naa string, used []string, out *LivePaths) []LivePath {
 				continue
 			}
 			a := hba[p.Adapter]
-			paths = append(paths, LivePath{Name: inst, NAA: canon[m.LUNKey], HBA: a.Device, HBAWWPN: a.PWWN, TargetWWPN: p.TargetWWPN,
-				State: p.State, Working: p.Working, Policy: m.Policy, SATP: m.SATP, instance: inst})
+			lp := LivePath{Name: inst, NAA: canon[m.LUNKey], HBA: a.Device, HBAWWPN: a.PWWN, TargetWWPN: p.TargetWWPN,
+				State: p.State, Working: p.Working, Policy: m.Policy, SATP: m.SATP, instance: inst}
+			if p.Target >= 0 {
+				t := int(p.Target)
+				lp.T = &t
+			}
+			paths = append(paths, lp)
 		}
 	}
 	return paths

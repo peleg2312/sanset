@@ -149,7 +149,6 @@ var caseDeps = []struct {
 	{[]string{"fab-timeout-drops", "fab-path-aborts", "fab-write-host-delay"}, []string{"host-queue", "host-kavg", "host-lun-one", "port-one-of-n"}, "I/O retried or waiting in the fabric fills the host's queues"},
 	{[]string{"@fabric", "host-psp-not-rr"}, []string{"host-wide", "host-peer-outlier"}, "every VM behind that path waits, so the host stands out from its peers"},
 	// VM configuration (diagnose_vmconf.go).
-	{[]string{"host-vm-iops-limit"}, []string{"host-queue", "host-kavg"}, "ESXi holds the capped disk's I/O back in its own queue"},
 	{[]string{"host-vm-snapshot"}, []string{"host-queue", "host-kavg"}, "every I/O to a delta disk costs more in ESXi, so its queue fills"},
 	{[]string{"host-vm-swap"}, []string{"host-wide", "host-peer-outlier", "host-queue"}, "a host short of memory swaps its VMs to the same datastores, so they all slow down"},
 	{[]string{"host-vm-snapshot"}, []string{"host-ds-full"}, "the snapshot's delta files grow and fill the datastore"},
@@ -179,7 +178,7 @@ var candLabels = map[string][]string{
 	"pmax-srdf-sync": {"SRDF/S"}, "pmax-srdfa-pacing": {"SRDF/A write pacing"}, "pmax-xcopy": {"VAAI XCOPY"},
 	"pmax-read-miss": {"Read cache hits"}, "pmax-hot-device": {"Slowest device"}, "pmax-group-load": {"IOPS"},
 	"pmax-group": {"Write response", "Read response"}, "host-over-group": {"VM minus array"}, "host-guest": {"VM minus array"},
-	"host-queue": {"Outstanding I/O"}, "host-cpu": {"CPU ready"}, "host-wide": {"Other VMs on this host"},
+	"host-queue": {"Outstanding I/O"}, "vm-iops-limit": {"Virtual disk IOPS limit"}, "host-cpu": {"CPU ready"}, "host-wide": {"Other VMs on this host"},
 	"host-peer-outlier": {"This host against other hosts"}, "host-psp-not-rr": {"Path policy"},
 	"host-kavg": {"KAVG", "QAVG"}, "host-davg": {"DAVG"}, "host-lun-qdepth": {"Device queue depth"},
 	"host-lun-one": {"Against the VM's other LUNs"}, "host-hba-one": {"Latency through this HBA"},
@@ -204,7 +203,7 @@ var candLabels = map[string][]string{
 	"na-cp-time": {"Time in consistency points"},
 	// VM configuration from vCenter (diagnose_vmconf.go).
 	"host-vm-swap": {"Memory swapped in"}, "host-vm-snapshot": {"Running on a snapshot"},
-	"host-vm-iops-limit": {"Disk IOPS limit used"}, "host-ds-full": {"Datastore free space"},
+	"host-ds-full": {"Datastore free space"},
 
 	// ESXi log (diagnose_events.go, diagnose_esxlog.go)
 	"path-dead-events": {"Paths dead", "All paths down"}, "host-scsi-aborts": {"Commands aborted"},

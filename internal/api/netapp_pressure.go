@@ -355,7 +355,7 @@ func buildNAPressure(in naPressIn) *naPressureResp {
 		x.CP = naCPOf(in, nk)
 		x.State = worstOf(x.Head.State)
 		if x.Head.State == "bad" || x.Head.State == "warn" {
-			x.Problems = append(x.Problems, "CPU "+pctText(x.Head.Used)+" of its optimal point")
+			x.Problems = append(x.Problems, "CPU headroom "+pctText(x.Head.Used)+" of its optimal point (15-min avg)")
 		}
 		if x.CP != nil {
 			x.State = worstOf(x.State, x.CP.State)
@@ -386,7 +386,10 @@ func buildNAPressure(in naPressIn) *naPressureResp {
 		x.Head = naHeadOf("aggregate", ptr(in.aggrUsed, ak), ptr(in.aggrDaily, ak), ptr(in.aggrLat, ak), ptr(in.aggrOpt, ak), ptr(in.aggrConf, ak))
 		x.State = worstOf(x.Head.State)
 		if x.State != "ok" {
-			x.Problems = append(x.Problems, "disks "+pctText(x.Head.Used)+" of their optimal point")
+			// "aggregate headroom", not "disks" (UX audit F104): ONTAP's
+			// headroom also weighs latency, so it can pass its optimal point
+			// while the disks read normal busy on the aggregate's page.
+			x.Problems = append(x.Problems, "aggregate headroom "+pctText(x.Head.Used)+" of its optimal point (15-min avg)")
 		}
 		out.allAggrs = append(out.allAggrs, x)
 		switch x.State {
@@ -625,7 +628,7 @@ func naPressureDeductions(p *naPressureResp, add func(kind, name string, d Healt
 	}
 	for _, n := range p.allNodes {
 		if n.Head.State == "bad" || n.Head.State == "warn" {
-			note(head, n.Cluster, n.Head.State, fmt.Sprintf("node %s CPU at %s of its optimal point", n.Node, pctText(n.Head.Used)))
+			note(head, n.Cluster, n.Head.State, fmt.Sprintf("node %s CPU headroom %s of its optimal point (15-min avg)", n.Node, pctText(n.Head.Used)))
 		}
 		if n.CP != nil && n.CP.State != "ok" {
 			note(cp, n.Cluster, n.CP.State, "node "+n.Node+": "+strings.Join(n.CP.Problems, "; "))
@@ -633,7 +636,7 @@ func naPressureDeductions(p *naPressureResp, add func(kind, name string, d Healt
 	}
 	for _, a := range p.allAggrs {
 		if a.Head.State == "bad" || a.Head.State == "warn" {
-			note(head, a.Cluster, a.Head.State, fmt.Sprintf("aggregate %s at %s of its optimal point", a.Aggr, pctText(a.Head.Used)))
+			note(head, a.Cluster, a.Head.State, fmt.Sprintf("aggregate %s headroom %s of its optimal point (15-min avg)", a.Aggr, pctText(a.Head.Used)))
 		}
 	}
 	link := func(cl string) string { return "/arrays/" + url.PathEscape(cl) }

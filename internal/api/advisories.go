@@ -125,6 +125,21 @@ func demoAdvisoryConf() *AdvisoryConf {
 	}
 	st := &advState{Pack: pk, LoadedAt: time.Now().Add(-26 * time.Hour).UTC(), LoadedBy: "gilad", Drafts: map[string]*advDraft{}}
 	for _, d := range pk.Docs {
+		if d.ID == "VMSA-2026-0021" {
+			// Drafted from the text and confirmed by an admin: it matches the
+			// hosts still on 8.0U3b (ESXi builds from the kuparashit export).
+			raw := map[string]any{"applies": true, "id": d.ID, "kind": "advisory", "vendor": "VMware", "product": "esxi",
+				"title": "ESXi: storage stack PSOD with a high number of paths", "severity": "high",
+				"summary":  "Hosts with more than 4,096 storage paths may stop with a purple screen during a rescan.",
+				"affected": []any{map[string]any{"from": "8.0", "to": "", "below": "8.0U3c", "prefix": ""}},
+				"fixed_in": []any{"8.0U3c"}, "models": []any{}, "features": []any{},
+				"workaround": "Keep hosts under 4,096 paths; do not rescan during busy hours.",
+				"evidence":   "Affected: ESXi 8.0 before 8.0 Update 3c. Fixed in ESXi 8.0 Update 3c."}
+			if dr, err := advisory.ParseDraft(raw, d); err == nil {
+				st.Drafts[d.ID] = &advDraft{Draft: dr, Status: "active", By: "gilad", At: time.Now().Add(-20 * time.Hour).UTC(), Model: "claude (demo)"}
+			}
+			continue
+		}
 		if d.ID != "NTAP-20261201-0003" {
 			continue
 		}

@@ -8,7 +8,7 @@ import "github.com/vmware/govmomi/vim25/types"
 // four powered-on VMs of vc01 that nothing else makes slow (VMConfVMs):
 //   - host-vm-snapshot: the VM's disks run on a chain of 3 delta disks
 //     (backing parents, files <vm>-000003.vmdk);
-//   - host-vm-iops-limit: every disk of the VM capped at 150 IOPS while it
+//   - vm-iops-limit: every disk of the VM capped at 150 IOPS while it
 //     does far more (the fake's IOPS): flat at the limit;
 //   - host-vm-swap: the VM swaps: 6 GB swapped, 4 MB/s read back, ballooning;
 //   - host-ds-full: the VM's home datastore has 2 % free.
@@ -21,7 +21,7 @@ func init() { FaultModes = append(FaultModes, FaultVMConf) }
 // VMConf plant kinds, in VMConfVMs order.
 const (
 	VMConfSnapshot  = "host-vm-snapshot"
-	VMConfIOPSLimit = "host-vm-iops-limit"
+	VMConfIOPSLimit = "vm-iops-limit"
 	VMConfSwap      = "host-vm-swap"
 	VMConfDSFull    = "host-ds-full"
 )

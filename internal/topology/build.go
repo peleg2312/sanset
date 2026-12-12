@@ -37,10 +37,11 @@ import (
 	"github.com/peleg2312/sanset/internal/sources/ucs"
 	"github.com/peleg2312/sanset/internal/sources/unisphere"
 	"github.com/peleg2312/sanset/internal/sources/vast"
+	"github.com/peleg2312/sanset/internal/sources/vcenter/vcevents"
 )
 
 // SchemaVersion goes up on every incompatible schema change.
-const SchemaVersion = 25
+const SchemaVersion = 26
 
 const schema = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -96,9 +97,11 @@ CREATE INDEX host_luns_host ON host_luns(host_id, lun_id);
 -- Real ESXi FC paths from a direct vCenter source (docs/vcenter.md): each host's HBA-to-array-port
 -- pairs (idx = position in the export's fc_paths), and per multipath profile the device's paths
 -- as "<idx><state letter>..." (A active, S standby, D dead, O off). Empty without a vCenter source;
--- an older snapshot has neither table (hasTable).
+-- an older snapshot has neither table (hasTable). target: ESXi's target number T of the pair on its HBA
+-- (vmhba2:C0:T1:L5), NULL when the export does not say (an older snapshot has no such column: hasColumn).
 CREATE TABLE esx_its (host_id INTEGER NOT NULL, idx INTEGER NOT NULL, hba TEXT NOT NULL, hba_wwpn TEXT NOT NULL,
   target_wwpn TEXT NOT NULL, target_wwnn TEXT NOT NULL, active INTEGER NOT NULL, standby INTEGER NOT NULL, dead INTEGER NOT NULL,
+  target INTEGER,
   PRIMARY KEY (host_id, idx)) WITHOUT ROWID;
 CREATE TABLE mp_its (mp INTEGER PRIMARY KEY, it TEXT NOT NULL);
 CREATE TABLE vm_rdms (vm_id INTEGER NOT NULL, lun_id INTEGER NOT NULL, PRIMARY KEY (vm_id, lun_id)) WITHOUT ROWID;
@@ -181,6 +184,10 @@ CREATE TABLE ucs_uplink_info (domain TEXT NOT NULL, fi TEXT NOT NULL, port TEXT 
 CREATE TABLE ucs_pcs (domain TEXT NOT NULL, fi TEXT NOT NULL, pc TEXT NOT NULL, name TEXT NOT NULL, state TEXT NOT NULL, speed INTEGER NOT NULL, PRIMARY KEY (domain, fi, pc)) WITHOUT ROWID;
 CREATE TABLE ucs_pins (wwpn TEXT PRIMARY KEY, domain TEXT NOT NULL, fi TEXT NOT NULL, pinned TEXT NOT NULL) WITHOUT ROWID;
 CREATE INDEX ucs_pins_fi ON ucs_pins(domain, fi, pinned);
+-- vHBA VSAN vs the trunk it rides (vsantrunk.go); added without a schema bump: readers check the tables exist.
+CREATE TABLE ucs_vhba_vsans (wwpn TEXT PRIMARY KEY, domain TEXT NOT NULL, fi TEXT NOT NULL, vsan INTEGER NOT NULL, src TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE mds_trunk_vsans (switch TEXT NOT NULL, port TEXT NOT NULL, up TEXT NOT NULL, PRIMARY KEY (switch, port)) WITHOUT ROWID;
+CREATE TABLE vhba_vsan_trunk (wwpn TEXT PRIMARY KEY, domain TEXT NOT NULL, fi TEXT NOT NULL, vsan INTEGER NOT NULL, status TEXT NOT NULL, ports TEXT NOT NULL, carried TEXT NOT NULL) WITHOUT ROWID;
 -- PowerFlex volumes and their SDC mappings. lun_id links a volume to the device ESXi hosts see.
 CREATE TABLE pflex_volumes (
   id INTEGER PRIMARY KEY, source TEXT NOT NULL, system TEXT NOT NULL, system_id TEXT NOT NULL, vol_id TEXT NOT NULL, name TEXT NOT NULL,
@@ -188,7 +195,9 @@ CREATE TABLE pflex_volumes (
   alloc_bytes INTEGER, -- space held in the pool (VTree in use); NULL = not reported
   UNIQUE (source, vol_id));
 CREATE INDEX pflex_volumes_lun ON pflex_volumes(lun_id);
-CREATE TABLE pflex_maps (volume INTEGER NOT NULL, sdc TEXT NOT NULL, ip TEXT, os TEXT, PRIMARY KEY (volume, sdc)) WITHOUT ROWID;
+CREATE TABLE pflex_maps (volume INTEGER NOT NULL, sdc TEXT NOT NULL, ip TEXT, os TEXT,
+  limit_iops INTEGER, limit_mbps INTEGER, -- the mapping's I/O limit on this SDC: 0 = unlimited, NULL = not known
+  PRIMARY KEY (volume, sdc)) WITHOUT ROWID;
 CREATE INDEX pflex_volumes_vol ON pflex_volumes(vol_id);
 -- PowerFlex protection domains, pools and SDSs (storage servers), for the SDS-down impact.
 -- Health columns are as the hourly inventory read them (read_at); health_read = 0: not read.
@@ -400,6 +409,10 @@ type Inputs struct {
 	// EMS are the saved ONTAP EMS events (Harvest). They go to the change
 	// history only and are not part of Key: a new event never forces a build.
 	EMS []ontap.Event
+	// VCEvents are the saved vCenter events of the vcenter sources
+	// (reconfigurations, vMotions). Change history only, not part of Key,
+	// like EMS: they show at the next build.
+	VCEvents []*vcevents.File
 	// MinQueueDepth is the device queue depth floor for the mp_queue_depth
 	// check (collector.min_queue_depth; 0 = DefaultMinQueueDepth).
 	MinQueueDepth int
@@ -473,6 +486,7 @@ func LoadInputs(dir string) (Inputs, error) {
 	if f, err := ontap.LoadEvents(dir); err == nil && f != nil {
 		in.EMS = f.Events
 	} // a broken events file only loses the events
+	in.VCEvents = vcevents.LoadAll(dir)
 	return in, nil
 }
 
@@ -487,6 +501,7 @@ func (in Inputs) Only(sources map[string]bool) Inputs {
 	out.OpenShift = keep(in.OpenShift, func(x *ocp.Inventory) string { return x.Cluster }, sources)
 	out.PowerMax = keep(in.PowerMax, func(x *unisphere.Inventory) string { return x.Source }, sources)
 	out.VAST = keep(in.VAST, func(x *vast.Inventory) string { return x.Name }, sources)
+	out.VCEvents = keep(in.VCEvents, func(x *vcevents.File) string { return x.Source }, sources)
 	out.UCS = keep(in.UCS, func(x *ucs.Inventory) string {
 		if x.Source != "" {
 			return x.Source
@@ -753,8 +768,12 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 				}
 			}
 			for i, it := range h.ITs {
-				w.exec("INSERT INTO esx_its(host_id,idx,hba,hba_wwpn,target_wwpn,target_wwnn,active,standby,dead) VALUES(?,?,?,?,?,?,?,?,?)",
-					id, i, it.HBA, it.HBAWWPN, it.TargetWWPN, it.TargetWWNN, it.Active, it.Standby, it.Dead)
+				var tn any // NULL: the export does not say
+				if it.Target != nil {
+					tn = *it.Target
+				}
+				w.exec("INSERT INTO esx_its(host_id,idx,hba,hba_wwpn,target_wwpn,target_wwnn,active,standby,dead,target) VALUES(?,?,?,?,?,?,?,?,?,?)",
+					id, i, it.HBA, it.HBAWWPN, it.TargetWWPN, it.TargetWWNN, it.Active, it.Standby, it.Dead, tn)
 			}
 			sees := make(map[int64]bool, len(h.LUNs))
 			for i, n := range h.LUNs {
@@ -873,6 +892,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	buildUCS(w, &st, in.UCS)
 	matchNoWWPNVHBAs(w, in.UCS)
 	inferVHBAs(w)
+	vsanTrunks(w)
 	if !flogiKnown(in.Fabric) {
 		loginUnknownBehindFIs(w)
 	}
@@ -929,7 +949,7 @@ WHERE wwpn NOT IN (SELECT wwpn FROM pmax_ports UNION SELECT wwpn FROM ontap_lifs
 		return st, err
 	}
 	tc := time.Now()
-	if st.Changes, err = recordChanges(ctx, db, prev, at, in.EMS); err != nil && prev != "" {
+	if st.Changes, err = recordChanges(ctx, db, prev, at, in.EMS, in.VCEvents); err != nil && prev != "" {
 		// The previous snapshot could not be compared (corrupt, odd schema):
 		// keep the new build and start the history from here.
 		slog.Warn("topology: change history not carried over", "err", err)
@@ -938,7 +958,7 @@ WHERE wwpn NOT IN (SELECT wwpn FROM pmax_ports UNION SELECT wwpn FROM ontap_lifs
 				return st, err
 			}
 		}
-		st.Changes, err = recordChanges(ctx, db, "", at, in.EMS)
+		st.Changes, err = recordChanges(ctx, db, "", at, in.EMS, in.VCEvents)
 	}
 	if err != nil {
 		return st, err
@@ -1348,6 +1368,9 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 		for _, p := range inv.Ports {
 			w.exec("INSERT OR IGNORE INTO switch_ports(switch,port,vsan,state,mode,speed,port_wwn,logins) VALUES(?,?,?,?,?,?,?,?)",
 				inv.Switch, p.Name, p.VSAN, p.State, p.Mode, p.Speed, nullable(p.PortWWN), perPort[p.Name])
+			if p.TrunkKnown {
+				w.exec("INSERT OR IGNORE INTO mds_trunk_vsans(switch,port,up) VALUES(?,?,?)", inv.Switch, p.Name, intList(p.TrunkUp))
+			}
 		}
 		for _, pc := range inv.PortChannels {
 			for _, m := range pc.Members {
@@ -2100,7 +2123,8 @@ func buildPowerFlex(w *writer, st *Stats, pf []*powerflex.Inventory, lunID map[s
 				if name == "" {
 					name = id
 				}
-				w.exec("INSERT OR IGNORE INTO pflex_maps(volume,sdc,ip,os) VALUES(?,?,?,?)", next, name, s.IP, s.OS)
+				lim := v.Limits[id] // nil pointers: not known
+				w.exec("INSERT OR IGNORE INTO pflex_maps(volume,sdc,ip,os,limit_iops,limit_mbps) VALUES(?,?,?,?,?,?)", next, name, s.IP, s.OS, lim.IOPS, lim.MBps)
 			}
 		}
 	}
@@ -2838,6 +2862,9 @@ func buildUCS(w *writer, st *Stats, domains []*ucs.Inventory) {
 		for _, v := range d.VHBAs {
 			if v.Pinned != "" {
 				w.exec("INSERT OR IGNORE INTO ucs_pins(wwpn,domain,fi,pinned) VALUES(?,?,?,?)", v.WWPN, d.Domain, v.FI, v.Pinned)
+			}
+			if v.VSAN > 0 && v.WWPN != "" {
+				w.exec("INSERT OR IGNORE INTO ucs_vhba_vsans(wwpn,domain,fi,vsan,src) VALUES(?,?,?,?,?)", v.WWPN, d.Domain, v.FI, v.VSAN, v.VSANFrom)
 			}
 		}
 	}

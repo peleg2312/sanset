@@ -28,16 +28,6 @@ func TestVMConfVerdict(t *testing.T) {
 		{"swapped long ago, nothing read back now", "host-guest", "", func(c *vmConfData) { c.swapped = one(6144) }, 800, true},
 		{"snapshot 3 deep", "host-vm-snapshot", "3 delta disks deep", func(c *vmConfData) { c.depth, c.snapN = one(3), one(12) }, 800, true},
 		{"one snapshot, 9 days old", "host-vm-snapshot", "1 delta disk deep", func(c *vmConfData) { c.depth, c.snapN = one(1), one(2016) }, 800, true},
-		{"every disk capped, IOPS at the cap", "host-vm-iops-limit", "IOPS limit", func(c *vmConfData) {
-			c.limits = map[string]float64{"scsi0:0": 250, "scsi0:1": 250}
-		}, 496, true},
-		{"capped, far under the cap", "host-guest", "", func(c *vmConfData) { c.limits = map[string]float64{"scsi0:0": 5000} }, 496, true},
-		{"one disk capped, per-disk IOPS at its cap", "host-vm-iops-limit", "", func(c *vmConfData) {
-			c.limits, c.diskIOPS = map[string]float64{"scsi0:0": -1, "scsi0:1": 300}, map[string]float64{"scsi0:0": 900, "scsi0:1": 298}
-		}, 1198, true},
-		{"one disk capped, no per-disk IOPS: not known", "host-guest", "", func(c *vmConfData) {
-			c.limits = map[string]float64{"scsi0:0": -1, "scsi0:1": 300}
-		}, 1198, true},
 		{"datastore 98% full", "host-ds-full", "Datastore DS01 is 98% full", func(c *vmConfData) { c.free = map[string]float64{"DS01": 40 << 30} }, 800, true},
 		{"datastore 92% full: a warning, no cause", "host-guest", "", func(c *vmConfData) { c.free = map[string]float64{"DS01": 160 << 30} }, 800, true},
 		{"snapshot filled the datastore: the snapshot", "host-vm-snapshot", "", func(c *vmConfData) {

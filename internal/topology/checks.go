@@ -27,6 +27,8 @@ type Check struct {
 	// "ocp" (an OpenShift cluster read), "pflex" (a PowerFlex system read).
 	sql   string
 	needs string
+	// run, when set, finds the rows in Go instead of sql (same row shape).
+	run func(w *writer, at string) [][3]string
 }
 
 // Checks lists every rule in display order.
@@ -154,6 +156,7 @@ GROUP BY m2.wwpn HAVING count(DISTINCT m.wwpn) > 64`},
     ' (' || (SELECT pp.array || ' ' || pp.port FROM pmax_ports pp WHERE pp.wwpn = l.wwpn LIMIT 1) || ')', ''),
   'wwpn:' || l.wwpn
 FROM fabric_logins l GROUP BY l.wwpn HAVING count(DISTINCT l.fabric) > 1`},
+	checkDupFLOGI, // same WWPN logged in on two ports of one fabric (checks_dupflogi.go)
 	{ID: "hba_speed_mismatch", Area: "hosts", Severity: "warn", needs: "fabric",
 		Title: "Host HBAs at different speeds",
 		Why:   "When one path runs slower than the other, round robin sends half the I/O down the slow one: the host gets the slow path's speed.",
@@ -207,6 +210,14 @@ WHERE s.k > 0 AND s.k < cl.n`},
 		sql: `SELECT u.wwpn, 'vHBA ' || COALESCE(u.vhba, '') || ' of ' || COALESCE(u.profile, '') || ' is on FI ' || u.fi || ' but logs in to fabric ' || w.fabric || ' (' || w.switch || ' ' || w.port || ')',
   'wwpn:' || u.wwpn || ' fi:' || u.domain || '/' || u.fi
 FROM ucs_vhbas u JOIN wwpn_hop w ON w.wwpn = u.wwpn WHERE upper(u.fi) IN ('A', 'B') AND upper(w.fabric) IN ('A', 'B') AND upper(u.fi) <> upper(w.fabric)`},
+	{ID: "vhba_vsan_not_trunked", Area: "ucs", Severity: "crit", needs: "ucs",
+		Title: "vHBA's VSAN not carried by its FI uplink",
+		Why: "The vHBA is in a VSAN that no MDS port its fabric interconnect lands on carries (not in the port-channel's trunk VSANs that are up, or not the F port's VSAN), " +
+			"so it cannot log in: the host has one path fewer. Shown only when both the vHBA's VSAN (UCS) and the trunk VSANs (MDS show interface) are known.",
+		Fix: "Add the VSAN to the MDS port-channel's allowed trunk VSANs (switchport trunk allowed vsan add) and to the FI's SAN uplink, or put the vHBA in a VSAN the uplink carries.",
+		sql: `SELECT t.wwpn, 'vHBA ' || COALESCE(u.vhba, '') || ' of ' || COALESCE(u.profile, '') || ' (FI ' || t.fi || ') is in VSAN ' || t.vsan || '; ' || t.ports || ' carries ' || t.carried,
+  'wwpn:' || t.wwpn || ' fi:' || t.domain || '/' || t.fi
+FROM vhba_vsan_trunk t LEFT JOIN ucs_vhbas u ON u.wwpn = t.wwpn WHERE t.status = 'not_carried'`},
 	{ID: "volume_two_owners", Area: "storage", Severity: "crit", needs: "ocp",
 		Title: "Two owners write to one volume",
 		Why: "One PowerFlex volume, PowerMax device or NetApp LUN is bound by PVs in two OpenShift clusters, or by a PV and an ESXi datastore or RDM. " +
@@ -306,6 +317,17 @@ func runChecks(w *writer, at string) {
 // findings runs one check and stores its rows.
 func (w *writer) findings(c Check, at string) {
 	if w.err != nil {
+		return
+	}
+	if c.run != nil {
+		got := c.run(w, at)
+		if w.err != nil {
+			w.err = fmt.Errorf("check %s: %w", c.ID, w.err)
+			return
+		}
+		for _, f := range got {
+			w.exec("INSERT OR IGNORE INTO check_findings(check_id, object, detail, refs, first_seen) VALUES(?,?,?,?,?)", c.ID, f[0], f[1], f[2], at)
+		}
 		return
 	}
 	rows, err := w.tx.QueryContext(w.ctx, w.checkSQL(c))

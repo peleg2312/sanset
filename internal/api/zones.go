@@ -275,8 +275,11 @@ type DevicesSummary struct {
 	Devices  int // every login at the site
 	Kinds    map[string]int
 	Fabrics  map[string]int
-	NotZoned int
-	Switches []string
+	NotZoned int // hosts, array ports and unknown devices in no zone (FI uplinks are never zoned: NotZonedFI)
+	// NotZonedFI: FI uplinks in no zone, which is normal (the servers behind
+	// them are zoned): counted apart so the chip matches the banner (WP8 F140).
+	NotZonedFI int `json:",omitempty"`
+	Switches   []string
 }
 
 type devicesResp struct {
@@ -312,7 +315,8 @@ func (s *Server) endDevices(w http.ResponseWriter, r *http.Request, t *topology.
 		if (sw != "" && d.Switch != sw) || (text != "" && !strings.Contains(x.devText[i], text)) {
 			continue
 		}
-		okFab, okKind, okZ := fabricIs(fabric, d.Site, d.Fabric), kind == "" || d.Kind == kind, !notZoned || d.Zones == 0
+		// "In no zone" leaves FI uplinks out unless they are asked for by kind.
+		okFab, okKind, okZ := fabricIs(fabric, d.Site, d.Fabric), kind == "" || d.Kind == kind, !notZoned || d.Zones == 0 && (d.Kind != topology.DevFI || kind == topology.DevFI)
 		if okKind && okZ {
 			sum.Fabrics[topologyDom(d.Site, d.Fabric)]++
 		}
@@ -320,7 +324,11 @@ func (s *Server) endDevices(w http.ResponseWriter, r *http.Request, t *topology.
 			sum.Kinds[d.Kind]++
 		}
 		if okFab && okKind && d.Zones == 0 {
-			sum.NotZoned++
+			if d.Kind == topology.DevFI {
+				sum.NotZonedFI++
+			} else {
+				sum.NotZoned++
+			}
 		}
 		if okFab && okKind && okZ {
 			rows = append(rows, d)

@@ -40,6 +40,10 @@ type Elector struct {
 
 	holder atomic.Value // string: identity of the current valid holder, "" if none
 
+	log     leaseLog    // holder changes seen here, for the Settings health strip
+	leading atomic.Bool // this replica holds a term now
+	lastErr error       // the last failed lease call (step-down reason)
+
 	// What this replica last saw in the Lease, and when by its own clock.
 	// Expiry is judged on that local time, never on the holder's renewTime:
 	// two pods with skewed clocks would otherwise both think they lead
@@ -117,16 +121,26 @@ func (e *Elector) Run(ctx context.Context, lead func(ctx context.Context)) {
 		e.now = time.Now
 	}
 	var cur *term // non-nil while leading
+	stopReason := ReasonLeaseLost
 	stop := func() {
 		if cur != nil {
 			cur.cancel()
 			<-cur.done
 			cur = nil
+			e.leading.Store(false)
 			if ctx.Err() != nil {
+				e.log.record(e.now(), "", ReasonShutdown, nil)
 				slog.Info("stopped leading: shutting down", "lease", e.Name, "identity", e.Identity)
 				return
 			}
-			slog.Warn("lost leadership", "lease", e.Name, "identity", e.Identity)
+			// Lost to another holder: name it. A stall or failed renews: no
+			// holder is known until a later check sees one.
+			to, why := e.Holder(), error(nil)
+			if stopReason != ReasonLeaseLost || to == e.Identity {
+				to, why = "", e.lastErr
+			}
+			e.log.record(e.now(), to, stopReason, why)
+			slog.Warn("lost leadership", "lease", e.Name, "identity", e.Identity, "reason", stopReason)
 		}
 	}
 	defer func() {
@@ -148,10 +162,14 @@ func (e *Elector) Run(ctx context.Context, lead func(ctx context.Context)) {
 		ok, err := e.tryAcquireOrRenew(ctx, cur != nil)
 		if err != nil {
 			slog.Warn("lease call failed", "err", err)
+			e.lastErr = err
 		}
 		if ok {
 			e.lastRenew = start
+			e.lastErr = nil
 			if cur == nil {
+				e.leading.Store(true)
+				e.log.record(e.now(), e.Identity, ReasonAcquired, nil)
 				cur = startTerm(ctx, lead)
 				slog.Info("became leader", "lease", e.Name, "identity", e.Identity)
 			}
@@ -160,6 +178,10 @@ func (e *Elector) Run(ctx context.Context, lead func(ctx context.Context)) {
 		// 2/3 of a lease old (failed or slow calls alike), well before
 		// another replica may take the lease.
 		if cur != nil && ((!ok && err == nil) || e.now().Sub(e.lastRenew) > e.stepDown()) {
+			stopReason = ReasonLeaseLost
+			if ok || err != nil {
+				stopReason = stallReason(e.lastErr)
+			}
 			stop()
 		}
 		// A leader whose renew failed (slow or busy API server, etcd leader
@@ -294,6 +316,9 @@ func (e *Elector) tryAcquireOrRenew(ctx context.Context, leading bool) (bool, er
 	if !mine {
 		if valid {
 			e.holder.Store(l.Spec.HolderIdentity)
+			if !leading {
+				e.log.record(e.now(), l.Spec.HolderIdentity, ReasonNewHolder, nil)
+			}
 			return false, nil // held by someone else and still valid
 		}
 		e.holder.Store("")

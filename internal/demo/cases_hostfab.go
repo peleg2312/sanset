@@ -6,13 +6,14 @@ import "strings"
 // diagnose_hostfab.go): one VM each, on a host and ports no other case
 // touches, picked after every other case so those keep their VMs.
 //
-//   - app-host-hba-one: one of the host's two HBAs answers 25x slower.
-//   - app-host-lun-one: the VM has a datastore and an RDM; the RDM is at 40 ms DAVG.
-//   - app-host-lun-qdepth: its datastore LUN has queue depth 16 and 6 ms in QAVG.
-//   - app-fab-rxwait-host: the switch port toward the host holds credits back (RxWait 12%).
-//   - app-fab-noisy-neighbour: another host drives most of the IOPS on the
+//   - host-hba-one: one of the host's two HBAs answers 25x slower.
+//   - host-lun-one: the VM has a datastore and an RDM; the RDM is at 40 ms DAVG.
+//   - host-lun-qdepth: its datastore LUN has queue depth 16 and 6 ms in QAVG.
+//   - fab-rxwait-host: the switch holds credits back on every member of the
+//     FI's F port-channel toward the host (RxWait 12%; NPV: a domain of its own).
+//   - fab-noisy-neighbour: another host drives most of the IOPS on the
 //     array port its flows use, and its exchanges lose time on the way.
-//   - app-fi-pc-imbalance: planted in fiCases (fi.go): one member of an FI
+//   - fi-pc-imbalance: planted in fiCases (fi.go): one member of an FI
 //     port-channel far busier than the other seven.
 
 // HostFabCase is what a host-side case changes on its host's Aria numbers.
@@ -20,10 +21,12 @@ type HostFabCase struct {
 	SlowHBA int    // index of the slow HBA (0 = none, 1 = the second)
 	SlowLUN string // a LUN at 40 ms DAVG
 	QDLUN   string // a LUN at queue depth 16 with 6 ms QAVG
+	DSLUN   string // the case VM's datastore LUN, served with the slow one (the page compares them)
 }
 
 func (p *picker) hostFabCases() {
 	e := p.e
+	e.vmExtra, e.flowExtra, e.hbaExtra = map[string]float64{}, map[string]float64{}, map[string]float64{}
 	if e.HostFab == nil {
 		e.HostFab = map[string]*HostFabCase{}
 	}
@@ -45,33 +48,54 @@ func (p *picker) hostFabCases() {
 				vm.NAAs = append(vm.NAAs, n)
 				x.VMs[v.Name] = vm
 				v.RDMs++
-				e.HostFab[v.VC+"/"+v.Host] = &HostFabCase{SlowLUN: n}
+				e.HostFab[v.VC+"/"+v.Host] = &HostFabCase{SlowLUN: n, DSLUN: ds}
 				break
 			}
 		}
 		v.Hot = 6
 	}
+	p.fiFault = true // on the FI's F port-channel: a UCS domain of its own
 	if v := p.pick("fab-rxwait-host", "The switch holds back credits from the FI (RxWait): congestion spreading toward the host", "host", false); v != nil {
 		if pi, ok := p.portOf[p.hbas(v)[0]]; ok {
-			e.Ports[pi].RxWait = 0.12
+			e.onMembers(pi, true, func(m *PortInfo, _ *FIPort) { m.RxWait = 0.12 })
 		}
 		for _, i := range p.hostVMs[v.VC+"/"+v.Host] {
 			e.VMs[i].Hot = 5.5 + 2*frac(e.VMs[i].Name)
 		}
 	}
-	if v := p.pick("fab-noisy-neighbour", "Another host drives most of the I/O on the array port this VM uses", "host", true); v != nil {
+	p.fiFault = false
+	// The array port it fills must be no other case's: no case host is zoned
+	// to the first target of its first HBA (where its flows meet the neighbour).
+	caseTgt := map[string]bool{}
+	for _, x := range p.exp {
+		for name, h := range x.ESX {
+			if hk := x.VC + "/" + name; p.usedHost[hk] || p.shared[hk] > 0 {
+				for _, w := range h.PWWNs {
+					for _, t := range p.targets[w] {
+						caseTgt[t] = true
+					}
+				}
+			}
+		}
+	}
+	firstTgt := func(v *VMInfo) string {
+		if hb := p.hbas(v); len(hb) > 0 && len(p.targets[hb[0]]) > 0 {
+			return p.targets[hb[0]][0]
+		}
+		return ""
+	}
+	p.accept = func(v *VMInfo) bool { t := firstTgt(v); return t != "" && !caseTgt[t] }
+	v := p.pick("fab-noisy-neighbour", "Another host drives most of the I/O on the array port this VM uses", "host", true)
+	p.accept = nil
+	if v != nil {
+		p.noisyTgt[firstTgt(v)] = true
 		mine := map[string]bool{}
 		for _, w := range p.hbas(v) {
 			mine[p.fcid[w]] = true
 			p.flowHot[p.fcid[w]] = [2]float64{0, 5}
 		}
-		var tgt string
-		for _, f := range e.Flows {
-			if mine[f.Init] {
-				tgt = f.Tgt
-				break
-			}
-		}
+		// The port: its first HBA's first target (as firstTgt), by FCID.
+		tgt := p.fcid[firstTgt(v)]
 		// The neighbour: another host's initiator on the same array port, on
 		// a host no case uses.
 		used := map[string]bool{}
@@ -80,20 +104,67 @@ func (p *picker) hostFabCases() {
 				used[p.fcid[w]] = true
 			}
 		}
+		// Each flow carries its HBA's share of its host's VMs' I/O
+		// (vmload.go): the neighbour host gets one VM busy enough that its
+		// flow to the port carries twice what the port's other flows do.
+		hostOf := map[string][2]string{} // initiator FCID -> vc, host
+		nHBA, nFlows := map[string]int{}, map[string]int{}
+		for _, x := range p.exp {
+			for name, h := range x.ESX {
+				for _, w := range h.PWWNs {
+					hostOf[p.fcid[w]] = [2]string{x.VC, name}
+					nHBA[p.fcid[w]] = len(h.PWWNs)
+				}
+			}
+		}
+		for _, f := range e.Flows {
+			nFlows[f.Init]++
+		}
+		hostIOPS := func(vc, host string) float64 {
+			s := 0.0
+			for _, i := range p.hostVMs[vc+"/"+host] {
+				s += e.VMs[i].IOPS
+			}
+			return s
+		}
 		var sum float64
 		nb := ""
 		for _, f := range e.Flows {
 			if f.Tgt != tgt {
 				continue
 			}
-			sum += f.IOPS
+			h := hostOf[f.Init]
+			sum += hostIOPS(h[0], h[1]) / float64(max(nHBA[f.Init], 1)*max(nFlows[f.Init], 1))
 			if nb == "" && !mine[f.Init] && !used[f.Init] {
 				nb = f.Init
 			}
 		}
-		for i := range e.Flows {
-			if f := &e.Flows[i]; f.Tgt == tgt && f.Init == nb {
-				f.IOPS = 2 * sum
+		// One VM there sends that much more, all of it down the one flow (its
+		// HBA's Aria numbers carry it too: e.hbaExtra, vmload.go).
+		if h, ok := hostOf[nb]; ok && nb != "" {
+			for _, i := range p.hostVMs[h[0]+"/"+h[1]] {
+				if w := &e.VMs[i]; w.Hot == 0 && w.RDMs == 0 && w.IOPSx == 0 {
+					extra := 2 * sum
+					w.IOPS += extra
+					e.vmExtra[w.VC+"/"+w.Name] += extra
+					for _, f := range e.Flows {
+						if f.Tgt == tgt && f.Init == nb {
+							e.flowExtra[f.Key] += extra
+							break
+						}
+					}
+					for _, x := range p.exp {
+						if x.VC != h[0] {
+							continue
+						}
+						for _, ww := range x.ESX[h[1]].PWWNs {
+							if p.fcid[ww] == nb {
+								e.hbaExtra[ww] += extra
+							}
+						}
+					}
+					break
+				}
 			}
 		}
 		v.Hot = 6.5
@@ -116,13 +187,13 @@ func (e *Estate) hostFabLUNs(vc, host string, luns []string) []string {
 		return luns
 	}
 	var first []string
-	for _, n := range []string{c.SlowLUN, c.QDLUN} {
+	for _, n := range []string{c.SlowLUN, c.QDLUN, c.DSLUN} {
 		if n != "" {
 			first = append(first, n)
 		}
 	}
 	for _, n := range luns {
-		if n != c.SlowLUN && n != c.QDLUN {
+		if n != c.SlowLUN && n != c.QDLUN && n != c.DSLUN {
 			first = append(first, n)
 		}
 	}

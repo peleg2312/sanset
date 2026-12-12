@@ -164,6 +164,10 @@ func Export(inv *Inventory, vc, base, uuid string) ([]byte, error) {
 					x.FCPaths = append(x.FCPaths, kuparashit.ITNexus{HBA: a.Device, HBAWWPN: a.PWWN, TargetWWPN: p.TargetWWPN, TargetWWNN: p.TargetWWNN})
 				}
 				n := &x.FCPaths[i]
+				if n.Target == nil && p.Target >= 0 {
+					t := int(p.Target) // ESXi's T of this HBA-to-array-port pair (the same on every device)
+					n.Target = &t
+				}
 				switch p.State {
 				case "active":
 					n.Active++

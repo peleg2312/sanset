@@ -53,7 +53,7 @@ are written the same way.
 | CFS and zone locks | a CFS lock held | a zone change session open |
 | FCNS vs FLOGI | counts differ (any VSAN) | - |
 | Modules | - | modules on different software, or a failed module |
-| Credit loss | 1-9 in 7 days | 10 or more |
+| Credit loss | 1-9 in 7 days, or any credit loss on the port counters in 24 h (the /congestion number) | 10 or more |
 | Uptime | reloaded in the last 7 days | - |
 
 A lock seen at a read 6 hours apart is almost always stale: commit or `clear` it on the switch (SANset never does).

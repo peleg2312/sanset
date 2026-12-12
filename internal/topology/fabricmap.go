@@ -80,9 +80,15 @@ func (s *Snapshot) FabricMap(ctx context.Context) (*FabricMap, error) {
 	rows, err := s.db.QueryContext(ctx, `
 SELECT l.switch,
   sum(CASE WHEN EXISTS (SELECT 1 FROM pmax_ports p WHERE p.wwpn = l.wwpn) OR EXISTS (SELECT 1 FROM ontap_lifs n WHERE n.wwpn = l.wwpn) THEN 1 ELSE 0 END),
-  -- FI uplinks: the ports an FI uplink or a UCS vHBA logs in on (an F
-  -- port-channel's members log in nowhere: the FI logs in on the channel)
-  count(DISTINCT CASE WHEN EXISTS (SELECT 1 FROM ucs_uplinks u WHERE u.wwpn = l.wwpn) OR EXISTS (SELECT 1 FROM ucs_vhbas v WHERE v.wwpn = l.wwpn) THEN l.port END)
+  -- FI uplinks: the ports an FI uplink logs in on (an F port-channel's
+  -- members log in nowhere: the FI logs in on the channel), or that two or
+  -- more UCS vHBAs share (an NPV uplink whose own pWWN UCS did not give).
+  -- Not a port with one vHBA: that is a host's own login (UX audit F137:
+  -- "459 FI uplinks" counted every vHBA's port).
+  (SELECT count(*) FROM (
+     SELECT f.port FROM fabric_logins f WHERE f.switch = l.switch AND EXISTS (SELECT 1 FROM ucs_uplinks u WHERE u.wwpn = f.wwpn)
+     UNION
+     SELECT f.port FROM fabric_logins f JOIN ucs_vhbas v ON v.wwpn = f.wwpn WHERE f.switch = l.switch GROUP BY f.port HAVING count(*) >= 2))
 FROM fabric_logins l GROUP BY l.switch`)
 	if err != nil {
 		return nil, err

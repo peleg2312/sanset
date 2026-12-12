@@ -13,7 +13,6 @@ func init() {
 	for _, c := range []Choice{
 		{"host-vm-swap", "ESXi swaps the VM's memory to disk"},
 		{"host-vm-snapshot", "The VM runs on snapshot delta disks"},
-		{"host-vm-iops-limit", "An IOPS limit on the VM's disk in vCenter"},
 		{"host-ds-full", "The VM's datastore is nearly full"},
 	} {
 		if !slices.ContainsFunc(Causes, func(x Choice) bool { return x.Value == c.Value }) {
@@ -63,33 +62,6 @@ var vmConfGames = []Scenario{
 				"The VM runs on several delta disks: it has been on a snapshot for a long time.", "vm-config", "Running on a snapshot"),
 			{Do: "Ask who takes snapshots of this VM.", Look: "A backup job snapshots it and the old snapshots were never deleted.",
 				Means: "Answer: the VM runs on snapshots, on the host. Fix: delete or consolidate them at a quiet hour."},
-		},
-	},
-	{
-		ID: "hidden-cap", Title: "The hidden cap", Level: "medium", Platforms: []string{}, Minutes: 15,
-		Story: "\"{{vm}} cannot get past a few hundred IOPS, whatever we do in the guest. The array is idle.\"",
-		Cause: "host-vm-iops-limit", Accept: []string{"host-queue", "host-guest"}, Where: "host",
-		Fix:     "Take the IOPS limit off the VM's disk in vCenter (Set-VMResourceConfiguration -DiskLimitIOPerSecond -1).",
-		Explain: "The VM's disk has an IOPS limit set through PowerCLI. The vSphere 8 client no longer shows per-disk limits, so nobody saw it. ESXi holds the VM's I/O back in its own queue to stay under the limit: the VM's IOPS sit flat at the cap and its latency rises while the array is nearly idle.",
-		Hints: []string{
-			"The array answers fast and is nearly idle.",
-			"Is the VM's IOPS line flat?",
-			"Look at the VM's disk settings in vCenter.",
-		},
-		Herrings: []string{herringCRC},
-		Sim: append(vmSlow(12, 10), vmConfRead(), vmConf("sanset_vm_disk_iops_limit", nil, 300), queued(20),
-			Rule{Metric: "sanset_vm_read_iops", Query: []string{`vm="{{vm}}"`}, Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 119},
-			Rule{Metric: "sanset_vm_write_iops", Query: []string{`vm="{{vm}}"`}, Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 179},
-			Rule{Metric: "sanset_vm_read_iops_peak", Query: []string{`vm="{{vm}}"`}, Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 120},
-			Rule{Metric: "sanset_vm_write_iops_peak", Query: []string{`vm="{{vm}}"`}, Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 180},
-			port("sanset_mds_port_crc_errors_total", "{{other_switch}}", "{{other_port}}", 3)),
-		Clues: []Clue{
-			lostBeforeArray("Time is lost before the array, while the array is nearly idle."),
-			whyTab("Find the step \"VM configuration (vCenter)\" and read \"Disk IOPS limit used\".",
-				"The VM's disk is capped in vCenter and the VM runs at the cap.", "vm-config", "Disk IOPS limit used"),
-			{Page: "/vms/{{vc_q}}/{{vm_q}}", Do: "On the VM page, read its IOPS now and its worst in 24 hours.",
-				Look:  "IOPS is about 300 and the worst 20 seconds are the same: a flat ceiling.",
-				Means: "Answer: an IOPS limit on the VM's disk, on the host. Fix: remove the limit in vCenter."},
 		},
 	},
 	{

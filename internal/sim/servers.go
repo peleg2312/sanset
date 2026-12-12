@@ -1356,6 +1356,8 @@ func (e *Estate) ucsCentralBase() http.Handler {
 							1001+host.UCSDomain, host.Blade, side, 2000+2*h+f, 2000+2*h+f, side, f, 10*(f+1))
 					}
 				}
+			case "etherSwitchIntFIo", "etherServerIntFIo", "etherErrStats", "etherTxStats", "adaptorVnicStats":
+				e.ucsServerPorts(&b, req.ClassID, time.Now())
 			case "fcStats", "fcErrStats":
 				if e.Fault(FaultUCSNoStats) {
 					break
@@ -1468,6 +1470,16 @@ func (e *Estate) powerFlexBase(idx int) http.Handler {
 			if n%10 != 0 && v.ancestor == "" { // every tenth volume is mapped to nothing
 				maps = []any{map[string]any{"sdcId": fmt.Sprintf("sdc%04x%08x", idx, n%40), "sdcIp": fmt.Sprintf("10.2.%d.%d", idx, n%40+1)}}
 				maps = append(maps, e.pfESXiMaps(idx, n, "")...)
+				// Per-SDC I/O limits (3.x/4.x mappedSdcInfo): some capped, some 0 =
+				// unlimited, the rest without the fields (not known). 5.x sends none.
+				for i, mp := range maps {
+					switch m := mp.(map[string]any); (n + i) % 5 {
+					case 1:
+						m["limitIops"], m["limitBwInMbps"] = 5000, 200
+					case 2:
+						m["limitIops"], m["limitBwInMbps"] = 0, 0
+					}
+				}
 			}
 			m := map[string]any{"id": v.id, "name": v.name, "sizeInKb": 104857600, "storagePoolId": pool, "volumeType": "ThinProvisioned",
 				"vtreeId": "77" + v.id[2:], "mappedSdcInfo": maps}

@@ -150,6 +150,12 @@ func ifaceTextRows(text string) []any {
 			row["port_vsan"] = m[1]
 			continue
 		}
+		if m := trunkTextRe.FindStringSubmatch(t); m != nil {
+			if k := trunkTextKey(m[1]); k != "" {
+				row[k] = m[2]
+			}
+			continue
+		}
 		if m := ifSpeedRe.FindStringSubmatch(t); m != nil {
 			if m[1] != "" || !operSpeed {
 				row["oper_speed"] = m[2]

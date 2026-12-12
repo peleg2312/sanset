@@ -34,7 +34,8 @@ func TestOverlayVMList(t *testing.T) {
 
 // A rule with labels and no Query applies to a query rolled into one series
 // (max(...), sum(...)) when the query's own matchers select the rule's object
-// (the LUN latency chart, the storage group page), and to no other object.
+// (the LUN latency chart, the storage group page), folds into a max over
+// members that hold it, and leaves every other object alone.
 func TestOverlayAggregateByMatchers(t *testing.T) {
 	start := time.Unix(1_000_000, 0)
 	o := &Overlay{Start: start, Rules: []Rule{
@@ -51,10 +52,13 @@ func TestOverlayAggregateByMatchers(t *testing.T) {
 		{`max((lun_avg_write_latency{cluster="c1",svm="s",volume="v1",lun="l1" or cluster="c1",vserver="s",volume="v1",lun="l1"} or lun_average_write_latency{cluster="c1",svm="s",volume="v1",lun="l1"})) * 0.001`, 21},
 		{`max(sanset_powermax_storage_group_write_response_time{array="000120000003",id="SG_CL-003"})`, 9},
 		{`sum(sanset_powermax_storage_group_write_response_time{array="000120000003",id=~"SG_CL-003"})`, 9},
-		// other objects, a list, a negation: left alone
+		// a max over members that hold the object (the volume's LUNs, a list
+		// of groups) reads at least the object's value (aggCovers)
+		{`max(lun_avg_write_latency{cluster="c1",volume="v1"}) * 0.001`, 21},
+		{`max(sanset_powermax_storage_group_write_response_time{array="000120000003",id=~"SG_CL-003|SG_CL-004"})`, 9},
+		// other objects, a negation: left alone
 		{`max(lun_avg_write_latency{cluster="c1",svm="s",volume="v1",lun="l2"}) * 0.001`, 0.4},
-		{`max(lun_avg_write_latency{cluster="c1",volume="v1"}) * 0.001`, 0.4},
-		{`max(sanset_powermax_storage_group_write_response_time{array="000120000003",id=~"SG_CL-003|SG_CL-004"})`, 0.4},
+		{`max(sanset_powermax_storage_group_write_response_time{array="000120000003",id=~"SG_CL-004|SG_CL-005"})`, 0.4},
 		{`max(sanset_powermax_storage_group_write_response_time{array="000120000003",id!="SG_CL-003"})`, 0.4},
 		{`max(sanset_powermax_storage_group_write_response_time{array="000120000004",id="SG_CL-003"})`, 0.4},
 		{`max(sanset_powermax_storage_group_write_response_time)`, 0.4},

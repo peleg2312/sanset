@@ -3,7 +3,6 @@ package api
 import (
 	"fmt"
 	"math"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -19,8 +18,6 @@ import (
 //   - host-vm-snapshot: the VM runs on snapshot delta disks
 //     (sanset_vm_snapshot_depth; time on a snapshot from how many 5-minute
 //     samples the series has in 7 days);
-//   - host-vm-iops-limit: a virtual disk capped in vCenter and the VM's IOPS
-//     flat at the cap (sanset_vm_disk_iops_limit against the VM's IOPS);
 //   - host-ds-full: a datastore of the VM nearly full
 //     (sanset_datastore_free_bytes / _capacity_bytes).
 //
@@ -35,17 +32,16 @@ const (
 	snapDepthWarn, snapDepthBad = 1.0, 3.0      // delta disks under the VM's deepest disk
 	snapHoursBad                = 72.0          // on a snapshot this long (in the last 7 days): bad
 	swapInWarn, swapInBad       = 256.0, 1024.0 // KB/s read back from the swap file
-	iopsCapWarn, iopsCapBad     = 80.0, 90.0    // % of the disk IOPS limit used
 	dsFreeWarn, dsFreeBad       = 10.0, 5.0     // % free on the datastore
 	dsFreeBadBytes              = 200 << 20     // or less than this free
 	vmconfCycleMin              = 5.0           // minutes between two samples of a vcenter cycle
 )
 
 type vmConfData struct {
-	vc                                     string
-	datastores                             []string
-	marker, depth, snapN, swapIn, swapped  map[string]float64
-	balloon, limits, diskIOPS, free, capac map[string]float64
+	vc                                    string
+	datastores                            []string
+	marker, depth, snapN, swapIn, swapped map[string]float64
+	balloon, free, capac                  map[string]float64
 }
 
 // vmConfQueries adds the VM configuration reads to the diagnosis' parallel queries.
@@ -67,14 +63,6 @@ func (s *Server) vmConfQueries(q *queries, t *topology.Snapshot, d *topology.VMD
 	q.run("max(avg_over_time(sanset_vm_mem_swapin_mbps"+vmSel+"[15m]))", one, &c.swapIn)
 	q.run("max(last_over_time(sanset_vm_mem_swapped_mb"+vmSel+"[15m]))", one, &c.swapped)
 	q.run("max(last_over_time(sanset_vm_mem_balloon_mb"+vmSel+"[15m]))", one, &c.balloon)
-	disk := func(l map[string]string) string {
-		if l["disk"] == "" {
-			return "its disk"
-		}
-		return l["disk"]
-	}
-	q.run("max by (disk) (last_over_time(sanset_vm_disk_iops_limit"+vmSel+"[15m]))", disk, &c.limits)
-	q.run("sum by (disk) (avg_over_time({__name__=~\"sanset_vm_disk_(read|write)_iops\","+strings.TrimPrefix(vmSel, "{")+"[15m]))", disk, &c.diskIOPS)
 	if len(c.datastores) > 0 {
 		dsSel := fmt.Sprintf("{vc=%s,datastore=~%s}", strconv.Quote(d.VC), metricRE(c.datastores))
 		dk := func(l map[string]string) string { return l["datastore"] }
@@ -91,10 +79,10 @@ func (c *vmConfData) hops(out *Diagnosis, name string) []DiagHop {
 		return nil
 	}
 	if len(c.marker) == 0 {
-		out.NotCollected = append(out.NotCollected, "VM snapshots, virtual disk IOPS limits, memory swapping and datastore free space: read only from vCenter directly (a vcenter source); vCenter "+c.vc+" is read through Aria or kuparashit, so they are not checked.")
+		out.NotCollected = append(out.NotCollected, "VM snapshots, memory swapping and datastore free space: read only from vCenter directly (a vcenter source); vCenter "+c.vc+" is read through Aria or kuparashit, so they are not checked.")
 		return nil
 	}
-	vm := DiagItem{Name: name, Sub: "settings in vCenter " + c.vc, Checks: []Check{c.snapCheck(), c.swapCheck(), c.iopsCheck(out.VM.IOPSNow)}}
+	vm := DiagItem{Name: name, Sub: "settings in vCenter " + c.vc, Checks: []Check{c.snapCheck(), c.swapCheck()}}
 	items := []DiagItem{vm}
 	for _, ds := range c.datastores {
 		items = append(items, DiagItem{Name: ds, Sub: "datastore", Checks: []Check{c.dsCheck(ds)}})
@@ -149,56 +137,6 @@ func (c *vmConfData) swapCheck() Check {
 	return ch
 }
 
-// iopsCheck: the VM's IOPS against its disks' IOPS limits.
-func (c *vmConfData) iopsCheck(vmIOPS *float64) Check {
-	ch := Check{Label: "Disk IOPS limit used", Unit: "%", Warn: iopsCapWarn, Bad: iopsCapBad, State: "ok"}
-	var limited []string
-	sum, all := 0.0, true
-	for disk, l := range c.limits {
-		if l > 0 {
-			limited = append(limited, disk)
-			sum += l
-		} else {
-			all = false
-		}
-	}
-	if len(limited) == 0 {
-		ch.Note = "no IOPS limit on its disks"
-		return ch
-	}
-	sort.Strings(limited)
-	var caps []string
-	for _, k := range limited {
-		caps = append(caps, fmt.Sprintf("%s at %s IOPS", k, kNum(c.limits[k])))
-	}
-	capText := "capped in vCenter: " + strings.Join(caps, ", ")
-	var pct *float64
-	var on string
-	switch {
-	case all && vmIOPS != nil && sum > 0:
-		v := math.Round(100 * *vmIOPS / sum)
-		pct, on = &v, fmt.Sprintf("the VM does %s IOPS against %s allowed", kNum(*vmIOPS), kNum(sum))
-	default: // some disks capped: needs each capped disk's own IOPS (vcenter per_disk)
-		for _, k := range limited {
-			io, ok := c.diskIOPS[k]
-			if !ok {
-				continue
-			}
-			if v := math.Round(100 * io / c.limits[k]); pct == nil || v > *pct {
-				pct, on = &v, fmt.Sprintf("%s does %s IOPS against its %s", k, kNum(io), kNum(c.limits[k]))
-			}
-		}
-	}
-	if pct == nil {
-		ch.State = "nodata"
-		ch.Note = capText + "; per-disk IOPS are not stored (vcenter per_disk off), so whether it runs at the cap is not known"
-		return ch
-	}
-	ch = limitCheck(ch.Label, "%", pct, nil, iopsCapWarn, iopsCapBad)
-	ch.Note = capText + "; " + on
-	return ch
-}
-
 // dsCheck: free space on one datastore (lower is worse).
 func (c *vmConfData) dsCheck(ds string) Check {
 	ch := Check{Label: "Datastore free space", Unit: "%", Warn: dsFreeWarn, Bad: dsFreeBad, State: "nodata"}
@@ -240,12 +178,6 @@ func vmConfVerdict(d *Diagnosis, vmNow *float64, find func(k, label string, stat
 			fmt.Sprintf("Every write goes to a growing delta file and reads may walk the chain (%s). The VM sees %s while the array answers normally. Removing the snapshot later stuns the VM briefly.", c.Note, msText(vmNow)),
 			"Ask the backup or application owner, then delete or consolidate the snapshots at a quiet hour (Snapshots > Delete All, or Consolidate).",
 			"Keep at most 2-3 snapshots and none older than 72 hours; find the backup job that left them.")
-	}
-	if it, c := find("vm-config", "Disk IOPS limit used", "bad"); it != nil {
-		set("vm-config", "host-vm-iops-limit", fmt.Sprintf("%s is held back by an IOPS limit on its disk in vCenter", it.Name),
-			fmt.Sprintf("Its disk is %s (%s of the limit): ESXi holds its I/O back in its own queue, so the VM sees %s while the array is nearly idle. A setting, not a fault; the vSphere 8 client no longer shows per-disk limits.", c.Note, pctText(c.Now), msText(vmNow)),
-			"Remove or raise the limit: Get-VM | Get-VMResourceConfiguration | Set-VMResourceConfiguration -Disk <disk> -DiskLimitIOPerSecond -1 (or the storage policy that sets it).",
-			"Ask who set it and why: limits are often left over from a noisy-neighbour fix.")
 	}
 	if it, c := find("vm-config", "Datastore free space", "bad"); it != nil {
 		set("vm-config", "host-ds-full", fmt.Sprintf("Datastore %s is %s full", it.Name, pctText(vmcF(100-deref(c.Now)))),

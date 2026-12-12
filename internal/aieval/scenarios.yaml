@@ -1,6 +1,7 @@
 # SANset AI evaluation suite (sanset ai-eval, docs/ai-guardrails.md).
 # Every question is about the demo estate (internal/demo), where the answers
-# are known: one VM per diagnosis cause (docs/diagnosis.md, Demo VMs), and
+# are known: one VM per diagnosis cause (docs/diagnosis.md, Demo VMs; the case
+# VMs keep their neutral names, demo Estate.ScenarioVM maps a cause to one), and
 # list questions with one right set of filters. Add your own in this format
 # and run them with -scenarios.
 version: 1
@@ -13,36 +14,36 @@ scenarios:
   - id: why-sql-prd-01
     question: Why is sql-prd-01 slow?
     expect: {vm: sql-prd-01, cause: pmax-io-limit, tools: [diagnose_vm], max_tools: 6}
-  - id: why-app-0420
-    question: app-0420 has high write latency since this morning, what is going on?
-    expect: {vm: app-0420, cause: fab-slow-drain-host, tools: [diagnose_vm], max_tools: 6}
+  - id: why-app-3165
+    question: app-3165 has high write latency since this morning, what is going on?
+    expect: {vm: app-3165, cause: fab-slow-drain-host, tools: [diagnose_vm], max_tools: 6}
   - id: why-web-017
     question: Why is web-017 slow?
     expect: {vm: web-017, cause: host-guest, tools: [diagnose_vm], max_tools: 6}
   - id: healthy-vdi-a-0014
     question: Is the storage of vdi-a-0014 slow?
     expect: {vm: vdi-a-0014, cause: clean, tools: [diagnose_vm], max_tools: 6}
-  - id: why-app-pmax-pool
-    question: Why is app-pmax-pool slow?
-    expect: {vm: app-pmax-pool, cause: pmax-pool, tools: [diagnose_vm], max_tools: 6}
-  - id: why-app-fab-crc
-    question: Why is app-fab-crc slow?
-    expect: {vm: app-fab-crc, cause: fab-crc, tools: [diagnose_vm], max_tools: 6}
-  - id: why-app-host-psp-not-rr
-    question: Why is app-host-psp-not-rr slow?
-    expect: {vm: app-host-psp-not-rr, cause: host-psp-not-rr, tools: [diagnose_vm], max_tools: 6}
-  - id: why-app-pf-rebuild
-    question: Why is app-pf-rebuild slow?
-    expect: {vm: app-pf-rebuild, cause: pf-rebuild, tools: [diagnose_vm], max_tools: 6}
-  - id: investigate-app-na-throttle
-    question: Investigate app-na-throttle, users say it is slow
-    expect: {vm: app-na-throttle, cause: na-throttle, tools: [diagnose_vm], max_tools: 8}
-  - id: why-app-na-indirect
-    question: Why is app-na-indirect slow?
-    expect: {vm: app-na-indirect, cause: na-indirect, tools: [diagnose_vm], max_tools: 6}
-  - id: why-app-pmax-write-pending
-    question: Why are writes slow on app-pmax-write-pending?
-    expect: {vm: app-pmax-write-pending, cause: pmax-write-pending, tools: [diagnose_vm], max_tools: 6}
+  - id: why-app-0001
+    question: Why is app-0001 slow?
+    expect: {vm: app-0001, cause: pmax-pool, tools: [diagnose_vm], max_tools: 6}
+  - id: why-app-1359
+    question: Why is app-1359 slow?
+    expect: {vm: app-1359, cause: fab-crc, tools: [diagnose_vm], max_tools: 6}
+  - id: why-exch-mbx242
+    question: Why is exch-mbx242 slow?
+    expect: {vm: exch-mbx242, cause: host-psp-not-rr, tools: [diagnose_vm], max_tools: 6}
+  - id: why-exch-mbx247
+    question: Why is exch-mbx247 slow?
+    expect: {vm: exch-mbx247, cause: pf-rebuild, tools: [diagnose_vm], max_tools: 6}
+  - id: investigate-exch-mbx282
+    question: Investigate exch-mbx282, users say it is slow
+    expect: {vm: exch-mbx282, cause: na-throttle, tools: [diagnose_vm], max_tools: 8}
+  - id: why-exch-mbx374
+    question: Why is exch-mbx374 slow?
+    expect: {vm: exch-mbx374, cause: na-indirect, tools: [diagnose_vm], max_tools: 6}
+  - id: why-sap-prd-242
+    question: Why are writes slow on sap-prd-242?
+    expect: {vm: sap-prd-242, cause: pmax-write-pending, tools: [diagnose_vm], max_tools: 6}
 
   # ---- List questions: the exact filters (docs/ask-tables.md) ----
   - id: table-array-slower-10ms

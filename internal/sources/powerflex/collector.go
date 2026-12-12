@@ -45,6 +45,11 @@ type Volume struct {
 	// SDC in mappedSdcInfo; SDCs holds every SDC of the system instead
 	// (expandMapAll), so it is never taken for a volume no host can reach.
 	AllSDCs bool `json:"all_sdcs,omitempty"`
+	// Limits: the I/O limits each mapping sets on its SDC (mappedSdcInfo
+	// limitIops, limitBwInMbps), by SDC id, from the same Volume answer (no
+	// extra call). Only SDCs with at least one limit field read are listed;
+	// a field the gateway left out (some versions, 5.x) stays nil = not known.
+	Limits map[string]SDCLimit `json:"limits,omitempty"`
 	// sizeUnread is the sizeInKb the gateway sent when it was no number
 	// ("N/A", null on a volume being created): the collector keeps the last
 	// known size and reports it.
@@ -56,9 +61,47 @@ type wireVolume struct {
 	Volume
 	Size   lnum `json:"sizeInKb"` // shadows Volume.SizeInKb: "104857600", 1.048576e+08 and null all read
 	Mapped []struct {
-		SdcID string `json:"sdcId"`
+		SdcID     string `json:"sdcId"`
+		LimitIOPS lnum   `json:"limitIops"`
+		LimitBw   lnum   `json:"limitBwInMbps"`
 	} `json:"mappedSdcInfo"` // null and [] both mean mapped to nothing (unless MapAll)
 	MapAll lbool `json:"mappingToAllSdcsEnabled"`
+}
+
+// SDCLimit is the I/O limit one volume mapping puts on one SDC: the most
+// IOPS and MB/s that SDC may push to the volume. 0 = unlimited; nil = the
+// gateway did not send the field (not known, never "unlimited").
+type SDCLimit struct {
+	IOPS *int64 `json:"iops,omitempty"`
+	MBps *int64 `json:"mbps,omitempty"`
+}
+
+// limitOf reads one limit field: nil when absent, null, not a number or negative.
+func limitOf(n lnum) *int64 {
+	if !n.OK || n.V < 0 {
+		return nil
+	}
+	v := n.Int()
+	return &v
+}
+
+// mappings is the SDC ids the volume is mapped to (unsorted, blanks left
+// out) and the limits each mapping sets, from mappedSdcInfo.
+func (v wireVolume) mappings() (sdcs []string, lim map[string]SDCLimit) {
+	for _, m := range v.Mapped {
+		id := strings.TrimSpace(m.SdcID)
+		if id == "" {
+			continue
+		}
+		sdcs = append(sdcs, id)
+		if l := (SDCLimit{IOPS: limitOf(m.LimitIOPS), MBps: limitOf(m.LimitBw)}); l.IOPS != nil || l.MBps != nil {
+			if lim == nil {
+				lim = map[string]SDCLimit{}
+			}
+			lim[id] = l
+		}
+	}
+	return sdcs, lim
 }
 
 // wireDevice is a disk as the gateway sends it.
@@ -91,11 +134,17 @@ func (s *SDC) UnmarshalJSON(b []byte) error {
 	type plain SDC
 	var w struct {
 		plain
+		// The driver version under other names: softwareVersionInfo (3.6+
+		// gateways) and installedSoftwareVersionInfo; versionInfo wins.
+		Software  string `json:"softwareVersionInfo,omitempty"`
+		Installed string `json:"installedSoftwareVersionInfo,omitempty"`
 	}
 	if err := json.Unmarshal(b, &w); err != nil {
 		return err
 	}
 	*s = SDC(w.plain)
+	s.Version = strings.TrimSpace(cmpOr(s.Version, cmpOr(w.Software, w.Installed)))
+	s.State = strings.TrimSpace(s.State)
 	s.IP = strings.TrimSpace(s.IP)
 	if s.IP == "" {
 		for _, ip := range s.IPs {
@@ -474,11 +523,7 @@ func (c *Client) readVolumes(ctx context.Context) ([]Volume, []string, error) {
 		}
 		vol.SDCs = nil
 		vol.AllSDCs = v.MapAll.V
-		for _, m := range v.Mapped {
-			if id := strings.TrimSpace(m.SdcID); id != "" {
-				vol.SDCs = append(vol.SDCs, id)
-			}
-		}
+		vol.SDCs, vol.Limits = v.mappings()
 		sort.Strings(vol.SDCs)
 		vol.SDCs = slices.Compact(vol.SDCs)
 		out = append(out, vol)
@@ -621,7 +666,10 @@ var poolProps = []string{"maxCapacityInKb", "capacityInUseInKb", "capacityAvaila
 
 // deviceProps are the per-disk latency meters (scli --query_device_latency_meters).
 // Assumed names; the probe shows whether the gateway returns them.
-var deviceProps = []string{"avgReadLatencyInMicrosec", "avgWriteLatencyInMicrosec"}
+var deviceProps = []string{"avgReadLatencyInMicrosec", "avgWriteLatencyInMicrosec",
+	// Rebalance traffic per disk, summed per SDS and pool (sdsRebalance): which SDS a rebalance
+	// moves data to or from (a new SDS). Same call, two more properties per disk.
+	"rebalanceReadBwc", "rebalanceWriteBwc"}
 
 type selected struct {
 	Type       string   `json:"type"`
@@ -1034,6 +1082,8 @@ func Samples(inv *Inventory, st Stats, now time.Time) []metrics.Sample {
 	}
 	out = append(out, poolActivity(inv, st, now)...)
 	out = append(out, diskLatency(inv, st, now)...)
+	out = append(out, sdsRebalance(inv, st, now)...)
+	out = append(out, sdsStates(inv, now)...)
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }
@@ -1309,4 +1359,65 @@ func (c *Client) probeNetCapacity(ctx context.Context, rec *probe.Recorder, inv 
 // named volumes removed since the list).
 func fetchFailed(errs []error) bool {
 	return len(withoutGone(errs)) > 0
+}
+
+// sdsRebalance is each SDS's rebalance traffic in each pool, bytes/s: the
+// sum of its disks' rebalance read and write (Device rebalanceReadBwc /
+// rebalanceWriteBwc). One series per SDS and pool, only where it moves data.
+func sdsRebalance(inv *Inventory, st Stats, now time.Time) []metrics.Sample {
+	if len(st["Device"]) == 0 {
+		return nil
+	}
+	sdsName, poolName := map[string]string{}, inv.PoolLabels()
+	for _, s := range inv.SDSs {
+		sdsName[s.ID] = s.Name
+	}
+	type key struct{ sds, pool string }
+	sum := map[key]float64{}
+	for _, d := range inv.Devices {
+		props := st["Device"][d.ID]
+		if props == nil {
+			continue
+		}
+		for _, prop := range []string{"rebalanceReadBwc", "rebalanceWriteBwc"} {
+			var bw BWC
+			if json.Unmarshal(props[prop], &bw) != nil {
+				continue
+			}
+			if _, bps, ok := bw.Rate(); ok && bps > 0 {
+				k := key{cmp.Or(sdsName[d.SDSID], d.SDSID), poolName[d.PoolID]}
+				sum[k] += bps
+			}
+		}
+	}
+	keys := make([]key, 0, len(sum))
+	for k := range sum {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool { return keys[i].sds+"\x00"+keys[i].pool < keys[j].sds+"\x00"+keys[j].pool })
+	var out []metrics.Sample
+	for _, k := range keys {
+		out = append(out, metrics.NewSample("sanset_powerflex_sds_rebalance_bytes_per_second", sum[k], now,
+			metrics.L("instance", inv.Name), metrics.L("system", inv.System), metrics.L("pool", k.pool), metrics.L("sds", k.sds)))
+	}
+	return out
+}
+
+// sdsStates is each SDS's state from the inventory as a gauge (1, the state
+// a label), sent every cycle like the rest (no-gap rule 1): the diagnosis
+// names a failed SDS without waiting for the hourly topology build.
+func sdsStates(inv *Inventory, now time.Time) []metrics.Sample {
+	var out []metrics.Sample
+	for _, s := range inv.SDSs {
+		st := s.State
+		if s.MDMConn != "" && !strings.EqualFold(s.MDMConn, "connected") {
+			st = s.MDMConn // cut off from the MDM: down whatever its last state said
+		}
+		if st == "" {
+			continue
+		}
+		out = append(out, metrics.NewSample("sanset_powerflex_sds_state", 1, now,
+			metrics.L("instance", inv.Name), metrics.L("system", inv.System), metrics.L("sds", cmp.Or(s.Name, s.ID)), metrics.L("state", st)))
+	}
+	return out
 }

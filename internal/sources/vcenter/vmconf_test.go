@@ -36,9 +36,8 @@ func TestDiskConf(t *testing.T) {
 			Parent: &types.VirtualDiskRawDiskMappingVer1BackingInfo{}}}}, 0, 1},
 	} {
 		d := c.disk
-		l, n := diskConf(&d)
-		if l != c.limit || n != c.depth {
-			t.Errorf("%s: limit %d depth %d, want %d %d", c.name, l, n, c.limit, c.depth)
+		if n := diskDepth(&d); n != c.depth {
+			t.Errorf("%s: depth %d, want %d (limit %d is read by inventory.go)", c.name, n, c.depth, c.limit)
 		}
 	}
 }

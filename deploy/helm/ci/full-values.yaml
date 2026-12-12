@@ -53,3 +53,5 @@ harvest:
       extra: {use_insecure_tls: false}
     - name: ontap02
       addr: ontap02.local
+victorialogs:
+  enabled: true

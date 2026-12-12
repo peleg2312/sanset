@@ -1,7 +1,6 @@
 package vcenter
 
 import (
-	"fmt"
 	"regexp"
 	"sort"
 	"time"
@@ -12,7 +11,7 @@ import (
 )
 
 // VM configuration that slows a VM without any fault on the SAN (the slow-VM
-// causes host-vm-snapshot, host-vm-iops-limit, host-ds-full, host-vm-swap;
+// causes host-vm-snapshot, host-ds-full, host-vm-swap (the disk IOPS limit is in collector.go, vmLimitSamples);
 // docs/diagnosis.md, docs/vcenter.md "VM configuration"). Everything here
 // comes from answers the collector already gets: each disk's backing chain
 // and storageIOAllocation are in config.hardware.device, a datastore's
@@ -24,26 +23,21 @@ import (
 //     no snapshot or limit series has none (and an Aria-only vCenter shows "no data").
 //   - sanset_vm_snapshot_depth{vc,vm,moid,instance}: delta disks under the VM's
 //     deepest disk, only for VMs running on a snapshot.
-//   - sanset_vm_disk_iops_limit{vc,vm,moid,instance,disk}: per disk, only for
-//     VMs with at least one limited disk; -1 for its unlimited disks.
 //   - sanset_datastore_capacity_bytes, sanset_datastore_free_bytes
 //     {vc,datastore,moid,type,instance}: every datastore with a capacity.
 
 // reDelta is a snapshot delta disk's file name: vm-000001.vmdk.
 var reDelta = regexp.MustCompile(`-\d{6}\.vmdk$`)
 
-// diskConf is a disk's IOPS limit (0: none) and snapshot depth.
-func diskConf(d *types.VirtualDisk) (limit int64, depth int) {
-	if a := d.StorageIOAllocation; a != nil && a.Limit != nil && *a.Limit > 0 {
-		limit = *a.Limit
-	}
+// diskDepth is a disk's snapshot depth.
+func diskDepth(d *types.VirtualDisk) (depth int) {
 	depth = chainDepth(d.Backing)
 	if depth == 0 {
 		if fb, ok := d.Backing.(types.BaseVirtualDeviceFileBackingInfo); ok && reDelta.MatchString(fb.GetVirtualDeviceFileBackingInfo().FileName) {
 			depth = 1 // a delta disk whose parents the answer left out
 		}
 	}
-	return limit, depth
+	return depth
 }
 
 // chainDepth counts the parents of a disk backing: each one is a snapshot
@@ -124,28 +118,12 @@ func vmConfSamples(inv *Inventory, vc, inst string, now time.Time) []metrics.Sam
 			continue
 		}
 		read++
-		depth, limited := 0, false
+		depth := 0
 		for _, d := range v.Disks {
 			depth = max(depth, d.SnapDepth)
-			limited = limited || d.IOPSLimit > 0
 		}
-		base := []metrics.Label{metrics.L("vm", v.Name), vl, metrics.L("moid", v.MOID), il}
 		if depth > 0 {
-			out = append(out, metrics.NewSample("sanset_vm_snapshot_depth", float64(depth), now, base...))
-		}
-		if !limited {
-			continue
-		}
-		for _, d := range v.Disks {
-			disk := d.Instance
-			if disk == "" {
-				disk = fmt.Sprintf("key%d", d.Key)
-			}
-			lim := float64(d.IOPSLimit)
-			if d.IOPSLimit <= 0 {
-				lim = -1
-			}
-			out = append(out, metrics.NewSample("sanset_vm_disk_iops_limit", lim, now, append(append([]metrics.Label{}, base...), metrics.L("disk", disk))...))
+			out = append(out, metrics.NewSample("sanset_vm_snapshot_depth", float64(depth), now, metrics.L("vm", v.Name), vl, metrics.L("moid", v.MOID), il))
 		}
 	}
 	out = append(out, metrics.NewSample("sanset_vcenter_vmconf_vms", float64(read), now, il, vl))

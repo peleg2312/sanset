@@ -13,7 +13,7 @@ each with signal, data, verdict, fix and source. Files: dell.md, netapp.md, vmwa
 | pmax-srp-full | Unisphere SRP used / capacity |
 | pf-sdc-disconnected | PowerFlex SDC state (topology) |
 | host-scsi-aborts, host-thinprov-space, host-vmfs-heartbeat, host-reservation-conflict | ESXi syslog lines (ingest filter widened, no source call) |
-| host-vm-swap, host-vm-snapshot, host-vm-iops-limit, host-ds-full | vCenter: device list and datastore free space already fetched, now exported; swap adds 3 counter ids to the existing VM QueryPerf (same number of calls, ~20 % larger requests) |
+| host-vm-swap, host-vm-snapshot, host-ds-full (host-vm-iops-limit dropped: main built it as vm-iops-limit) | vCenter: device list and datastore free space already fetched, now exported; swap adds 3 counter ids to the existing VM QueryPerf (same number of calls, ~20 % larger requests) |
 | health check na_ha_no_takeover | Harvest health_ha_alerts (needs Harvest's Health template on) |
 
 ## Not built: need an extra field in a call already made (SAME-CALL)

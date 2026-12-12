@@ -61,7 +61,7 @@ const groupColumns = [
   }),
   gc.accessor("Owner", {
     id: "owner", header: "Owner", size: 190,
-    cell: (c) => <><Link to={`/capacity${qs({ view: "groups", owner: c.getValue() })}`}>{c.getValue()}</Link>{c.row.original.Owners > 1 ? <span className="sub">shared by {c.row.original.Owners}</span> : c.row.original.OwnerBy !== "name" && <span className="sub">{by(c.row.original.OwnerBy)}</span>}</>,
+    cell: (c) => <>{c.row.original.Shared ? <span title={`Shared by ${num(c.row.original.Owners)} owners; the largest is ${c.getValue()}`}>{c.row.original.Shared}</span> : <Link to={`/capacity${qs({ view: "groups", owner: c.getValue() })}`}>{c.getValue()}</Link>}{c.row.original.Owners > 1 ? <span className="sub">{c.row.original.Shared ? <>largest <Link to={`/capacity${qs({ view: "groups", owner: c.getValue() })}`}>{c.getValue()}</Link></> : <>shared by {c.row.original.Owners}</>}</span> : c.row.original.OwnerBy !== "name" && <span className="sub">{by(c.row.original.OwnerBy)}</span>}</>,
   }),
   gc.accessor("Bytes", { id: "size", header: "Given", size: 100, meta: { num: true }, cell: (c) => bytes(c.getValue()) || "0" }),
   gc.display({ id: "used", header: "Written", size: 200, meta: { num: true }, cell: (c) => <Written used={c.row.original.Used} of={c.row.original.Bytes} /> }),
@@ -157,9 +157,9 @@ export function OwnersView() {
     <>
       {d.MetricsErr && <ErrLine onRetry={() => void s.refetch()}>Written space unavailable: {d.MetricsErr}</ErrLine>}
       <p className="st-lead" style={{ margin: 0 }}>
-        {first ? <>{first.Owner} holds the most: {bytes(first.Bytes)} of {bytes(d.Bytes)}.</> : "No storage known yet."}
+        {first ? <>{first.Owner} holds the most: {bytes(first.Bytes)} of {bytes(d.Bytes)} given to hosts.</> : "No storage known yet."}
         <span className="note">
-          {" "}{num(d.Owners)} owners, {d.Used !== null ? `${bytes(d.Used)} written of ${bytes(d.UsedOf)}` : "written space not read yet"}
+          {" "}{num(d.Owners)} owners. {d.Used !== null ? <span title="Written: what hosts wrote, before data reduction. The Overview's pool used is after deduplication and compression, so it can be lower.">{bytes(d.Used)} written{d.UsedOf < d.Bytes ? ` (on the ${bytes(d.UsedOf)} that report it; PowerFlex volumes report none)` : ""}, before data reduction</span> : "written space not read yet"}
           {d.Growth !== null && d.Growth > 0 ? `, +${bytes(d.Growth)} in 30 days` : ""}.
           {d.NotInUse.Bytes > 0 && <> <Link to={`/capacity${qs({ view: "groups", owner: d.NotInUse.Owner })}`} title="The storage groups no ESXi cluster, OpenShift cluster or other host uses">{bytes(d.NotInUse.Bytes)} provisioned</Link> in {sOf(d.NotInUse.Groups, "storage group")} ({num(d.NotInUse.Devices)} devices) that no host uses. <Link to={`/reclaim${qs({ kind: "lun" })}`} title="LUNs that no VM, datastore, RDM or PV uses: a different list, counted by LUN with the space it gives back">Reclaim: unused LUNs</Link>.</>}
         </span>

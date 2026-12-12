@@ -88,7 +88,8 @@ verdict, the new version and the main fault count, else the template is used.
 
 ## Demo and simulator
 
-Demo estate: NX-OS 9.3(9) → 9.4(2) on 6 of 12 switches, two a day (looks fine),
+Demo estate: NX-OS 9.3(9) → 9.4(2) on 6 of the 8 switches on 9.3(9), two a day (looks fine;
+mds-*-05/06 stay on 8.4(2c), the Advisories end-of-support row: one version per switch on every page),
 and ESXi 8.0U3b → 8.0U3c on cluster WEB-PROD in three waves, whose HBA links
 then flap about three times as often (stop).
 

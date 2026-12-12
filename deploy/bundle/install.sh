@@ -243,7 +243,7 @@ k3s_why() {
   local log
   log=$(journalctl -u k3s --no-pager -n 300 2> /dev/null | grep -E 'level=(fatal|error)' | tail -5)
   echo "k3s did not start. Its last errors (journalctl -u k3s -n 300):" >&2
-  sed 's/^/    /' <<< "$log" >&2
+  printf '    %s\n' "${log//$'\n'/$'\n'    }" >&2
   case $log in
     *cgroup\ v1*|*cgroupv1*|*CgroupV1*) echo "  -> cgroup v1 (RHEL 8): switch the node to cgroup v2 (docs/offline-install.md), or run again: the install now allows v1" >&2 ;;
     *"no bootstrap data"*) echo "  -> a first start failed earlier: run the install again (it starts etcd fresh on a node that was never Ready)" >&2 ;;
