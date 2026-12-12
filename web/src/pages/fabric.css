@@ -54,7 +54,7 @@
 .fz .pc.errors { background: var(--critical); color: #fff; }
 .fz .pc.down { background: var(--ink); color: #fff; }
 .fz .pc.flap { background: repeating-linear-gradient(90deg, var(--ink), var(--ink) 3px, var(--critical) 3px, var(--critical) 6px); color: #fff; }
-.fz .pc.nozone { background: #fff; box-shadow: inset 0 0 0 1.5px var(--warning); color: var(--warning); }
+.fz .pc.nozone { background: #fff; box-shadow: inset 0 0 0 1.5px var(--warning); color: var(--ink); }
 .fz .pc.unused { background: repeating-linear-gradient(45deg, #f6f1ea, #f6f1ea 3px, #e3d8ca 3px, #e3d8ca 6px); }
 .fz .pc.sel { outline: 2px solid var(--ink); outline-offset: 1px; }
 .fz-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--ink-2); align-items: center; }
@@ -101,7 +101,7 @@
 .fz-verdict.warn .ic { background: var(--warning); }
 .fz-verdict.crit { border-color: var(--line); border-left: 5px solid var(--critical); background: #fff; }
 .fz-verdict.crit .ic { background: var(--critical); }
-.fz-verdict.crit h2 { color: var(--critical); }
+.fz-verdict.crit h2 { color: var(--ink); }
 .fz-verdict.unk { border-color: var(--line); background: #fff; }
 .fz-verdict.unk .ic { background: var(--muted); }
 .fz-steps { margin: 0; padding: 10px 14px 12px 34px; font-size: 14px; line-height: 1.65; }
@@ -129,7 +129,7 @@
 .fz-cell .t { font-weight: 600; }
 .fz-cell .t small { display: block; font-weight: 400; font-size: 12.5px; color: var(--muted); }
 .fz-cell .acts { margin-left: auto; display: flex; gap: 8px; }
-.fz .more.warn { color: var(--warning); }
+.fz .more.warn { color: var(--ink); }
 .fz-facts { gap: 4px 18px; }
 .fz-pick .inp { max-width: 480px; }
 .fz .ph h2 .note { font: 400 13px Inter, sans-serif; margin-left: 4px; color: var(--muted); }
@@ -176,7 +176,7 @@
 .fz-start-col .ph { min-height: 42px; }
 .fz-start-col .fz-rows > li { padding: 6px 0; font-size: 13.5px; }
 .fz-start-col .fz-rows a { font-weight: 600; }
-.fz-start-col .fz-rows .warn { color: var(--warning); font-size: 12.5px; }
+.fz-start-col .fz-rows .warn { color: var(--ink); font-size: 12.5px; }
 
 /* Check a change: what each kind of step is checked for, and the verdict key. */
 .fz-what { margin-top: 16px; padding: 14px 16px; display: grid; gap: 12px 24px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
@@ -202,7 +202,7 @@
 .fz .ph > .warn { font-size: 13px; font-weight: 600; }
 .op-tbl th:nth-child(1) { width: 20%; }
 .op-tbl th:nth-child(2) { width: 20%; }
-.op-tbl td.op-bad { color: var(--critical); font-weight: 600; }
+.op-tbl td.op-bad { color: var(--ink); font-weight: 600; }
 
 /* What changed: range beside the title, search and export on the right, kind chips on one compact row. */
 .chg-head { align-items: center; }
@@ -218,13 +218,13 @@
 .cg-tbl td:nth-child(2) { overflow-wrap: normal; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .op-tbl th:nth-child(1) { width: 22%; }
 .op-tbl th:nth-child(2) { width: 18%; }
-.op-tbl td.op-bad { color: var(--critical); }
+.op-tbl td.op-bad { color: var(--ink); }
 .fz .ph h2 > .note { font: 500 13px Inter, sans-serif; margin-left: 6px; }
 
 /* Flows: the scatter is a side check, kept small. */
 .fz-scatter { max-width: 620px; }
 .fz-pick .inp { max-width: none; }
-.op-tbl td.op-warn { color: var(--warning); font-weight: 600; }
+.op-tbl td.op-warn { color: var(--ink); font-weight: 600; }
 .fz-f.grow { flex: 1 1 150px; }
 .sh-wrap { overflow-x: auto; }
 .sh-grid { width: 100%; }
@@ -328,7 +328,7 @@
 .cfg-days tr.sel td { background: #f3ede4; }
 .cfg-days .lnk { background: none; border: 0; padding: 0; font: inherit; color: var(--ink); text-decoration: underline; cursor: pointer; }
 .cfg-add { color: var(--ok); font-variant-numeric: tabular-nums; }
-.cfg-del { color: var(--critical-ink); font-variant-numeric: tabular-nums; }
+.cfg-del { color: var(--ink); font-variant-numeric: tabular-nums; }
 .cfg-sel h3 { font-size: 14px; margin: 0 0 6px; }
 .cfg-sel h3 small { font: 500 12px Inter, sans-serif; color: var(--muted); margin-left: 6px; }
 .cfg-items { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-bottom: 8px; }
@@ -338,7 +338,7 @@
 .cfg-ai-text p { margin: 2px 0 0; white-space: pre-wrap; font-size: 13px; }
 .cfg-diff { margin: 0; max-height: 420px; overflow: auto; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: 12px/1.45 var(--mono); }
 .cfg-diff .add { color: var(--ok); background: #eef6ef; display: block; }
-.cfg-diff .del { color: var(--critical-ink); background: #fdf1ed; display: block; }
+.cfg-diff .del { color: var(--ink); background: #fdf1ed; display: block; }
 .cfg-diff .at { color: var(--muted); display: block; }
 .cfg-diff .h { font-weight: 600; display: block; }
 .cfg-diff span:not(.add):not(.del):not(.at):not(.h) { display: block; }
@@ -352,7 +352,7 @@
 .fz-sw .ph.tabbed .tabs { border-bottom: 0; align-self: flex-end; gap: 2px; }
 .fz-sw .ph.tabbed .tabs button { padding: 12px 12px 10px; }
 .fz-sw .tabs small { min-width: 0; }
-.fz-sw .tabs small.warn { color: var(--warning); font-weight: 600; }
+.fz-sw .tabs small.warn { color: var(--ink); font-weight: 600; }
 .fz-sw .tabs button:focus-visible { outline-offset: -3px; }
 .fz-sw > [role="tabpanel"] > .pn { border: 0; border-radius: 0; box-shadow: none; margin: 0; }
 .fz-sub { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
@@ -368,8 +368,8 @@
 .fz-port .ph .fz-acts { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .fz-port.hot { border-left: 3px solid var(--critical); }
 .fz-port .fz-facts { gap: 6px 26px; }
-.fz-port .fz-facts b.crit { color: var(--critical); }
-.fz-port .fz-facts b.warn { color: var(--warning); }
+.fz-port .fz-facts b.crit { color: var(--ink); }
+.fz-port .fz-facts b.warn { color: var(--ink); }
 .fz-port .fz-who { flex-basis: 100%; }
 .fz-port .fz-who b { font-weight: 500; }
 .cg-tbl.sw-checks th:nth-child(1) { width: 26%; }
@@ -399,12 +399,12 @@
 .cg-tbl.op-sw th:nth-child(1) { width: 28%; }
 .cg-tbl.op-sw th:nth-child(2) { width: auto; }
 .cg-tbl.op-sw td:nth-child(2) { overflow: visible; }
-.cg-tbl.op-sw td.op-warn { color: var(--warning); }
-.cg-tbl.op-sw td.op-bad { color: var(--critical); }
+.cg-tbl.op-sw td.op-warn { color: var(--ink); }
+.cg-tbl.op-sw td.op-bad { color: var(--ink); }
 /* Flows: the switches without SAN Analytics are listed under the table (the stat tile flags them). */
 .fl-without { margin-top: 4px; }
 /* ux-sweep e-fabric2 */
-.scp-warn { color: var(--warning); font-weight: 600; font-variant-numeric: tabular-nums; }
+.scp-warn { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .scp-nw { white-space: nowrap; }
 /* ux-sweep g-change */
 .fz-verdict .imp-caveat { margin-top: 6px; font-size: 12.5px; color: var(--muted); line-height: 1.45; }
@@ -441,8 +441,8 @@
   font-size: 12px; font-weight: 600; color: var(--ink); text-decoration: none; white-space: nowrap; transition: border-color .12s, background-color .12s; }
 .fz-swchip:hover { border-color: var(--ink); background: #fbf6ef; }
 .fz-swchip:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
-.fz-swchip em { font-style: normal; font-size: 11px; color: var(--warning); font-variant-numeric: tabular-nums; }
-.fz-swchip em.crit { color: var(--critical-ink, var(--critical)); }
+.fz-swchip em { font-style: normal; font-size: 11px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.fz-swchip em.crit { color: var(--ink); }
 .fz-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); flex: none; }
 .fz-dot.warn { background: #d08a1a; }
 .fz-dot.crit { background: var(--critical); }
@@ -458,8 +458,8 @@
 .sw-head h1 { font-size: 22px; }
 .sw-why { flex-basis: 100%; margin: 0; font-size: 13.5px; display: flex; flex-wrap: wrap; gap: 0 4px; align-items: baseline; }
 .sw-why .note { margin-right: 2px; }
-.sw-why a.crit { color: var(--critical-ink, var(--critical)); font-weight: 600; }
-.sw-why a.warn { color: var(--warning); font-weight: 600; }
+.sw-why a.crit { color: var(--ink); font-weight: 600; }
+.sw-why a.warn { color: var(--ink); font-weight: 600; }
 .sw-tnotes { border-top: 1px solid var(--line-2); }
 /* ISLs: members folded under their port-channel. */
 .fz-isl td { padding: 6px 10px; }
@@ -488,7 +488,7 @@
 .fz-cport { display: inline-flex; align-items: center; gap: 5px; text-decoration: none; }
 .fz-cport .mono { text-decoration: underline; text-decoration-color: #c9bfb0; }
 .fz-cport:hover .mono { text-decoration-color: currentColor; }
-.fz-cport.crit .mono { color: var(--critical-ink, var(--critical)); font-weight: 600; }
+.fz-cport.crit .mono { color: var(--ink); font-weight: 600; }
 .fz-cport .tag { font-size: 11px; padding: 0 6px; }
 .fz-cfe { white-space: nowrap; font-size: 13px; }
 /* Above the fold at 1280x720: tighter gaps on the fabric pages. */
@@ -501,7 +501,7 @@
 .fz-symrows li { display: flex; justify-content: space-between; gap: 10px; }
 .fz-symrows li span { color: var(--muted); }
 .fz-symrows b { font-weight: 600; font-variant-numeric: tabular-nums; }
-.fz-symrows b.warn { color: var(--warning); }
+.fz-symrows b.warn { color: var(--ink); }
 /* A port that looks fine now but syslog flagged (port-monitor trip, link failure, credit loss): red ring. */
 .fz .pc.log { background: #fff; box-shadow: inset 0 0 0 2px var(--critical); border-color: var(--critical); }
 /* Top ports (TopPortsPage) and the port card's traffic chart (components/PortTraffic) */
@@ -511,8 +511,8 @@
 .tp-tbl th:nth-child(4) { width: 64px; }
 .tp-tbl .r { text-align: right; font-variant-numeric: tabular-nums; }
 .tp-tbl td .note { font-size: 12px; margin: 0; }
-.tp-tbl td.crit { color: var(--critical); font-weight: 600; }
-.tp-tbl td.warn { color: var(--warning); font-weight: 600; }
+.tp-tbl td.crit { color: var(--ink); font-weight: 600; }
+.tp-tbl td.warn { color: var(--ink); font-weight: 600; }
 .tp-tbl .tp-to { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tp .stale { opacity: .55; transition: opacity .18s; }
 .pt-card { border-top: 1px solid #efe5d9; }
@@ -526,11 +526,14 @@
 
 /* Fabric card: what "N to look at" is made of, each a link (night acceptance pass). */
 .fz-why { font-size: 12.5px; line-height: 1.5; margin: 2px 0 6px; }
-.fz-why a.crit { color: var(--critical-ink); }
-.fz-why a.warn { color: var(--warning); }
-.fz-card .more.crit { color: var(--critical-ink); }
-.fz-head h1 small a.crit { color: var(--critical-ink); }
-.fz-head h1 small a.warn { color: var(--warning); }
+.fz-why a.crit { color: var(--ink); }
+.fz-why a.warn { color: var(--ink); }
+/* Calm: the per-fabric problem list reads as a sentence, not a row of bold links. */
+.fz-why a { font-weight: 400; text-decoration-color: #cdbfae; text-underline-offset: 3px; }
+.fz-why a:hover { text-decoration-color: currentColor; }
+.fz-card .more.crit { color: var(--ink); }
+.fz-head h1 small a.crit { color: var(--ink); }
+.fz-head h1 small a.warn { color: var(--ink); }
 /* Impact: one "Not counted" line that opens the full notes. */
 details.imp-caveat > summary { cursor: pointer; list-style: none; }
 details.imp-caveat > summary::-webkit-details-marker { display: none; }
@@ -569,8 +572,8 @@ details.imp-caveat p { margin: 4px 0 0; }
 /* Optics: Getting worse (forecast) */
 .cg-tbl.op-fc th:nth-child(1) { width: 20%; }
 .cg-tbl.op-fc th:nth-child(2) { width: 20%; }
-.cg-tbl.op-fc td.op-warn { color: var(--warning); font-weight: 600; }
-.cg-tbl.op-fc td.op-bad { color: var(--critical); font-weight: 600; }
+.cg-tbl.op-fc td.op-warn { color: var(--ink); font-weight: 600; }
+.cg-tbl.op-fc td.op-bad { color: var(--ink); font-weight: 600; }
 .cg-tbl.op-fc tr.op-has-why td { border-bottom: 0; padding-bottom: 2px; }
 .cg-tbl.op-fc tr.op-why td { padding-top: 0; font-size: 12.5px; color: var(--muted); white-space: normal; overflow: visible; }
 .op-fc-none { padding: 4px 0 8px; }
@@ -581,16 +584,16 @@ details.imp-caveat p { margin: 4px 0 0; }
 .sd-tile { display: flex; flex-direction: column; align-items: flex-start; min-width: 118px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card, transparent); cursor: pointer; font: inherit; text-align: left; }
 .sd-tile b { font-size: 20px; font-variant-numeric: tabular-nums; }
 .sd-tile span { font-size: 12px; color: var(--muted); }
-.sd-tile.crit b { color: var(--critical-ink); }
-.sd-tile.warn b { color: var(--warning); }
+.sd-tile.crit b { color: var(--ink); }
+.sd-tile.warn b { color: var(--ink); }
 .sd-tile.ok b { color: var(--ok); }
 .sd-tile.on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
 .sd-fab { display: flex; flex-direction: column; gap: 2px; justify-content: center; padding: 6px 12px; font-size: 13px; border-left: 1px solid var(--line); }
-.sd-fab .warn { color: var(--warning); }
+.sd-fab .warn { color: var(--ink); }
 .sd-yn { font-size: 12px; font-weight: 600; }
 .sd-yn.sd-yes { color: var(--ok); }
-.sd-yn.sd-no { color: var(--critical-ink); }
-.sd-yn.sd-bug { color: var(--warning); }
+.sd-yn.sd-no { color: var(--ink); }
+.sd-yn.sd-bug { color: var(--ink); }
 .sd-yn.sd-unknown, .sd-yn.sd-na { color: var(--muted); }
 .sd-tag { margin-left: 6px; }
 .sd-fix details summary { cursor: pointer; font-size: 12px; }

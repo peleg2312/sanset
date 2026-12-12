@@ -7,7 +7,7 @@
 .ad-row:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
 .ad-m { font: 600 11.5px var(--mono); letter-spacing: .02em; color: var(--muted); }
 .ad-m.ad-post, .ad-m.ad-put { color: var(--fabric-a); }
-.ad-m.ad-delete { color: var(--critical-ink); }
+.ad-m.ad-delete { color: var(--ink); }
 .ad-p { font: 13px var(--mono); overflow-wrap: anywhere; color: var(--ink); }
 .ad-s { color: var(--ink-2); font-size: 13.5px; }
 .ad-detail { padding: 0 16px 12px 92px; }

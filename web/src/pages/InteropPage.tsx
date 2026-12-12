@@ -52,7 +52,7 @@ const VERDICT: Record<string, [string, string]> = {
   bad: ["known bad", "crit"], off_list: ["off-list", "warn"], unknown: ["unknown", "info"], listed: ["listed", "ok"], not_checked: ["not checked", "info"],
 };
 const SOURCE: Record<string, string> = { broadcom: "Broadcom", cisco: "Cisco UCS HCL", dell: "Dell E-Lab", netapp: "NetApp IMT", other: "other" };
-const PAGE = 50;
+const PAGE = 20; // one screen of hosts at a time (calm pass, Dec 12)
 
 function Verdict({ v }: { v: string }) {
   const [t, cls] = VERDICT[v] ?? [v, "info"];

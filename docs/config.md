@@ -376,7 +376,7 @@ One entry per system read. Common keys first, then the per-type blocks.
 | `sources[].vcenter.concurrency` | 2 | QueryPerf calls at once. |
 | `sources[].vcenter.max_entities` | 250 | VMs or hosts per QueryPerf call. |
 | `sources[].vcenter.max_query_metrics` | 4000 | Metric ids per real-time QueryPerf call. vCenter's vpxd.stats.maxQueryMetrics limits historical queries only; if vCenter refuses a batch for its size anyway, SANset drops to that limit (256 when unreadable, 1,024 when unlimited) and then halves. |
-| `sources[].vcenter.per_disk` | false | Per-virtual-disk series for VMs with more than one disk (the VM page's live view shows disks without them). |
+| `sources[].vcenter.per_disk` | false | Per-virtual-disk series for VMs with more than one disk (the VM page's chart shows the VM's 20 s numbers without them). |
 | `sources[].vcenter.export_every` | 15m | Shortest time between two writes of a changed inventory file. |
 | `sources[].vcenter.full_every` | 24h | Full inventory re-read (changes are read every cycle). |
 | `sources[].vcenter.events` | true | Read VM reconfigure and vMotion events (one `QueryEvents` per cycle, docs/vcenter.md "Events"); `false` turns it off for this vCenter. |

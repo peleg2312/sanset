@@ -127,8 +127,11 @@ function resHref(r: Resource): string {
 
 // Noisy neighbours: shared array resources under stress, the storage groups
 // or volumes that grew into them, and the ones slowed down.
+const CARDS = 3;
+
 export function NeighboursPage() {
   const [sp, setSp] = useSearchParams();
+  const [allCards, setAllCards] = useState(false);
   const type = sp.get("type") ?? "";
   const setType = (t: string) => set({ type: t });
   const set = (kv: Record<string, string>) => {
@@ -200,8 +203,10 @@ export function NeighboursPage() {
           <p className="note">Looked at {lookedAt}.</p>
         </section>
       )}
-      {rs.length > 1 && <Summary rs={rs} />}
-      {rs.map((r) => <ResourceCard key={`${r.Kind}/${r.System}/${r.ID}`} r={r} />)}
+      {rs.length > 1 && <Summary rs={rs} onJump={() => setAllCards(true)} />}
+      {/* Calm (Dec 12): the summary lists every busy resource; the detail cards of the worst three show, the rest on request. */}
+      {(allCards ? rs : rs.slice(0, CARDS)).map((r) => <ResourceCard key={`${r.Kind}/${r.System}/${r.ID}`} r={r} />)}
+      {!allCards && rs.length > CARDS && <p className="note"><button type="button" className="btn sm" onClick={() => setAllCards(true)}>Show the other {rs.length - CARDS} cards</button></p>}
     </>
   );
 }
@@ -281,8 +286,8 @@ function ResourceCard({ r }: { r: Resource }) {
 }
 
 /** One line per busy resource, so the whole list fits on the first screen; a click jumps to its card. */
-function Summary({ rs }: { rs: Resource[] }) {
-  const jump = (r: Resource) => document.getElementById(cardId(r))?.scrollIntoView({ behavior: smooth(), block: "start" });
+function Summary({ rs, onJump }: { rs: Resource[]; onJump: () => void }) {
+  const jump = (r: Resource) => { onJump(); setTimeout(() => document.getElementById(cardId(r))?.scrollIntoView({ behavior: smooth(), block: "start" }), 0); };
   return (
     <section className="pn nb-sum" aria-label="Busy resources">
       <table className="fixed">

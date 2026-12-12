@@ -10,8 +10,8 @@
 .hm-band h1 { display: flex; align-items: center; gap: 9px; margin: 0; font: 600 20px/1.25 Sora, sans-serif; }
 .hm-band h1 a { color: inherit; text-decoration: none; }
 .hm-band h1 a:hover { text-decoration: underline; text-underline-offset: 4px; }
-.hm-band.crit h1 { color: var(--critical-ink); }
-.hm-fresh .warn { color: var(--warning); font-weight: 600; }
+.hm-band.crit h1 { color: var(--ink); }
+.hm-fresh .warn { color: var(--ink); font-weight: 600; }
 /* Shortcuts to the common questions: one quiet line at the foot of Home. */
 .hm-tasks { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; padding: 2px 4px 8px; font-size: 13px; }
 .hm-tasks a { color: var(--ink-2); text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
@@ -23,10 +23,10 @@
 .hm-ro li + li { border-top: 1px solid var(--line-2); }
 .hm-ro .sv { align-self: center; }
 .hm-ro .sv svg { display: block; }
-.hm-ro-q { color: var(--critical-ink); }
+.hm-ro-q { color: var(--ink); }
 .hm-ro a { text-decoration: none; }
 .hm-ro a:hover { text-decoration: underline; text-underline-offset: 3px; }
-.hm-ro-why { margin-left: auto; color: var(--critical); font-weight: 600; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.hm-ro-why { margin-left: auto; color: var(--ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 /* A layer word with a meaning in the card's tooltip. */
 .hm-term { text-decoration: underline dotted var(--line); text-underline-offset: 3px; }
 /* Status dot: green, amber, red; grey while loading. */
@@ -62,8 +62,8 @@
 .hm-figs .skel { height: 12px; margin: 3px 0; }
 .hm-fig { font-size: 13px; line-height: 19px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hm-fig b { font: 600 14.5px/19px Sora, sans-serif; color: var(--ink); font-variant-numeric: tabular-nums; }
-.hm-fig.is-crit b { color: var(--critical); }
-.hm-fig.is-warn b { color: var(--warning); }
+.hm-fig.is-crit b { color: var(--ink); }
+.hm-fig.is-warn b { color: var(--ink); }
 .hm-layer-s { margin-top: auto; padding-top: 4px; border-top: 1px solid var(--line-2); font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 
 /* Five cards on a 1180-1365 px screen: tighter, so titles and labels stay whole. */
@@ -115,7 +115,7 @@
 .hm-inc-l:hover { text-decoration: underline; }
 .hm-first { border-color: var(--line); box-shadow: 0 1px 2px #1e1b2e0f, 0 4px 14px -6px #1e1b2e1f; }
 .hm-first .ph h2 { font-size: 17px; }
-.hm-first .count.crit { display: inline-block; margin-left: 8px; padding: 0 7px; border-radius: 999px; background: #fbe9e3; color: var(--critical-ink); font: 600 12.5px/20px Inter, sans-serif; vertical-align: 2px; }
+.hm-first .count.crit { display: inline-block; margin-left: 8px; padding: 0 7px; border-radius: 999px; background: #fbe9e3; color: var(--ink); font: 600 12.5px/20px Inter, sans-serif; vertical-align: 2px; }
 .hm-pn { display: flex; flex-direction: column; }
 .hm-pn > .empty, .hm-pn > .skel-page, .hm-pn > .skel-rows { flex: 1; }
 /* Skeletons about the height of what replaces them, so the page does not jump when metrics arrive. */
@@ -140,7 +140,7 @@
 .hm-pt a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .hm-r { white-space: nowrap; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 b.hm-r { color: var(--ink); }
-.hm-r.crit { color: var(--critical); }
+.hm-r.crit { color: var(--ink); }
 /* A problem is one line: title and detail truncate; badges, Which?, Triage and the VM count sit at the right edge
    (the count in a fixed column so the numbers line up); what Which? or Triage opens drops in under the row. */
 .hm-rows li.hm-prob { row-gap: 0; }
@@ -176,8 +176,8 @@ b.hm-r { color: var(--ink); }
 .hm-arr-t b { font: 600 13px/1.3 Sora, sans-serif; font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Second line: what is wrong in words ("FE 98% busy", "×12 normal", "3 slow groups"), IOPS at the right. */
 .hm-arr-s { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.hm-arr-s em { font-style: normal; font-weight: 700; color: var(--warning); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.hm-arr.crit .hm-arr-s em { color: var(--critical); }
+.hm-arr-s em { font-style: normal; font-weight: 700; color: var(--ink); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.hm-arr.crit .hm-arr-s em { color: var(--ink); }
 .hm-arr-io { flex: none; }
 .hm-arr-bar { display: block; height: 3px; border-radius: 2px; background: var(--line-2); overflow: hidden; }
 .hm-arr-bar > i { display: block; height: 100%; border-radius: 2px; background: #8f86a0; }
@@ -275,12 +275,12 @@ h1 > small { font: 500 15px Inter, sans-serif; color: var(--muted); margin-left:
 .nf-links { display: flex; flex-wrap: wrap; gap: 6px; }
 .nf-links .btn { background: transparent; }
 .nf-links .btn:hover { background: #fff; }
-.src-stale { color: var(--warning); }
+.src-stale { color: var(--ink); }
 .src-err { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
 
 /* Since yesterday: the morning brief (components/MorningBrief.tsx), in the status band. */
 .br-head { color: var(--ink-2); font-size: 14px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.br-head.crit { color: var(--critical); font-weight: 600; }
+.br-head.crit { color: var(--ink); font-weight: 500; }
 .br-body { padding: 12px 16px 14px; display: flex; flex-direction: column; gap: 12px; }
 .br-todo { background: #fbf7f2; border-radius: 10px; padding: 10px 14px; box-shadow: inset 3px 0 0 var(--critical); }
 .br-todo h3, .br-part h3 { margin: 0 0 6px; font: 600 13px/1.3 Sora, sans-serif; color: var(--ink); }
@@ -297,7 +297,7 @@ h1 > small { font: 500 15px Inter, sans-serif; color: var(--muted); margin-left:
 .br-part.two .br-t { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
 .br-w { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .br-st { font: 600 11px/18px Inter, sans-serif; padding: 0 6px; border-radius: 999px; text-transform: uppercase; letter-spacing: .03em; }
-.br-st.open { background: #fbe9e3; color: var(--critical-ink); }
+.br-st.open { background: #fbe9e3; color: var(--ink); }
 .br-st.fixed { background: #eef3ea; color: #3d6b2f; }
 .br-r.crit .br-t { color: var(--ink); }
 .br-calm { margin: 0; color: var(--muted); font-size: 13.5px; }
@@ -327,7 +327,7 @@ h1 > small { font: 500 15px Inter, sans-serif; color: var(--muted); margin-left:
 @media (max-width: 600px) { .hm-ph-short { flex-wrap: wrap; row-gap: 2px; } .hm-ph-links { margin-left: 0; flex-wrap: wrap; } }
 .hm-rows.hm-dense.hm-short li { padding: 3px 0; }
 /* Sources: the reason a source fails, and its raw error text folded under it. */
-.src-why { color: var(--critical); }
+.src-why { color: var(--ink); }
 .src-detail { font-size: 12px; margin-top: 2px; }
 .src-detail summary { cursor: pointer; color: var(--muted); }
 .src-detail code { display: block; white-space: pre-wrap; word-break: break-word; max-width: 520px; font-size: 11.5px; padding: 4px 6px; background: rgba(30, 27, 46, 0.05); border-radius: 4px; }

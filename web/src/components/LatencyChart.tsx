@@ -57,6 +57,11 @@ export const vmCpuLines: ChartLine[] = [
   ["sanset_vm_cpu_usage_pct", `CPU used, ${AVG}`, "#4b3a9c", 1.5, undefined],
   ["sanset_vm_cpu_ready_pct", `CPU ready (waiting for a physical CPU), ${AVG}`, "#cf3f1c", 1.5, undefined],
 ];
+// The CPU view's worst 5 min per step (a longer range): the highest 5-min average of used and ready.
+export const vmCpuMax5Lines: ChartLine[] = [
+  ["sanset_vm_cpu_usage_pct_max5", `CPU used, ${MAX5}`, "rgba(75,58,156,.6)", 1, [1, 3]],
+  ["sanset_vm_cpu_ready_pct_max5", `CPU ready, ${MAX5}`, "rgba(207,63,28,.6)", 1, [1, 3]],
+];
 export const vmBands: ChartBand[] = [
   ["sanset_vm_write_latency_peak_ms", "sanset_vm_write_latency_ms", "rgba(207,63,28,.06)"],
   ["sanset_vm_read_latency_peak_ms", "sanset_vm_read_latency_ms", "rgba(75,58,156,.035)"],

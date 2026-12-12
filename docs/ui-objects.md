@@ -184,7 +184,7 @@ window it did not read.
 | What changed (`/api/vms/{vc}/{name}/rises?window=`) | 1h, 3h, 6h or 12h | yes, up to 12h; past that "last 12 hours (its longest; the chart shows 7 days)" |
 | Who is hurting it (`/api/contention?window=`) | 1h, 3h, 6h or 12h | yes, up to 12h, same wording |
 | Why is it slow / Is anything off on the path (diagnosis) | "now (last 15 min)" | no: a reading of now |
-| Live, 20 s | last 5 minutes from vCenter | no |
+| The chart's last hour at 20 s (vCenter-fed VMs) | ranges of 24 h or less | the last hour of it |
 
 Load: both checks read stored metrics only (VictoriaMetrics range queries at 5-minute steps, 144
 points per series at 12h); no source call, so the load rules in CLAUDE.md are untouched. The 6h answer

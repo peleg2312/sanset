@@ -43,7 +43,7 @@
 .rw-events th:nth-child(1) { width: 150px; }
 .rw-events th:nth-child(2) { width: 16%; }
 .rw-events th:nth-child(3) { width: 26%; }
-.rp-sec .ph h2 small.crit { color: var(--critical-ink); font-weight: 600; }
+.rp-sec .ph h2 small.crit { color: var(--ink); font-weight: 600; }
 .rw-abbr { text-decoration: underline dotted; cursor: help; }
 /* Alert drafts page (AlertsPage.tsx): example chips line up under the input, not centred. */
 .al-sugg { justify-content: flex-start; margin-top: 8px; }

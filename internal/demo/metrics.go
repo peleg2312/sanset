@@ -286,6 +286,11 @@ func (m *Metrics) queryRaw(q string, start, end float64, step time.Duration) []m
 	// Latency only, windows of 1 hour to under a day; checked every 30 minutes.
 	winMax := !peak && !normal && !burst && strings.Contains(q, "max_over_time(") && win >= 3600 && win < 86400 &&
 		(strings.Contains(name, "latency") || strings.Contains(name, "response_time"))
+	// The VM chart's CPU "worst 5 min" (api/arrayview.go vmMax5Series): the
+	// highest 5-minute average in each step of one VM's chart, not the value
+	// at the step's end.
+	cpuMax := !peak && !normal && !burst && !winMax && strings.Contains(q, "max_over_time(") && win > 300 && win < 86400 &&
+		strings.HasPrefix(name, "sanset_vm_cpu_") && vmNames(q) != nil
 	for n, g := range m.series(name, q) {
 		if n%256 == 255 {
 			jsyield.Maybe() // the browser demo's one thread
@@ -305,7 +310,7 @@ func (m *Metrics) queryRaw(q string, start, end float64, step time.Duration) []m
 			return v
 		}
 		for t := start; t <= end+0.5; t += step.Seconds() {
-			if ariaGone && !normal && t-math.Max(win, 300) >= float64(m.AriaDown.Unix()) {
+			if ariaGone && !normal && m.directOf(g.labels["vc"]) == "" && t-math.Max(win, 300) >= float64(m.AriaDown.Unix()) {
 				continue // nothing in the window since Aria went down
 			}
 			if gone && !normal && t-math.Max(win, 300) >= float64(cut.Unix()) {
@@ -322,6 +327,10 @@ func (m *Metrics) queryRaw(q string, start, end float64, step time.Duration) []m
 				v = val(-1)
 			case burst:
 				v *= 1.15 + 3*(wobble(g.labels["lun"]+g.labels["volume"]+name+"b", t)-0.83)
+			case cpuMax:
+				for x := t - 300; x > t-win; x -= 300 {
+					v = math.Max(v, val(x-shift))
+				}
 			case winMax:
 				v = math.NaN()
 				for x := t - 1; x > t-win; x -= 1800 {
@@ -522,7 +531,7 @@ func (m *Metrics) series(name, q string) []gen {
 			v := v
 			f := m.pmaxDeepVM(name, v, f) // a read-miss VM: writes normal, reads slow (cases_pmax_deep.go)
 			f = m.migVM(name, v, f)       // slower since its move (migration.go)
-			out = append(out, gen{labels: map[string]string{"vm": v.Name, "vc": v.VC, "instance": m.AriaOf(v.VC)}, f: func(t float64) float64 { return f(v, t) }})
+			out = append(out, gen{labels: map[string]string{"vm": v.Name, "vc": v.VC, "instance": m.sourceOf(v.VC)}, f: func(t float64) float64 { return f(v, t) }})
 		}
 		return out
 	}
@@ -1130,6 +1139,7 @@ func (m *Metrics) pull(s Source, name string, t float64) float64 {
 		"powerflex":  {6, 1900, 2, 60},
 		"openshift":  {3, 3100, 4, 900},
 		"harvest":    {9, 2200, 0, 240},
+		"vcenter":    {8, 2900, 14, 25}, // docs/vcenter.md: 13-14 calls per vCenter per 5 min
 	}[s.Type]
 	switch name {
 	case "sanset_source_last_success_timestamp":
@@ -1671,7 +1681,7 @@ func (m *Metrics) mapAria() {
 	var vcs []string
 	seen := map[string]bool{}
 	for _, v := range m.E.VMs {
-		if !seen[v.VC] {
+		if !seen[v.VC] && m.directOf(v.VC) == "" { // a vCenter read directly is not in Aria (vcdirect.go)
 			seen[v.VC] = true
 			vcs = append(vcs, v.VC)
 		}
