@@ -93,6 +93,7 @@ type volRec struct {
 		Size             *float64 `json:"size"`
 		Used             *float64 `json:"used"`
 		Available        *float64 `json:"available"`
+		AfsTotal         *float64 `json:"afs_total"` // size less the snapshot reserve: Harvest's volume_size_total
 		OverwriteReserve *float64 `json:"overwrite_reserve"`
 		Snapshot         struct {
 			ReservePercent *float64 `json:"reserve_percent"`
@@ -344,7 +345,7 @@ func (c *Client) ReadInventory(ctx context.Context, now time.Time) (*Inventory, 
 		note("disks", e)
 	}
 	inv.Volumes, _, _, e = list[volRec](ctx, c, pathVolumes, []string{"name", "uuid", "svm.name"},
-		[]string{"aggregates.name", "type", "style", "state", "is_svm_root", "space.size", "space.used", "space.available",
+		[]string{"aggregates.name", "type", "style", "state", "is_svm_root", "space.size", "space.used", "space.available", "space.afs_total",
 			"space.overwrite_reserve", "space.snapshot.reserve_percent", "space.snapshot.used", "space.snapshot.autodelete_enabled",
 			"autosize.mode", "autosize.maximum", "snapshot_count", "snapshot_policy.name", "anti_ransomware.state", "guarantee.type"}, nil)
 	if e != nil {

@@ -248,9 +248,19 @@ func (f *ontapFake) collection(p string, q url.Values, now time.Time) ([]any, bo
 	stats := strings.Contains(q.Get("fields"), "statistics")
 	switch p {
 	case "/api/cluster/nodes":
+		nls := map[string]map[string]string{}
+		for _, x := range f.find("node_labels") {
+			nls[x.l["node"]] = x.l
+		}
 		for _, n := range f.nodes() {
 			rec := map[string]any{"name": n, "uuid": simUUID("node/" + n), "model": "AFF-A800", "serial_number": "sim" + n, "state": "up",
 				"version": map[string]any{"full": "NetApp Release 9.14.1: sim"}}
+			if l := nls[n]; l != nil { // harvest_health.go: model, serial and the HA partner
+				rec["model"], rec["serial_number"] = l["model"], l["serial"]
+				if l["ha_partner"] != "" {
+					rec["ha"] = map[string]any{"partners": []any{nm(l["ha_partner"])}}
+				}
+			}
 			if stats {
 				c := f.counters("system:node", now)[n]
 				rec["statistics"] = map[string]any{"timestamp": now.UTC().Format(time.RFC3339), "status": "ok",
@@ -276,13 +286,30 @@ func (f *ontapFake) collection(p string, q url.Values, now time.Time) ([]any, bo
 			ow, _ := f.sizeOf("volume_overwrite_reserve_total", l, k...)
 			mx, _ := f.sizeOf("volume_autosize_maximum_size", l, k...)
 			sc, _ := f.sizeOf("volume_snapshot_count", l, k...)
+			used, uok := f.sizeOf("volume_size_used", l, k...)
+			afs, aok := f.sizeOf("volume_size_total", l, k...)
 			rec := map[string]any{"name": l["volume"], "uuid": simUUID("vol/" + f.cl + l["svm"] + l["volume"]), "svm": nm(l["svm"]), "aggregates": []any{nm(l["aggr"])},
 				"type": l["type"], "style": l["style"], "state": "online", "is_svm_root": false,
 				"space":    map[string]any{"size": size, "overwrite_reserve": ow, "snapshot": map[string]any{"reserve_percent": rp, "used": su, "autodelete_enabled": l["snapshot_autodelete"] == "true"}},
 				"autosize": map[string]any{"mode": l["autosize_mode"], "maximum": mx}, "snapshot_count": sc, "snapshot_policy": nm(l["snapshot_policy"]),
 				"anti_ransomware": map[string]any{"state": l["antiRansomwareState"]}}
+			if sp := rec["space"].(map[string]any); uok && aok {
+				sp["used"], sp["afs_total"] = used, afs
+			}
 			if stats {
 				rec["statistics"] = statsOf(vc[l["svm"]+"/"+l["volume"]], now, "total_read_ops", "total_write_ops", "total_ops", "read_latency", "write_latency", "average_latency", "bytes_read", "bytes_written")
+			}
+			recs = append(recs, rec)
+		}
+	case "/api/storage/disks": // harvest_health.go's disk_labels
+		for _, d := range f.find("disk_labels") {
+			l := d.l
+			bay, _ := strconv.Atoi(l["shelf_bay"])
+			rec := map[string]any{"name": l["disk"], "state": cmpOrS(l["state"], map[bool]string{true: "broken", false: "present"}[l["container_type"] == "broken"]),
+				"container_type": l["container_type"], "type": strings.ToLower(l["type"]), "node": nm(l["node"]), "home_node": nm(l["owner_node"]),
+				"bay": bay, "shelf": map[string]any{"uid": l["shelf"]}}
+			if l["aggr"] != "" {
+				rec["aggregates"] = []any{nm(l["aggr"])}
 			}
 			recs = append(recs, rec)
 		}

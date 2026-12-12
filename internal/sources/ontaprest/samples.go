@@ -91,6 +91,7 @@ func inventorySamples(inv *Inventory, dc, instance, prefer string, at time.Time)
 		}
 		num("volume_size", v.Space.Size)
 		num("volume_size_used", v.Space.Used)
+		num("volume_size_total", v.Space.AfsTotal)
 		num("volume_size_available", v.Space.Available)
 		num("volume_snapshot_reserve_percent", v.Space.Snapshot.ReservePercent)
 		num("volume_snapshots_size_used", v.Space.Snapshot.Used)
