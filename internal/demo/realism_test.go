@@ -15,6 +15,9 @@ func TestNPVLoginsOnPortChannel(t *testing.T) {
 		at := map[string][2]string{} // wwpn -> switch, port
 		for _, inv := range e.Inputs.Fabric {
 			for _, l := range inv.Logins {
+				if l.WWPN == DupFLOGI[0] && inv.Switch+" "+l.Port == DupFLOGI[2] {
+					continue // the planted duplicate login on another domain's port-channel (pcdup.go)
+				}
 				at[l.WWPN] = [2]string{inv.Switch, l.Port}
 			}
 		}

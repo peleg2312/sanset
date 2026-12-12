@@ -43,8 +43,11 @@ func (m *Metrics) dellObjSeries(name string) ([]gen, bool) {
 		for _, g := range m.E.Groups {
 			if g.IOLimit <= 0 {
 				// A quiet guard rail on one ordinary group in nine (the QoS page's "room" rows).
+				// Set from the group's usual I/O with its VMs' (the storage group
+				// IOPS series is both): on a group whose VMs do most of its I/O a
+				// limit from g.IOPS alone read as a group far over its limit.
 				if g.Hot == 0 && g.Pattern == "" && g.IOPS > 0 && h32(g.Array+g.Name+"lim")%9 == 4 {
-					v := math.Max(1000, math.Ceil(g.IOPS*2.5/1000)*1000)
+					v := math.Max(1000, math.Ceil(m.groupUsualIOPS(g)*2.5/1000)*1000)
 					out = append(out, gen{labels: map[string]string{"array": g.Array, "sg": g.Name, "instance": "unis01"}, f: func(float64) float64 { return v }})
 				}
 				continue

@@ -89,18 +89,19 @@ var warmPhases = [][]string{
 		"/api/checks",
 		"/api/changes?since=7d&offset=0&limit=50",
 		// Measured by the speed check over every route (speed_test.go): first answers of 1-4 s at full scale.
-		"/api/rollouts",     // every page's rollout banner (RolloutAlert): versions, changes and fault events
-		"/api/fingerprints", // Workload changes: the collector's report (one fetch serves every filter and page)
-		// QoS: the limits in place (counts and roll-ups; one read per snapshot) and the tier plan's 30 days
-		// of VM peaks (13 s first answer on the demo estate; one read per day serves every snapshot).
+		"/api/rollouts",        // every page's rollout banner (RolloutAlert): versions, changes and fault events
+		"/api/fingerprints",    // Workload changes: the collector's report (one fetch serves every filter and page)
 		"/api/nvme/subsystems", // NVMe: ~200 ms each at full scale, one per snapshot
 		"/api/nvme/hosts?limit=50",
 		"/api/powermax/slo/compliance?days=30",                 // Arrays: service level compliance, 1.2 s first answer, hourly
 		"/api/facets?vc=&array=&cluster=",                      // VM and LUN lists: filter options, ~0.9 s first answer per snapshot
 		"/api/fabric/map",                                      // Fabric: the map, ~0.5-1 s first answer
 		"/api/fabric/top?by=load&kind=all&window=24h&limit=50", // Top ports: ~0.5 s first answer
-		"/api/qos?limit=1",
-		"/api/qos/plan/points?tiers=4&headroom=1.5&days=30&tzo=0",
+		// QoS: the limits in place, and the tier plan (30 days of daily numbers for
+		// every VM, ~10 s first load, kept until the next day). The settings people
+		// used lately (their time zone, their tiers) are warmed after the phases.
+		"/api/qos?limit=2000",
+		"/api/qos/plan/points?days=30&headroom=1.5&tiers=4",
 	},
 	{"/api/estate"}, // reads the slow VMs, congestion, optics, replication
 	{ // read the estate and the phase-one answers
@@ -245,6 +246,12 @@ func (s *Server) warmOnce(ctx context.Context) {
 			return
 		}
 	}
+	for _, p := range s.qosRecent.list() { // the QoS plan settings asked for lately
+		if ctx.Err() != nil {
+			return
+		}
+		s.warmPath(ctx, h, p)
+	}
 	s.warmIndexes(ctx)
 	s.warmTopVMs(ctx, h)
 	s.warmed.Store(true)
@@ -256,7 +263,7 @@ func (s *Server) warmOnce(ctx context.Context) {
 func (s *Server) warmPath(ctx context.Context, h http.Handler, p string) time.Duration {
 	t0 := time.Now()
 	mark := refreshes.mark()
-	r := httptest.NewRequestWithContext(ctx, http.MethodGet, p, nil)
+	r := httptest.NewRequestWithContext(context.WithValue(ctx, warmKey{}, true), http.MethodGet, p, nil)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	if w.Code >= 500 && w.Code != http.StatusServiceUnavailable {

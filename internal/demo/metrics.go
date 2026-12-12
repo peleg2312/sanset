@@ -316,6 +316,10 @@ func (m *Metrics) queryRaw(q string, start, end float64, step time.Duration) []m
 	// at the step's end.
 	cpuMax := !peak && !normal && !burst && !winMax && strings.Contains(q, "max_over_time(") && win > 300 && win < 86400 &&
 		strings.HasPrefix(name, "sanset_vm_cpu_") && vmNames(q) != nil
+	nPts := 1
+	if step > 0 {
+		nPts = int((end-start)/step.Seconds()) + 1
+	}
 	for n, g := range m.series(name, q) {
 		if n%256 == 255 {
 			jsyield.Maybe() // the browser demo's one thread
@@ -324,7 +328,7 @@ func (m *Metrics) queryRaw(q string, start, end float64, step time.Duration) []m
 			continue
 		}
 		cut, gone := m.downAt(name, g.labels)
-		res := metrics.Series{Labels: g.labels}
+		res := metrics.Series{Labels: g.labels, Points: make([][2]float64, 0, min(nPts, 4096))}
 		val := func(t float64) float64 {
 			v := g.f(t)
 			v *= m.decayFactor(name, g.labels, t)     // slow decay: the past was better (decay.go)
@@ -1002,7 +1006,7 @@ func (m *Metrics) series(name, q string) []gen {
 				if sa, _ := m.surgeGroup(); s.Array == sa {
 					used -= surgeBytes * (1 - m.surge(t)) // the capacity surge (anomaly.go)
 				}
-				return used
+				return used + capWave(s.Array+s.Name, t, s.Total) // the day's saw tooth (capshape.go)
 			}})
 		}
 	case "ems_events":
@@ -1044,7 +1048,7 @@ func (m *Metrics) series(name, q string) []gen {
 				if name == "aggr_space_total" {
 					return total
 				}
-				return u - perDay*(now-t)/86400
+				return u - perDay*(now-t)/86400 + capWave(k.cluster+k.aggr, t, total) // the day's saw tooth (capshape.go)
 			}})
 		}
 	case "sanset_mds_flow_read_time_us_total", "sanset_mds_flow_write_time_us_total", "sanset_mds_flow_read_ios_total",
@@ -1336,7 +1340,8 @@ func (m *Metrics) platformSeries(name, q string) []gen {
 				case "sanset_powerflex_pool_capacity_bytes":
 					return PFPoolUsableBytes(p.System, p.Name)
 				case "sanset_powerflex_pool_used_bytes":
-					return (0.4 + 0.4*frac(p.Name+p.System+"u")) * PFPoolUsableBytes(p.System, p.Name)
+					usable := PFPoolUsableBytes(p.System, p.Name) // growing, with the day's saw tooth (capshape.go)
+					return (0.4+0.4*frac(p.Name+p.System+"u"))*usable - pfGrowPerDay(p.System, p.Name, usable)*math.Max(0, m.now()-t)/86400*float64(btoi(t >= 0)) + capWave(p.System+p.Name, t, usable)
 				case "sanset_powerflex_pool_write_iops", "sanset_powerflex_pool_read_iops":
 					// The pool's user I/O is its volumes' (primaryRead/WriteBwc):
 					// the pool, system and array totals then agree.

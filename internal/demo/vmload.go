@@ -109,6 +109,18 @@ func (m *Metrics) groupVMIOPS(g GroupInfo, t float64) float64 {
 	return sumShares(m, m.groupVMs[g.Array+"/"+g.Name], t) * groupRise(m, g, t)
 }
 
+// groupUsualIOPS is a group's usual IOPS, its own and its VMs' (no wobble,
+// week shape or rise): fixed, so a limit set from it reads the same on every
+// call.
+func (m *Metrics) groupUsualIOPS(g GroupInfo) float64 {
+	m.vmLoad()
+	sum := g.IOPS
+	for _, s := range m.groupVMs[g.Array+"/"+g.Name] {
+		sum += s.w * s.v.IOPS * max(1, s.v.IOPSx)
+	}
+	return sum
+}
+
 // The FC path's numbers follow the same VMs: an HBA carries its host's VMs'
 // I/O split over its HBAs (Aria's per-HBA IOPS and KB/s), and a SAN
 // Analytics flow its HBA's split over the HBA's flows. The demo's PowerFlex
