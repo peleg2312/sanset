@@ -1072,13 +1072,23 @@ details.ar-nodes[open] > summary { margin-bottom: 10px; }
 .tp-table tr.crit td:first-child { box-shadow: inset 3px 0 0 var(--critical); }
 .tp-table tr.warn td:first-child { box-shadow: inset 3px 0 0 #c98a1a; }
 
-/* No underlines at rest (Gilad, Dec 12: "fix the weird underline in every place"). A link shows its underline only
-   under the mouse or keyboard focus. Links inside sentences take the link colour so they still read as links;
-   names and counts in tables, cards and chips stay ink (their row or chip already says "click me"). */
-a, .linkish, button.link, .link, .more, a.arl, .tp-mds { text-decoration: none !important; }
-main a:not(.btn):not(.tag):not([role="tab"]):hover, main a:not(.btn):not(.tag):not([role="tab"]):focus-visible,
-main .linkish:hover, main .linkish:focus-visible, main button.link:hover, main button.link:focus-visible,
-main .more:hover, main .more:focus-visible { text-decoration: underline !important; text-underline-offset: 3px; text-decoration-thickness: 1px; }
-.term, .hm-term { text-decoration: none !important; cursor: help; }
-.term:hover, .hm-term:hover { text-decoration: underline dotted #9a92a6 !important; text-underline-offset: 3px; }
-main p a:not(.btn), main dd a:not(.btn), main .br-todo a, main .note a:not(.btn), main .linkish, main button.link, main .ans-tech a { color: var(--fabric-a); }
+/* Links (Gilad, Dec 12): no underline at rest ("weird underline"), and no purple links or underline on hover either.
+   Every link is ink. Links inside sentences are a bit bolder so they still read as links. Under the mouse a link
+   shifts to the sunset orange-ink; keyboard focus gets a ring. One rule set for the whole app. */
+a, .linkish, button.link, .link, .more, a.arl, .tp-mds, td a, .crumbs a, .chg-tbl .chg-det a { text-decoration: none !important; }
+main p a:not(.btn), main dd a:not(.btn), main .br-todo a, main .note a:not(.btn), main .linkish, main button.link, main .ans-tech a { color: var(--ink); font-weight: 600; }
+main a:not(.btn):not(.tag):not([role="tab"]):not(.kpi):not(.tm):not(.chip):not(.vstat):hover,
+main .linkish:hover, main button.link:hover, main .more:hover, .vmmeta a:hover, .crumbs a:hover { color: var(--fabric-b-ink) !important; }
+main a:not(.btn):focus-visible, main .linkish:focus-visible, main button.link:focus-visible { outline: 2px solid var(--fabric-b); outline-offset: 2px; border-radius: 3px; }
+.vmmeta a { border-bottom: 0; }
+.term, .hm-term, .term:hover, .hm-term:hover { text-decoration: none !important; cursor: help; }
+/* Busy-port edge sat on top of the port name (Gilad, Dec 12): give the first column room so the bar is beside the name. */
+.tp-table th:first-child, .tp-table td:first-child { padding-left: 10px; }
+/* Catch-all: nothing in a page is underlined, at rest or on hover (older per-page rules still asked for it).
+   Only the crossed-out rows of paused sources keep their line. */
+main *, main *::after, .drop a { text-decoration-line: none !important; }
+main .set-src tr.off b, main .set-na tr.off td b { text-decoration-line: line-through !important; }
+.lane-a-t a, .tp-line button.link { color: var(--ink); }
+.tp-line button.link { font-weight: 600; }
+.tp-line button.link:hover { color: var(--fabric-b-ink); }
+details.imp-caveat > summary::after { color: var(--ink-2); }

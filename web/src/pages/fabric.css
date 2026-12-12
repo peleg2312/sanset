@@ -658,3 +658,8 @@ details.imp-caveat p { margin: 4px 0 0; }
 .fz-swrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .fz-swrow > small { font-size: 12px; color: var(--muted); }
 .fz-card .fz-facts-line { margin-top: auto; padding-top: 6px; border-top: 1px solid var(--line-2); }
+/* Heatmap footer: count left, hint muted, one "Show 5 more" on the right. */
+.hx-foot { display: flex; align-items: center; gap: 14px; padding: 10px 14px; border-top: 1px solid var(--line-2); font-size: 13px; }
+.hx-foot-n { color: var(--ink); white-space: nowrap; }
+.hx-foot-hint { color: var(--muted); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hx-foot .btn { flex: none; }
