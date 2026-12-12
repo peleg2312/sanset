@@ -23,6 +23,7 @@ import (
 // PFVolume is a PowerFlex volume a demo VM uses as an RDM.
 type PFVolume struct {
 	System, Pool, Name string
+	Case               string // the diagnosis case's code (pf-volume, ...); "" outside the cases
 	Base, Hot, IOPS    float64
 	ReadFlat           bool // reads stay normal while writes slow (SDS-to-SDS network)
 }
@@ -332,7 +333,7 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		pid := fmt.Sprintf("%016x", h32(pool.Name))
 		pf.Pools = append(pf.Pools, powerflex.Pool{ID: pid, Name: pool.Name})
 		vid := fmt.Sprintf("%08x%08x", h32(code), h32(v.Name))
-		vol := PFVolume{System: pfSystem, Pool: pool.Name, Name: "vol_" + v.Name, Base: 0.5 + 0.5*frac(v.Name), Hot: hot, IOPS: 800 + 2000*frac(vid)}
+		vol := PFVolume{System: pfSystem, Pool: pool.Name, Case: code, Name: "vol_" + v.Name, Base: 0.5 + 0.5*frac(v.Name), Hot: hot, IOPS: 800 + 2000*frac(vid)}
 		e.PFCaseVols = append(e.PFCaseVols, vol)
 		key := v.VC + "/" + v.Host
 		if sdc[key] == "" {
@@ -358,9 +359,10 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 	// slow-volume case's host is capped at its usual IOPS (near limit
 	// on the VM page), the slow-disk case's host has room; the rest send no
 	// limit fields (not known), as some gateway versions do.
-	pfLimit := func(pool string, iopsX, mbpsX float64) {
+	// By case code: the pools carry neutral names (SP_02 and up).
+	pfLimit := func(code string, iopsX, mbpsX float64) {
 		for _, cv := range e.PFCaseVols {
-			if cv.Pool != pool {
+			if cv.Case != code {
 				continue
 			}
 			for i := range pf.Volumes {
@@ -371,8 +373,8 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 			}
 		}
 	}
-	pfLimit("SP_VOLUME", 1, 10)
-	pfLimit("SP_DISK", 10, 10)
+	pfLimit("pf-volume", 1, 10)
+	pfLimit("pf-disk", 10, 10)
 	if len(pf.Volumes) > 0 {
 		e.Inputs.PowerFlex = append(e.Inputs.PowerFlex, pf)
 	}
