@@ -205,7 +205,7 @@
 .chg-tbl .chg-det a.cl-ref:hover { text-decoration-color: var(--ink); }
 
 /* ux5 t1-slow */
-.vmmeta .vm-twins { color: var(--warning, #8a5a00); }
+.vmmeta .vm-twins { color: var(--ink); }
 
 /* VM page: load tiles (components/VmLoad.tsx), per-disk array load */
 .vl { display: flex; flex-wrap: wrap; gap: 8px 28px; padding: 10px 16px; align-items: baseline; }
@@ -246,3 +246,12 @@
 .vdc-worst > b { font-family: Sora, Inter, sans-serif; font-weight: 600; }
 .vdc-worst small { color: var(--muted); }
 .vdc-worst .warn b { color: var(--ink); }
+/* VM header: where it lives as small labelled fields, not one run-on string. */
+.vmmeta.vmkv { gap: 6px 22px; align-items: flex-start; }
+.vmkv > div { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.vmkv dt { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.vmkv dd { margin: 0; display: flex; gap: 8px; align-items: baseline; font-size: 13.5px; color: var(--ink); }
+.vmmeta.vmkv dd a { color: var(--ink); border-bottom: 0; font-weight: 500; }
+.vmkv dd .vmkv-x { color: var(--muted); font-weight: 400; font-size: 12.5px; }
+.vmmeta .vm-twins dd { color: var(--ink); }
+.vmmeta.vmkv dd .vmkv-x { color: var(--muted); font-weight: 400; font-size: 12.5px; }

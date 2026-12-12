@@ -159,13 +159,14 @@ function VmPageNow() {
           <CopyTicket kind="vm" id={`${vc}/${d.Name}`} />
           <AsOfButton />
         </div>
-        <p className="vmmeta">
-          <Link to={objLink("vcenter", { name: vc })} title="vCenter">{vc}</Link>
-          {d.Cluster && <><span aria-hidden="true">·</span><Link to={objLink("vm-cluster", { vc, cluster: d.Cluster })} title="vSphere cluster">{d.Cluster}</Link></>}
-          {d.Host && <><span aria-hidden="true">·</span><Link to={`/hosts/${enc(vc)}/${enc(d.Host)}`}>{d.Host}</Link></>}
-          {d.Datastore && <><span aria-hidden="true">·</span><Link to={objLink("datastore", { vc, name: d.Datastore })} title="Open the datastore">{d.Datastore}</Link>{ds && <Link className="muted" to={`/luns/${enc(ds.naa)}`} title={`Open its ${devNoun(ds)}`}>{devNoun(ds)}</Link>}{d.DatastoreSize > 0 && <span className="muted">{bytes(d.DatastoreSize)}</span>}</>}
-          {twins.length > 0 && <><span aria-hidden="true">·</span><span className="vm-twins">Same name in {twins.map((h, i) => <span key={h.Ref}>{i ? ", " : ""}<Link to={hitLink(h)}>{h.Where || h.Ref.split("/")[0]}</Link></span>)}: is this the right VM?</span></>}
-        </p>
+        {/* Where the VM lives, as labelled fields (Gilad, Dec 12: the plain run-on string "can look better"). */}
+        <dl className="vmmeta vmkv">
+          <div><dt>vCenter</dt><dd><Link to={objLink("vcenter", { name: vc })}>{vc}</Link></dd></div>
+          {d.Cluster && <div><dt>Cluster</dt><dd><Link to={objLink("vm-cluster", { vc, cluster: d.Cluster })}>{d.Cluster}</Link></dd></div>}
+          {d.Host && <div><dt>Host</dt><dd><Link to={`/hosts/${enc(vc)}/${enc(d.Host)}`}>{d.Host}</Link></dd></div>}
+          {d.Datastore && <div><dt>Datastore</dt><dd><Link to={objLink("datastore", { vc, name: d.Datastore })} title="Open the datastore">{d.Datastore}</Link>{ds && <Link className="vmkv-x" to={`/luns/${enc(ds.naa)}`} title={`Open its ${devNoun(ds)}`}>{devNoun(ds)}</Link>}{d.DatastoreSize > 0 && <span className="vmkv-x">{bytes(d.DatastoreSize)}</span>}</dd></div>}
+          {twins.length > 0 && <div className="vm-twins"><dt>Same name</dt><dd>{twins.map((h, i) => <span key={h.Ref}>{i ? ", " : ""}<Link to={hitLink(h)}>{h.Where || h.Ref.split("/")[0]}</Link></span>)}: is this the right VM?</dd></div>}
+        </dl>
       </header>
       <StaleNote types={["aria", "unisphere", "powerflex", "mds"]} arrays={paths.map((p) => p.Array).filter(Boolean)}
         systems={paths.flatMap((p) => (p.PFSystem ? [p.PFSystem] : []))} switches={paths.map((p) => p.Switch).filter(Boolean)} vcs={[vc]} />

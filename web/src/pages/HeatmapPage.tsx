@@ -267,16 +267,15 @@ export function HeatmapPage() {
             </div>
           </div>
         )}
-        <div className="fz-pager">
-          <span>{num(d.Rows.length)} of {num(d.Total)} {wp ? "PowerMax arrays and groups" : kinds.find(([v]) => v === kind)?.[2] ?? "rows"}{array ? ` on ${arrayLabel(array)}` : ""} · measured at the array · click a cell for detail</span>
-          {/* Each button says exactly how many rows it adds (Dec 12: "50 more" added 3). */}
-          {(() => {
-            const left = d.Total - d.Rows.length;
-            if (left <= 0) return null;
-            const base = Math.max(d.Rows.length, 1);
-            const steps = [...new Set([Math.min(5, left), Math.min(50, left)])];
-            return steps.map((n) => <button key={n} type="button" className="btn xs" onClick={() => set({ limit: base + n })}>{n === left && steps.length > 1 ? `All ${num(left)}` : `${num(n)} more`}</button>);
-          })()}
+        {/* One quiet footer: count, one hint, one "5 more" step (Gilad Dec 12: no "50 more"). */}
+        <div className="hx-foot">
+          <span className="hx-foot-n"><b>{num(d.Rows.length)}</b> of {num(d.Total)} {wp ? "PowerMax arrays and groups" : kinds.find(([v]) => v === kind)?.[2] ?? "rows"}{array ? ` on ${arrayLabel(array)}` : ""}</span>
+          <span className="hx-foot-hint">Measured at the array. Click a cell for detail.</span>
+          {d.Total > d.Rows.length && (
+            <button type="button" className="btn xs" onClick={() => set({ limit: Math.max(d.Rows.length, 1) + Math.min(5, d.Total - d.Rows.length) })}>
+              Show {num(Math.min(5, d.Total - d.Rows.length))} more
+            </button>
+          )}
         </div>
       </section>
       {pq.data && (pats.length > 0 || pq.data.HistoryWeeks < 3) && (
