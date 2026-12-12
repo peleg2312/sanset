@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -427,8 +428,100 @@ func (c *VMClient) queryRangeSplit(ctx context.Context, q string, start, end tim
 	return c.queryRange(ctx, q, start, end, step)
 }
 
-// queryRange sends one query.
+// freshWindow is how far back samples may still land after a chart asked
+// for that time: SANset stores the source's own time (Aria sample time,
+// Unisphere interval end), 5-15 minutes old when it arrives.
+// VictoriaMetrics caches answers for times older than its
+// -search.cacheTimestampOffset (5 min by default), so a chart asked before
+// those samples landed kept missing them. Any VictoriaMetrics, the site's own
+// included, must work with its default flags.
+const freshWindow = 45 * time.Minute
+
+// queryRange sends one query. A range ending in the last freshWindow is
+// asked in two parts on the same step grid: the older part from the answer
+// cache (every sample in it has landed), the recent part with nocache=1
+// (a few points, computed from the stored samples). Same answer as one
+// query, never a stale cached end.
 func (c *VMClient) queryRange(ctx context.Context, q string, start, end time.Time, step time.Duration) ([]Series, error) {
+	if b, ok := freshCut(start, end, step, time.Now()); ok && !c.NoCache && ctx.Value(noCacheKey{}) == nil {
+		old, err := c.queryRange1(ctx, q, start, b, step)
+		if err != nil {
+			return nil, err
+		}
+		recent, err := c.queryRange1(WithNoCache(ctx), q, b.Add(step), end, step)
+		if err != nil {
+			return nil, err
+		}
+		return joinSeries(old, recent), nil
+	}
+	return c.queryRange1(ctx, q, start, end, step)
+}
+
+// freshCut is the last point on the grid start + k*step at least
+// freshWindow before now, when the range reaches into the fresh window and
+// has a point before it. A range wholly inside the window is not cut: its
+// points are all newer than freshWindow, and only the API's short-answer
+// retry asks it past the cache.
+func freshCut(start, end time.Time, step time.Duration, now time.Time) (time.Time, bool) {
+	if step <= 0 || !end.After(now.Add(-freshWindow)) {
+		return time.Time{}, false
+	}
+	k := now.Add(-freshWindow).Sub(start) / step
+	if k < 1 {
+		return time.Time{}, false
+	}
+	b := start.Add(k * step)
+	if b.Add(step).After(end) {
+		return time.Time{}, false
+	}
+	return b, true
+}
+
+// joinSeries appends the recent part's points to the older part's series
+// of the same labels (points after the older part's last only).
+func joinSeries(old, recent []Series) []Series {
+	idx := make(map[string]int, len(old))
+	for i, s := range old {
+		idx[labelKey(s.Labels)] = i
+	}
+	for _, s := range recent {
+		i, ok := idx[labelKey(s.Labels)]
+		if !ok {
+			old = append(old, s)
+			idx[labelKey(s.Labels)] = len(old) - 1
+			continue
+		}
+		last := math.Inf(-1)
+		if n := len(old[i].Points); n > 0 {
+			last = old[i].Points[n-1][0]
+		}
+		for _, p := range s.Points {
+			if p[0] > last {
+				old[i].Points = append(old[i].Points, p)
+			}
+		}
+	}
+	return old
+}
+
+func labelKey(l map[string]string) string {
+	keys := make([]string, 0, len(l))
+	for k := range l {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		b.WriteString(k)
+		b.WriteByte(0)
+		b.WriteString(l[k])
+		b.WriteByte(1)
+	}
+	return b.String()
+}
+
+// queryRange1 sends one query as asked.
+func (c *VMClient) queryRange1(ctx context.Context, q string, start, end time.Time, step time.Duration) ([]Series, error) {
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, DefaultQueryTimeout)
