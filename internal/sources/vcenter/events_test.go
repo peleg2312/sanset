@@ -147,7 +147,7 @@ func TestEventsCycles(t *testing.T) {
 	if err != nil || f == nil {
 		t.Fatal(f, err)
 	}
-	// 24 h at 5 events per 10 minutes, minus empty first slot rounding.
+	// 24 h at one event every other minute, give or take the window's ends.
 	if n := len(f.Events); n < 700 || n > 722 || r.Events != n {
 		t.Fatalf("%d events after the first read (cycle says %d)", n, r.Events)
 	}
@@ -258,8 +258,8 @@ func TestEventsPagedAndResumed(t *testing.T) {
 		seen[ev.Key] = true
 		if i > 0 {
 			prev := f.Events[i-1].At.UnixNano() / step
-			// slots 0-4 of every 10 carry an event: a gap is at most 6 slots
-			if d := ev.At.UnixNano()/step - prev; d > 6 {
+			// every other slot carries an event: a gap is at most 2 slots
+			if d := ev.At.UnixNano()/step - prev; d > 2 {
 				t.Fatalf("gap of %d slots at %v", d, ev.At)
 			}
 		}

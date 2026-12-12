@@ -181,8 +181,11 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 				n++
 			}
 		}
+		// A third of the free ones, at most 5; at least 2 in a small estate
+		// (the browser demo's 420 hosts), so the bad optic case has one too.
+		keep := min(5, max(n/3, min(2, n)))
 		for _, d := range doms {
-			if len(p.fiResv) < min(5, n/3) && has[d] && !p.domUsed[d] && spare(d) {
+			if len(p.fiResv) < keep && has[d] && !p.domUsed[d] && spare(d) {
 				p.fiResv[d] = true
 				for a := range arrs[d] {
 					homes[a]--
@@ -601,12 +604,6 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		}
 		hostSlow(v, 6)
 	}
-	if v := p.pick("fab-credit-loss", "Buffer credits lost on one member of the FI's port-channel toward the host", "host", false); v != nil {
-		if pi := hostPC(v); pi >= 0 {
-			e.onMembers(pi, false, func(m *PortInfo, _ *FIPort) { m.CreditLoss = 3 })
-		}
-		hostSlow(v, 7)
-	}
 	// Bit errors on a member of the FI's port-channel, counted at the MDS
 	// end: in NPV that link is an FI uplink, so the verdict is the FI's
 	// (fi-port-errors, read at the MDS end; fi.go plants the FI-end one).
@@ -619,6 +616,12 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 			p.flowHot[p.fcid[p.hbas(v)[0]]] = [2]float64{0, 9}
 		}
 		hostSlow(v, 6)
+	}
+	if v := p.pick("fab-credit-loss", "Buffer credits lost on one member of the FI's port-channel toward the host", "host", false); v != nil {
+		if pi := hostPC(v); pi >= 0 {
+			e.onMembers(pi, false, func(m *PortInfo, _ *FIPort) { m.CreditLoss = 3 })
+		}
+		hostSlow(v, 7)
 	}
 	p.fiFault = false
 	p.hostFabCases() // host and fabric depth (cases_hostfab.go), picked last

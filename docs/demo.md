@@ -129,15 +129,17 @@ the MDS and smart zoning. The demo follows it as far as is safe:
   (`onMembers`, `pcAggregate`: errors, credit loss and flaps summed, wait and busy shares averaged):
   `fab-slow-drain-host` (TxWait on every member), `fab-credit-loss` (one member), `fab-rxwait-host` (every
   member), `combo-iolimit-drain` (TxWait on every member). Each takes a UCS domain no other case uses (the
-  picker keeps a few for them, `fiResv`, and every other case crowds into the domains and arrays that already
-  hold one). Three cases cannot stay host-side in NPV and moved: a CRC error on a member is an FI uplink's
+  picker keeps a few for them, `fiResv`: a third of the free domains, at most 5, at least 2 in the browser
+  demo's 420-host estate, and every other case crowds into the domains and arrays that already hold one).
+  `fi-port-errors#mds` is picked before `fab-credit-loss`, so the small estate keeps its second weak optic. Three cases cannot stay host-side in NPV and moved: a CRC error on a member is an FI uplink's
   error, so the old `fab-crc` host case is now `fi-port-errors` read at the MDS end (key
   `fi-port-errors#mds`); a host link near line rate is the FI's uplinks near line rate (`fi-uplink-busy`). The
   demo keeps `fab-crc` and `fab-overload` on the array side: the switch port facing a NetApp LIF pair of the
   case's own (`lif_fc_a21`/`b21`, `a22`/`b22`). The rollout's path flaps (a bad ESXi build) cannot show on an MDS
   port either (an F port-channel does not go down with one host): they show in ESXi's active path count
   (`changes(sanset_esx_paths_active)`, read by the Rollouts page next to the MDS port flaps). The busy-ISL
-  case's three hosts come from three domains, and the greedy one's growth is on its FI's members. The FI
+  case's three hosts come from three domains (in the 420-host estate, which has two on that switch, the two
+  slowed hosts share one, never the greedy one's), and the greedy one's growth is on its FI's members. The FI
   uplinks' UCS counters read the same load as their MDS members (`portUtil`), so the FI step and the port page
   agree.
 - Permanent background faults (`permanent.go`): the flapping link, the weak optic (CRC 1,284/h), the fibre

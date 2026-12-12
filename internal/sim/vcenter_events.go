@@ -12,10 +12,11 @@ import (
 
 // The fake vCenter's events (the vcenter source's events read,
 // internal/sources/vcenter/events.go): a deterministic stream, one slot
-// every VCEventEvery. Of every 10 slots: one VmReconfiguredEvent (the first
-// disk's IOPS limit set to 150, by a user), one VmMigratedEvent (a user's
-// vMotion), three DrsVmMigratedEvent, five empty. 30 events an hour at the
-// default minute: a busy DRS cluster. The 6.7 fakes (idx%4 == 2) send no
+// every VCEventEvery. Every other slot is empty; of every 5 events, one
+// VmReconfiguredEvent (the first disk's IOPS limit set to 150, by a user),
+// one VmMigratedEvent (a user's vMotion), three DrsVmMigratedEvent. 30
+// events an hour at the default minute (a busy DRS cluster), spread evenly
+// so any 5-minute window holds 2 or 3 of them, whatever the minute. The 6.7 fakes (idx%4 == 2) send no
 // configChanges, as vCenter 6.7 before U1 does not, so the spec is read.
 // QueryEvents answers the newest MaxCount (at most 1,000), as vCenter does;
 // a history collector pages the window oldest first.
@@ -130,10 +131,10 @@ func eventTypeName(e types.BaseEvent) string {
 
 // event is slot i's event, nil for an empty slot.
 func (f *fakeVC) event(i int64, at time.Time) types.BaseEvent {
-	kind := i % 10
-	if kind >= 5 {
+	if i%2 != 0 {
 		return nil
 	}
+	kind := (i / 2) % 5
 	h := fnv.New32a()
 	fmt.Fprintf(h, "%s/%d", f.vc, i)
 	x := int(h.Sum32())

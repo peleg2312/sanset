@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/vmware/govmomi/simulator"
+	"github.com/vmware/govmomi/vim25/methods"
 	"github.com/vmware/govmomi/vim25/types"
 
 	"github.com/peleg2312/sanset/internal/config"
@@ -45,10 +46,32 @@ func TestEventsAgainstVCSim(t *testing.T) {
 	// Change the simulator (its own map, not through SANset's client).
 	vmo := m.Map().Any("VirtualMachine").(*simulator.VirtualMachine)
 	sctx := m.Service.Context
+	// waitTask waits for a simulator task to end: its tasks run in their
+	// own goroutine, and a second task on the same VM while the first still
+	// runs writes the VM's disk layout from two goroutines (a data race).
+	waitTask := func(ref types.ManagedObjectReference) {
+		t.Helper()
+		task, _ := sctx.Map.Get(ref).(*simulator.Task)
+		if task == nil {
+			t.Fatalf("no task %v", ref)
+		}
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+			var st types.TaskInfoState
+			sctx.Map.WithLock(sctx, ref, func() { st = task.Info.State })
+			if st == types.TaskInfoStateSuccess || st == types.TaskInfoStateError {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("task %v still %s", ref, st)
+			}
+		}
+	}
 	lim := int64(1500)
+	var task types.ManagedObjectReference
 	sctx.Map.WithLock(sctx, vmo.Reference(), func() {
-		vmo.ReconfigVMTask(sctx, &types.ReconfigVM_Task{This: vmo.Self, Spec: types.VirtualMachineConfigSpec{CpuAllocation: &types.ResourceAllocationInfo{Limit: &lim}}})
+		task = vmo.ReconfigVMTask(sctx, &types.ReconfigVM_Task{This: vmo.Self, Spec: types.VirtualMachineConfigSpec{CpuAllocation: &types.ResourceAllocationInfo{Limit: &lim}}}).(*methods.ReconfigVM_TaskBody).Res.Returnval
 	})
+	waitTask(task)
 	var other types.ManagedObjectReference
 	for _, h := range m.Map().All("HostSystem") {
 		if h.Reference() != *vmo.Runtime.Host {
@@ -58,8 +81,9 @@ func TestEventsAgainstVCSim(t *testing.T) {
 	}
 	if other.Value != "" {
 		sctx.Map.WithLock(sctx, vmo.Reference(), func() {
-			vmo.RelocateVMTask(sctx, &types.RelocateVM_Task{This: vmo.Self, Spec: types.VirtualMachineRelocateSpec{Host: &other}})
+			task = vmo.RelocateVMTask(sctx, &types.RelocateVM_Task{This: vmo.Self, Spec: types.VirtualMachineRelocateSpec{Host: &other}}).(*methods.RelocateVM_TaskBody).Res.Returnval
 		})
+		waitTask(task)
 	}
 	time.Sleep(200 * time.Millisecond) // the simulator's tasks post their events
 
