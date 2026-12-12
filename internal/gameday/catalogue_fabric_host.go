@@ -324,7 +324,7 @@ var fabricHostGames = []Scenario{
 			"What does a switch do with a frame it cannot send for half a second?",
 		},
 		Herrings: []string{herringCRC},
-		Sim: append(vmSlow(9, 7),
+		Sim: append(vmSlow(9, 7), davg(8.5),
 			port("sanset_mds_port_timeout_discards_total", "{{switch}}", "{{port}}", 60),
 			port("sanset_mds_port_crc_errors_total", "{{other_switch}}", "{{other_port}}", 4),
 		),

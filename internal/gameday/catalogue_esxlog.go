@@ -42,7 +42,7 @@ var esxLogGames = []Scenario{
 			"What does host status H:0x5 mean?",
 			"One LUN or every LUN of the host? One HBA or both?",
 		},
-		Sim: vmSlow(9, 7),
+		Sim: append(vmSlow(9, 7), davg(8.5)),
 		Logs: []LogLine{{App: "vmkernel", Msg: "NMP: nmp_ThrottleLogForDevice:3893: Cmd 0x2a (0x45d8c, 20998#N) to dev \"{{naa}}\" on path \"vmhba2:C0:T1:L4\" Failed: H:0x5 D:0x0 P:0x0 Invalid sense data: 0x0 0x0 0x0. Act:EVAL",
 			Every: 30 * time.Second, Before: 20 * time.Minute}},
 		Clues: []Clue{
@@ -67,7 +67,7 @@ var esxLogGames = []Scenario{
 			"The datastore has space. Who else has to have space?",
 		},
 		Herrings: []string{"The datastore still shows free space in vSphere: true, the shortage is in the array's pool, not in VMFS."},
-		Sim:      vmSlow(14, 3),
+		Sim:      append(vmSlow(14, 3), davg(13)),
 		Logs: []LogLine{
 			{App: "vobd", Msg: "[esx.problem.scsi.device.thinprov.atquota] Space utilization on thin-provisioned device {{naa}} exceeded configured threshold. Affected datastores (if any): {{datastore}}.",
 				Every: 3 * time.Hour, Before: 6 * time.Hour},
@@ -96,7 +96,7 @@ var esxLogGames = []Scenario{
 			"ATS: who answers the compare, the host or the array?",
 		},
 		Herrings: []string{"\"Lost access to volume\" sounds like a path problem, but no path went dead at those times."},
-		Sim:      vmSlow(11, 9),
+		Sim:      append(vmSlow(11, 9), davg(10)),
 		Logs: []LogLine{
 			{App: "vmkernel", Msg: "HBX: 297: ATS Miscompare detected between test and set HB images at offset 3866624 on vol '{{datastore}}'.",
 				Every: 6 * time.Minute, Before: 40 * time.Minute},

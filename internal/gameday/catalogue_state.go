@@ -63,7 +63,7 @@ var stateGames = []Scenario{
 		Explain: "The array's storage resource pool (SRP) is 96% full. Past 95% PowerMax stops allocating space ahead of the writes: each write to a track that is not allocated yet waits while the array finds space. " +
 			"Nothing is busier than usual, and reads of data already written need no new space, so only writes slow down.",
 		Herrings: []string{"Write pending in the array cache is up a little: it follows the slower writes, it is not near its limit."},
-		Sim: append(vmSlow(9, 1.2),
+		Sim: append(vmSlow(9, 1.2), davg(8.5),
 			pmGroup("write_response_time", 8),
 			pmArray("srp_used_bytes", 96e13), pmArray("srp_capacity_bytes", 100e13),
 			pmArray("array_percent_cache_wp", 28),

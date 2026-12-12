@@ -245,6 +245,7 @@ func (p *picker) fabPathCases() {
 	if e.PathFault == nil {
 		e.PathFault = map[string]PathFault{}
 	}
+	p.fiFault = true // on the FI's F port-channel: a UCS domain of its own
 	if v := p.pick("fab-timeout-drops", "The switch drops frames toward the host's FI after a timeout: I/Os time out and retry", "host", false); v != nil {
 		if pi, ok := p.portOf[p.hbas(v)[0]]; ok {
 			e.Ports[pi].Discards = 60
@@ -253,6 +254,7 @@ func (p *picker) fabPathCases() {
 			e.VMs[i].Hot = 5.5 + 2*frac(e.VMs[i].Name)
 		}
 	}
+	p.fiFault = false
 	if v := p.pick("fab-path-aborts", "I/Os are aborted on one of the VM's paths; the other path is clean", "host", true); v != nil {
 		// One path only: the HBA's first array port (initiator|target).
 		in := p.fcid[p.hbas(v)[0]]
