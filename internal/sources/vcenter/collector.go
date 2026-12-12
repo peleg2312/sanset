@@ -747,7 +747,7 @@ func vmSamples(d entityData, ps *perfSetup, vm *VM, vc, inst string, start, end 
 			}
 		}
 		if v := get(cCPUReady, "").at(t); !math.IsNaN(v) {
-			add(b, key{"sanset_vm_cpu_ready_pct", ""}, v/(20000*cpus)*100, t)
+			add(b, key{"sanset_vm_cpu_ready_pct", ""}, get(cCPUReady, "").readyPct(t, cpus), t)
 		}
 		if v := get(cCPUUsage, "").at(t); !math.IsNaN(v) {
 			add(b, key{"sanset_vm_cpu_usage_pct", ""}, v/100, t)

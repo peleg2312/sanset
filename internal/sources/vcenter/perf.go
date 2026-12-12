@@ -230,6 +230,7 @@ func retrieveOne(ctx context.Context, v *vim25.Client, ref types.ManagedObjectRe
 type series struct {
 	ts []time.Time
 	v  []float64 // NaN where vCenter had none
+	iv float64   // sample interval vCenter answered, seconds (0: not given, 20 assumed)
 }
 
 // entityData is one entity's answer: counter id + instance -> series.
@@ -328,10 +329,11 @@ func queryPerf(ctx context.Context, v *vim25.Client, batch []querySpec, start ti
 			continue
 		}
 		ts := parseSampleInfo(csv.SampleInfoCSV)
+		iv := sampleInterval(csv.SampleInfoCSV)
 		d := entityData{}
 		for _, s := range csv.Value {
 			vals := strings.Split(s.Value, ",")
-			sr := &series{}
+			sr := &series{iv: iv}
 			for i, x := range vals {
 				if i >= len(ts) {
 					break
@@ -348,6 +350,28 @@ func queryPerf(ctx context.Context, v *vim25.Client, batch []querySpec, start ti
 		out[csv.Entity.Value] = d
 	}
 	return out, nil
+}
+
+// sampleInterval is the first field of the sample info: the interval in
+// seconds vCenter answered (0 when it is not a number).
+func sampleInterval(s string) float64 {
+	f, _, _ := strings.Cut(s, ",")
+	n, err := strconv.ParseFloat(strings.TrimSpace(f), 64)
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n
+}
+
+// readyPct is CPU ready (a summation in ms over the sample interval) as a
+// percent of the VM's vCPU time; the interval is the one vCenter answered
+// (20 s real-time, 300 s on some builds), not an assumed one.
+func (s *series) readyPct(t time.Time, cpus float64) float64 {
+	iv := 20.0
+	if s != nil && s.iv > 0 {
+		iv = s.iv
+	}
+	return s.at(t) / (iv * 1000 * cpus) * 100
 }
 
 // parseSampleInfo reads "20,2026-12-10T10:00:20Z,20,2026-12-10T10:00:40Z".
