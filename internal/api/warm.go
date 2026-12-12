@@ -65,6 +65,7 @@ var warmPhases = [][]string{
 		"/api/fabric/port-normals?offset=0&limit=100", // ports off their hour-of-week normal: 13 reads, normals hourly (portnormals.go)
 		"/api/fabric/optics",
 		"/api/fabric/optics/forecast", // optics trend: 6 range reads, hourly (opticsforecast.go)
+		"/api/fabric/slowdrain",       // slow-drain offenders: 1.6 s first answer at full scale
 		"/api/decay?limit=50",         // slowly getting worse: ~19 weekly reads, ~20 s at full scale, hourly (decay.go)
 		"/api/interop?limit=50",       // interop host list: one per snapshot (interop.go)
 		"/api/fabric/switch-health",

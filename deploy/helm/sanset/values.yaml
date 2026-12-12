@@ -287,6 +287,12 @@ victoriametrics:
     maxSamplesPerQuery: 5000000000
     maxUniqueTimeseries: 3000000
     maxSeries: 3000000
+    # Samples carry the source's time (Aria sample time, Unisphere interval
+    # end), often 5-10 minutes old when they land. VictoriaMetrics caches
+    # answers for times older than 5 min by default, so a chart asked before
+    # those samples arrived kept missing them (7d/30d charts empty). Keep the
+    # last 30 minutes out of the answer cache.
+    cacheTimestampOffset: 30m
   extraArgs: []
 
 vmagent:
