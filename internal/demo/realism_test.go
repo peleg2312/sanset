@@ -2,6 +2,7 @@ package demo
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -12,10 +13,10 @@ import (
 func TestNPVLoginsOnPortChannel(t *testing.T) {
 	for _, sc := range []Scale{{VCenters: 3, Hosts: 160, VMs: 2400}, Full} {
 		e := Build(sc)
-		at := map[string][2]string{} // wwpn -> switch, port
+		at := map[string][][2]string{} // wwpn -> its logins: switch, port
 		for _, inv := range e.Inputs.Fabric {
 			for _, l := range inv.Logins {
-				at[l.WWPN] = [2]string{inv.Switch, l.Port}
+				at[l.WWPN] = append(at[l.WWPN], [2]string{inv.Switch, l.Port})
 			}
 		}
 		fi := map[string]FIInfo{}
@@ -25,14 +26,19 @@ func TestNPVLoginsOnPortChannel(t *testing.T) {
 		n := 0
 		for _, inv := range e.Inputs.UCS {
 			for _, v := range inv.VHBAs {
-				l, ok := at[v.WWPN]
+				ls, ok := at[v.WWPN]
 				if !ok {
 					continue // logged out (the fault host's fabric B HBA)
 				}
 				n++
 				want := fi[inv.Domain+"/"+v.FI]
-				if !strings.HasPrefix(l[1], "port-channel") || l[0] != want.Switch || l[1] != want.MDSPC {
-					t.Errorf("%v: vHBA %s of %s FI-%s logs in on %s %s, want %s %s", sc, v.WWPN, inv.Domain, v.FI, l[0], l[1], want.Switch, want.MDSPC)
+				// One login, on its FI's port-channel; the planted duplicate
+				// FLOGI (pcdup.go) logs in a second time on another domain's.
+				if len(ls) > 1 && (v.WWPN != DupFLOGI[0] || len(ls) != 2) {
+					t.Errorf("%v: vHBA %s of %s FI-%s logs in %d times: %v", sc, v.WWPN, inv.Domain, v.FI, len(ls), ls)
+				}
+				if !strings.HasPrefix(want.MDSPC, "port-channel") || !slices.Contains(ls, [2]string{want.Switch, want.MDSPC}) {
+					t.Errorf("%v: vHBA %s of %s FI-%s logs in on %v, want %s %s", sc, v.WWPN, inv.Domain, v.FI, ls, want.Switch, want.MDSPC)
 				}
 			}
 		}

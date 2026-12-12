@@ -320,6 +320,7 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 	if sdc == nil {
 		sdc = map[string]string{}
 	}
+	pfPoolOf := map[string]string{} // case code -> its (neutral) pool
 	pfCase := func(code, story string, pool PFPool, hot float64) *VMInfo {
 		v := p.pick(code, story, "shared", false)
 		if v == nil {
@@ -327,6 +328,7 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 		}
 		pool.System = pfSystem
 		pool.Name = fmt.Sprintf("SP_%02d", len(e.PFPools)+1) // neutral: SP_02 and up (SP_ESX is the first)
+		pfPoolOf[code] = pool.Name
 		pool.IOPS = 20000 + 30000*frac(code)
 		e.PFPools = append(e.PFPools, pool)
 		pid := fmt.Sprintf("%016x", h32(pool.Name))
@@ -358,9 +360,10 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 	// slow-volume case's host is capped at its usual IOPS (near limit
 	// on the VM page), the slow-disk case's host has room; the rest send no
 	// limit fields (not known), as some gateway versions do.
-	pfLimit := func(pool string, iopsX, mbpsX float64) {
+	pfLimit := func(code string, iopsX, mbpsX float64) {
+		pool := pfPoolOf[code]
 		for _, cv := range e.PFCaseVols {
-			if cv.Pool != pool {
+			if pool == "" || cv.Pool != pool {
 				continue
 			}
 			for i := range pf.Volumes {
@@ -371,8 +374,8 @@ func (e *Estate) cases(portOf map[string]int) map[string][2]float64 {
 			}
 		}
 	}
-	pfLimit("SP_VOLUME", 1, 10)
-	pfLimit("SP_DISK", 10, 10)
+	pfLimit("pf-volume", 1, 10)
+	pfLimit("pf-disk", 10, 10)
 	if len(pf.Volumes) > 0 {
 		e.Inputs.PowerFlex = append(e.Inputs.PowerFlex, pf)
 	}

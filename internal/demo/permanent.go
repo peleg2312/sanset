@@ -211,6 +211,28 @@ func (e *Estate) Unfit() map[string]string {
 	for a := range e.deep.be {
 		slowArr[a] = "its array's back-end directors are busy"
 	}
+	// The aggregate rebuilding onto a disk (netapp_health.go): its page and
+	// the NetApp box say so, which a game on one of its LUNs would mix with.
+	rebuild := map[string]bool{} // naa of the LUNs on it
+	for _, l := range e.NALuns {
+		if l.Cluster == naCluster && l.Aggr == naRebuildAggr {
+			rebuild["naa.600a0980"+strings.ToLower(l.Serial)] = true
+		}
+	}
+	onRebuild := map[string]bool{} // vc/vm
+	for _, x := range e.Exports {
+		for n, vm := range x.VMs {
+			naas := append([]string{}, vm.NAAs...)
+			if ds, ok := x.DS[vm.Datastore]; ok {
+				naas = append(naas, ds.NAA)
+			}
+			for _, a := range naas {
+				if rebuild[strings.ToLower(a)] {
+					onRebuild[x.VC+"/"+n] = true
+				}
+			}
+		}
+	}
 	slowHBA := e.SlowHBAHost()
 	inactive := map[string]bool{}
 	for _, h := range e.inactiveHosts() {
@@ -237,6 +259,8 @@ func (e *Estate) Unfit() map[string]string {
 			out[k] = caseGroup[v.Array+"/"+v.Group]
 		case slowArr[v.Array] != "":
 			out[k] = slowArr[v.Array]
+		case onRebuild[k]:
+			out[k] = "its NetApp aggregate " + naRebuildAggr + " is rebuilding onto a disk"
 		}
 	}
 	return out

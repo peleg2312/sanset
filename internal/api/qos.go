@@ -102,6 +102,7 @@ type QoSSystem struct {
 // QoSLevel is how many PowerMax storage groups run on a service level.
 type QoSLevel struct {
 	Array, Level string
+	Site         string `json:",omitempty"` // the array's site (filters by ?site=)
 	Groups       int
 	Limited      int // of them, with a host I/O limit too
 }
@@ -299,7 +300,7 @@ func (a *qosAll) answer(site, vc, system, platform, state, text string, limit in
 		}
 	}
 	for _, l := range a.levels {
-		if system == "" || l.Array == system {
+		if (site == "" || l.Site == site) && (system == "" || l.Array == system) {
 			out.Levels = append(out.Levels, l)
 		}
 	}
@@ -514,6 +515,9 @@ func (s *Server) loadQoS(ctx context.Context, t *topology.Snapshot) *qosAll {
 		}
 	}
 	a.vcSite = t.SiteMap(ctx, topology.SiteVCenter)
+	for i := range a.levels {
+		a.levels[i].Site = sites[a.levels[i].Array]
+	}
 	vmDisk, arrayVM := map[string]bool{}, map[string]bool{}
 	for i := range a.rows {
 		r := &a.rows[i]

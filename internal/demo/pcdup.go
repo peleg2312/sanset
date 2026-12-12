@@ -78,20 +78,35 @@ func (e *Estate) dupFLOGICase() {
 			}
 		}
 	}
+	// Two domains on one switch first: the site has no ISLs (NPV), so a
+	// login on a second switch would read as a zone across switches too.
+	for pass := 0; pass < 2; pass++ {
+		if e.dupFLOGIOn(inv, hba, pass == 0) {
+			return
+		}
+	}
+}
+
+// dupFLOGIOn plants the duplicate on the first pair of FIs that fits (on
+// one switch when same).
+func (e *Estate) dupFLOGIOn(inv map[string]*mds.Inventory, hba map[string]bool, same bool) bool {
 	for i, a := range e.FIs {
 		for _, b := range e.FIs[i+1:] {
 			ia, ib := inv[a.Switch], inv[b.Switch]
-			if a.Side != b.Side || a.Domain == b.Domain || ia == nil || ib == nil || ia.Fabric != ib.Fabric {
+			if a.Side != b.Side || a.Domain == b.Domain || ia == nil || ib == nil || ia.Fabric != ib.Fabric || same && a.Switch != b.Switch {
 				continue
 			}
 			for _, l := range ia.Logins {
-				if !hba[strings.ToLower(l.WWPN)] || strings.Contains(l.Port, "channel") {
+				// NPV: a vHBA's FDISC comes in on its FI's F port-channel
+				// (fi.go); a host HBA on a switch port of its own counts too.
+				if !hba[strings.ToLower(l.WWPN)] || (l.Port != a.MDSPC && strings.Contains(l.Port, "channel")) {
 					continue
 				}
 				ib.Logins = append(ib.Logins, mds.Login{Port: b.MDSPC, VSAN: l.VSAN, WWPN: l.WWPN})
 				DupFLOGI = [3]string{l.WWPN, ia.Switch + " " + l.Port, ib.Switch + " " + b.MDSPC}
-				return
+				return true
 			}
 		}
 	}
+	return false
 }
