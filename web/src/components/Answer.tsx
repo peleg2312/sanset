@@ -65,8 +65,8 @@ export type Stop = { key: string; title: string; term?: string; name: string; su
  */
 export function PathStrip({ stops, label = "The path to its storage, simply" }: { stops: Stop[]; label?: string }) {
   return (
-    <ol className="pstrip" aria-label={label}>
-      {stops.map((s) => {
+    <ol ref={pauseOffscreen} className="pstrip" aria-label={label}>
+      {stops.map((s, i) => {
         const body = (
           <>
             <span className="ps-t">{s.term ? <Term k={s.term}>{s.title}</Term> : s.title}<span className={`amk ${s.tone}`} aria-label={toneWord[s.tone]}>{mark[s.tone]}</span></span>
@@ -81,6 +81,7 @@ export function PathStrip({ stops, label = "The path to its storage, simply" }: 
         );
         return (
           <li key={s.key} className={`ps ${s.tone}`}>
+            {i > 0 && <Link2 from={stops[i - 1]} to={s} i={i} />}
             {s.links?.length ? <div className="ps-box">{body}</div>
               : s.to?.startsWith("#") ? <a className="ps-box" href={s.to}>{body}</a>
               : s.to ? <Link className="ps-box" to={s.to}>{body}</Link>
@@ -90,6 +91,54 @@ export function PathStrip({ stops, label = "The path to its storage, simply" }: 
         );
       })}
     </ol>
+  );
+}
+
+// The moving dots on healthy links stop while the strip is off screen (no painting nobody sees).
+function pauseOffscreen(el: HTMLOListElement | null) {
+  if (!el || typeof IntersectionObserver === "undefined") return;
+  const io = new IntersectionObserver(([e]) => el.classList.toggle("off", !e.isIntersecting));
+  io.observe(el);
+  return () => io.disconnect();
+}
+
+const quiet = (t: Tone) => t === "ok" || t === "warn" || t === "none";
+
+/**
+ * The link between two stops, as a tiny SVG: one line, or the two fabric lanes beside a SAN network stop.
+ * It draws in once (stroke-dashoffset). A healthy link carries a slow, faint run of dots (data flowing);
+ * a lane that is down is a static dashed line with a small marker, never moving or flashing.
+ */
+function Link2({ from, to, i }: { from: Stop; to: Stop; i: number }) {
+  const lanes = (to.lanes?.length ?? 0) >= 2 ? to.lanes! : (from.lanes?.length ?? 0) >= 2 ? from.lanes! : undefined;
+  const delay = { animationDelay: `${Math.min(i, 6) * 40}ms` };
+  if (lanes) {
+    const ys = lanes.length === 2 ? [8, 20] : lanes.map((_, k) => 5 + (18 * k) / (lanes.length - 1));
+    return (
+      <svg className="ps-link lanes" viewBox="0 0 32 28" aria-hidden="true" focusable="false">
+        {lanes.map((l, k) => {
+          const down = l.tone === "crit";
+          const fab = l.label === "B" ? "b" : "a";
+          // Into the SAN stop the lanes split from one line; out of it they join again.
+          const d = to.lanes === lanes ? `M2 14 C11 14 11 ${ys[k]} 20 ${ys[k]} L30 ${ys[k]}` : `M2 ${ys[k]} L12 ${ys[k]} C21 ${ys[k]} 21 14 30 14`;
+          return (
+            <g key={l.label} className={`lane ${fab}${down ? " down" : ""}`}>
+              <path className="ln" pathLength={1} d={d} style={delay} />
+              {!down && quiet(from.tone) && quiet(to.tone) && l.tone !== "none" && <path className="fl" d={d} />}
+              {down && <circle className="mk" cx={to.lanes === lanes ? 22 : 10} cy={ys[k]} r={2.4} />}
+            </g>
+          );
+        })}
+      </svg>
+    );
+  }
+  const flow = quiet(from.tone) && quiet(to.tone) && from.tone !== "none" && to.tone !== "none";
+  return (
+    <svg className="ps-link" viewBox="0 0 32 28" aria-hidden="true" focusable="false">
+      <path className="ln" pathLength={1} d="M2 14 L27 14" style={delay} />
+      {flow && <path className="fl" d="M2 14 L27 14" />}
+      <path className="hd" d="M25 10 L30 14 L25 18" style={delay} />
+    </svg>
   );
 }
 

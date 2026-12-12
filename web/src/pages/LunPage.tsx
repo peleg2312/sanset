@@ -530,14 +530,18 @@ function LunPageNow() {
   );
   return (
     <>
-      <div className="st-head" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
-        <Crumbs steps={[{ label: "LUNs", to: "/luns" }, ...(pm ? [{ label: arrayLabel(pm.Array), to: arrayHref(pm.Array, undefined, "powermax") }] : na ? [{ label: `NetApp ${na.Cluster}`, to: arrayHref(na.Cluster, undefined, "ontap") }] : pf ? [{ label: `PowerFlex ${pf.System}`, to: arrayHref(pf.System, undefined, "powerflex") }] : []), { label: pm ? `LUN ${pm.Device}` : pf ? `Volume ${pf.Name}` : na ? `LUN ${na.LUN}` : `LUN ${dev}` }]} />
-        <div><h1 className="st-title">{title}</h1><Purpose text="Who uses this LUN, why it is slow, and if you can remove it." /></div>
-        <div className="st-meta">
-          <span className="mono">{d.NAA}</span>
-          <button type="button" className="btn xs" onClick={copy} aria-live="polite">{copied ? "Copied" : "Copy"}</button>
+      <Crumbs steps={[{ label: "LUNs", to: "/luns" }, ...(pm ? [{ label: arrayLabel(pm.Array), to: arrayHref(pm.Array, undefined, "powermax") }] : na ? [{ label: `NetApp ${na.Cluster}`, to: arrayHref(na.Cluster, undefined, "ontap") }] : pf ? [{ label: `PowerFlex ${pf.System}`, to: arrayHref(pf.System, undefined, "powerflex") }] : []), { label: pm ? `LUN ${pm.Device}` : pf ? `Volume ${pf.Name}` : na ? `LUN ${na.LUN}` : `LUN ${dev}` }]} />
+      {/* One object header on every object page (VM, host, LUN): title, actions on the title line, purpose, labelled fields. */}
+      <header className="vmhead lunhead">
+        <div className="vmtitle"><h1 className="st-title">{title}</h1></div>
+        <div className="vmacts">
           <InvestigateButton req={{ Kind: "lun", Name: d.NAA }} label="Investigate" />
           <AsOfButton />
+        </div>
+        <Purpose text="Who uses this LUN, why it is slow, and if you can remove it." />
+        <div className="st-meta">
+          <span className="lun-naa"><span className="mono">{d.NAA}</span>
+          <button type="button" className="btn xs" onClick={copy} aria-live="polite" title="Copy the NAA">{copied ? "Copied" : "Copy"}</button></span>
           <span>{[ds.length ? "" : unusedLabel(ioState) || klabel, d.SizeBytes ? bytes(d.SizeBytes) : "", pm?.Name && !ds.some((x) => x.endsWith(`/${pm.Name}`)) ? pm.Name : ""].filter(Boolean).join(" · ")}</span>
           {d.RDMNoHosts && <b className="crit">stale RDM, no host sees it</b>}
           {d.NotRead && <Link className="ent" to={arrayLink(d.NotRead.Array)} title={d.NotRead.Reason}><small>Array</small><b className="warn">{d.NotRead.Array} not read</b></Link>}
@@ -560,7 +564,7 @@ function LunPageNow() {
           {pm && <span className="ent static"><small>Unisphere</small><b>{pm.Unisphere}</b></span>}
           <a className="ent" href="#h-del" title="Can I remove it?"><small>Remove?</small><b className={vtone === "ok" ? undefined : vtone}>{vtitle.split(":")[0]}</b></a>
         </div>
-      </div>
+      </header>
 
       {d.NotRead && (
         <div className="pn pb note warn" role="status">

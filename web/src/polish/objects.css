@@ -1,1 +1,96 @@
 /* UI polish pass (Dec 12): objects. Motion = transform/opacity only; prefers-reduced-motion turns it off (styles.css top). */
+
+/* ---------- Object header (VM, host, LUN): title, status pill, actions on the title line ---------- */
+/* Actions sit on the title's line (centred on the 24 px h1), also when the status pill wraps under the name at 1180. */
+main .vmhead { align-items: start; row-gap: 4px; }
+main .vmhead .vmtitle { column-gap: 10px; row-gap: 4px; min-height: 32px; }
+main .vmhead .vmacts { gap: 6px; padding-top: 1px; }
+main .vmhead .vmacts .btn { min-height: 28px; }
+/* Labelled fields: a quiet rule between fields reads as one tidy row; wraps cleanly at 1180. */
+main .vmmeta.vmkv { gap: 6px 0; margin-top: 2px; }
+main .vmkv > div { padding: 0 16px; border-left: 1px solid var(--line); }
+main .vmkv > div:first-child { padding-left: 0; border-left: 0; }
+main .vmkv dt { font-size: 10.5px; letter-spacing: .06em; }
+/* LUN page: same header; NAA and its copy button stay together at the front of the field row. */
+main .lunhead { margin-bottom: 2px; }
+main .lunhead .st-title { margin: 0; }
+main .lunhead .purpose { margin: 0; }
+main .lunhead .st-meta { grid-column: 1 / -1; margin-top: 4px; }
+main .lunhead .lun-naa { display: inline-flex; align-items: center; gap: 6px; margin-right: 6px; }
+main .lunhead .lun-naa .btn.xs { min-height: 26px; padding: 0 8px; font-size: 12px; }
+/* Host page: actions centred on the title line too. */
+main .pagehead.hst .hst-acts { gap: 6px; padding-top: 1px; }
+main .pagehead.hst .ttl { min-height: 32px; }
+
+/* ---------- Answer card ---------- */
+main .ans { animation: ss-rise var(--dur-3) var(--ease-out) both; }
+/* Verdict mark: a soft ring of its own tone, so it reads as an icon, not a blob. */
+main .ans-mark { box-shadow: 0 0 0 4px #ede7f0; }
+main .ans-mark.ok { box-shadow: 0 0 0 4px #e3f0e5; }
+main .ans-mark.warn { box-shadow: 0 0 0 4px #f6ead2; }
+main .ans-mark.crit { box-shadow: 0 0 0 4px #f9e0d8; }
+main .ans-main { gap: 16px; }
+main .ans-lines > div { grid-template-columns: 120px minmax(0, 1fr); }
+main .ans-lines dt { font-size: 12.5px; }
+/* The check list: same icon column, a row hover, links right-aligned with a small chevron. */
+main .ans-checks { column-gap: 22px; padding: 6px 12px 10px; }
+main .ans-checks li { grid-template-columns: 18px 112px minmax(0, 1fr) auto; align-items: start; padding: 5px 6px; border-radius: 6px; transition: background-color var(--dur-1) var(--ease-out); }
+main .ans-checks li:hover { background: var(--sand-2); }
+main .ans-checks li .amk { margin-top: 1px; }
+main .ans-checks .ck-l, main .ans-checks .ck-t { line-height: 20px; }
+main .ans-checks .ck-go { justify-self: end; line-height: 20px; font-weight: 600; color: var(--ink-2); display: inline-flex; align-items: center; gap: 2px; }
+main .ans-checks .ck-go::after { content: "\203A"; font-size: 15px; line-height: 1; color: var(--muted); transition: transform var(--dur-1) var(--ease-out); }
+main .ans-checks li:hover .ck-go::after { transform: translateX(2px); color: var(--ink); }
+main .ans-checks .ck-go:hover { color: var(--fabric-b-ink); }
+
+/* ---------- Path strip: stops joined by small SVG links ---------- */
+main .pstrip { counter-reset: none; }
+main .pstrip .ps + .ps { padding-left: 34px; }
+main .pstrip .ps + .ps::before, main .pstrip .ps + .ps::after { content: none; }
+main .pstrip .ps { animation: ss-rise var(--dur-3) var(--ease-out) both; }
+main .pstrip .ps:nth-child(2) { animation-delay: 35ms; }
+main .pstrip .ps:nth-child(3) { animation-delay: 70ms; }
+main .pstrip .ps:nth-child(4) { animation-delay: 105ms; }
+main .pstrip .ps:nth-child(5) { animation-delay: 140ms; }
+main .pstrip .ps:nth-child(n+6) { animation-delay: 175ms; }
+main .ps-link { position: absolute; left: 1px; top: calc(50% - 14px); width: 32px; height: 28px; overflow: visible; }
+main .ps-link path { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+main .ps-link .ln { stroke: #c9bba9; stroke-width: 2; animation: ps-draw var(--dur-3) var(--ease-out) both; }
+main .ps-link .hd { stroke: #c9bba9; stroke-width: 2; animation: ss-fade-in var(--dur-2) var(--ease-out) 200ms both; }
+/* Healthy link: a faint, slow run of dots over the line (data flowing). Paused off screen. */
+main .ps-link .fl { stroke: var(--ink-2); stroke-opacity: .45; stroke-width: 2; stroke-dasharray: .1 5.9; animation: ps-flow 2.4s linear 400ms infinite; }
+main .pstrip.off .ps-link .fl { animation-play-state: paused; }
+/* Fabric lanes beside the SAN network stop, in the fabric colours; a lane that is down is grey, dashed, with a marker. */
+main .ps-link.lanes .lane.a .ln { stroke: var(--fabric-a); stroke-opacity: .7; stroke-width: 1.75; }
+main .ps-link.lanes .lane.b .ln { stroke: var(--fabric-b); stroke-opacity: .8; stroke-width: 1.75; }
+main .ps-link.lanes .lane .fl { stroke: #fff; stroke-opacity: .9; stroke-width: 1.4; }
+main .ps-link.lanes .lane.down .ln { stroke: #b9afc4; stroke-opacity: 1; stroke-dasharray: .06 .07; animation: none; }
+main .ps-link .mk { fill: var(--critical); stroke: #fff; stroke-width: 1.2; }
+@keyframes ps-draw { from { stroke-dashoffset: 1; stroke-dasharray: 1 1; } to { stroke-dashoffset: 0; stroke-dasharray: 1 1; } }
+@keyframes ps-flow { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -6; } }
+/* Stop cards: a calm hover lift by border only, a crisper status edge. */
+main .ps-box { transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out); }
+main .ps-t { text-transform: none; letter-spacing: 0; }
+
+/* ---------- VM page ---------- */
+/* Specialist tabs: one tab panel fades in when the tab changes (keyed on the tab, not on data). */
+main .vm-tabpanel { animation: ss-fade-in var(--dur-2) var(--ease-out) both; }
+main .vmd-head h2 { font-size: 12px; letter-spacing: .07em; }
+main .vmd-head .tabs button { padding: 9px 12px 8px; }
+main .vmd-head .tabs button small { font-variant-numeric: tabular-nums; }
+/* What changed (VmRises): calm callouts, white with a coloured left edge; no red text. */
+main .vr .crit { color: var(--ink); font-weight: 600; }
+main .vr .vr-flag { background: #fff; border: 1px solid var(--line-2); border-left: 3px solid var(--critical); border-radius: 6px; }
+main .vr .vr-l li.vr-cfg { background: #fff; border: 1px solid var(--line-2); border-left: 3px solid #d9a441; border-radius: 6px; }
+/* A fabric that is down: the words stay ink (calm rule); the lane's marker and the stop's edge carry the signal. */
+main .ps-lane.crit i { color: var(--ink); font-weight: 600; }
+main .ps-lane.crit::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--critical); align-self: center; margin-right: 1px; }
+/* Object pages stack their blocks with main's 16 px gap: margins on top of it left 30-38 px holes between the
+   answer, the path strip, the target-port line and per-path latency. Direct children only. */
+main > .ans, main > .pstrip { margin-bottom: 0; }
+main > .tport { margin: -6px 0 0; }
+main > .pl { margin: 0; }
+/* Target-port line inside a panel or tab (host page Paths tab): line up with the panel's text. */
+main .pn .tport, main .pg-panel .tport { margin: 0; padding: 8px 16px; border-top: 1px solid var(--line-2); }
+main .ans-checks li { padding: 5px 4px; grid-template-columns: 18px 108px minmax(0, 1fr) auto; }
+main .vmd-head .tabs button small { min-width: 0; }
