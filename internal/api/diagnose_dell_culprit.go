@@ -637,7 +637,7 @@ func pmaxCulpritAfter(d *Diagnosis, v *Verdict) {
 		v.Title += ": " + c.who() + " reads cold data"
 		v.Detail += " " + c.line("the group's MB/s") + " Its big reads push the group's hot data out of the cache."
 		v.Next = append([]string{c.jobNext("scan, backup or export"),
-			fmt.Sprintf("If it must run now, move device %s to a storage group of its own so its reads stop evicting the others' data.", c.Name)}, v.Next[min(1, len(v.Next)):]...)
+			fmt.Sprintf("If it must run now, move device %s to a storage group of its own so its reads stop evicting the others' data.", c.Name)}, dropFind(v.Next[min(1, len(v.Next)):])...)
 	case "pmax-write-pending", "pmax-wp-limit", "pmax-sg-write-pending":
 		a := ""
 		if g, ga := verdictGroup(d, v); g != nil {
@@ -657,11 +657,24 @@ func pmaxCulpritAfter(d *Diagnosis, v *Verdict) {
 		if c.MB > 0 {
 			mb = fmt.Sprintf(", about %.0f MB written a second", c.MB)
 		}
+		// "near its limit (86%)" read oddly beside "(limit 70%)": say it is past SANset's line.
+		v.Title = strings.Replace(v.Title, "is near its write-pending limit (", "is filling with writes waiting for the drives (write pending ", 1)
 		v.Title += ": storage group " + c.Name + " fills it with writes"
 		v.Detail += fmt.Sprintf(" Storage group %s writes %s%s, %.0f%% of the array's writes%s: it fills the cache faster than the drives take it.", c.Name, c.riseText(), mb, c.Share, sinceText(c.Since))
 		v.Next = append([]string{fmt.Sprintf("Slow, pause or move the job writing to storage group %s (a restore, backup or bulk load), or run it off-hours.", c.Name),
-			"Then check the back end destages normally (back-end directors and drives in the pool step)."}, v.Next...)
+			"Then check the back end destages normally (back-end directors and drives in the pool step)."}, dropFind(v.Next)...)
 	}
+}
+
+// dropFind leaves out the generic "Find which ..." steps once the culprit is named.
+func dropFind(next []string) []string {
+	var out []string
+	for _, n := range next {
+		if !strings.HasPrefix(n, "Find ") {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // pmaxLimitWords rewrites the host I/O limit verdict with what is behind it:
