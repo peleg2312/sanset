@@ -69,7 +69,8 @@ type QoSTier struct {
 	NeedMin     float64
 	NeedMax     float64
 	MBsMax      float64
-	Over        int // VMs over this limit on some day
+	Over        int // VMs over this limit on some day (one-off, not a routine job)
+	JobsOver    int // VMs whose routine job goes over this limit
 }
 
 // QoSPlanVM is one VM's row.
@@ -157,11 +158,80 @@ type QoSPlanResp struct {
 	Days      int
 	Since     time.Time
 	Errors    []string
+	// When the unusual peaks happen (the script's heat map): per day of the
+	// window (HeatDays, oldest first) and local hour, the VMs whose peak or
+	// one-off day over the limit had its busiest moment then.
+	HeatDays []string
+	Heat     [][24]int
 }
 
 func (s *Server) qosPlanRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/qos/plan", s.snap(s.qosPlan))
 	mux.HandleFunc("GET /api/qos/plan.csv", s.qosPlanCSV) // every VM in scope with its tier
+	mux.HandleFunc("GET /api/qos/plan/points", s.snap(s.qosPlanPoints))
+}
+
+// QoSPoints is GET /api/qos/plan/points: every VM in scope as one point for
+// the tier editor (the script's dot plot), in columns to stay small at 36k.
+type QoSPoints struct {
+	Limits   []float64
+	Fill     float64
+	Manual   bool
+	VCs      []string
+	Clusters []string
+	Name     []string
+	VC       []int     // index in VCs
+	Cluster  []int     // index in Clusters (-1 = none)
+	Need     []float64 // IOPS
+	Max      []float64 // busiest sample in the window
+	Typical  []float64
+	Flags    []int // 1 idle, 2 needs a look, 4 routine job over the limit, 8 vCenter limit too low
+}
+
+func (s *Server) qosPlanPoints(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
+	resp, err := s.qosPlanAll(w, r, t)
+	if err != nil {
+		return nil, err
+	}
+	o := &QoSPoints{Fill: resp.Settings["fill"], Manual: resp.Manual}
+	for _, x := range resp.Tiers {
+		o.Limits = append(o.Limits, x.Limit)
+	}
+	vcI, clI := map[string]int{}, map[string]int{}
+	idx := func(m map[string]int, list *[]string, k string) int {
+		if k == "" {
+			return -1
+		}
+		i, ok := m[k]
+		if !ok {
+			i = len(*list)
+			m[k] = i
+			*list = append(*list, k)
+		}
+		return i
+	}
+	n := len(resp.VMs)
+	o.Name, o.VC, o.Cluster = make([]string, n), make([]int, n), make([]int, n)
+	o.Need, o.Max, o.Typical, o.Flags = make([]float64, n), make([]float64, n), make([]float64, n), make([]int, n)
+	for i, v := range resp.VMs {
+		o.Name[i], o.VC[i], o.Cluster[i] = v.Name, idx(vcI, &o.VCs, v.VC), idx(clI, &o.Clusters, v.VC+"/"+v.Cluster)
+		o.Need[i], o.Max[i], o.Typical[i] = math.Round(v.Need), math.Round(v.Max), math.Round(v.Typical)
+		f := 0
+		if v.Idle {
+			f |= 1
+		}
+		if len(v.Looks) > 0 {
+			f |= 2
+		}
+		if v.RoutineOver > 0 {
+			f |= 4
+		}
+		if slices.Contains(v.Looks, "tight") {
+			f |= 8
+		}
+		o.Flags[i] = f
+	}
+	return o, nil
 }
 
 func (s *Server) qosPlanCSV(w http.ResponseWriter, r *http.Request) {
@@ -196,7 +266,8 @@ func (s *Server) qosPlan(w http.ResponseWriter, r *http.Request, t *topology.Sna
 	}
 	q := r.URL.Query()
 	resp.listCut(q.Get("look"), q.Get("tier"), strings.ToLower(strings.TrimSpace(q.Get("q"))), q.Get("sort"), q.Get("desc") != "0",
-		int(fparam(q.Get("offset"), 0, 0, 1e7)), int(fparam(q.Get("limit"), 50, 1, 500)))
+		int(fparam(q.Get("offset"), 0, 0, 1e7)), int(fparam(q.Get("limit"), 50, 1, 500)),
+		fparam(q.Get("nmin"), 0, 0, 1e9), fparam(q.Get("nmax"), 0, 0, 1e9))
 	return resp, nil
 }
 
@@ -520,6 +591,7 @@ type planResult struct {
 	shiftUp                bool
 	routine                *planRoutine
 	runs                   []bool // routine[i]: the day's busiest moment was a run of the routine job
+	mod                    []int  // local minute of the day of each day's busiest moment (-1 = not known)
 	peakDays               []int  // one-off peaks: over 2x the usual day high (and big), not routine
 	latDays                []int
 	latThr                 float64
@@ -685,6 +757,7 @@ func analyzeVM(v *planVM, cfg planCfg, end time.Time) planResult {
 		}
 		p95[i] = val(v.P95, j)
 	}
+	r.mod = mod
 	// Level change (script find_shift): the daily 95th percentile on working
 	// days only, so a quiet weekend is never a change; the day highs when the
 	// percentile is not stored.
@@ -1009,6 +1082,10 @@ func planAnswer(b *planBase, all *qosAll, cfg planCfg, sc planScope) *QoSPlanRes
 	if out.Errors == nil {
 		out.Errors = []string{}
 	}
+	out.Heat = make([][24]int, cfg.days)
+	for i := range cfg.days {
+		out.HeatDays = append(out.HeatDays, out.Since.Add(time.Duration(i)*24*time.Hour).Format("2006-01-02"))
+	}
 	if cfg.io32k {
 		out.Settings["io32k"] = 1
 	}
@@ -1127,6 +1204,11 @@ func planAnswer(b *planBase, all *qosAll, cfg planCfg, sc planScope) *QoSPlanRes
 		}
 		sort.Ints(rows)
 		for _, i := range rows {
+			if h := r.mod[i]; h >= 0 && !r.idle {
+				if d := i - (len(r.vals) - cfg.days); d >= 0 && d < cfg.days {
+					out.Heat[d][h/60]++
+				}
+			}
 			x := r.maxs[i] / math.Max(r.typ, 1)
 			e := QoSEvent{Kind: "peak", Day: r.day(i), Peak: r.maxs[i], PeakKB: nanZero(r.maxKB[i]), XUsual: x}
 			if lim > 0 {
@@ -1212,6 +1294,9 @@ func planAnswer(b *planBase, all *qosAll, cfg planCfg, sc planScope) *QoSPlanRes
 			}
 			if row.DaysOver > 0 {
 				t.Over++
+			}
+			if row.RoutineOver > 0 {
+				t.JobsOver++
 			}
 		}
 		if !r.idle {
@@ -1373,7 +1458,7 @@ func routineOf(r planResult) int {
 }
 
 // listCut filters, sorts and pages the VM rows.
-func (o *QoSPlanResp) listCut(look, tier, text, by string, desc bool, offset, limit int) {
+func (o *QoSPlanResp) listCut(look, tier, text, by string, desc bool, offset, limit int, nmin, nmax float64) {
 	var keep []QoSPlanVM
 	tn, _ := strconv.Atoi(tier)
 	for _, v := range o.VMs {
@@ -1384,6 +1469,9 @@ func (o *QoSPlanResp) listCut(look, tier, text, by string, desc bool, offset, li
 			continue
 		}
 		if text != "" && !strings.Contains(strings.ToLower(v.Name+" "+v.VC+" "+v.Cluster), text) {
+			continue
+		}
+		if nmax > 0 && (v.Need < nmin || v.Need > nmax) { // a range picked on the chart
 			continue
 		}
 		keep = append(keep, v)
