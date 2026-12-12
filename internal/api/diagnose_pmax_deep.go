@@ -61,6 +61,8 @@ type pmaxDeep struct {
 	// IOPS against the host I/O limit and the busiest device (gd_pmax.go).
 	limIOPS, limMBs, sgIOPS, sgMBs map[string]float64 // array/sg
 	devIO, devMB                   map[string]float64 // array/device
+
+	dell *dellDiag // the culprits behind a load-driven cause (diagnose_dell_culprit.go)
 }
 
 // pmaxDeepQueries starts the reads (diagnose.go, beside the other PowerMax reads).
@@ -121,6 +123,7 @@ func (s *Server) pmaxDeepQueries(q *queries, t *topology.Snapshot, d *topology.V
 		}, &p.async)
 		q.run("max by (array, rdf_group) (last_over_time(sanset_powermax_srdf_lag_seconds"+as+"[15m]))", func(l map[string]string) string { return l["array"] + "/" + l["rdf_group"] }, &p.lag)
 		// The group's devices, one by one, where the collector reads per-device numbers.
+		var devIDs []string
 		if t != nil {
 			if devs, err := t.GroupDevices(q.ctx, keys, maxGroupDevs); err == nil {
 				p.devs = devs
@@ -138,11 +141,13 @@ func (s *Server) pmaxDeepQueries(q *queries, t *topology.Snapshot, d *topology.V
 					dk := func(l map[string]string) string { return l["array"] + "/" + l["device"] }
 					q.run("max by (array, device) (avg_over_time(sanset_powermax_device_write_response_time"+ds+"[15m]))", dk, &p.devW)
 					q.run("max by (array, device) (avg_over_time(sanset_powermax_device_read_response_time"+ds+"[15m]))", dk, &p.devR)
-					q.run("max by (array, device) (avg_over_time(sanset_powermax_device_io_rate"+ds+"[15m]))", dk, &p.devIO)
-					q.run("max by (array, device) (avg_over_time(sanset_powermax_device_host_mbs"+ds+"[15m]))", dk, &p.devMB)
 				}
+				devIDs = ids
 			}
 		}
+		// Device IOPS and MB/s (p.devIO, p.devMB), the device and VM that rose
+		// most, the group's limit history, the array's top writer (diagnose_dell_culprit.go).
+		s.pmaxDellQueries(q, t, p, arr, sgs, devIDs)
 	}
 	q.run("max by (array) (max_over_time(sanset_powermax_array_system_wp_events"+as+"[15m]))", ak, &p.wpEv)
 	pmaxSRPSpaceQueries(q, p, as) // SRP space used (diagnose_arrays.go)
@@ -177,6 +182,10 @@ func groupOf(it *DiagItem) (string, string) {
 func (p *pmaxDeep) apply(d *Diagnosis, all []DiagHop) []DiagHop {
 	if p == nil {
 		return all
+	}
+	if p.dell != nil {
+		p.dell.lim, p.dell.sgIOPS = p.limIOPS, p.sgIOPS
+		d.dell = p.dell
 	}
 	var rdfArrays []string
 	for i := range all {
@@ -665,6 +674,7 @@ func pmaxDeepGroup(d *Diagnosis, resp string, arraySlow *Check, vmNow *float64, 
 // pmaxDeepAfter, once the verdict is set: how much time the host I/O limit
 // adds, and SRDF/A lag as a side note (async does not slow the VM).
 func pmaxDeepAfter(d *Diagnosis, v *Verdict) {
+	pmaxCulpritAfter(d, v) // the device, VM or storage group behind it (diagnose_dell_culprit.go)
 	for _, h := range d.Hops {
 		if h.Key != "group" {
 			continue

@@ -134,6 +134,9 @@ type platformData struct {
 	// topology, the live state metric and per-SDS rebalance traffic.
 	pfSDS               map[string][]pfSDSRow // system/pool -> its SDSs (topology)
 	sdsStateNow, sdsReb map[string]float64    // system/sds\x00state; system/pool/sds -> bytes/s
+
+	poolWIO, poolWIOn map[string]float64 // system/pool: write IOPS now and normally (poolIO is reads + writes)
+	dell              *dellDiag          // the pool's loudest volume and its VM, when rebuild or rebalance began (diagnose_dell_culprit.go)
 }
 
 // netappSerial is the ONTAP serial (hex) inside a NetApp device id, or "".
@@ -250,8 +253,8 @@ func (s *Server) platformQueries(q *queries, t *topology.Snapshot, d *topology.V
 		q.run(pby+"(avg_over_time(sanset_powerflex_pool_rebuild_bytes_per_second"+ps+"[15m]))", pk, &p.poolRebuild)
 		q.run(pby+"(avg_over_time(sanset_powerflex_pool_rebalance_bytes_per_second"+ps+"[15m]))", pk, &p.poolRebal)
 		q.run(pby+"(avg_over_time(sanset_powerflex_pool_degraded_bytes"+ps+"[15m]))", pk, &p.poolDeg)
-		q.run(pby+"(avg_over_time(sanset_powerflex_pool_write_iops"+ps+"[15m]))", pk, &p.poolIO)
-		q.run(norm28(pby+"(quantile_over_time(0.5, sanset_powerflex_pool_write_iops"+ps+"[28d]))"), pk, &p.poolIOn)
+		// Pool IOPS (reads + writes, as the pool page) and writes, the loudest volume (diagnose_dell_culprit.go).
+		s.pflexDellQueries(q, t, p, uniq(sys), ps)
 		sk := func(l map[string]string) string { return l["system"] + "/" + l["pool"] + "/" + l["sds"] }
 		q.run("max by (system, pool, sds) (avg_over_time(sanset_powerflex_sds_disk_write_latency_ms"+ps+"[15m]))", sk, &p.sdsDisk)
 		q.run("max by (system, pool, sds) (max_over_time(sanset_powerflex_sds_disk_write_latency_ms"+ps+"[24h]))", sk, &p.sdsDiskPk)
@@ -565,6 +568,12 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 		}
 	}
 	if len(p.pf) > 0 {
+		if p.dell != nil { // the PowerMax reads may have one already
+			if out.dell == nil {
+				out.dell = &dellDiag{}
+			}
+			out.dell.pfLoud, out.dell.pfSince = p.dell.pfLoud, p.dell.pfSince
+		}
 		var vols, pools, disks []DiagItem
 		poolSeen := map[string]bool{}
 		for _, r := range p.pf {
@@ -603,7 +612,7 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 					deg.State, deg.Note = "bad", "degraded or failed capacity: a rebuild is due or running"
 				}
 			}
-			pools = append(pools, DiagItem{Name: r.pool, Sub: "pool on " + r.system, Link: objHref("pflex-pool", "system", r.system, "pool", r.pool), Checks: []Check{reb, bal, deg, iopsCheck(ptr(p.poolIO, pk), ptr(p.poolIOn, pk))}})
+			pools = append(pools, DiagItem{Name: r.pool, Sub: "pool on " + r.system, Link: objHref("pflex-pool", "system", r.system, "pool", r.pool), Checks: []Check{reb, bal, deg, pfPoolIOPSCheck(ptr(p.poolIO, pk), ptr(p.poolIOn, pk), ptr(p.poolWIO, pk), ptr(p.poolWIOn, pk))}})
 			if items := p.pfSDSItems(r.system, r.pool, pk); items != nil { // state, disk and rebalance per SDS (diagnose_pflex_sds.go)
 				disks = append(disks, items...)
 				continue
@@ -913,24 +922,27 @@ func platformVerdict(d *Diagnosis, find func(k, label string, states ...string) 
 	// A mapping limit, an unlimited rebuild, an SDS in maintenance (diagnose_pflex_risk.go).
 	fired = pfRiskVerdict(d, find, set) || fired
 	if it, c := find("pf-volume", "Write latency", "bad", "warn"); it != nil {
+		failed := pfFailedSDS(d) // the SDS the rebuild re-protects (diagnose_dell_culprit.go)
 		if p, r := find("pf-pool", "Rebuild traffic", "bad"); p != nil {
-			set("pf-pool", "pf-rebuild", fmt.Sprintf("PowerFlex is rebuilding data in pool %s", p.Name),
-				fmt.Sprintf("The pool is rebuilding at %s after a disk or node failure. Rebuild uses the same disks and network as the VMs, so volume %s answers in %s%s.", valText(r.Now, "MB/s"), it.Name, msText(c.Now), againstNorm(c.Normal)),
-				"In PowerFlex Manager, find which SDS or disk failed and when it will be back.",
-				"If users suffer, set the pool's rebuild I/O priority to favour application I/O (Dell KB 000059280).")
+			title, detail, next := pfRebuildWords(d, p, r, it, c, failed)
+			set("pf-pool", "pf-rebuild", title, detail, next...)
 			fired = true
 		}
 		if p, r := find("pf-pool", "Data not fully protected", "bad"); p != nil {
-			set("pf-pool", "pf-degraded", fmt.Sprintf("PowerFlex pool %s is degraded", p.Name),
+			title, first := fmt.Sprintf("PowerFlex pool %s is degraded", p.Name), "In PowerFlex Manager, find the failed or removed SDS or disk."
+			if failed != nil {
+				title += fmt.Sprintf(": SDS %s is %s", failed.Name, strings.ToLower(sdsStateOf(failed)))
+				first = fmt.Sprintf("Bring SDS %s back (PowerFlex Manager > SDSs: network, power or the SDS service), or replace it; its data is being re-protected on the other SDSs.", failed.Name)
+			}
+			set("pf-pool", "pf-degraded", title,
 				fmt.Sprintf("%s of data in the pool is not fully protected, so PowerFlex is or will be rebuilding it. That work competes with the VMs' I/O.", valText(r.Now, "GB")),
-				"In PowerFlex Manager, find the failed or removed SDS or disk.",
+				first,
 				"Check the pool's rebuild I/O priority and SDS network throttling (Dell KB 000059280).")
 			fired = true
 		}
 		if p, r := find("pf-pool", "Rebalance traffic", "bad"); p != nil {
-			set("pf-pool", "pf-rebalance", fmt.Sprintf("PowerFlex is rebalancing pool %s", p.Name),
-				fmt.Sprintf("The pool is moving data at %s, usually after a node or disk was added or removed. Rebalance competes with the VMs' I/O.", valText(r.Now, "MB/s")),
-				"Let it finish, or lower the pool's rebalance I/O priority until a quiet hour.")
+			title, detail, next := pfRebalanceWords(d, p, r)
+			set("pf-pool", "pf-rebalance", title, detail, next...)
 			fired = true
 		}
 		if s, r := find("pf-disk", "Slowest disk", "bad"); s != nil {
@@ -945,9 +957,8 @@ func platformVerdict(d *Diagnosis, find func(k, label string, states ...string) 
 			goto ontap
 		}
 		if p, r := find("pf-pool", "IOPS", "warn"); p != nil {
-			set("pf-pool", "pf-pool-load", fmt.Sprintf("PowerFlex pool %s is busier than usual", p.Name),
-				fmt.Sprintf("The pool's IOPS is %s. No rebuild or slow disk, so the pool is serving more than usual.", r.Note),
-				"Find which volumes drive the extra IOPS (heatmap, PowerFlex).")
+			title, detail, next := pfPoolLoadWords(d, p, r)
+			set("pf-pool", "pf-pool-load", title, detail, next...)
 			return
 		}
 		if r := findCheck(it, "Read latency"); r != nil && r.State == "ok" {

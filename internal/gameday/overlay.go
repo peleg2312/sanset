@@ -242,6 +242,9 @@ func (o *Overlay) apply(q string, ser []metrics.Series, start, end time.Time, st
 		if !qOK && len(r.Labels) == 0 {
 			continue
 		}
+		if op == "wavg" && r.Plus && !latencyMetric(r.Metric) {
+			continue // a latency weighted by I/O: load laid on top is the weight, never added to the latency
+		}
 		scale := func(ts float64) float64 {
 			return counterScale(q, r.Metric, time.Unix(int64(ts), 0).Sub(o.begins(r)))
 		}
@@ -665,4 +668,9 @@ func (e *Events) Templates(ctx context.Context, start, end time.Time, limit int)
 		base = append(base, l)
 	}
 	return base, nil
+}
+
+// latencyMetric: a series of times (response time, latency), not of load.
+func latencyMetric(m string) bool {
+	return strings.Contains(m, "response_time") || strings.Contains(m, "latency") || strings.HasSuffix(m, "_ms")
 }

@@ -345,8 +345,8 @@ func pmaxSRPFullVerdict(d *Diagnosis, resp string, arraySlow *Check, find findFn
 	}
 	set("pool", "pmax-srp-full", fmt.Sprintf("PowerMax pool %s on %s is %s full: writes wait for new space", srp, it.Sub, pctText(c.Now)),
 		fmt.Sprintf("%s writes in %s%s. Past 95%% used PowerMax stops allocating space ahead of the writes: a write to a track not yet allocated waits while the array finds space for it (Dell KB 000190439). Past the reserved capacity, SnapVX snapshots and Storage vMotion (XCOPY) inside the array can fail too. SANset compares used to usable capacity; Dell's alert uses effective used capacity.",
-			group, msText(arraySlow.Now), againstNorm(arraySlow.Normal)),
-		"Free space: expire old SnapVX snapshots, delete devices no host uses (Reclaim page), run UNMAP on the VMFS datastores (esxcli storage vmfs unmap).",
+			group, msText(arraySlow.Now), againstNorm(arraySlow.Normal))+srpTrendWords(d, it.Sub, srp),
+		"Free space: expire old SnapVX snapshots, delete devices no host uses (Reclaim page), run space reclamation (UNMAP) on the VMFS datastores (vSphere Client: datastore > Configure > Space reclamation, or PowerCLI).",
 		"Stop new migrations and clones until the pool is under 90%, and plan capacity (Unisphere: Storage > Storage Resource Pools).")
 }
 
@@ -423,4 +423,31 @@ func pfSDCVerdict(d *Diagnosis, find findFn, set setFn) bool {
 		"Check the SDC's MDM address list and the data network from this host to the MDMs (esxcli system module parameters list -m scini: IoctlMdmIPStr; Dell KB 000193693).",
 		"Reconnect it before any PowerFlex maintenance; until then move the VMs to a host whose SDC is connected (vMotion).")
 	return true
+}
+
+// srpTrendWords: when the SRP crossed 95 % and how fast it grows
+// (diagnose_dell_culprit.go read it), or "".
+func srpTrendWords(d *Diagnosis, arrName, srp string) string {
+	if d.dell == nil {
+		return ""
+	}
+	for k, tr := range d.dell.srp {
+		a, name, _ := strings.Cut(k, "/")
+		if name != srp || arrayName(a) != arrName {
+			continue
+		}
+		out := ""
+		if tr.Crossed > 0 {
+			out = fmt.Sprintf(" It went past 95%% used at %s (last 7 days).", clockDay(tr.Crossed))
+		}
+		if tr.PerDay > 0 {
+			out += fmt.Sprintf(" It grew about %s a day over the last 7 days", objBytes(tr.PerDay))
+			if left := tr.Capacity - tr.Used; left > 0 {
+				out += fmt.Sprintf("; %s is left, about %s at that rate", objBytes(left), fmtDur(left/tr.PerDay*86400))
+			}
+			out += "."
+		}
+		return out
+	}
+	return ""
 }
