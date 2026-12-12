@@ -174,14 +174,17 @@ Read-only, inside calls SANset already makes; no new call. Each is a field a gam
 
 Left for review (each needs a call SANset does not make today, or a schema change):
 
-- **vCenter `VmReconfiguredEvent`** (who changed a VM's disk limit or CPU limit, and when): `EventManager.CreateCollectorForEvents`
-  filtered to `VmReconfiguredEvent` and `VmMigratedEvent` (vMotion), read from the last end each cycle, a page of 100. A new
-  call per vCenter per 5 minutes; with it the Changes table gets "VM reconfigured" and "vMotion" rows. The kuparashit export
-  has no events.
-- **ESXi path runtime name to target** (vmhba2:C0:**T1**:L5 to FA-1D:4): the vCenter source reads each path's `name`
-  already (`config.storageDevice.multipathInfo`); keeping the target number of each HBA-to-array-port pair in the export's
-  `fc_paths` (`"target": 1`) and in the topology's `esx_its` maps T exactly. Today the log step maps by HBA and lists every
-  array port that HBA reaches ("vmhba3 T0 = one of FA-2D:4, FA-3D:4"). Needs a field in the export and a column in esx_its.
+- ~~**vCenter `VmReconfiguredEvent`**~~ approved and built (2026-12-12): one read-only `EventManager.QueryEvents` per
+  vCenter per cycle, filtered to `VmReconfiguredEvent`, `VmMigratedEvent`, `DrsVmMigratedEvent` and `VmRelocatedEvent`,
+  from the last successful end (minus 2 minutes, de-duplicated by event key) to now; a history collector pages a window
+  only when it holds 1,000 or more events. Change history kind `vcevent` ("Reconfigure VM by X: disk scsi0:1 IOPS limit
+  unlimited → 150", "vMotion by DRS: host a → b"). Per-vCenter flag `vcenter.events` (default on). docs/vcenter.md
+  "Events"; load in docs/source-load.md. The kuparashit export has no events.
+- ~~**ESXi path runtime name to target**~~ built (2026-12-12): the vCenter source reads T from each path's key
+  (`...MultipathInfo.Path-vmhba2:C0:T1:L5`) in the `multipathInfo` it already reads (no call, no property), writes it
+  on each `fc_paths` pair (`"target": 1`) and the topology keeps it in `esx_its.target`. The log step, the multipathing
+  step and the host's Path I/O table name the exact array port and zone. A kuparashit export with `fc_paths.target`
+  is read too. docs/vcenter.md "ESXi target number".
 - **UCS server-port and IOM counters** (IOM-to-FI link errors behind one blade's vHBA): `etherServerIntFIo` state and
   `etherErrStats` / `etherLossStats` of the server ports, `configResolveClass` per class, hourly for state and every
   5 minutes for counters filtered to the server ports carrying vHBAs: 2-3 new calls per cycle per UCS Central. UCS Central

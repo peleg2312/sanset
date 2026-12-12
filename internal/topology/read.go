@@ -194,6 +194,10 @@ type Target struct {
 	// (active, standby, dead, off) when a vCenter source reads the host;
 	// "" when not known (esxits.go).
 	PathState string `json:",omitempty"`
+	// ESXHBA and ESXT: ESXi's adapter and target number for this port
+	// ("vmhba2" and 1 of vmhba2:C0:T1:L5), when the vCenter source read it.
+	ESXHBA string `json:",omitempty"`
+	ESXT   *int   `json:",omitempty"`
 }
 
 // setVendor names the target's vendor: PowerMax when Unisphere lists the

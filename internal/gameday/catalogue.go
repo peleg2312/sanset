@@ -535,6 +535,9 @@ var catalogue = []Scenario{
 			"Look at the VM's own settings, disk by disk.",
 		},
 		Herrings: []string{herringCRC},
+		// vCenter's own event (a vcenter source reads VmReconfiguredEvent): who set the limit, and when.
+		Changes: []ChangeRow{{At: 0, Kind: "vcevent", Action: "reconfigured", Object: "{{vm}}", Detail: "Reconfigure VM by CORP\\app-admin: disk {{root}} IOPS limit unlimited → 150",
+			Refs: []string{"vm:{{vc}}/{{vm}}", "host:{{vc}}/{{host}}"}}},
 		Sim: append(vmSlow(14, 12),
 			Rule{Metric: "sanset_vm_outstanding_io", Labels: map[string]string{"vm": "{{vm}}", "vc": "{{vc}}"}, Value: 2},
 			// a flat ceiling: 150 IOPS in all, never more, peaks included

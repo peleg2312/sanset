@@ -128,7 +128,61 @@ func (s *Server) mpHop(ctx context.Context, t *topology.Snapshot, d *topology.VM
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		h.Items = append(h.Items, mpItem(rows[k]))
+		it := mpItem(rows[k])
+		if c := findCheck(&it, "Paths"); c != nil {
+			if w := mpPathsNamed(d.Paths, k); w != "" {
+				c.Note += "; " + w
+			}
+		}
+		h.Items = append(h.Items, it)
 	}
 	return h
+}
+
+// mpPathsNamed names the device's paths that are not active by HBA, ESXi
+// target number and array port ("dead: vmhba2 T1 = FA-1D:4"), from the
+// real ESXi paths a vCenter source reads (esxits.go); "" without them.
+func mpPathsNamed(paths []topology.PathRow, naa string) string {
+	by := map[string][]string{}
+	var order []string
+	for _, r := range paths {
+		if !strings.EqualFold(r.NAA, naa) || !r.ESXPathsRead {
+			continue
+		}
+		port := map[string]string{}
+		for _, t := range append(append([]topology.Target{}, r.Targets...), r.Unmasked...) {
+			n := t.FEPort
+			if n == "" {
+				n = t.LIF
+			}
+			if n == "" {
+				n = "…" + tail(t.WWPN, 5)
+			}
+			port[strings.ToLower(t.WWPN)] = n
+		}
+		for _, p := range r.ESXPaths {
+			if p.State == "active" {
+				continue
+			}
+			name := p.HBA
+			if name == "" {
+				name = "…" + tail(r.WWPN, 5)
+			}
+			if p.T >= 0 {
+				name += fmt.Sprintf(" T%d", p.T)
+			}
+			name += " = " + port[strings.ToLower(p.Target)]
+			if _, ok := by[p.State]; !ok {
+				order = append(order, p.State)
+			}
+			by[p.State] = append(by[p.State], name)
+		}
+	}
+	var out []string
+	for _, st := range order {
+		l := uniq(by[st])
+		sort.Strings(l)
+		out = append(out, st+": "+strings.Join(l, ", "))
+	}
+	return strings.Join(out, "; ")
 }

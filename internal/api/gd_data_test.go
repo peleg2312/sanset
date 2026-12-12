@@ -277,10 +277,15 @@ func TestSCSIStatusAndPaths(t *testing.T) {
 			t.Errorf("%q: %q", c.in, got)
 		}
 	}
-	by := map[string][]hbaTarget{"vmhba2": {{"FA-1D:4", "z_esx01_hba0"}}, "vmhba3": {{"FA-2D:4", "z1"}, {"FA-3D:4", "z1"}}}
+	by := map[string][]hbaTarget{"vmhba2": {{"FA-1D:4", "z_esx01_hba0", -1}}, "vmhba3": {{"FA-2D:4", "z1", -1}, {"FA-3D:4", "z1", -1}}}
 	got := logPathText([]string{"vmhba2:C0:T1:L5", "vmhba2:C0:T1:L6", "vmhba3:C0:T0:L5"}, by)
 	if got != "vmhba2 T1 = FA-1D:4 (zone z_esx01_hba0); vmhba3 T0 = one of FA-2D:4, FA-3D:4 (zone z1)" {
 		t.Fatalf("%q", got)
+	}
+	// The vCenter source read each pair's T: the log's T names one port and its zone.
+	by = map[string][]hbaTarget{"vmhba3": {{"FA-2D:4", "z_a", 0}, {"FA-3D:4", "z_b", 1}}}
+	if got := logPathText([]string{"vmhba3:C0:T1:L5", "vmhba3:C0:T0:L5", "vmhba3:C0:T7:L5"}, by); got != "vmhba3 T1 = FA-3D:4 (zone z_b); vmhba3 T0 = FA-2D:4 (zone z_a); vmhba3 T7 = one of FA-2D:4, FA-3D:4 (zone z_a, z_b)" {
+		t.Fatalf("exact T: %q", got)
 	}
 }
 

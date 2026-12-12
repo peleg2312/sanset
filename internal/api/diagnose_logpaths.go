@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/peleg2312/sanset/internal/topology"
@@ -15,11 +16,12 @@ import (
 // the array ports it reaches and the zone that allows it (esx_its from a
 // vCenter source, zoning), and each status is said in words.
 //
-// The target number T is ESXi's own per-HBA numbering: the export keeps the
-// HBA-to-array-port pairs, not T, so an HBA with paths to several array
-// ports lists them all ("T1 = one of FA-1D:4, FA-2D:4"). Exact T mapping
-// needs the path's runtime name in the vCenter export (left for review,
-// docs/sources.md).
+// The target number T is ESXi's own per-HBA numbering. A vCenter source
+// reads it with each path (the path's vmhbaN:C:T:L, no extra call) and keeps
+// it on each HBA-to-array-port pair (esx_its.target), so "vmhba2 T1" names
+// exactly one array port and its zone. Without it (kuparashit only, or an
+// older snapshot) an HBA with paths to several array ports lists them all
+// ("T1 = one of FA-1D:4, FA-2D:4").
 
 var reHBAOfPath = regexp.MustCompile(`\b(vmhba\d+):C\d+:T(\d+):L\d+\b`)
 
@@ -52,8 +54,12 @@ func scsiStatusText(code string) string {
 	return strings.Join(out, "; ")
 }
 
-// hbaTarget is one array port an HBA has paths to, and the zone allowing it.
-type hbaTarget struct{ Port, Zone string }
+// hbaTarget is one array port an HBA has paths to, and the zone allowing
+// it. T is ESXi's target number of the port on that HBA, -1 when unknown.
+type hbaTarget struct {
+	Port, Zone string
+	T          int
+}
 
 // hbaTargets reads, for one host, each HBA's array ports (esx_its) named by
 // their port (PowerMax FA port or NetApp LIF) and the zone holding both.
@@ -61,7 +67,11 @@ func hbaTargets(ctx context.Context, t *topology.Snapshot, vc, host string) map[
 	if t == nil || !t.HasTable(ctx, "esx_its") {
 		return nil
 	}
-	rows, err := t.Rows(ctx, `SELECT e.hba AS hba, e.target_wwpn AS tw,
+	tcol := "-1" // a snapshot from before esx_its.target
+	if t.HasColumn(ctx, "esx_its", "target") {
+		tcol = "COALESCE(e.target, -1)"
+	}
+	rows, err := t.Rows(ctx, `SELECT e.hba AS hba, e.target_wwpn AS tw, `+tcol+` AS tn,
   COALESCE((SELECT p.array || ' ' || p.port FROM pmax_ports p WHERE p.wwpn = lower(e.target_wwpn) LIMIT 1),
            (SELECT l.cluster || ' ' || l.name FROM ontap_lifs l WHERE l.wwpn = lower(e.target_wwpn) LIMIT 1), '') AS port,
   COALESCE((SELECT z.name FROM zone_members a JOIN zone_members b ON b.zone_id = a.zone_id JOIN zones z ON z.id = a.zone_id
@@ -78,7 +88,11 @@ func hbaTargets(ctx context.Context, t *topology.Snapshot, vc, host string) map[
 		} else if i := strings.IndexByte(port, ' '); i > 0 {
 			port = port[i+1:] // the array is named by the LUN already
 		}
-		out[rowStr(r, "hba")] = append(out[rowStr(r, "hba")], hbaTarget{port, rowStr(r, "zone")})
+		tn := -1
+		if v, ok := r["tn"]; ok {
+			tn = int(anyInt(v))
+		}
+		out[rowStr(r, "hba")] = append(out[rowStr(r, "hba")], hbaTarget{port, rowStr(r, "zone"), tn})
 	}
 	return out
 }
@@ -101,6 +115,17 @@ func logPathText(paths []string, by map[string][]hbaTarget) string {
 		ts := by[m[1]]
 		if len(ts) == 0 {
 			continue
+		}
+		if tn, err := strconv.Atoi(m[2]); err == nil {
+			var exact []hbaTarget
+			for _, x := range ts {
+				if x.T == tn {
+					exact = append(exact, x)
+				}
+			}
+			if len(exact) > 0 { // the vCenter source read T: exactly this port
+				ts = exact
+			}
 		}
 		var ports, zones []string
 		for _, x := range ts {

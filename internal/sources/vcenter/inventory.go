@@ -99,6 +99,11 @@ type Path struct {
 	Name, State, Adapter string
 	TargetWWPN           string
 	TargetWWNN           string
+	// Target is ESXi's target number T of the path's runtime name
+	// (vmhba2:C0:T1:L5), read from the path's key or name; -1 when neither
+	// carries one. T is numbered per HBA, one per array port it reaches, so
+	// a log line's vmhbaN:C:T:L names exactly one array port.
+	Target int32
 	// Working: ESXi sends I/O down this path now ("Active (I/O)"). With
 	// ALUA only the optimized paths of the device are working; on an
 	// active/active array every active path is.
@@ -682,7 +687,8 @@ func (h *Host) set(c types.PropertyChange, pathNames bool) {
 				m.SATP = intern(l.StorageArrayTypePolicy.Policy)
 			}
 			for _, p := range l.Path {
-				x := Path{State: intern(pathState(p.PathState, p.State)), Adapter: intern(p.Adapter), Working: p.IsWorkingPath != nil && *p.IsWorkingPath}
+				x := Path{State: intern(pathState(p.PathState, p.State)), Adapter: intern(p.Adapter), Working: p.IsWorkingPath != nil && *p.IsWorkingPath,
+					Target: targetNumber(p.Key, p.Name)}
 				_, tcp := p.Transport.(*types.HostTcpTargetTransport)
 				if pathNames || tcp { // NVMe/TCP: the name carries the target address (nvme.go)
 					x.Name = p.Name
@@ -695,6 +701,70 @@ func (h *Host) set(c types.PropertyChange, pathNames bool) {
 			h.MP = append(h.MP, m)
 		}
 	}
+}
+
+// targetNumber is T of the first "vmhbaN:C<c>:T<t>:L<l>" in the path's key
+// ("key-vim.host.MultipathInfo.Path-vmhba2:C0:T1:L5") or name (older ESXi
+// names paths by their runtime name; newer by fc.<wwnn>:<wwpn>-...); -1
+// when neither has one. No extra property: both come with multipathInfo.
+func targetNumber(key, name string) int32 {
+	for _, s := range [2]string{key, name} {
+		i := strings.Index(s, "vmhba")
+		for i >= 0 {
+			if t, ok := ctlTarget(s[i:]); ok {
+				return t
+			}
+			j := strings.Index(s[i+5:], "vmhba")
+			if j < 0 {
+				break
+			}
+			i += 5 + j
+		}
+	}
+	return -1
+}
+
+// ctlTarget reads T from "vmhbaN:C<c>:T<t>:L<l>" at the start of s.
+func ctlTarget(s string) (int32, bool) {
+	s = s[5:]
+	num := func(pre byte) (int64, bool) {
+		if len(s) == 0 || s[0] != pre {
+			return 0, false
+		}
+		s = s[1:]
+		n := 0
+		for n < len(s) && s[n] >= '0' && s[n] <= '9' {
+			n++
+		}
+		if n == 0 || n > 6 {
+			return 0, false
+		}
+		v, err := strconv.ParseInt(s[:n], 10, 32)
+		s = s[n:]
+		if len(s) > 0 && s[0] == ':' {
+			s = s[1:]
+		}
+		return v, err == nil
+	}
+	n := 0
+	for n < len(s) && s[n] >= '0' && s[n] <= '9' {
+		n++
+	}
+	if n == 0 || n >= len(s) || s[n] != ':' {
+		return 0, false
+	}
+	s = s[n+1:]
+	if _, ok := num('C'); !ok {
+		return 0, false
+	}
+	t, ok := num('T')
+	if !ok {
+		return 0, false
+	}
+	if _, ok := num('L'); !ok {
+		return 0, false
+	}
+	return int32(t), true
 }
 
 // pathState is ESXi's path state in SANset's words: active, standby, dead, off.

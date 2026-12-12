@@ -42,6 +42,9 @@ type Collector struct {
 	iv inventory
 	// Dir is the kuparashit folder; the export goes to Dir/vcenter/.
 	Dir string
+	// EventsDir is the inventory folder the topology build reads; the
+	// events go to EventsDir/vcevents/ (events.go). "": Dir.
+	EventsDir string
 	// KupVCs returns kuparashit's own vCenters (not ones a vCenter source
 	// wrote) with their host names, to name this vCenter the way the
 	// topology already does. nil: the address's host name is the name.
@@ -53,6 +56,7 @@ type Collector struct {
 
 	mu      sync.Mutex
 	inv     *Inventory
+	invAt   time.Time // when inv was read (events: values older than an event are its old values)
 	vc      string
 	lastEnd time.Time
 	refill  atomic.Pointer[time.Time]
@@ -114,6 +118,8 @@ type Result struct {
 	Newest  time.Time
 	// ExportWritten: the inventory file changed (the topology rebuilds).
 	ExportWritten bool
+	// Events: new vCenter events saved this cycle (events.go).
+	Events int
 }
 
 func (col *Collector) opt() config.VCenterOptions { return col.c.src.VCenter }
@@ -184,6 +190,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		return r, err
 	}
 
+	col.mu.Lock()
+	prevInv, prevAt := col.inv, col.invAt // before this sync: the old values a reconfiguration replaced
+	col.mu.Unlock()
 	inv, changed, ierr := col.iv.Sync(ctx, now)
 	if inv == nil {
 		if ierr == nil {
@@ -197,6 +206,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	ps, serr := col.setup(ctx)
 	vc := col.resolveVC(inv)
 	col.mu.Lock()
+	if inv != prevInv || col.invAt.IsZero() {
+		col.invAt = now
+	}
 	col.inv, col.vc = inv, vc
 	col.mu.Unlock()
 	if changed || col.exportVC != vc || col.exportSum == nil {
@@ -207,6 +219,17 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		r.ExportWritten = written
 	}
 	r.State = append(r.State, col.stateSamples(inv, vc, now)...)
+	if col.eventsOn() {
+		n, readTo, eerr := col.readEvents(ctx, now, vc, prevInv, prevAt, inv)
+		r.Events = n
+		if eerr != nil {
+			warns = append(warns, "vCenter events not read ("+eerr.Error()+"); the next cycle asks again from the last end")
+		}
+		if !readTo.IsZero() {
+			r.State = append(r.State, metrics.NewSample("sanset_vcenter_events_lag_seconds", now.Sub(readTo).Seconds(), now,
+				metrics.L("source", config.TypeVCenter), metrics.L("instance", src.Name)))
+		}
+	}
 
 	if serr != nil {
 		return finish(fmt.Errorf("performance counters: %w", serr))

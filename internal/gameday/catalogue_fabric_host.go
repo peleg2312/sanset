@@ -280,6 +280,9 @@ var fabricHostGames = []Scenario{
 		},
 		Herrings: []string{"The VM's outstanding I/O is above 32: real, but it is what the small queue leaves behind."},
 		Inv:      []InvRule{{Kind: InvDQLEN, Args: map[string]string{"host": "{{host}}", "vc": "{{vc}}", "naa": "{{naa}}", "value": "16"}}},
+		// vCenter's own event (a vcenter source reads DrsVmMigratedEvent): DRS moved the VM back onto this host.
+		Changes: []ChangeRow{{At: 0, Kind: "vcevent", Action: "vmotion", Object: "{{vm}}", Detail: "vMotion by DRS: host {{host}}",
+			Refs: []string{"vm:{{vc}}/{{vm}}", "host:{{vc}}/{{host}}"}}},
 		Sim: append(vmSlow(13, 10),
 			esx("sanset_esx_lun_queue_depth", map[string]string{"naa": "{{naa}}"}, 16),
 			esx("sanset_esx_lun_queue_latency_ms", map[string]string{"naa": "{{naa}}"}, 7),
@@ -295,6 +298,9 @@ var fabricHostGames = []Scenario{
 			{Page: whyPage, Do: "Stay on that device and read \"Device queue depth (DQLEN)\".",
 				Look:  "It is 16. The other hosts run 64 (its normal).",
 				Means: "Answer: the device's queue depth on this host is too small, on the host. Fix: put the HBA driver's queue depth back to the cluster's value.", Hop: "host-esx", Check: "Device queue depth"},
+			{Page: "/vms/{{vc_q}}/{{vm_q}}", Do: "To confirm it follows the host: on the VM page, read What changed.",
+				Look:  "A \"vMotion by DRS\" row (a vCenter event) onto {{host}} at the minute the latency rose.",
+				Means: "The slowness came with the host, not with a change to the VM or the array."},
 		},
 	},
 }

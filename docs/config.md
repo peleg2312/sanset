@@ -379,6 +379,7 @@ One entry per system read. Common keys first, then the per-type blocks.
 | `sources[].vcenter.per_disk` | false | Per-virtual-disk series for VMs with more than one disk (the VM page's live view shows disks without them). |
 | `sources[].vcenter.export_every` | 15m | Shortest time between two writes of a changed inventory file. |
 | `sources[].vcenter.full_every` | 24h | Full inventory re-read (changes are read every cycle). |
+| `sources[].vcenter.events` | true | Read VM reconfigure and vMotion events (one `QueryEvents` per cycle, docs/vcenter.md "Events"); `false` turns it off for this vCenter. |
 | `sources[].unisphere` | | Unisphere for PowerMax. |
 | `sources[].unisphere.arrays` | every local array | |
 | `sources[].unisphere.categories` | `StorageGroup, FEPort, SRP, FEDirector` | |

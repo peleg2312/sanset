@@ -454,6 +454,10 @@ type VCenterOptions struct {
 	ExportEvery Duration `yaml:"export_every,omitempty"`
 	// FullEvery: a full inventory read this often. Default 24h.
 	FullEvery Duration `yaml:"full_every,omitempty"`
+	// Events: read VM reconfigure and vMotion events (EventManager.QueryEvents,
+	// one call per cycle; docs/vcenter.md "Events"). Default true; false
+	// turns the read off for this vCenter.
+	Events *bool `yaml:"events,omitempty"`
 }
 
 // OCPOptions: the cluster's Prometheus or Thanos querier, read for PVC
