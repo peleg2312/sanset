@@ -730,6 +730,8 @@ button.grp .bdg { text-transform: none; letter-spacing: 0; }
   .hc.on, .hc:focus-visible { outline: 2px solid Highlight; }
   .nav a.active { outline: 2px solid Highlight; outline-offset: -2px; }
   .fm-tbl tr.sel td { outline: 1px solid Highlight; outline-offset: -1px; }
+  tbody tr[aria-current="true"], tbody tr.on > td:first-child, tbody tr.sel > td:first-child, tbody tr[aria-current="true"] > td:first-child { outline: 1px solid Highlight; outline-offset: -1px; } /* list row picked (polish/lists.css marker) */
+  .set-nav button[aria-current="page"] { outline: 2px solid Highlight; outline-offset: -2px; } /* Settings section picked */
   .tabs [aria-current="page"], .tabs [aria-selected="true"] { border-bottom-color: Highlight; }
   /* forced-color-adjust: none, or the browser's text backplate (Canvas) hides HighlightText. */
   .seg button[aria-pressed="true"], .tog[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
