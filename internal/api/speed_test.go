@@ -116,6 +116,7 @@ var speedFills = map[string]string{
 	"GET /api/lunstats":                             "/api/lunstats?l={naa}",
 	"GET /api/lunload":                              "/api/lunload?l={naa}",
 	"GET /api/vmstats":                              "/api/vmstats?vm={vc}/{vm}",
+	"GET /api/vsphere/vm-disks":                     "/api/vsphere/vm-disks?vc={vc}&vm={vm}",
 	"GET /api/search":                               "/api/search?q={vm}",
 	"GET /api/obj/{kind}":                           "/api/obj/pmax-sg?array={array}&sg={sg}&range=6h",
 	"GET /api/timemachine/{kind}/{key...}":          "/api/timemachine/vm/{vc}/{vm}?at={dayago}",
