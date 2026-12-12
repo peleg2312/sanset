@@ -89,6 +89,7 @@ var speedFills = map[string]string{
 	"GET /api/vms/{vc}/{name}/hops":                 "/api/vms/{vc}/{vm}/hops",
 	"GET /api/vms/{vc}/{name}/latency":              "/api/vms/{vc}/{vm}/latency?range=6h",
 	"GET /api/vms/{vc}/{name}/rises":                "/api/vms/{vc}/{vm}/rises",
+	"GET /api/vsphere/vm-disks":                     "/api/vsphere/vm-disks?vc={vc}&vm={vm}",
 	"GET /api/vms/{vc}/{name}/pflexlimits":          "/api/vms/{pfvc}/{pfvm}/pflexlimits",
 	"GET /api/hosts/{vc}/{name}":                    "/api/hosts/{hvc}/{host}",
 	"GET /api/hosts/{vc}/{name}/aria-paths":         "/api/hosts/{hvc}/{host}/aria-paths",

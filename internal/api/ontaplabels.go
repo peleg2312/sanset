@@ -87,7 +87,7 @@ func latAlt(metric string, f func(m string) string) string {
 // share a key (two LUNs one key: a qtree twin, or two pollers): a read under
 // "max by" stays a max after the keys are folded.
 func (s *Server) instantMax(ctx context.Context, q string, key func(map[string]string) string) (map[string]float64, error) {
-	now := time.Now()
+	now := evalAt(ctx) // the time asked for (an object page's at=, game day replay), else now; as s.instant
 	ser, err := s.Metrics.QueryRange(ctx, q, now, now, time.Minute)
 	if err != nil {
 		return nil, err
