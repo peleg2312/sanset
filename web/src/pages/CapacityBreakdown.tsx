@@ -253,4 +253,4 @@ export function GroupsView() {
   );
 }
 
-export const capViews: [string, string][] = [["", "Overview"], ["pools", "Pools"], ["owners", "Owners"], ["groups", "Storage groups"], ["headroom", "Performance headroom"]];
+export const capViews: [string, string][] = [["", "Overview"], ["graphs", "Graphs"], ["pools", "Pools"], ["owners", "Owners"], ["groups", "Storage groups"], ["headroom", "Performance headroom"]];

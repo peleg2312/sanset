@@ -153,8 +153,6 @@ type qosAll struct {
 	platform map[string]bool
 }
 
-var qosCache cache[*qosAll]
-
 func (s *Server) qosRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/qos", s.snap(s.qos))
 }
@@ -168,16 +166,28 @@ func (s *Server) qos(w http.ResponseWriter, r *http.Request, t *topology.Snapsho
 	if err != nil {
 		return nil, err
 	}
-	all, err := qosCache.getTTL(fmt.Sprintf("%p/%p", s, t), 5*time.Minute, func() (*qosAll, error) {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 45*time.Second)
-		defer cancel()
-		return s.loadQoS(ctx, t), nil
-	})
+	all, err := s.qosLimits()
 	if err != nil {
 		return nil, err
 	}
 	q := r.URL.Query()
 	return all.answer(site, q.Get("vc"), q.Get("system"), q.Get("platform"), q.Get("state"), strings.ToLower(strings.TrimSpace(q.Get("q"))), atoiDef(q.Get("limit"), 300)), nil
+}
+
+// qosLimits is every limit in place, loaded on its own snapshot so the answer
+// outlives the request (and the snapshot) that asked first: refreshed in the
+// background every 5 minutes, never waited on once loaded.
+func (s *Server) qosLimits() (*qosAll, error) {
+	return s.qosC.getTTL("all", 5*time.Minute, func() (*qosAll, error) {
+		ref, err := s.Snaps.Acquire()
+		if err != nil {
+			return nil, err
+		}
+		defer ref.Release()
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		return s.loadQoS(ctx, ref.Snap), nil
+	})
 }
 
 func atoiDef(s string, d int) int {

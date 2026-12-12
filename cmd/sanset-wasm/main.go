@@ -216,6 +216,12 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 	// Investigations: in this tab's memory; without a model, SANset's rules only.
 	s.Investigations = &api.InvestigateConf{Book: &investigate.Book{Store: &api.MemStore{}}}
 	handler = s.Handler()
+	// The QoS tier plan reads 30 days of every VM (~10 s on this one thread):
+	// load it once the first page has its answers, before anyone opens QoS.
+	go func() {
+		time.Sleep(20 * time.Second)
+		s.WarmQoS(context.Background())
+	}()
 	return fmt.Sprintf("ready in %.1fs", time.Since(t0).Seconds()), nil
 }
 

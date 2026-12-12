@@ -540,6 +540,17 @@ func (s *Server) buildPlan(ctx context.Context, t *topology.Snapshot, sc gameday
 	if mode == "sim" && !sc.HasSim {
 		p.Fits, p.Why = false, whySim
 	}
+	// A simulated problem on the VM's device (its LUN's queue, latency) needs
+	// a device: a VM whose disks map to no LUN has nothing to set it on.
+	if mode == "sim" && v["naa"] == "" && simUses(sc, "naa") {
+		p.Fits, p.Why = false, whyPath
+	}
+	// A case whose clues read the "ESXi latency" step (QAVG, DQLEN) sets
+	// numbers on the series Aria already has: the device must be one the host
+	// reports and one of the VM's own disks, or the step never shows it.
+	if mode == "sim" && p.Fits && slices.ContainsFunc(sc.Clues, func(c gameday.Clue) bool { return c.Hop == "host-esx" }) && !esxHasLUN(s.esxPathsMemo(ctx, d.VC, d.Host), d, v["naa"]) {
+		p.Fits, p.Why = false, whyPath
+	}
 	if mode == "lab" && sc.Lab == nil {
 		p.Fits, p.Why = false, whyLab
 	}
@@ -1347,4 +1358,29 @@ func (s *Server) gameUsualVars(ctx context.Context, v map[string]string) {
 	}
 	vm := "{vc=" + promQ(v["vc"]) + ",vm=" + promQ(v["vm"]) + "}"
 	one("vm_iops", "("+med("sanset_vm_read_iops", vm)+" + "+med("sanset_vm_write_iops", vm)+")")
+}
+
+// simUses: a simulated rule of the scenario names {{name}}.
+func simUses(sc gameday.Scenario, name string) bool {
+	for _, r := range sc.Sim {
+		parts := append([]string{}, r.Query...)
+		for _, x := range r.Labels {
+			parts = append(parts, x)
+		}
+		for _, x := range parts {
+			if slices.Contains(gameday.VarNames(x), name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// esxHasLUN: the host reports per-LUN numbers for naa, and naa is the VM's
+// datastore LUN or one of its RDMs (the devices the "ESXi latency" step shows).
+func esxHasLUN(p *ESXPaths, d *topology.VMDetail, naa string) bool {
+	if p == nil || naa == "" || (naa != d.DatastoreNAA && !slices.Contains(d.RDMs, naa)) {
+		return false
+	}
+	return slices.ContainsFunc(p.LUNs, func(l ESXLUN) bool { return l.NAA == naa })
 }

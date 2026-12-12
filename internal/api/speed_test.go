@@ -89,7 +89,8 @@ var speedFills = map[string]string{
 	"GET /api/vms/{vc}/{name}/hops":                 "/api/vms/{vc}/{vm}/hops",
 	"GET /api/vms/{vc}/{name}/latency":              "/api/vms/{vc}/{vm}/latency?range=6h",
 	"GET /api/vms/{vc}/{name}/rises":                "/api/vms/{vc}/{vm}/rises",
-	"GET /api/vms/{vc}/{name}/pflexlimits":          "/api/vms/{vc}/{vm}/pflexlimits",
+	"GET /api/vsphere/vm-disks":                     "/api/vsphere/vm-disks?vc={vc}&vm={vm}",
+	"GET /api/vms/{vc}/{name}/pflexlimits":          "/api/vms/{pfvc}/{pfvm}/pflexlimits",
 	"GET /api/hosts/{vc}/{name}":                    "/api/hosts/{hvc}/{host}",
 	"GET /api/hosts/{vc}/{name}/aria-paths":         "/api/hosts/{hvc}/{host}/aria-paths",
 	"GET /api/hosts/{vc}/{name}/target-ports":       "/api/hosts/{hvc}/{host}/target-ports",
@@ -116,7 +117,6 @@ var speedFills = map[string]string{
 	"GET /api/lunstats":                             "/api/lunstats?l={naa}",
 	"GET /api/lunload":                              "/api/lunload?l={naa}",
 	"GET /api/vmstats":                              "/api/vmstats?vm={vc}/{vm}",
-	"GET /api/vsphere/vm-disks":                     "/api/vsphere/vm-disks?vc={vc}&vm={vm}",
 	"GET /api/search":                               "/api/search?q={vm}",
 	"GET /api/obj/{kind}":                           "/api/obj/pmax-sg?array={array}&sg={sg}&range=6h",
 	"GET /api/timemachine/{kind}/{key...}":          "/api/timemachine/vm/{vc}/{vm}?at={dayago}",
@@ -326,6 +326,20 @@ func pickTargets(t testing.TB, get speedGetter) map[string]string {
 			}
 		}
 	}
+	// A VM with a PowerFlex RDM (pflexlimits): the PowerFlex volume rows carry
+	// System and the VM's name; its vCenter from the VM list.
+	if l, ok := jpath(ask("/api/luns?kind=rdm&platform=powerflex&offset=0&limit=200"), "Rows").([]any); ok {
+		for _, r := range l {
+			if name, _, _ := strings.Cut(jstr(r, "RDMNames"), ","); jstr(r, "System") != "" && name != "" {
+				vms := ask("/api/vms?q=" + url.QueryEscape(strings.TrimSpace(name)) + "&rdm=1&offset=0&limit=1")
+				if jstr(vms, "Rows", 0, "Name") == strings.TrimSpace(name) {
+					set("pfvc", jstr(vms, "Rows", 0, "VC"))
+					set("pfvm", jstr(vms, "Rows", 0, "Name"))
+					break
+				}
+			}
+		}
+	}
 	fab := ask("/api/fabric")
 	set("switch", jstr(fab, "Switches", 0, "Name"))
 	set("fidomain", jstr(fab, "FIs", 0, "Domain"))
@@ -501,23 +515,38 @@ func speedSeed(t testing.TB, h http.Handler, get speedGetter) {
 	// A game refuses VMs that are no good for one (the demo's case VMs, a
 	// path that already shows a warning or fault): try VMs until one fits,
 	// the quiet ones (lowest latency) first, as a player picks a test VM.
-	var vms, inc any
-	_, b, _ := get("/api/vms?sort=lat&offset=0&limit=50")
-	json.Unmarshal(b, &vms)
-	rows, _ := jpath(vms, "Rows").([]any)
-	started, last := false, ""
-	for i := range rows {
-		code, body := post("/api/gameday/runs", map[string]string{"mode": "sim", "scenario": "random", "vm": jstr(rows[i], "VC") + "/" + jstr(rows[i], "Name")})
-		if code < 300 {
-			started = true
+	// The lowest-latency VMs cluster on a few hosts, storage groups and FI
+	// port-channels, and the demo's standing faults sit on some of those: a
+	// simulated game refuses every VM behind one (gameday.go pathTrouble).
+	// So one VM per host, and page on until one fits (at most 400 VMs).
+	var inc any
+	started, last, tried := false, "", 0
+	hostDone := map[string]bool{}
+	for off := 0; off < 400 && !started; off += 50 {
+		var vms any
+		_, b, _ := get(fmt.Sprintf("/api/vms?sort=lat&offset=%d&limit=50", off))
+		json.Unmarshal(b, &vms)
+		rows, _ := jpath(vms, "Rows").([]any)
+		for _, r := range rows {
+			if hk := jstr(r, "VC") + "/" + jstr(r, "Host"); !hostDone[hk] {
+				hostDone[hk] = true
+				tried++
+				code, body := post("/api/gameday/runs", map[string]string{"mode": "sim", "scenario": "random", "vm": jstr(r, "VC") + "/" + jstr(r, "Name")})
+				if code < 300 {
+					started = true
+					break
+				}
+				last = fmt.Sprintf("%d %.200s", code, body)
+			}
+		}
+		if len(rows) < 50 {
 			break
 		}
-		last = fmt.Sprintf("%d %.200s", code, body)
 	}
 	if !started {
-		t.Logf("seed /api/gameday/runs: no game fits any of %d VMs: %s", len(rows), last)
+		t.Logf("seed /api/gameday/runs: no game fits any of %d VMs: %s", tried, last)
 	}
-	_, b, _ = get("/api/incidents")
+	_, b, _ := get("/api/incidents")
 	json.Unmarshal(b, &inc)
 	if code, body := post("/api/investigations", map[string]string{"Incident": jstr(inc, "Incidents", 0, "ID")}); code >= 300 {
 		t.Logf("seed /api/investigations: %d %.200s", code, body)

@@ -159,7 +159,7 @@ export function QosPage() {
         {l && l.Counts.Twice > 0 && <button type="button" className="kpi warn" onClick={() => set({ sec: "limits", state: "twice" })}><b>{num(l.Counts.Twice)}</b><div><span>VMs limited twice</span><small>in vCenter and on the array</small></div></button>}
       </div>
       <PageTabs label="QoS" first="plan" tabs={[
-        { key: "plan", label: "Tier plan", badge: looks ? { n: looks, tone: "warn" } : undefined, node: p ? <PlanTab p={p} pts={points.data} u={u} set={set} csv={`/api/qos/plan.csv?${pq}`} busy={plan.isFetching} /> : plan.isError ? <Failed error={plan.error} onRetry={() => plan.refetch()} /> : <LoadingRows what="the tier plan" /> },
+        { key: "plan", label: "Tier plan", badge: looks ? { n: looks, tone: "warn" } : undefined, node: p ? <PlanTab p={p} pts={points.data} u={u} set={set} csv={`/api/qos/plan.csv?${pq}`} busy={plan.isFetching} /> : plan.isError ? <Failed error={plan.error} onRetry={() => plan.refetch()} /> : <LoadingRows what="the tier plan (30 days of every VM, kept once loaded)" /> },
         { key: "when", label: "When peaks happen", node: p ? <PeakHeat days={p.HeatDays} heat={p.Heat} /> : <LoadingRows what="the peaks" /> },
         { key: "limits", label: "Limits in place", badge: held ? { n: held, tone: "crit" } : undefined, node: l ? <LimitsTab l={l} u={u} set={set} /> : lim.isError ? <Failed error={lim.error} onRetry={() => lim.refetch()} /> : <LoadingRows what="the limits" /> },
         { key: "vcenters", label: "By vCenter", node: <ByVC p={p} l={l} set={set} /> },
