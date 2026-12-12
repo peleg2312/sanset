@@ -28,7 +28,9 @@ export type FIDetail = { Domain: string; Side: string; Site: string; Peer: strin
   Uplinks: FIUplink[] | null; PortChannels: FIPortChannel[] | null; VHBAs: FIVHBA[] | null;
   Numbers: Record<string, FIPortNumbers> | null; Faults: FIFault[] | null; StatsAvailable: boolean; Notes: string[] | null;
   /** The FI's server ports (each the cable to one IOM fabric port of a chassis); ServerStats: their counters are known (UCS Manager), else states only. */
-  ServerPorts?: FIServerPort[] | null; ServerStats?: boolean };
+  ServerPorts?: FIServerPort[] | null; ServerStats?: boolean;
+  /** Oversubscription and "one uplink down" (internal/api/fi_load.go). */
+  Load?: FIUplinkLoad | null };
 /** One FI server port: the link from the FI to IOM IOMPort of Chassis. Util 0..1 (busier direction, 15 min), Errors in the last hour at both ends. */
 export type FIServerPort = { Port: string; Chassis: string; IOM: string; IOMPort: string; Up: boolean; Speed: number; Util?: number; Errors?: number };
 /** The blade side of one vHBA (GET /api/hosts/{vc}/{name}/ucs-links): VIC counters, the IOM host port, the chassis' links to its FI. */
@@ -36,6 +38,13 @@ export type BladeLink = { WWPN: string; Domain: string; Side: string; Server: st
   HostPortErrors?: number; VHBAErrors?: number; VHBADropped?: number; VHBARxBps?: number; VHBATxBps?: number;
   Links: number; LinksUp: number; LinkUtil?: number; LinkErrors?: number; StatsAvailable: boolean };
 export type HostBladeLinks = { Links: BladeLink[]; Notes?: string[] | null };
+/** One FI uplink or SAN port-channel's load: vHBAs on it (CountedBy ucs | logins | only), nominal ratio, last week's peak and the same with one down. */
+export type FILane = { Lane: string; PortChannel: boolean; State: string; SpeedGbps: number; Members?: number; MembersUp?: number; Switch?: string; Ports?: string[] | null;
+  VHBAs: number; Hosts: number; CountedBy: string; VHBAGbps: number; Ratio: number; PeakUtil?: number | null;
+  DownWhat: string; DownSpeedGbps: number; DownRatio?: number; DownUtil?: number | null; Over: boolean; DownNote?: string };
+export type FIUplinkLoad = { Lanes: FILane[] | null; AssumedVHBAGbps: number; Issues: string[] | null; Notes: string[] | null };
+/** GET /api/fabric/fi-load?switch=: each FI's lanes landing on the switch (no switch: only FIs with an issue). */
+export type SwitchFILoad = { FI: string; Lanes: FILane[] | null; Issues: string[] | null };
 /** The FI step of a VM's or host's SAN path (HopHealth.FIs). Util 0..1 and Errors (last hour) from UCS counters. */
 export type FIHealth = { Domain: string; Side: string; PortChannel?: string; Uplinks: string[] | null; Down: string[] | null;
   Faults: FIFault[] | null; Util: number | null; Errors: number | null;

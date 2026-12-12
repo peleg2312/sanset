@@ -65,3 +65,8 @@ func (g *diskGuard) Write(p []byte) (int, error) {
 type DiskFullError struct{ msg string }
 
 func (e *DiskFullError) Error() string { return e.msg }
+
+// VolumeSpace returns the bytes free (unprivileged) and the size of the file
+// system at dir: the same statfs the upload guard uses, for the volume line
+// of the Settings health strip. An error: not known (not unix, no such dir).
+func VolumeSpace(dir string) (free, total int64, err error) { return diskSpace(dir) }

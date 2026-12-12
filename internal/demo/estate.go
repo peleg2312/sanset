@@ -579,6 +579,11 @@ func Build(sc Scale) *Estate {
 				wwpns = append(wwpns, wwpn)
 				side := []string{"A", "B"}[f]
 				ucsDom[dom].VHBAs = append(ucsDom[dom].VHBAs, ucs.VHBA{WWPN: wwpn, FI: side, Name: fmt.Sprintf("vmhba%d", k+2), Profile: "sp-" + name, Server: fmt.Sprintf("sys/chassis-%d/blade-%d", hn/8+1, hn%8+1)})
+				// The vHBA's VSAN from its circuit (dcxVc vnet), the VSAN it logs in on.
+				ucsDom[dom].VHBAs[len(ucsDom[dom].VHBAs)-1].VSAN, ucsDom[dom].VHBAs[len(ucsDom[dom].VHBAs)-1].VSANFrom = 10+10*f, "dcxVc vnet"
+				if name == faultHost && f == 1 { // Fault: why it is logged out, its VSAN is not on the FI uplink (vhba_vsan_not_trunked)
+					ucsDom[dom].VHBAs[len(ucsDom[dom].VHBAs)-1].VSAN = 30
+				}
 				// Fault: one host's fabric B HBA is logged out (single-fabric VMs).
 				if name == faultHost && f == 1 {
 					continue
@@ -818,6 +823,7 @@ func Build(sc Scale) *Estate {
 	e.finCase()
 	e.portNormCases() // ports off their hour-of-week normal (portnorms.go)
 	e.nvmeCases()     // NVMe/TCP to PowerMax and NVMe/FC to ONTAP (nvme.go)
+	e.dupFLOGICase()  // one vHBA WWPN on two domains' port-channels (pcdup.go)
 	for _, a := range e.Arrays {
 		t := float64(400+int(h32(a)%600)) * (1 << 40)
 		used := t * (0.45 + 0.45*frac(a+"u"))

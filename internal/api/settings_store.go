@@ -242,6 +242,9 @@ func (c *ConfigMapStore) Write(ctx context.Context, data []byte, version string)
 			cm.Data = map[string]string{}
 		}
 		cm.Data[c.Key] = string(data)
+		if err := checkCMRoom(c.Where(), c.Key, cm.Data); err != nil {
+			return "", err // refused here, not by the API server's opaque 413/500
+		}
 		cm.APIVersion, cm.Kind = "v1", "ConfigMap"
 		body, _ := json.Marshal(cm)
 		_, code, err := c.do(ctx, http.MethodPut, body)

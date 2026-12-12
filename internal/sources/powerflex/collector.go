@@ -45,6 +45,11 @@ type Volume struct {
 	// SDC in mappedSdcInfo; SDCs holds every SDC of the system instead
 	// (expandMapAll), so it is never taken for a volume no host can reach.
 	AllSDCs bool `json:"all_sdcs,omitempty"`
+	// Limits: the I/O limits each mapping sets on its SDC (mappedSdcInfo
+	// limitIops, limitBwInMbps), by SDC id, from the same Volume answer (no
+	// extra call). Only SDCs with at least one limit field read are listed;
+	// a field the gateway left out (some versions, 5.x) stays nil = not known.
+	Limits map[string]SDCLimit `json:"limits,omitempty"`
 	// sizeUnread is the sizeInKb the gateway sent when it was no number
 	// ("N/A", null on a volume being created): the collector keeps the last
 	// known size and reports it.
@@ -56,9 +61,47 @@ type wireVolume struct {
 	Volume
 	Size   lnum `json:"sizeInKb"` // shadows Volume.SizeInKb: "104857600", 1.048576e+08 and null all read
 	Mapped []struct {
-		SdcID string `json:"sdcId"`
+		SdcID     string `json:"sdcId"`
+		LimitIOPS lnum   `json:"limitIops"`
+		LimitBw   lnum   `json:"limitBwInMbps"`
 	} `json:"mappedSdcInfo"` // null and [] both mean mapped to nothing (unless MapAll)
 	MapAll lbool `json:"mappingToAllSdcsEnabled"`
+}
+
+// SDCLimit is the I/O limit one volume mapping puts on one SDC: the most
+// IOPS and MB/s that SDC may push to the volume. 0 = unlimited; nil = the
+// gateway did not send the field (not known, never "unlimited").
+type SDCLimit struct {
+	IOPS *int64 `json:"iops,omitempty"`
+	MBps *int64 `json:"mbps,omitempty"`
+}
+
+// limitOf reads one limit field: nil when absent, null, not a number or negative.
+func limitOf(n lnum) *int64 {
+	if !n.OK || n.V < 0 {
+		return nil
+	}
+	v := n.Int()
+	return &v
+}
+
+// mappings is the SDC ids the volume is mapped to (unsorted, blanks left
+// out) and the limits each mapping sets, from mappedSdcInfo.
+func (v wireVolume) mappings() (sdcs []string, lim map[string]SDCLimit) {
+	for _, m := range v.Mapped {
+		id := strings.TrimSpace(m.SdcID)
+		if id == "" {
+			continue
+		}
+		sdcs = append(sdcs, id)
+		if l := (SDCLimit{IOPS: limitOf(m.LimitIOPS), MBps: limitOf(m.LimitBw)}); l.IOPS != nil || l.MBps != nil {
+			if lim == nil {
+				lim = map[string]SDCLimit{}
+			}
+			lim[id] = l
+		}
+	}
+	return sdcs, lim
 }
 
 // wireDevice is a disk as the gateway sends it.
@@ -480,11 +523,7 @@ func (c *Client) readVolumes(ctx context.Context) ([]Volume, []string, error) {
 		}
 		vol.SDCs = nil
 		vol.AllSDCs = v.MapAll.V
-		for _, m := range v.Mapped {
-			if id := strings.TrimSpace(m.SdcID); id != "" {
-				vol.SDCs = append(vol.SDCs, id)
-			}
-		}
+		vol.SDCs, vol.Limits = v.mappings()
 		sort.Strings(vol.SDCs)
 		vol.SDCs = slices.Compact(vol.SDCs)
 		out = append(out, vol)

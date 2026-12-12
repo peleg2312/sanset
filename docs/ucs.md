@@ -291,3 +291,30 @@ from its inventory; and that a wcard `inFilter` works on the stats classes
   name drops its old name at once (problem `domain_renamed`) instead of
   carrying its vHBAs in two domains for three hours.
 - **Duplicate names** go to the lowest numeric id ("999" before "1010").
+
+## Uplink load and "one uplink down"
+
+The FI page's **Uplink load and one uplink down** table (and the switch page's
+FI rows, `GET /api/fabric/fi-load?switch=`) gives, per FI uplink or SAN
+port-channel: the vHBAs and hosts on it, their combined nominal speed against
+the uplink's (UCS reports no vHBA speed: each counts 10 Gb/s, said on the page),
+last week's peak at the MDS end (5-minute, the busier direction), and the same
+with one down. A port-channel with two or more members up loses its biggest
+member; a single uplink (or a one-member channel) is lost and its vHBAs repin to
+the FI's other uplinks on that fabric, judged against the FI's coincident peak
+(the lanes added at each moment, not peaks summed). Past 80% at that peak is an
+issue on the FI page; `GET /api/fabric/fi-load` (no switch) lists every FI with one.
+vHBAs are counted by the FI's pinning (dcxVc) when UCS gives it, else by the MDS
+logins behind each uplink's port (said as "by logins"), else, with one uplink,
+all of them. Load not read for a lane: "not known", never an issue. No new call.
+
+## vHBA VSAN vs the uplink trunk (check `vhba_vsan_not_trunked`)
+
+A vHBA that is not logged in, whose VSAN no MDS port its FI lands on carries,
+is a critical finding. The vHBA's VSAN comes from answers already read: the
+circuit's `dcxVc` `vnet`, or `vnicFcIf` `vnet` when that class was read for
+WWPNs. The MDS side comes from the `show interface` every cycle already reads
+(`trunk_vsans_up` in JSON, `Trunk vsans (up) (...)` in text, NX-OS 8.4 to 9.4;
+an F port that does not trunk carries its port VSAN). Either side missing, a
+port down, or a landing port not known: stored as `unknown`
+(`vhba_vsan_trunk`), never a finding. No new call to UCS or the MDS.

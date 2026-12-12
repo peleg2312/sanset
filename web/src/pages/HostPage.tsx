@@ -15,6 +15,7 @@ import "./vm.css";
 import { LogEvents } from "../components/LogEvents";
 import { PathChanges } from "../components/ChangeList";
 import { StaleNote } from "../components/Stale";
+import { DegradedNote } from "../components/Degraded";
 import { Purpose } from "../components/Purpose";
 import { TeamNotes, notesQuery } from "../components/TeamNotes";
 import { ObjectNotes } from "../components/Memory";
@@ -232,6 +233,7 @@ function HostPageNow() {
       </div>
 
       <StaleNote types={["mds"]} switches={hops.map((h) => h.Switch).filter(Boolean)} />
+      <DegradedNote d={d.Degraded} />
       <HostAnswer name={d.Name} known={knownFabric} hbas={hops.length} working={working.length} fabrics={[...fabrics].sort()} lost={lost}
         unknown={unknownHBAs.length} unknownWhy={unknownHBAs[0]?.hop.LoginUnknown ?? ""} blind={blind} used={d.UsedLUNs} luns={d.LUNs} vms={vms.length} fcVMs={fcVMs} broken={broken.map((x) => x.short)}
         ports={states.filter((x) => x.hop.Switch).map((x) => portHealth(x.hop, oq.data, cq.data, fq.data))} portsRead={!!(oq.data && cq.data)} issues={issues.length}

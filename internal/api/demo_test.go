@@ -273,6 +273,16 @@ func TestDemoEstate(t *testing.T) {
 	if get(t, h, "/api/hosts/"+hr.VC+"/"+hr.Name, &hd); hd.UsedLUNs == 0 || hd.SeenLUNs != hd.UsedLUNs || len(hd.VMList) == 0 {
 		t.Errorf("host detail: used %d seen %d vms %d", hd.UsedLUNs, hd.SeenLUNs, len(hd.VMList))
 	}
+	// The host page and its VMs' pages say it is already on one fabric, naming the logged-out B HBA.
+	if d := hd.Degraded; d == nil || d.State != topology.PathsOne || !strings.Contains(d.Line, "Already on one fabric (A): fabric B HBA") || !strings.Contains(d.Line, "not logged in") {
+		t.Errorf("fault host degraded: %+v", hd.Degraded)
+	}
+	if len(hd.VMList) > 0 {
+		var vd topology.VMDetail
+		if get(t, h, "/api/vms/"+hr.VC+"/"+hd.VMList[0].Name, &vd); vd.HostDegraded == nil || vd.HostDegraded.Line != hd.Degraded.Line {
+			t.Errorf("fault host VM: host degraded %+v", vd.HostDegraded)
+		}
+	}
 	// Its VMs' diagnosis names the flapping HBA next to the missing path.
 	if len(hd.VMList) > 0 {
 		var fd Diagnosis

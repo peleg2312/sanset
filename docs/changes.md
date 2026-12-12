@@ -20,6 +20,7 @@ build's time, `At` the new one's.
 | --- | --- |
 | login | WWPN logged in to / out of a switch port (FLOGI) |
 | port | switch port state or speed |
+| portchannel | MDS port-channel member joined, left, moved to another channel, or its member state changed (up/down) ([Port-channel members](#port-channel-members)) |
 | zone | zone created or deleted, members added or removed (active zoneset) |
 | masking | a device became visible / invisible to ESXi hosts (from kuparashit) |
 | sg | PowerMax devices added to / removed from a storage group |
@@ -64,6 +65,25 @@ Rules that keep the history honest:
 Cost at site scale (36k VMs, 1.3M host-device links): about 0.5 s per build.
 Hosts, VMs and devices carry a digest of their device, RDM and storage group
 lists, so the big link tables are compared only for objects whose list changed.
+
+## Port-channel members
+
+Kind `portchannel`: "fc1/3 left port-channel5 on mds-a-01", "fc1/4 joined ...",
+"fc1/2 of port-channel5 on mds-a-01 went down (was up)". Read from the stored
+membership (`port_channel_members`, "show port-channel database", hourly with
+the inventory: no new switch call), never from metric labels (a member's
+`port_kind` label does not survive a collector restart).
+
+- A switch is compared only when both builds have it and both hold port-channel
+  members for it: a switch not read, a stale one (it keeps its last copy), or a
+  first read after a restart whose port-channel query was refused is no change.
+  Limit: a switch whose last port-channel is deleted shows no "left" rows.
+- A member state is compared only when both builds give one (some NX-OS
+  versions give none: "not known", not a change). `Up`, `up(active)` are up.
+- Port and channel spelling (`fc01/01`, `san-port-channel5`) is not a change.
+- Each row refs the switch, the member port and the channel (in the spelling
+  FLOGI uses), so it lands in "What changed" and as a dashed marker on the
+  latency chart of every VM whose host logs in through that channel (NPV FI uplinks).
 
 ## Where it shows
 

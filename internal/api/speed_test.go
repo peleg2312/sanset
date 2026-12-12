@@ -104,6 +104,7 @@ var speedFills = map[string]string{
 	"GET /api/fabric/{switch}/config":               "/api/fabric/{switch}/config",
 	"GET /api/fabric/{switch}/hardware":             "/api/fabric/{switch}/hardware",
 	"GET /api/fabric/fi/{domain}/{side}":            "/api/fabric/fi/{fidomain}/{fiside}",
+	"GET /api/fabric/fi-load":                       "/api/fabric/fi-load?switch={switch}",
 	"GET /api/fabric/port-history":                  "/api/fabric/port-history?switch={switch}&port={port}&range=24h",
 	"GET /api/fabric/port-load":                     "/api/fabric/port-load?switch={switch}&port={port}",
 	"GET /api/fabric/zones/detail":                  "/api/fabric/zones/detail?fabric={zfabric}&vsan={zvsan}&zone={zone}&site={zsite}",
