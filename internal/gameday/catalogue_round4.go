@@ -199,7 +199,7 @@ var round4Games = []Scenario{
 	{
 		ID: "pm-two-arrays-one-write", Title: "Two arrays, one write", Level: "hard", Platforms: []string{"pmax"}, Minutes: 25,
 		Story: "\"Database commits on {{vm}} have taken three times longer for about an hour. Queries are as fast as ever.\"",
-		Cause: "pmax-rdf-director", Accept: []string{"pmax-srdf-sync"}, Where: "array", AcceptWhere: []string{"array-port"},
+		Cause: "pmax-rdf-director", Accept: []string{"pmax-srdf-sync"}, Where: "array", AcceptWhere: []string{"array-port", "backend"}, // SANset's place is "replication": no layer of its own, every in-array pick that follows it scores
 		NoRoot: "the busy SRDF directors serve every synchronous group of the array; the step \"PowerMax SRDF directors\" names them.",
 		Fix:    "Spread the RDF groups over more SRDF directors and ports (or add links), and move resyncs or bulk replication jobs off the directors that carry the synchronous groups.",
 		Explain: "The storage group is replicated synchronously (SRDF/S): a write is acknowledged only when the remote array has it too. " +
@@ -209,7 +209,7 @@ var round4Games = []Scenario{
 		Spread:   []Spread{{Scope: SpreadSG, Factor: 0.9}},
 		Sim: slices.Concat(vmSlowW(14), []Rule{davg(13),
 			pmGroup("write_response_time", 12),
-			{Metric: "sanset_powermax_srdf_state", Labels: map[string]string{"array": "{{pmax_array}}", "sg": "{{pmax_sg}}", "rdf_group": rdfGroup, "mode": "Synchronous"}, Value: 1, Add: true, From: -8 * 24 * time.Hour},
+			{Metric: "sanset_powermax_srdf_state", Labels: map[string]string{"array": "{{pmax_array}}", "sg": "{{pmax_sg}}", "rdf_group": rdfGroup, "mode": "Synchronous", "state": "Synchronized"}, Value: 1, Add: true, From: -8 * 24 * time.Hour},
 			{Metric: "sanset_powermax_rdfs_response_time", Labels: map[string]string{"array": "{{pmax_array}}", "rdf_group": rdfGroup}, Value: 0.7, Add: true, From: -8 * 24 * time.Hour},
 			// every synchronous RDF group of the array waits in the same directors (the demo's own groups too)
 			{Metric: "sanset_powermax_rdfs_response_time", Labels: map[string]string{"array": "{{pmax_array}}"}, Value: 9},

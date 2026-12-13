@@ -310,8 +310,9 @@ func (s *Server) loadContention(ctx context.Context, t *topology.Snapshot, c con
 			// Reads + writes, as the volume page's IOPS (write IOPS alone read as "IOPS" disagreed with it).
 			rio := g.run("max by (volume) ("+avg("sanset_powerflex_volume_read_iops", ps)+")", byVol)
 			for v, io := range g.run("max by (volume) ("+avg("sanset_powerflex_volume_write_iops", ps)+")", byVol) {
+				io = sumSeries(io, rio[v])
 				if v != c.volume {
-					cands = append(cands, analysis.Candidate{Name: v, Kind: "pf-volume", Shared: "PowerFlex pool " + pool, Load: analysis.Load{IOPS: sumSeries(io, rio[v])}})
+					cands = append(cands, analysis.Candidate{Name: v, Kind: "pf-volume", Shared: "PowerFlex pool " + pool, Load: analysis.Load{IOPS: io}})
 				}
 			}
 			// MB/s too: a volume writing large blocks fills the pool without many IOPS.

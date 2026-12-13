@@ -311,6 +311,9 @@ func arrayReadRT(d *Diagnosis) *float64 {
 
 func evidenceLine(it DiagItem, c Check) string {
 	s := it.Name + ": " + lowerFirst(c.Label) + " " + valText(c.Now, unitWord(c.Unit))
+	if c.Label == unitWord(c.Unit) { // "IOPS 74285 IOPS": the unit says it once
+		s = it.Name + ": " + valText(c.Now, unitWord(c.Unit))
+	}
 	if c.Unit == "text" {
 		return it.Name + ": " + lowerFirst(c.Label) + " " + c.Note
 	}

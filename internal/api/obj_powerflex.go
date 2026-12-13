@@ -284,6 +284,9 @@ func objPflexVolume(ctx context.Context, s *Server, t *topology.Snapshot, q url.
 				p.Problems = append(p.Problems, ObjLine{Tone: "crit", Text: fmt.Sprintf("Its pool %s is rebuilding at %.0f MB/s: the rebuild competes with this volume's I/O", pool, rb/(1<<20)),
 					Href: objHref("pflex-pool", "system", sys, "pool", pool), LinkText: "Open the pool"})
 			}
+			if l, ok := pfVolumeLoadLine(p.Metrics, pool); ok {
+				p.Problems = append(p.Problems, l)
+			}
 		}
 		p.Facts = append(p.Facts, ObjFact{Label: "Pool", Value: pool, Href: objHref("pflex-pool", "system", sys, "pool", pool)},
 			ObjFact{Label: "Size", Value: objBytes(rowFloat(r, "size"))}, ObjFact{Label: "Volume id", Value: rowStr(r, "vol_id")})
@@ -678,4 +681,24 @@ func pfRawFact(raw float64, cp *Pool) ObjFact {
 		f.Value = objBytes(raw) + " (below the usable " + objBytes(cp.Total) + ": the gateway's raw figure is not usable)"
 	}
 	return f
+}
+
+// pfVolumeLoadLine: the volume's own IOPS, reads + writes as the diagnosis
+// counts them, at least hogRatio times its normal and 300 IOPS over it: its
+// page says its load grew and that the pool's other volumes wait behind it,
+// not only its latency. Pure, for tests.
+func pfVolumeLoadLine(ms []ObjMetric, pool string) (ObjLine, bool) {
+	r, w := metricOf(ms, "rio"), metricOf(ms, "wio")
+	var now, norm float64
+	for _, m := range []*ObjMetric{r, w} {
+		if m == nil || m.Now == nil || m.Normal == nil {
+			return ObjLine{}, false
+		}
+		now, norm = now+*m.Now, norm+*m.Normal
+	}
+	if norm <= 0 || now/norm < hogRatio || now-norm < 300 {
+		return ObjLine{}, false
+	}
+	return ObjLine{Tone: "warn", Text: fmt.Sprintf("Its own load grew: %s IOPS, reads + writes (%s reads, %s writes), %s its normal %s. Every volume of pool %s shares its disks and SDSs, so they wait behind it",
+		humanNum(now), humanNum(*r.Now), humanNum(*w.Now), ratioText(now/norm), humanNum(norm), pool)}, true
 }

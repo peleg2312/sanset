@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -46,6 +47,12 @@ type srpTrend struct {
 	PerDay   float64 // bytes a day over the window (linear, first to last)
 	Capacity float64
 	Used     float64
+	// A fast fill in the last hours (5-minute steps): from JumpFrom % used
+	// at JumpSince to Used now. 0: none (it grew at its usual pace).
+	JumpSince int64   // the last step before it
+	JumpFrom  float64 // % used then
+	JumpSecs  float64 // how long the fill took (at least one step)
+	JumpHeld  bool    // it has not grown since the fill
 }
 
 // dellCulprit is one object that rose, with the VM on it that rose most.
@@ -143,6 +150,9 @@ func (s *Server) dq(q *queries, query string, key func(map[string]string) string
 // dqRange is one range query, keyed like dq.
 func (s *Server) dqRange(q *queries, query string, key func(map[string]string) string, span, step time.Duration) map[string][][2]float64 {
 	end := evalAt(q.ctx)
+	if step <= 15*time.Minute {
+		end = portHistEnd(end, step) // on the step grid, as What changed reads it: the same "since"
+	}
 	q.sem <- struct{}{}
 	ser, err := s.Metrics.QueryRange(q.ctx, query, end.Add(-span), end, step)
 	<-q.sem
@@ -418,14 +428,99 @@ func (s *Server) pmaxSRPTrend(q *queries, dd *dellDiag, as string) {
 			capa = s.dqRange(q, "max by (array, srp) (last_over_time(sanset_powermax_srp_capacity_bytes"+as+"[1h]))", k, 7*24*time.Hour, time.Hour)
 		},
 	)
+	var fresh []string
 	for id, u := range used {
 		c := capa[id]
 		if tr, ok := srpTrendOf(u, c); ok {
 			q.mu.Lock()
 			dd.srp[id] = tr
 			q.mu.Unlock()
+			fresh = append(fresh, id)
 		}
 	}
+	if len(fresh) == 0 {
+		return
+	}
+	// The last 6 hours on 5-minute steps: when it went past 95 % and
+	// whether it filled fast (a restore, a clone, a snapshot), as What
+	// changed reads it, so the two times agree.
+	var ru, rc map[string][][2]float64
+	parallel(
+		func() {
+			ru = s.dqRange(q, "max by (array, srp) (last_over_time(sanset_powermax_srp_used_bytes"+as+"[15m]))", k, 6*time.Hour, 5*time.Minute)
+		},
+		func() {
+			rc = s.dqRange(q, "max by (array, srp) (last_over_time(sanset_powermax_srp_capacity_bytes"+as+"[15m]))", k, 6*time.Hour, 5*time.Minute)
+		},
+	)
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for _, id := range fresh {
+		tr := dd.srp[id]
+		srpRecent(&tr, ru[id], rc[id])
+		dd.srp[id] = tr
+	}
+}
+
+// srpRecent fills the fast fill and the 95 % crossing from the last hours
+// on 5-minute steps, in % of the capacity at each step. Pure, for tests.
+func srpRecent(tr *srpTrend, used, capa [][2]float64) {
+	cp := map[float64]float64{}
+	for _, p := range capa {
+		cp[p[0]] = p[1]
+	}
+	var pct [][2]float64
+	for _, p := range used {
+		c := cp[p[0]]
+		if c <= 0 {
+			c = tr.Capacity
+		}
+		if c > 0 {
+			pct = append(pct, [2]float64{p[0], 100 * p[1] / c})
+		}
+	}
+	if len(pct) < 3 {
+		return
+	}
+	last := pct[len(pct)-1]
+	if last[1] >= srpFullBad {
+		for i := len(pct) - 1; i > 0; i-- {
+			if pct[i-1][1] < srpFullBad && pct[i][1] >= srpFullBad {
+				tr.Crossed = int64(pct[i][0])
+				break
+			}
+		}
+	}
+	var before []float64
+	for _, p := range pct[:len(pct)/2] {
+		before = append(before, p[1])
+	}
+	from := median(before)
+	at := riseSince(pct, from, 2) // at least 2 points of the pool
+	if at == 0 || (last[1]-from)/100*tr.Capacity <= tr.PerDay {
+		return // no step, or no more than a usual day's growth
+	}
+	// From the last step under it to the first at 90 % of the rise: how long the fill took.
+	pre, done := pct[0], 0.0
+	for _, p := range pct {
+		if int64(p[0]) < at {
+			pre = p
+		} else if done == 0 && p[1] >= pre[1]+0.9*(last[1]-pre[1]) {
+			done = p[0]
+		}
+	}
+	tr.JumpSince, tr.JumpFrom = int64(pre[0]), pre[1]
+	tr.JumpSecs = math.Max(pct[1][0]-pct[0][0], done-pre[0])
+	tr.JumpHeld = done > 0 && last[1]-pctAt(pct, done) < 0.5
+}
+
+func pctAt(pts [][2]float64, ts float64) float64 {
+	for _, p := range pts {
+		if p[0] == ts {
+			return p[1]
+		}
+	}
+	return 0
 }
 
 // srpTrendOf: used and capacity series (same steps) to a trend; ok when the
@@ -540,10 +635,13 @@ func (c *dellCulprit) who() string {
 func (c *dellCulprit) line(of string) string {
 	t := strings.ToUpper(c.Kind[:1]) + c.Kind[1:] + " " + c.Name + " does " + c.riseText()
 	if c.Share > 0 && of != "" {
+		if strings.HasSuffix(of, "'s") { // "42% of the group's IOPS", not "of the group's in 16 KB I/Os"
+			of += " " + c.Unit
+		}
 		t += fmt.Sprintf(", %.0f%% of %s", c.Share, of)
 	}
 	if c.Unit == "IOPS" && c.MB > 0 && c.Now > 0 {
-		t += fmt.Sprintf(" in %s I/Os", ioSizeWords(c.MB*1024/c.Now))
+		t += fmt.Sprintf(", in %s I/Os", ioSizeWords(c.MB*1024/c.Now))
 	}
 	t += sinceText(c.Since)
 	if v := c.vmText(); v != "" {
@@ -746,6 +844,11 @@ func dellAfterExplain(d *Diagnosis, v *Verdict) {
 		v.Where = "ip-network"
 		v.WhereText = "In the IP network between the PowerFlex SDS nodes, which carries the mirror copy of every write"
 	}
+	if v.Case == "pf-sdc-disconnected" { // the host's own client, not the fabric or the array
+		v.Where = whereHost
+		v.WhereText = "In the ESXi host: its PowerFlex client (SDC) is cut off from the MDM and sends I/O on a stale map"
+	}
+	dellAlsoTags(d, v)
 	dd := d.dell
 	if dd == nil {
 		return
@@ -780,6 +883,9 @@ func dellAfterExplain(d *Diagnosis, v *Verdict) {
 	if c == nil {
 		return
 	}
+	if v.Culprit == nil { // one number set: diagCulprit keeps it and only adds the timing
+		setCulprit(v, c.culprit())
+	}
 	e := fmt.Sprintf("%s %s: %s", c.Kind, c.Name, c.riseText())
 	if c.Share > 0 {
 		e += fmt.Sprintf(", %.0f%% of %s", c.Share, of)
@@ -792,6 +898,30 @@ func dellAfterExplain(d *Diagnosis, v *Verdict) {
 		}
 	}
 	v.Evidence = append(v.Evidence, e)
+}
+
+// culprit is the verdict's Culprit for a Dell culprit: the same numbers the
+// detail and evidence give (a PowerFlex volume's IOPS are reads + writes).
+func (c *dellCulprit) culprit() Culprit {
+	kind := map[string]string{"device": "pmax-device", "storage group": "sg", "volume": "pf-volume"}[c.Kind]
+	if kind == "" {
+		kind = c.Kind
+	}
+	cu := Culprit{Kind: kind, Name: c.Name, VM: c.VM, VMLink: vmHrefIf(c.VC, c.VM), Metric: c.Unit, Now: c.Now, Normal: c.Norm, Since: c.Since}
+	// Its words as the detail writes the numbers ("38k IOPS", not "38.0k").
+	cu.Text = c.who() + ": " + amount(c.Now, c.Unit)
+	if c.Norm > 0 {
+		cu.Text += fmt.Sprintf(", %s its normal %s", ratioText(c.Now/c.Norm), amount(c.Norm, c.Unit))
+	}
+	cu.Text += sinceText(c.Since)
+	return cu
+}
+
+func vmHrefIf(vc, vm string) string {
+	if vm == "" {
+		return ""
+	}
+	return vmHref(vc, vm)
 }
 
 // clockDay is "20:05", or "Dec 10 20:05" when not today.
@@ -1061,4 +1191,136 @@ func addPts(a, b [][2]float64) [][2]float64 {
 		out = append(out, [2]float64{p[0], p[1] + bv[p[0]]})
 	}
 	return out
+}
+
+// --- after the culprit and the timing (diagCulprit) ---
+
+// dellAlsoTags marks the Also lines of a Dell verdict that are not a second
+// cause: the steps that follow from it (a busy front end under a group's own
+// load, the drives behind cold reads, write pending behind a remote copy),
+// and the steps only at their warning line (usual, under their limit).
+// Per cause: the hop keys that follow from it.
+var dellFollows = map[string][]string{
+	"pmax-group-load": {"fe", "tport"}, "pmax-hot-device": {"fe", "tport"}, "pmax-io-limit": {"fe", "tport"}, "pmax-xcopy": {"fe", "tport"},
+	"pmax-read-miss":    {"pool"},
+	"pmax-rdf-director": {"pool", "group"}, "pmax-srdf-sync": {"pool", "group"},
+	"pmax-write-pending": {"group"}, "pmax-wp-limit": {"group"}, "pmax-sg-write-pending": {"group"}, "pmax-srp-full": {"group"},
+	"pf-pool-load": {"pf-volume", "pf-disk"}, "pf-rebalance": {"pf-volume"}, "pf-rebuild": {"pf-volume"},
+	"pf-sdc-disconnected": {"host-esx", "pf-pool"},
+}
+
+func dellAlsoTags(d *Diagnosis, v *Verdict) {
+	if v.State != "cause" || !strings.HasPrefix(v.Case, "pmax-") && !strings.HasPrefix(v.Case, "pf-") {
+		return
+	}
+	for i, a := range v.Also {
+		for _, h := range d.Hops {
+			if h.Status != "suspect" || a != h.Layer+": "+h.Why {
+				continue
+			}
+			switch {
+			case v.Case == "pf-sdc-disconnected" && h.Key == "pf-pool":
+				v.Also[i] = a + " (shared by every host of the pool, and only this host stalls: the change its stale map cannot follow, not the cause)"
+			case slices.Contains(dellFollows[v.Case], h.Key) || h.Key == "host-esx": // DAVG holds the array's time too
+				v.Also[i] = a + " (follows from the cause above, not a second cause)"
+			case !hopHasBad(h):
+				v.Also[i] = a + " (" + usualWords(h) + "not the cause)"
+			}
+		}
+	}
+}
+
+// hopHasBad: any check of the step past its limit.
+func hopHasBad(h DiagHop) bool {
+	for _, it := range h.Items {
+		for _, c := range it.Checks {
+			if c.State == "bad" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// usualWords: "usual for it (normally 66%), under its limit: " when the
+// step's warning check is near its normal, else "under its limit: ".
+func usualWords(h DiagHop) string {
+	for _, it := range h.Items {
+		for _, c := range it.Checks {
+			if c.State == "warn" && c.Now != nil && c.Normal != nil && *c.Normal > 0 && *c.Now <= 1.3**c.Normal {
+				return "usual for it (normally " + valText(c.Normal, c.Unit) + "), under its limit: "
+			}
+		}
+	}
+	return "under its limit: "
+}
+
+// dellAfterCulprit runs after diagCulprit (diagnose.go): it says one thing
+// once where the SDS culprit repeats the PowerFlex rebuild verdict, and puts
+// a PowerFlex client cut off from the MDM on its host with the change its
+// stale map trips on (not the cause) and what SANset does not know (when it
+// lost the MDM: its state comes from the inventory, with no history).
+func dellAfterCulprit(d *Diagnosis) {
+	v := &d.Verdict
+	if v.State != "cause" {
+		return
+	}
+	switch v.Case {
+	case "pf-rebuild", "pf-degraded":
+		c := v.Culprit
+		if c == nil || c.Kind != "sds" {
+			return
+		}
+		tail := "; SDS " + c.Name + " is " + strings.ToLower(c.Detail)
+		if strings.Count(v.Title, "SDS "+c.Name+" is") > 1 {
+			v.Title = strings.Replace(v.Title, tail, "", 1)
+		}
+		seen := false
+		v.Next = slices.DeleteFunc(v.Next, func(n string) bool {
+			dup := strings.HasPrefix(n, "Bring SDS "+c.Name+" back")
+			defer func() { seen = seen || dup }()
+			return dup && seen
+		})
+		// The rebuild follows the SDS: never "rebuilding since" before it left.
+		if c.Since > 0 {
+			v.Detail = rebuildNotBefore(v.Detail, c.Since)
+		}
+	case "pf-sdc-disconnected":
+		if v.When == "" {
+			return
+		}
+		began, change, ok := strings.Cut(v.When, "; what changed: ")
+		w := strings.TrimSuffix(began, ".") + "."
+		if ok {
+			what, at, _ := strings.Cut(strings.TrimSuffix(change, "."), " at ")
+			at, _, _ = strings.Cut(at, " (")
+			w += fmt.Sprintf(" At %s: %s. Every host of the pool shares that change; only this host stalls, because its client cannot learn where the data moved: it is the trigger, not the cause.", at, what)
+		}
+		w += " When this client lost the MDM is not recorded (SANset reads its state from the inventory); the latency began at " + clockAt(v.Began) + "."
+		v.Detail = strings.Replace(v.Detail, v.When, w, 1)
+		v.When = w
+	}
+}
+
+// rebuildNotBefore: "rebuilding at 401 MB/s since 22:26" becomes "since
+// 22:30" when the SDS left at 22:30 (the two reads sit on different steps).
+func rebuildNotBefore(detail string, sds int64) string {
+	i := strings.Index(detail, " since ")
+	if i < 0 || !strings.Contains(detail[:i], "rebuilding at") {
+		return detail
+	}
+	j := i + len(" since ")
+	if len(detail) < j+5 {
+		return detail
+	}
+	t, err := time.ParseInLocation("15:04", detail[j:j+5], time.Local)
+	if err != nil {
+		return detail
+	}
+	s := time.Unix(sds, 0).Local()
+	at := time.Date(s.Year(), s.Month(), s.Day(), t.Hour(), t.Minute(), 0, 0, time.Local)
+	if at.Before(s) && s.Sub(at) <= 15*time.Minute {
+		return detail[:j] + clockAt(sds) + detail[j+5:]
+	}
+	return detail
 }
