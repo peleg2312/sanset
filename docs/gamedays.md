@@ -577,3 +577,19 @@ too; "Surprise me" picks a random case that some VM fits. Lab games pick only VM
 takes a `vm` when a caller sends one (Replay keeps its VM picker). Full demo (36k VMs): every sim case picks a VM,
 most in under 2 s. `TestGameDayAutoPick`.
 
+
+### Site, vCenter and "choose the VM myself" (2026-12-13, round 3)
+
+Gilad: "let me also select site and vc and after this select automatic but make it optional; if the case is NetApp
+select a VM that connects to NetApp". Step 3 of a new game (and a "Where to look" step for Surprise me) has optional
+Site and vCenter selects (`GET /api/gameday` returns `vcenters` with their site; "Any" by default). The plan and the
+start send `site`/`vc`; the pick looks only there (`pickWhere`). A "Choose the VM myself" tick shows the VM search and
+sends `vm`; auto stays the default.
+
+Platform rule: a case with an array platform (NetApp, PowerMax, PowerFlex) picks only among VMs on that platform's
+arrays, and the game's device is the VM's disk on that platform, its datastore before an RDM (`platformDevice`). A VM
+chosen by hand with no disk there does not fit ("this VM has no disk on NetApp"). When nothing fits the answer says
+why: "no VM in vCenter X has a disk on NetApp", or "SANset already sees trouble on the paths of the VMs it tried
+(n of m)". A pick runs 6 plans at once. Full demo, every case with a random site and a random vCenter (108 picks):
+every pick stayed inside the chosen site or vCenter and on the case's platform; the rest were "no NetApp there" (28),
+"everything tried already in trouble" (16, mostly site dr on the bad-day demo) or no fit (2).

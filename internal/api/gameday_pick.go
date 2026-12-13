@@ -28,6 +28,9 @@ import (
 // pickBudget: how long one pick may look, and how many VMs it may try.
 const pickTries = 400
 
+// pickWhere narrows the pick: a site, a vCenter (both optional).
+type pickWhere struct{ Site, VC string }
+
 // pickBudget: under the API's 10 s answer limit (a var: tests under -race run slower).
 var pickBudget = 8 * time.Second
 
@@ -48,8 +51,8 @@ func pickKey(s *Server, sc, mode, who string) string {
 
 // pickGameVM returns the best matching VM for sc in mode, with its plan.
 // naa, fabric and typed are passed to the plan as the page sends them.
-func (s *Server) pickGameVM(ctx context.Context, t *topology.Snapshot, sc gameday.Scenario, mode, who string, typed map[string]string, budget time.Duration) (*topology.VMDetail, *gamePlan, error) {
-	key := pickKey(s, sc.ID, mode, who)
+func (s *Server) pickGameVM(ctx context.Context, t *topology.Snapshot, sc gameday.Scenario, mode, who string, typed map[string]string, budget time.Duration, where pickWhere) (*topology.VMDetail, *gamePlan, error) {
+	key := pickKey(s, sc.ID, mode, who+"|"+where.Site+"|"+where.VC)
 	if v, ok := gamePicks.Load(key); ok {
 		pk := v.(gamePick)
 		if time.Now().Before(pk.exp) {
@@ -63,12 +66,19 @@ func (s *Server) pickGameVM(ctx context.Context, t *topology.Snapshot, sc gameda
 		}
 		gamePicks.Delete(key)
 	}
+	if pl := platformNamed(sc); pl != "" && mode != "lab" && !s.anyOnPlatform(ctx, t, sc, where) {
+		if where.Site != "" || where.VC != "" {
+			return nil, nil, errors.New("no VM " + inWhere(where) + " has a disk on " + pl + ": try another site or vCenter, or any")
+		}
+		return nil, nil, errors.New("no VM has a disk on " + pl)
+	}
 	deadline := time.Now().Add(budget)
 	tried := map[string]bool{}
+	var st pickStats
 	for round := 0; round < 12 && time.Now().Before(deadline) && ctx.Err() == nil; round++ {
 		// A case only a few VMs fit (one FI domain, one array type) may
 		// miss in one random draw: draw again while time is left.
-		if d, p := s.tryPick(ctx, t, sc, mode, typed, tried, deadline); d != nil {
+		if d, p := s.tryPick(ctx, t, sc, mode, typed, tried, deadline, where, &st); d != nil {
 			gamePicks.Store(key, gamePick{vm: d.VC + "/" + d.Name, exp: time.Now().Add(15 * time.Minute)})
 			return d, p, nil
 		}
@@ -79,52 +89,127 @@ func (s *Server) pickGameVM(ctx context.Context, t *topology.Snapshot, sc gameda
 	if mode == "lab" {
 		return nil, nil, errors.New("no test VM fits this case: SANset looks for VMs or hosts named test, lab, dev, poc or sandbox, or in a lab vCenter (Settings > Game lab)")
 	}
+	if st.planned > 0 && st.busy*10 >= st.planned*8 {
+		// Most VMs here already show trouble of their own: say so, not just "none".
+		w := ""
+		if where.Site != "" || where.VC != "" {
+			w = " " + inWhere(where)
+		}
+		return nil, nil, fmt.Errorf("SANset already sees trouble on the paths of the VMs it tried%s (%d of %d), and a game must not mix with real trouble: try another site or vCenter, or any", w, st.busy, st.planned)
+	}
+	if where.Site != "" || where.VC != "" {
+		return nil, nil, errors.New("no VM fits this case " + inWhere(where) + " right now: try another site or vCenter, or any")
+	}
 	return nil, nil, errNoPick
 }
 
-// tryPick: one draw of candidates, the first that fits.
-func (s *Server) tryPick(ctx context.Context, t *topology.Snapshot, sc gameday.Scenario, mode string, typed map[string]string, tried map[string]bool, deadline time.Time) (*topology.VMDetail, *gamePlan) {
+func inWhere(w pickWhere) string {
+	switch {
+	case w.VC != "":
+		return "in vCenter " + w.VC
+	default:
+		return "at site " + w.Site
+	}
+}
+
+// tryPick: one draw of candidates, the first that fits. Plans run
+// pickWorkers at a time: most of a plan is waiting on metric reads, and a
+// narrowed pick (one site or vCenter) needs many tries in a busy estate.
+func (s *Server) tryPick(ctx context.Context, t *topology.Snapshot, sc gameday.Scenario, mode string, typed map[string]string, tried map[string]bool, deadline time.Time, where pickWhere, st *pickStats) (*topology.VMDetail, *gamePlan) {
+	wctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	var (
+		mu    sync.Mutex
+		gotD  *topology.VMDetail
+		gotP  *gamePlan
+		wg    sync.WaitGroup
+		queue = make(chan topology.VMRow)
+	)
+	// busyCluster: trouble SANset already sees sits on what a cluster shares
+	// (its FI domain, port-channel, array group): after three such VMs in
+	// one cluster, its other VMs are not worth a plan.
+	busyCluster := func(c topology.VMRow) bool {
+		return c.Cluster != "" && tried["cluster:"+c.VC+"/"+c.Cluster+"#3"]
+	}
+	for range pickWorkers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for c := range queue {
+				if wctx.Err() != nil {
+					continue
+				}
+				d, err := s.vmDetail(t, c.VC, c.Name)
+				if err != nil {
+					continue
+				}
+				p := s.buildPlan(wctx, t, sc, d, "", "", typed, mode)
+				mu.Lock()
+				switch {
+				case wctx.Err() != nil && gotD == nil:
+					// out of time: a plan cut short says nothing
+				case p.Fits && gotD == nil:
+					gotD, gotP = d, p
+					cancel()
+				case !strings.HasPrefix(p.Why, whyBusy):
+					st.planned++
+				case c.Cluster == "":
+					st.planned++
+					st.busy++
+				default:
+					st.planned++
+					st.busy++
+					ck := "cluster:" + c.VC + "/" + c.Cluster
+					for i := 1; i <= 3; i++ {
+						if k := fmt.Sprintf("%s#%d", ck, i); !tried[k] {
+							tried[k] = true
+							break
+						}
+					}
+				}
+				mu.Unlock()
+			}
+		}()
+	}
 	n := 0
-	for _, c := range s.pickCandidates(ctx, t, sc, mode) {
-		if k := c.VC + "/" + c.Name; tried[k] {
-			continue
-		} else {
-			tried[k] = true
-		}
-		// Trouble SANset already sees sits on what a cluster shares (its FI
-		// domain, port-channel, array group): after three such VMs in one
-		// cluster, its other VMs are not worth a plan.
-		if ck := "cluster:" + c.VC + "/" + c.Cluster; c.Cluster != "" && tried[ck+"#3"] {
-			continue
-		}
-		n++
-		if n > pickTries || time.Now().After(deadline) || ctx.Err() != nil {
+	for _, c := range s.pickCandidates(ctx, t, sc, mode, where) {
+		mu.Lock()
+		k := c.VC + "/" + c.Name
+		skip := tried[k] || busyCluster(c)
+		tried[k] = true
+		done := gotD != nil
+		mu.Unlock()
+		if done || wctx.Err() != nil {
 			break
 		}
-		d, err := s.vmDetail(t, c.VC, c.Name)
-		if err != nil {
+		if skip {
 			continue
 		}
-		p := s.buildPlan(ctx, t, sc, d, "", "", typed, mode)
-		if p.Fits {
-			return d, p
+		if n++; n > pickTries {
+			break
 		}
-		if strings.HasPrefix(p.Why, whyBusy) && c.Cluster != "" {
-			ck := "cluster:" + c.VC + "/" + c.Cluster
-			for i := 1; i <= 3; i++ {
-				if k := fmt.Sprintf("%s#%d", ck, i); !tried[k] {
-					tried[k] = true
-					break
-				}
-			}
+		select {
+		case queue <- c:
+		case <-wctx.Done():
 		}
+	}
+	close(queue)
+	wg.Wait()
+	if gotD != nil {
+		return gotD, gotP
 	}
 	return nil, nil
 }
 
+// pickStats: what one pick saw, for its answer when nothing fits.
+type pickStats struct{ planned, busy int }
+
+// pickWorkers: plans at a time in one pick.
+const pickWorkers = 6
+
 // pickCandidates: VMs to try for sc, most likely to fit first, shuffled
 // within each group so two players get different VMs.
-func (s *Server) pickCandidates(ctx context.Context, t *topology.Snapshot, sc gameday.Scenario, mode string) []topology.VMRow {
+func (s *Server) pickCandidates(ctx context.Context, t *topology.Snapshot, sc gameday.Scenario, mode string, where pickWhere) []topology.VMRow {
 	var out []topology.VMRow
 	seen := map[string]bool{}
 	add := func(rows []topology.VMRow) {
@@ -137,6 +222,10 @@ func (s *Server) pickCandidates(ctx context.Context, t *topology.Snapshot, sc ga
 		}
 	}
 	list := func(f topology.VMFilter, n int) []topology.VMRow {
+		f.Site, f.VC = cmp.Or(where.Site, f.Site), cmp.Or(where.VC, f.VC)
+		if where.VC != "" && f.VC != where.VC {
+			return nil // a lab vCenter outside the one asked for
+		}
 		_, total, err := t.ListVMs(ctx, f, topology.Page{Limit: 1})
 		if err != nil || total == 0 {
 			return nil
@@ -168,27 +257,47 @@ func (s *Server) pickCandidates(ctx context.Context, t *topology.Snapshot, sc ga
 		add(rows)
 		return out
 	}
-	want := map[string]string{"netapp": "ontap", "pmax": "powermax", "pflex": "powerflex"}
-	var arrays []string
-	if inv, err := t.ArrayInventory(ctx); err == nil {
-		for _, pl := range sc.Platforms {
-			for _, a := range inv {
-				if a.Platform == want[pl] && a.LUNs > 0 {
-					arrays = append(arrays, a.Name)
-				}
-			}
-		}
-	}
+	arrays := platformArrays(ctx, t, sc)
 	if len(arrays) > 0 {
+		// A platform case: only VMs on that platform's arrays can fit
+		// (buildPlan refuses a VM with no disk there).
 		var rows []topology.VMRow
 		per := max(400/len(arrays), 40)
 		for _, a := range arrays {
 			rows = append(rows, list(topology.VMFilter{Array: a}, per)...)
 		}
 		add(rows)
+		return out
 	}
 	add(list(topology.VMFilter{}, 400))
 	return out
+}
+
+// platformArrays: the arrays of the case's storage platform (none for a
+// case with no array platform).
+func platformArrays(ctx context.Context, t *topology.Snapshot, sc gameday.Scenario) []string {
+	want := map[string]string{"netapp": "ontap", "pmax": "powermax", "pflex": "powerflex"}
+	var arrays []string
+	if inv, err := t.ArrayInventory(ctx); err == nil {
+		for _, pl := range sc.Platforms {
+			for _, a := range inv {
+				if want[pl] != "" && a.Platform == want[pl] && a.LUNs > 0 {
+					arrays = append(arrays, a.Name)
+				}
+			}
+		}
+	}
+	return arrays
+}
+
+// anyOnPlatform: some VM (in where) has a disk on the case's platform.
+func (s *Server) anyOnPlatform(ctx context.Context, t *topology.Snapshot, sc gameday.Scenario, where pickWhere) bool {
+	for _, a := range platformArrays(ctx, t, sc) {
+		if _, n, err := t.ListVMs(ctx, topology.VMFilter{Array: a, Site: where.Site, VC: where.VC}, topology.Page{Limit: 1}); err != nil || n > 0 {
+			return true // a failed read never blocks the pick
+		}
+	}
+	return false
 }
 
 // gameLabSystems: the lab systems of game_lab (config or the Settings screen).
@@ -204,7 +313,7 @@ type labSystemRef struct{ Name, Type string }
 
 // pickRandomGame: "Surprise me" with no VM: a random case of the level that
 // some VM fits, and that VM.
-func (s *Server) pickRandomGame(ctx context.Context, t *topology.Snapshot, level, mode, who string, typed map[string]string) (gameday.Scenario, *topology.VMDetail, *gamePlan, error) {
+func (s *Server) pickRandomGame(ctx context.Context, t *topology.Snapshot, level, mode, who string, typed map[string]string, where pickWhere) (gameday.Scenario, *topology.VMDetail, *gamePlan, error) {
 	var scs []gameday.Scenario
 	for _, x := range gameday.All() {
 		if (level == "" || x.Level == level) && (mode != "sim" || x.HasSim) && (mode != "lab" || x.Lab != nil) {
@@ -218,7 +327,7 @@ func (s *Server) pickRandomGame(ctx context.Context, t *topology.Snapshot, level
 		if left <= 0 {
 			break
 		}
-		if d, p, err := s.pickGameVM(ctx, t, sc, mode, who, typed, min(left, 6*time.Second)); err == nil {
+		if d, p, err := s.pickGameVM(ctx, t, sc, mode, who, typed, min(left, 6*time.Second), where); err == nil {
 			return sc, d, p, nil
 		}
 	}

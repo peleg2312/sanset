@@ -721,3 +721,32 @@ func (s *Snapshot) NameSites(ctx context.Context) map[string]string {
 	add("SELECT naa, site FROM luns WHERE site <> ''")
 	return out
 }
+
+// VCenterSite is a vCenter and its site ("" = none).
+type VCenterSite struct {
+	Name string `json:"name"`
+	Site string `json:"site"`
+}
+
+// VCenterSites lists every vCenter with its site, by name (the site column
+// exists only once sites are configured: without it every site is "").
+func (s *Snapshot) VCenterSites(ctx context.Context) ([]VCenterSite, error) {
+	q := "SELECT name, site FROM vcenters ORDER BY name"
+	if !s.hasTable(ctx, "sites") {
+		q = "SELECT name, '' FROM vcenters ORDER BY name"
+	}
+	rows, err := s.db.QueryContext(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []VCenterSite
+	for rows.Next() {
+		var v VCenterSite
+		if err := rows.Scan(&v.Name, &v.Site); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
