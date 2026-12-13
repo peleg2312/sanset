@@ -787,7 +787,7 @@ func WWIDToNAA(w string) string {
 		w = strings.TrimPrefix(w, p)
 	}
 	w = strings.NewReplacer(":", "", "-", "", " ", "").Replace(w)
-	if len(w) == 33 && w[0] == '3' {
+	if (len(w) == 33 || len(w) == 17 && w[1] == '5') && w[0] == '3' {
 		w = w[1:]
 	}
 	if (len(w) != 32 && len(w) != 16) || strings.Trim(w, "0123456789abcdef") != "" {

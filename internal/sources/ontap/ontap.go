@@ -536,7 +536,8 @@ const NAAPrefix = "naa.600a0980"
 // serial_hex label, else the hex of the 12-character serial label (the
 // templates and ONTAP releases that give only "serial", e.g. "wtP9x?PWlb5E").
 func serialHex(hx string, serials ...string) string {
-	if hx = strings.ToLower(strings.TrimSpace(hx)); hx != "" {
+	hx = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(hx)), "0x")
+	if len(hx) == 24 && isHex(hx) {
 		return hx
 	}
 	for _, serial := range serials {

@@ -246,3 +246,13 @@ func TestResolveHandles(t *testing.T) {
 		}
 	}
 }
+
+// A Linux SCSI WWID for an NAA 5 (16 hex) device is "3" + 16 hex = 17
+// characters; it was rejected as no device.
+func TestWWIDToNAANaa5(t *testing.T) {
+	for _, in := range []string{"35000c500a1b2c3d4", "scsi-35000c500a1b2c3d4", "35000C500A1B2C3D4", "naa.5000c500a1b2c3d4", "5000c500a1b2c3d4"} {
+		if got := WWIDToNAA(in); got != "naa.5000c500a1b2c3d4" {
+			t.Errorf("%q: %q", in, got)
+		}
+	}
+}
