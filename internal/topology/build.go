@@ -2931,6 +2931,7 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, next, r.Kind, nullable(r.Cluster), nullabl
 // buildUCS stores each domain's vHBAs (WWPN -> FI side) and FC uplinks.
 func buildUCS(w *writer, st *Stats, domains []*ucs.Inventory) {
 	sort.Slice(domains, func(i, j int) bool { return domains[i].Domain < domains[j].Domain })
+	seenVHBA := map[string]bool{} // INSERT OR IGNORE keeps one row per WWPN: count that
 	for _, d := range domains {
 		if d.Stale {
 			w.exec("INSERT OR REPLACE INTO ucs_domain_state(domain,reason,since) VALUES(?,?,?)", d.Domain, d.StaleReason, d.StaleSince.Unix())
@@ -2939,8 +2940,18 @@ func buildUCS(w *writer, st *Stats, domains []*ucs.Inventory) {
 			if v.WWPN == "" {
 				continue // no readable WWPN (ucs.VHBA doc): not a ucs_vhbas row
 			}
-			w.exec("INSERT OR IGNORE INTO ucs_vhbas(wwpn,domain,fi,vhba,profile,server) VALUES(?,?,?,?,?,?)", v.WWPN, d.Domain, v.FI, v.Name, v.Profile, v.Server)
-			st.VHBAs++
+			if !seenVHBA[v.WWPN] {
+				w.exec("INSERT OR IGNORE INTO ucs_vhbas(wwpn,domain,fi,vhba,profile,server) VALUES(?,?,?,?,?,?)", v.WWPN, d.Domain, v.FI, v.Name, v.Profile, v.Server)
+			} else {
+				// Another source lists it too: it only fills what the first lacks. The FI moves with its domain.
+				w.exec("UPDATE ucs_vhbas SET domain=?, fi=? WHERE wwpn=? AND fi='' AND ?<>''", d.Domain, v.FI, v.WWPN, v.FI)
+				w.exec("UPDATE ucs_vhbas SET vhba=CASE WHEN COALESCE(vhba,'')='' THEN ? ELSE vhba END, profile=CASE WHEN COALESCE(profile,'')='' THEN ? ELSE profile END, server=CASE WHEN COALESCE(server,'')='' THEN ? ELSE server END WHERE wwpn=?",
+					v.Name, v.Profile, v.Server, v.WWPN)
+			}
+			if !seenVHBA[v.WWPN] {
+				seenVHBA[v.WWPN] = true
+				st.VHBAs++
+			}
 		}
 		for _, u := range d.Uplinks {
 			w.exec("INSERT OR IGNORE INTO ucs_uplinks(domain,fi,port,state,wwpn,pc) VALUES(?,?,?,?,?,?)", d.Domain, u.FI, u.Port, u.State, nullable(u.WWPN), u.PortChannel)
