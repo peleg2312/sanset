@@ -27,6 +27,7 @@ package kuparashit
 
 import (
 	"encoding/json"
+	"net"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -161,6 +162,7 @@ func IsDirect(file string) bool {
 // are not changed.
 func MergeDirect(exports []*Export) []*Export {
 	kup := map[string]int{}
+	short := map[string]int{} // first DNS label -> index, -1 when two vCenters share it
 	var direct []*Export
 	out := make([]*Export, 0, len(exports))
 	for _, e := range exports {
@@ -170,11 +172,27 @@ func MergeDirect(exports []*Export) []*Export {
 		}
 		if !e.Unread {
 			kup[strings.ToLower(e.VC)] = len(out)
+			if sh := vcLabel(e.VC); sh != "" {
+				if _, dup := short[sh]; dup {
+					short[sh] = -1
+				} else {
+					short[sh] = len(out)
+				}
+			}
 		}
 		out = append(out, e)
 	}
 	for _, d := range direct {
 		i, ok := kup[strings.ToLower(d.VC)]
+		if !ok {
+			// "vc01" and "vc01.corp.local" name one vCenter (not for IPs, and
+			// not when two kuparashit vCenters share the short name).
+			if sh := vcLabel(d.VC); sh != "" {
+				if j, found := short[sh]; found && j >= 0 {
+					i, ok = j, true
+				}
+			}
+		}
 		if !ok {
 			out = append(out, d)
 			continue
@@ -185,6 +203,16 @@ func MergeDirect(exports []*Export) []*Export {
 		out[i] = supplement(out[i], d)
 	}
 	return out
+}
+
+// vcLabel is the first DNS label of a vCenter name, "" for an IP address.
+func vcLabel(vc string) string {
+	f := strings.ToLower(strings.TrimSpace(vc))
+	if net.ParseIP(f) != nil {
+		return ""
+	}
+	sh, _, _ := strings.Cut(f, ".")
+	return sh
 }
 
 // supplement is k with what d adds.
@@ -218,6 +246,15 @@ func supplement(k, d *Export) *Export {
 		if !ok {
 			if h, ok := hostOf.find(dv.Hostname); ok {
 				dv.Hostname = h
+			}
+			if dv.Datastore != "" {
+				dv.Datastore = dsName(dv.Datastore)
+			}
+			if len(dv.Datastores) > 0 {
+				dv.Datastores = slices.Clone(dv.Datastores)
+				for i, n := range dv.Datastores {
+					dv.Datastores[i] = dsName(n)
+				}
 			}
 			m.VMs[name] = dv
 			continue
