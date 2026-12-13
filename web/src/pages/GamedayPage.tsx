@@ -166,6 +166,7 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
   const [mode, setMode] = useState<"sim" | "lab">("sim");
   const [scenario, setScenario] = useState("random");
   const [lv, setLv] = useState(""); // a level filter on the cards, and the level of "Surprise me"
+  const [tech, setTech] = useState(""); // a technology filter on the cards
   const [player, setPlayer] = useState("");
   const [forOther, setForOther] = useState(false);
   const [blind, setBlind] = useState(true);
@@ -232,7 +233,10 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
     return () => clearInterval(t);
   }, [waiting, isBlocked]);
   const canStart = scenario === "random" ? mode === "sim" : !!vm && !!p?.fits && (mode === "sim" || !(p.missing ?? []).length);
-  const cards = home.scenarios.filter(fitsMode).filter((s) => !lv || s.level === lv);
+  const fitting = home.scenarios.filter(fitsMode);
+  const techList = [...new Set(fitting.flatMap((s) => s.techs ?? []))];
+  const cards = fitting.filter((s) => (!lv || s.level === lv) && (!tech || (s.techs ?? []).includes(tech)));
+  const wherePick = vcs.length > 0 && <WherePick sites={sites} site={site} setSite={setSite} vcs={vcOpts} vc={vc} setVc={setVc} />;
   return (
     <div className="gd-setup">
       <div className="gd-main">
@@ -251,61 +255,69 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
         </section>
         <section className="pn gd-pad">
           <div className="gd-h2row">
-            <h2><Num n={2} />Pick a case</h2>
+            <h2><Num n={2} />Pick a case <small className="muted">{cards.length}</small></h2>
             <div className="gd-filt" role="group" aria-label="Level">
-              {[["", "All"], ["easy", "Easy"], ["medium", "Medium"], ["hard", "Hard"]].map(([k, l]) => (
+              {[["", "All levels"], ["easy", "Easy"], ["medium", "Medium"], ["hard", "Hard"]].map(([k, l]) => (
                 <button key={k} type="button" aria-pressed={lv === k} onClick={() => setLv(k)}>{l}</button>
               ))}
             </div>
           </div>
+          {techList.length > 1 && (
+            <div className="gd-techf" role="group" aria-label="Technology">
+              {["", ...techList].map((k) => (
+                <button key={k || "all"} type="button" aria-pressed={tech === k} onClick={() => setTech(k)}>{k || "Every technology"}</button>
+              ))}
+            </div>
+          )}
           <div className="gd-cards">
-            {mode === "sim" && (
+            {mode === "sim" && !tech && (
               <button type="button" className="gd-card gd-surprise" aria-pressed={scenario === "random"} onClick={() => setScenario("random")}>
-                <span className="gd-cno">?</span>
+                <span className="gd-chead"><span className="gd-cno">?</span></span>
                 <b>Surprise me</b>
-                <span className="gd-teaser">A case picked at random, on a VM SANset picks{lv ? `, ${levelText[lv].toLowerCase()}` : ""}.</span>
+                <span className="gd-teaser">A random case on a VM SANset picks{lv ? `, ${levelText[lv].toLowerCase()}` : ""}.</span>
               </button>
             )}
             {cards.map((s) => (
               <button key={s.id} type="button" className="gd-card" aria-pressed={scenario === s.id} onClick={() => setScenario(s.id)}>
                 <span className="gd-chead"><span className="gd-cno">{s.title.replace(/^Case\s*/, "")}</span><Level l={s.level} /></span>
                 <span className="gd-teaser">{storyPreview(s.story)}</span>
-                {(s.techs ?? []).length > 0 && <span className="gd-techs" title="Technologies this case works through">{s.techs!.map((x) => <span key={x} className="chip">{x}</span>)}</span>}
-                {s.teaches && <Teaches text={s.teaches} />}
-                <span className="gd-cfoot">{!(blind && mode === "sim") && s.platforms.map((x) => <span key={x} className="chip">{platText[x] ?? x}</span>)}<span className="muted">~{s.minutes} min</span></span>
+                <span className="gd-cfoot">
+                  <span className="gd-tags" title="Technologies this case works through">{(s.techs ?? []).map((x) => <i key={x}>{x}</i>)}</span>
+                  {!(blind && mode === "sim") && s.platforms.map((x) => <span key={x} className="chip">{platText[x] ?? x}</span>)}
+                  <span className="muted">~{s.minutes} min</span>
+                </span>
               </button>
             ))}
+            {!cards.length && <p className="muted">No case fits these filters.</p>}
           </div>
           {mode === "sim" && home.scenarios.some((s) => !s.has_sim) && <p className="muted gd-sub">{home.scenarios.filter((s) => !s.has_sim).length} more cases exist only in the lab: they change zoning or paths, which a simulation cannot fake.</p>}
         </section>
-        {sc && (
-          <section className="pn gd-pad">
-            <h2><Num n={3} />The test VM</h2>
-            <p className="muted gd-sub">{own ? "Pick the VM yourself. SANset checks that its path has what the case needs." : <>SANset picks the VM that fits this case best: its disk sits on the case's platform{sc.platforms.length ? ` (${sc.platforms.map((x) => platText[x] ?? x).join(", ")})` : ""}, its path has what the case needs and nothing on it is off already{mode === "lab" ? ", and it looks like test gear (named test, lab, dev… or in a lab vCenter)" : ""}.</>}</p>
-            {!own && vcs.length > 0 && <WherePick sites={sites} site={site} setSite={setSite} vcs={vcOpts} vc={vc} setVc={setVc} />}
-            <label className="gd-check"><input type="checkbox" checked={own} onChange={(e) => setOwn(e.target.checked)} /> Choose the VM myself</label>
-            {own && <VmPicker value={ownVm} onChange={setOwnVm} />}
-            {own && !ownVm ? null : plan.isPending ? <Loading what={own ? "the case on this VM" : "the best matching VM"} /> : plan.isError ? <ErrLine onRetry={() => void plan.refetch()}>{errorText(plan.error)}</ErrLine> : vm && <p className={own && !p?.fits ? "gd-warn" : "gd-ready"}>{own ? (p?.fits ? "Fits: " : `Does not fit: ${p?.why ?? ""} `) : "Picked: "}<b>{vm.split("/").pop()}</b> <span className="muted">in {vm.split("/")[0]}</span></p>}
-          </section>
-        )}
-        {scenario === "random" && mode === "sim" && vcs.length > 0 && (
-          <section className="pn gd-pad">
-            <h2><Num n={3} />Where to look</h2>
-            <p className="muted gd-sub">SANset picks the case and the VM. Narrow it to one site or vCenter if you like.</p>
-            <WherePick sites={sites} site={site} setSite={setSite} vcs={vcOpts} vc={vc} setVc={setVc} />
-          </section>
-        )}
         {mode === "lab" && vm && sc && p && <PlanView p={p} mode={mode} typed={typed} setTyped={setTyped} />}
       </div>
       <aside className="gd-side">
         <div className="pn gd-sum">
           <h2>Your game</h2>
-          <dl>
-            <div><dt>Mode</dt><dd>{mode === "sim" ? "Simulated" : "Real lab"}</dd></div>
-            {!own && (site || vc) && <div><dt>Where</dt><dd>{vc || site}</dd></div>}
-            <div><dt>VM</dt><dd>{vm ? vm.split("/").pop() : <span className="muted">{scenario === "random" ? "SANset picks it" : sc && plan.isPending ? "picking…" : "SANset picks it"}</span>}</dd></div>
-            <div><dt>Case</dt><dd>{sc ? sc.title : scenario === "random" ? `Surprise${lv ? ` · ${levelText[lv]}` : ""}` : <span className="muted">pick one</span>}</dd></div>
-          </dl>
+          <div className="gd-chosen">
+            {sc ? <>
+              <div className="gd-chosen-h"><span className="gd-cno">{sc.title.replace(/^Case\s*/, "")}</span><Level l={sc.level} /><span className="muted">~{sc.minutes} min · {mode === "sim" ? "Simulated" : "Real lab"}</span></div>
+              <p className="gd-chosen-story">{storyPreview(sc.story)}</p>
+              {(sc.techs ?? []).length > 0 && <span className="gd-tags">{sc.techs!.map((x) => <i key={x}>{x}</i>)}</span>}
+              {sc.teaches && <Teaches text={sc.teaches} />}
+            </> : scenario === "random" ? <>
+              <div className="gd-chosen-h"><span className="gd-cno">?</span><b>Surprise me</b><span className="muted">{lv ? levelText[lv] : "any level"} · Simulated</span></div>
+              <p className="gd-chosen-story muted">SANset picks the case and the VM.</p>
+            </> : <p className="muted">Pick a case on the left.</p>}
+          </div>
+          {(sc || (scenario === "random" && mode === "sim")) && (
+            <div className="gd-vmbox">
+              <h3>The test VM</h3>
+              {!own && wherePick}
+              {sc && <label className="gd-check"><input type="checkbox" checked={own} onChange={(e) => setOwn(e.target.checked)} /> Choose the VM myself</label>}
+              {own && <VmPicker value={ownVm} onChange={setOwnVm} />}
+              {!sc ? null : own && !ownVm ? null : plan.isPending ? <Loading what={own ? "the case on this VM" : "the best matching VM"} /> : plan.isError ? <ErrLine onRetry={() => void plan.refetch()}>{errorText(plan.error)}</ErrLine> : vm && <p className={own && !p?.fits ? "gd-warn" : "gd-ready"}>{own ? (p?.fits ? "Fits: " : `Does not fit: ${p?.why ?? ""} `) : "Picked: "}<b>{vm.split("/").pop()}</b> <span className="muted">in {vm.split("/")[0]}</span></p>}
+              {sc && !own && <p className="muted gd-small">Its disk is on the case's platform, its path has what the case needs and nothing on it is off already{mode === "lab" ? "; it looks like test gear (test, lab, dev… or a lab vCenter)" : ""}.</p>}
+            </div>
+          )}
           <label className="gd-sw"><input type="checkbox" checked={blind} onChange={(e) => setBlind(e.target.checked)} /><span className="gd-knob" aria-hidden="true" />
             <span><b>Detective</b> <em>+20</em><small>SANset hides its own verdict: you read the evidence.</small></span></label>
           {blind && <DetectiveHelp />}
@@ -316,7 +328,7 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
             <p className="muted gd-small">They find it under My games. You see the answer{mode === "lab" ? " and the commands" : ""}.</p>
           </>}
           {mode === "lab" && !forOther && <p className="muted gd-small">Playing a lab game alone you see the commands too. For a blind game, let a colleague be game master.</p>}
-          {mode === "sim" && vm && sc && p && (p.fits ? <p className="gd-ready">Ready: the complaint will name {p.objects[0]}.</p> : <p className="gd-warn">{p.why}</p>)}
+          {mode === "sim" && vm && sc && p && !p.fits && !own && <p className="gd-warn">{p.why}</p>}
           {err && <ErrLine>{err}</ErrLine>}
           {blocked && (
             <div className="gd-busy" role="status">
@@ -512,7 +524,7 @@ function Play({ id, home }: { id: string; home: GameHome }) {
           {needRoot && !over && <p className="gd-small gd-answerwhat">You answer: the cause, where it is, the exact root ({(r.roots ?? []).length} choices){(r.root_vms ?? []).length > 0 ? ", and the VM behind that root" : ""}, and the fix.</p>}
           <p className="muted gd-small">Test objects: {r.objects.join(", ")} · started {fmtDateTime(new Date(r.start))}{r.master ? ` · set up by ${r.master} for ${r.player}` : ""}</p>
           {!over && (r.mode === "sim" || r.blind) && isPlayer && (
-            mine ? <div className="gd-cta"><span>You are in the practice view (the red bar at the top).</span><Link className="btn primary sm" to={`/vms/${enc(r.vc)}/${enc(r.vm)}`}>Start at the VM page of {r.vm}</Link></div>
+            mine ? <div className="gd-cta"><span>You are in the practice view (the dark bar at the top).</span><Link className="btn primary sm" to={`/vms/${enc(r.vc)}/${enc(r.vm)}`}>Start at the VM page of {r.vm}</Link></div>
               : <div className="gd-cta"><span>{r.mode === "sim" ? "This tab then shows the simulated problem; other tabs stay normal." : "This tab then hides SANset's verdict; other tabs stay normal."}</span><button type="button" className="btn primary sm" onClick={playView}>Play in this tab</button></div>
           )}
           {!over && r.blind && isPlayer && <DetectiveHelp />}
