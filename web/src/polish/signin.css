@@ -257,3 +257,15 @@ body.ss-enter main { animation: ss-enter-main 560ms cubic-bezier(.2, .8, .2, 1) 
 @keyframes ss-enter-nav { from { opacity: 0; transform: translateX(-14px); } }
 @keyframes ss-enter-main { from { opacity: 0; transform: translateY(14px); } }
 body.signin-on .demo-tag, body.signin-on .demo-boot { display: none; }
+
+/* The living layer (duskflow.ts): two canvases over the SVG scene, fading in as the one-time pass ends. */
+.dusk-flow { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; animation: signin-fade 1400ms ease-out 1700ms both; }
+.signin-entering .dusk-flow { animation: none; }
+/* The sun's halo breathes and its corona turns: two canvases drawn once, moved by the compositor only. */
+.dusk-sun { bottom: auto; overflow: hidden; }
+.dusk-sun canvas { position: absolute; display: block; will-change: transform; }
+.dusk-sun-halo { animation: dusk-breathe 7s ease-in-out infinite alternate; }
+.dusk-sun-corona { animation: dusk-turn 160s linear infinite; }
+@keyframes dusk-breathe { from { transform: scale(.94); opacity: .75; } to { transform: scale(1.06); opacity: 1; } }
+@keyframes dusk-turn { to { transform: rotate(360deg); } }
+.dusk-calm canvas { animation: none; }
