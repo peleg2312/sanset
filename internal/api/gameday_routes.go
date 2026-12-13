@@ -113,6 +113,7 @@ func cleanClientID(c string) string {
 }
 
 func (s *Server) gamedayHome(w http.ResponseWriter, r *http.Request) {
+	s.warmQuiet(pickWhere{}) // the player picks a case next: know quiet VMs by then (gameday_quiet.go)
 	user := s.gamePlayer(r)
 	runs, err := s.games().runs(r.Context())
 	if err != nil {

@@ -134,6 +134,10 @@ func (s *Server) mpHop(ctx context.Context, t *topology.Snapshot, d *topology.VM
 				c.Note += "; " + w
 			}
 		}
+		if c := maskingCheck(ctx, t, d.VC, d.Host, d.Paths, k); c != nil { // diagnose_mask.go
+			it.Checks = append(it.Checks, *c)
+			it.Status = worst(it.Checks)
+		}
 		h.Items = append(h.Items, it)
 	}
 	return h
@@ -192,7 +196,7 @@ func mpPathsNamed(paths []topology.PathRow, naa string) string {
 // say it again, with another count (HBA-to-array paths, not ESXi paths).
 func pathsDownExplained(code string) bool {
 	switch code {
-	case "path-dead-events", "fab-zone-change", "host-hba-down", "host-one-fabric", "fi-uplink-down", "pmax-port-down":
+	case "path-dead-events", "lun-masking", "fab-zone-change", "host-hba-down", "host-one-fabric", "fi-uplink-down", "pmax-port-down":
 		return true
 	}
 	return false

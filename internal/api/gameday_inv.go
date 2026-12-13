@@ -253,6 +253,22 @@ func (b *invBuild) rule(r gameday.InvRule) error {
 			sh.drop = append(sh.drop, "zone_id IN "+litList(ids)+" AND lower(wwpn) = "+lit(w))
 		}
 		return nil
+	case gameday.InvInitiatorUnmasked:
+		if err := need(a, "wwpn"); err != nil {
+			return err
+		}
+		w := lit(strings.ReplaceAll(gameWWPN(a["wwpn"]), ":", ""))
+		for t, col := range map[string]string{"ontap_igroups": "initiator", "pmax_ig_wwpns": "wwpn"} {
+			if !b.t.HasTable(b.ctx, t) {
+				continue
+			}
+			sh, err := b.table(t)
+			if err != nil {
+				return err
+			}
+			sh.drop = append(sh.drop, "replace(lower("+col+"), ':', '') = "+w)
+		}
+		return nil
 	case gameday.InvPathDead:
 		if err := need(a, "host"); err != nil {
 			return err

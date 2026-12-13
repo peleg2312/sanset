@@ -601,3 +601,28 @@ filters for level and technology; the picked case, the test VM (site, vCenter, "
 the sticky side panel, so nothing is far below the grid (page 6,470 px -> about 2,400 px). The practice bar is ink
 with an orange edge (calm rule: red is a signal, not a fill). guide.css rules for its own `.gd-cards` are scoped to
 `.gx` (they leaked onto the game cards and stacked the tags).
+
+## Round 5 (2026-12-13): order by platform, new cases, fast pick
+
+- Order: `sortCatalogue` (internal/gameday/clues.go) sorts the whole catalogue by `CaseGroup` (NetApp, PowerMax,
+  ESXi, MDS, PowerFlex, OpenShift, VAST), then by level (easy, medium, hard). Case numbers follow that order, so they
+  changed in this round; stored runs keep the real ids, so old runs still read.
+- New cases (catalogue_round5.go): `na-left-out` and `pm-left-out` (an HBA left out of the NetApp igroup or the
+  PowerMax initiator group: inventory rule `initiator-unmasked` drops it from `ontap_igroups` / `pmax_ig_wwpns`, plus
+  its paths dead), `dim-light` (low light and CRC errors on the switch port toward the array), `rush-hour` (the array
+  port near line rate). The zoning mistake is Case `ghost-path` (a zone member removed).
+- New diagnosis cause `lun-masking` (internal/api/diagnose_mask.go): the multipathing step gets a "Masking" check per
+  device. It compares the host's HBAs zoned to the device's array (NetApp LIFs of the SVM, PowerMax ports of the
+  array) with the members of the device's groups (LUN maps' igroups, masking views' initiator groups). It blames
+  masking only when another HBA of the host IS presented, so missing or partial group data never does.
+- "What changed" reads the switch ports toward the array too (up to 4 more), so an optic or a full link on the array
+  side shows as a change.
+- Fast pick (gameday_quiet.go): a quiet index of VMs whose paths SANset already diagnosed clean, per vCenter and
+  per array platform, warmed in the background (at most every 10 minutes, 4 workers) from the Game Day page and from
+  every pick. The first pick round reads only the index; later rounds and "choose the VM myself" share the same
+  cached diagnosis. Full scale: 0.1 to 0.4 s per pick after warm-up (was 1 to 8 s). In simulated mode, when every
+  fitting VM already shows trouble, the pick takes the least troubled one with a warning instead of refusing.
+- UCS cases need only a vHBA that logs in to an MDS port-channel (the FI's uplinks), not the FI-to-MDS uplink map
+  from UCS Central, which F-port-channels often lack. A refused VM names what the case needs ("a disk on NetApp",
+  "an MDS switch port toward the array that SANset reads").
+- Not built: an OpenShift case (needs a PV root kind); a whole new LUN no host sees (no VM uses it, so no VM to play).

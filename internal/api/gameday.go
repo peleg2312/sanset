@@ -213,7 +213,7 @@ func init() { gameVarLabels["lun_peer_host"] = "Another ESXi host that sees the 
 
 var gameVarLabels = map[string]string{
 	"vm": "Test VM", "vc": "vCenter", "vc_host": "vCenter address", "host": "ESXi host", "cluster": "ESXi cluster", "datastore": "Datastore", "naa": "Device (NAA)",
-	"na_cluster": "NetApp cluster", "na_svm": "SVM", "na_volume": "Volume", "na_lun": "LUN", "na_path": "LUN path", "na_node": "Node owning the LUN", "na_aggr": "Aggregate",
+	"na_igroup": "NetApp igroup", "pmax_ig": "PowerMax initiator group", "na_cluster": "NetApp cluster", "na_svm": "SVM", "na_volume": "Volume", "na_lun": "LUN", "na_path": "LUN path", "na_node": "Node owning the LUN", "na_aggr": "Aggregate",
 	"lif_owner_a": "LIF on the owning node, fabric A", "lif_owner_b": "LIF on the owning node, fabric B",
 	"switch": "MDS switch (host side)", "port": "Switch port (host side)", "vsan": "VSAN", "zone": "Zone", "hba_wwpn": "Host HBA WWPN", "target_wwpn": "Array port WWPN",
 	"array_switch": "MDS switch (array side)", "array_port": "Switch port (array side)", "fabric": "Fabric", "fi": "Fabric interconnect", "pc_member": "Port-channel member (MDS side)", "pc_switch": "MDS switch the FI uplinks land on", "pc_channel": "MDS port-channel of the FI uplinks",
@@ -324,6 +324,12 @@ func (s *Server) gameVars(ctx context.Context, t *topology.Snapshot, d *topology
 				have["ucs"] = true
 			}
 		}
+		// The host logs in through a port-channel on the MDS: a fabric
+		// interconnect (NPV) sits behind it even when SANset has no UCS data
+		// for it. The fabric games play on the MDS end of those links.
+		if len(main.SwitchPCMembers) > 0 || len(main.FIUplinkMDS) > 0 {
+			have["ucs"] = true
+		}
 		for _, tg := range main.Targets {
 			if v["zone"] == "" && tg.Zone != "" {
 				v["zone"] = tg.Zone
@@ -386,6 +392,24 @@ func (s *Server) gameVars(ctx context.Context, t *topology.Snapshot, d *topology
 		if p.PFVolume != "" && v["pf_volume"] == "" {
 			have["pflex"] = true
 			v["pf_system"], v["pf_pool"], v["pf_volume"] = p.PFSystem, p.PFPool, p.PFVolume
+		}
+	}
+	// The initiator group that presents the game's device to the game HBA
+	// (NetApp igroup on the LUN's maps, PowerMax initiator group of a masking
+	// view of its storage group): the masking games leave the HBA out of it.
+	if w := strings.ReplaceAll(strings.ToLower(v["hba_wwpn"]), ":", ""); w != "" {
+		if v["na_lun"] != "" && t.HasTable(ctx, "ontap_igroups") && t.HasTable(ctx, "ontap_lun_maps") {
+			if r, err := t.Rows(ctx, `SELECT m.igroup FROM ontap_lun_maps m JOIN ontap_igroups g ON g.cluster = m.cluster AND g.svm = m.svm AND g.igroup = m.igroup
+ WHERE m.cluster = ? AND m.svm = ? AND m.volume = ? AND (m.lun = ? OR '/vol/' || m.volume || '/' || m.lun = ?) AND replace(lower(g.initiator), ':', '') = ? LIMIT 1`,
+				v["na_cluster"], v["na_svm"], v["na_volume"], v["na_lun"], v["na_lun"], w); err == nil && len(r) > 0 {
+				v["na_igroup"] = rowStr(r[0], "igroup")
+			}
+		}
+		if v["pmax_sg"] != "" && t.HasTable(ctx, "pmax_mviews") && t.HasTable(ctx, "pmax_ig_wwpns") {
+			if r, err := t.Rows(ctx, `SELECT v.ig FROM pmax_mviews v JOIN pmax_ig_wwpns i ON i.array = v.array AND i.ig = v.ig
+ WHERE v.array = ? AND v.sg = ? AND replace(lower(i.wwpn), ':', '') = ? LIMIT 1`, v["pmax_array"], v["pmax_sg"], w); err == nil && len(r) > 0 {
+				v["pmax_ig"] = rowStr(r[0], "ig")
+			}
 		}
 	}
 	// Releases, so the page can say the commands fit them.
@@ -537,7 +561,6 @@ type gamePlan struct {
 // read before the game, and "needs other LUNs in its NetApp volume" or
 // "needs a PowerMax storage group" would say where to look.
 const (
-	whyPath  = "This case does not fit this VM's storage path: pick another test VM, or another of its devices."
 	whySim   = "This one has no simulated version: play it in the lab."
 	whyLab   = "This one cannot be made safely on test gear: play it simulated."
 	whyNeigh = "This case needs a VM with more neighbours around it than this one has: pick another test VM."
@@ -571,24 +594,37 @@ func (s *Server) buildPlan(ctx context.Context, t *topology.Snapshot, sc gameday
 		}
 	}
 	sort.Strings(p.Fabrics)
+	var lack []string
 	for _, pl := range sc.Platforms {
 		if !have[pl] {
-			p.Fits, p.Why = false, whyPath
+			lack = append(lack, needWords[pl])
 		}
+	}
+	if v["fi"] == "" && scenarioNames(sc, "fi") {
+		lack = append(lack, needWords["ucs-fi"])
+	}
+	// Names the ticket and the fix use that the VM's path must give.
+	for _, k := range gameday.VarNames(sc.Story + " " + sc.Fix) {
+		if v[k] == "" && needWords[k] != "" {
+			lack = append(lack, needWords[k])
+		}
+	}
+	if len(lack) > 0 {
+		p.Fits, p.Why = false, "This case needs "+strings.Join(lack, ", and ")+"; this VM's path has not. Let SANset pick, or pick a VM that has it."
 	}
 	if mode == "sim" && !sc.HasSim {
 		p.Fits, p.Why = false, whySim
 	}
 	// A simulated problem on the VM's device (its LUN's queue, latency) needs
 	// a device: a VM whose disks map to no LUN has nothing to set it on.
-	if mode == "sim" && v["naa"] == "" && simUses(sc, "naa") {
-		p.Fits, p.Why = false, whyPath
+	if mode == "sim" && p.Fits && v["naa"] == "" && simUses(sc, "naa") {
+		p.Fits, p.Why = false, "This case needs a VM disk that maps to a LUN SANset knows; this VM's disks map to none. Let SANset pick, or pick another VM."
 	}
 	// A case whose clues read the "ESXi latency" step (QAVG, DQLEN) sets
 	// numbers on the series Aria already has: the device must be one the host
 	// reports and one of the VM's own disks, or the step never shows it.
 	if mode == "sim" && p.Fits && slices.ContainsFunc(sc.Clues, func(c gameday.Clue) bool { return c.Hop == "host-esx" }) && !esxHasLUN(s.esxPathsMemo(ctx, d.VC, d.Host), d, v["naa"]) {
-		p.Fits, p.Why = false, whyPath
+		p.Fits, p.Why = false, "This case needs the host's own per-disk numbers (Aria) for the VM's disk; the host reports none for it. Let SANset pick, or pick another VM."
 	}
 	if mode == "lab" && sc.Lab == nil {
 		p.Fits, p.Why = false, whyLab
@@ -606,8 +642,11 @@ func (s *Server) buildPlan(ctx context.Context, t *topology.Snapshot, sc gameday
 	// SANset's own verdict would be wrong from the start.
 	if p.Fits {
 		if off := s.pathTrouble(t, d); len(off) > 0 {
-			if mode == "sim" {
+			if mode == "sim" && !allowsBusy(ctx) {
 				p.Fits, p.Why = false, whyBusy+" ("+strings.Join(firstN(off, 3), "; ")+")."
+			} else if mode == "sim" {
+				p.Warnings = append(p.Warnings, "Every VM SANset tried here already shows something off on its path; this one has the least ("+strings.Join(firstN(off, 3), "; ")+
+					"). The game's numbers come on top of it: read the times and the What changed rows.")
 			} else {
 				p.Warnings = append(p.Warnings, "SANset already sees something off on this VM's path ("+strings.Join(firstN(off, 3), "; ")+
 					"): the game's numbers would mix with it. A VM with a quiet path makes a fairer game.")
@@ -1203,15 +1242,21 @@ func (s *Server) aggrDisks(ctx context.Context, v map[string]string) []topology.
 
 // pathTrouble: what SANset's own (unblinded) diagnosis of the VM already
 // marks warn or bad on its path before any game ("layer: item").
-func (s *Server) pathTrouble(t *topology.Snapshot, d *topology.VMDetail) []string {
+func (s *Server) pathTrouble(t *topology.Snapshot, d *topology.VMDetail) (out []string) {
 	if s.Metrics == nil || t == nil {
 		return nil
+	}
+	q := s.quiet()
+	if e, ok := q.known(d.VC, d.Name); ok {
+		return e.Off // diagnosed for a game a few minutes ago (gameday_quiet.go)
 	}
 	dg, err := s.cachedDiagnosis(t, fmt.Sprintf("gameplan-%p", t), d.VC, d.Name)
 	if err != nil || dg == nil {
 		return nil
 	}
-	var out []string
+	defer func() {
+		q.put(&quietEntry{VC: d.VC, Name: d.Name, Site: q.siteOf(t, d.VC), Cluster: d.Cluster, Busy: len(out) > 0, Off: out, Has: pathHas(d), At: time.Now()})
+	}()
 	for _, h := range dg.Hops {
 		for _, it := range h.Items {
 			if it.Status == "bad" || it.Status == "warn" {
@@ -1475,4 +1520,33 @@ func platformNamed(sc gameday.Scenario) string {
 		}
 	}
 	return ""
+}
+
+// needWords: what a case's platform asks of the VM's path, in words.
+var needWords = map[string]string{
+	"fc":     "a disk reached through an MDS switch port SANset reads (the host's HBA logs in there)",
+	"ucs":    "a host behind a fabric interconnect, seen as a port-channel on the MDS",
+	"ucs-fi": "a host on a UCS blade whose fabric interconnect SANset reads (UCS Central)",
+	"netapp": "a disk on NetApp",
+	"pmax":   "a disk on PowerMax",
+	"pflex":  "a disk on PowerFlex",
+	// vars a ticket names
+	"na_igroup":    "a NetApp LUN mapped through an igroup that holds the host's HBA",
+	"pmax_ig":      "a PowerMax device presented through a masking view whose initiator group holds the host's HBA",
+	"array_switch": "an MDS switch port toward the array that SANset reads",
+	"array_port":   "an MDS switch port toward the array that SANset reads",
+}
+
+// scenarioNames: the case's text or changes use {{name}}.
+func scenarioNames(sc gameday.Scenario, name string) bool {
+	tag := "{{" + name + "}}"
+	if strings.Contains(sc.Story, tag) || strings.Contains(sc.Explain, tag) || strings.Contains(sc.Fix, tag) {
+		return true
+	}
+	for _, c := range sc.Changes {
+		if strings.Contains(c.Object, tag) {
+			return true
+		}
+	}
+	return false
 }
