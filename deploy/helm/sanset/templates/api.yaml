@@ -35,6 +35,12 @@ metadata:
     app.kubernetes.io/component: api
 spec:
   replicas: {{ .Values.api.replicas }}
+  # A new api is Ready only once a snapshot of its schema is loaded. After a
+  # schema change the collector waits up to 10 minutes for the sources
+  # (inventoryWait) when kuparashit does not answer, so the default 600 s
+  # deadline failed the upgrade and rolled it back (offline rig, v1.0.14 to
+  # v1.1.0). 25 minutes stays under the upgrade agent's 30 minute helm timeout.
+  progressDeadlineSeconds: 1500
   # One per node and no spare node: replace in place, one at a time.
   strategy:
     type: RollingUpdate
