@@ -723,6 +723,15 @@ func spa(ui fs.FS) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := strings.TrimPrefix(r.URL.Path, "/")
 		f := files[p]
+		if f == nil && strings.HasPrefix(p, "assets/") && path.Ext(p) != "" {
+			// A page loaded before an upgrade asks for a chunk of the old build:
+			// a 404, so the UI reloads itself (main.tsx, vite:preloadError).
+			// Before, it got index.html as JavaScript and the page stayed broken.
+			h := w.Header()
+			h.Set("Cache-Control", "no-store")
+			http.NotFound(w, r)
+			return
+		}
 		if f == nil {
 			f = files["index.html"]
 		}
