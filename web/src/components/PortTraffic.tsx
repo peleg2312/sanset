@@ -124,6 +124,7 @@ export function PortTraffic({ sw, port }: { sw: string; port: string }) {
             {d!.Util.length > 0 && <li title="Link use: the busier direction, share of line rate"><span className="lat-sw" style={{ borderTop: `1px dashed ${UTIL}` }} aria-hidden="true" />Busy<b>{pctText(val(3))}</b></li>}
             {d!.TxWait.length > 0 && <li title="Time the port had frames to send and no credits"><span className="lat-sw" style={{ borderTop: `1px solid ${WAIT}` }} aria-hidden="true" />TxWait<b>{pctText(val(4))}</b></li>}
             <li title={`CRC errors in the last ${rangeWords(range)}`}>CRC errors<b className={crc > 0 ? "crit" : undefined}>{crc > 0 ? num(Math.round(crc)) : "none"}</b></li>
+            {linkCounters(d!, range).map((c) => <li key={c.label} title={c.title}>{c.label}<b className="crit">{c.text}</b></li>)}
             {at != null && <li className="lat-at">{hover == null ? "now" : d!.End - d!.Start > 86400 ? `${fmtDayMonth(at * 1000)} ${hhmm(at)}` : hhmm(at)}</li>}
           </ul>
           <div ref={el} className="lat-plot pt-plot" role="img" aria-label={`Traffic of ${port}, last ${rangeWords(range)}`} onMouseLeave={() => setHover(null)} />
@@ -132,4 +133,23 @@ export function PortTraffic({ sw, port }: { sw: string; port: string }) {
       {d?.Errors?.length ? <p className="note warn">Some lines are missing: <ErrText list={d.Errors} /></p> : null}
     </div>
   );
+}
+
+/** The link counters a port counted in the range (timeout discards, link resets, FEC, DIRL), with when they began. */
+function linkCounters(d: PortHistory, range: string): { label: string; text: string; title: string }[] {
+  const out: { label: string; text: string; title: string }[] = [];
+  const since = (l: [number, number][], bad: (v: number) => boolean) => { const p = l.find(([, v]) => bad(v)); return p ? ` since ${hhmm(p[0])}` : ""; };
+  const sum = (l: [number, number][]) => l.reduce((s, [, v]) => s + v, 0);
+  for (const [label, l, title] of [
+    ["Timeout discards", d.Discards, "Frames the switch dropped after they waited past the drop timeout"],
+    ["Link resets", d.LinkResets, "Times the link re-initialised (OLS, LRR, link failure)"],
+    ["FEC corrected", d.FEC, "Blocks forward error correction fixed: a weakening optic or cable shows here before CRC"],
+  ] as [string, [number, number][] | undefined, string][]) {
+    if (l?.length && sum(l) > 0) out.push({ label, text: `${num(Math.round(sum(l)))}${since(l, (v) => v > 0)}`, title: `${title}, last ${rangeWords(range)}` });
+  }
+  if (d.DIRL?.length) {
+    const low = d.DIRL.reduce((m, [, v]) => Math.min(m, v), 100);
+    out.push({ label: "DIRL rate", text: `${Math.round(low)}%${since(d.DIRL, (v) => v < 100)}`, title: "Lowest rate DIRL let the port run at (% of line rate)" });
+  }
+  return out;
 }

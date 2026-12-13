@@ -57,6 +57,12 @@ type hostFabDiag struct {
 	zones   []zoneRow
 	resv    *resvInfo
 	fiPort  map[string]string // "switch port" of an MDS member -> "FI-A dom uplink 1/30"
+	// drain: the port-load page's slow-drainer answer (fidrain.go) for a
+	// host-side FI port that drops frames or is rate-limited, by item name.
+	drain map[string]*FIDrain
+	// qf: the VM whose bursts fill the array ports a QUEUE FULL log names
+	// (the port page's "Who drives the load through it, by peak").
+	qf *qfTalker
 }
 
 // esxMemo keeps the host's Aria numbers for one request: the ESXi latency
@@ -219,6 +225,7 @@ func (s *Server) hostFabHops(ctx context.Context, t *topology.Snapshot, d *topol
 	s.timeoutDropChecks(ctx, d, hop("host-port"), hop("array-port")) // last hour's timeout discards (diagnose_fabpath.go)
 	// Link resets, FEC, DIRL on the same ports and their members (diagnose_linkfab.go).
 	s.linkChecks(ctx, d, members, hop("host-port"), hop("array-port"))
+	hf.drain = s.portDrains(ctx, t, hop("host-port"))
 	if fh := hop("flows"); fh != nil {
 		s.pathErrorChecks(ctx, t, d, fh) // aborts per path, write data delay split (diagnose_fabpath.go)
 	}
@@ -901,14 +908,51 @@ func dqPeerChecks(h *DiagHop, peers map[string]float64) {
 // other hosts run, through vCenter (PowerCLI), then reboot in a window.
 // driver names the HBA driver when known (nfnic on a UCS VIC).
 func qdepthFix(c *Check, driver string) string {
-	want := "the array vendor's value (64 for most)"
+	want, n := "the array vendor's value (64 for most)", 64.0
 	if c != nil && c.Normal != nil && c.Now != nil && *c.Normal > *c.Now {
-		want = fmt.Sprintf("%.0f, the value the cluster's other hosts run", *c.Normal)
+		want, n = fmt.Sprintf("%.0f, the value the cluster's other hosts run", *c.Normal), *c.Normal
 	}
 	param := "nfnic lun_queue_depth_per_path on a UCS VIC, qlnativefc ql2xmaxqdepth, lpfc lpfc_lun_queue_depth"
+	opt := fmt.Sprintf("'<parameter>=%.0f' (lun_queue_depth_per_path for nfnic, ql2xmaxqdepth for qlnativefc, lpfc_lun_queue_depth for lpfc)", n)
 	switch driver {
 	case "nfnic":
 		param = "nfnic lun_queue_depth_per_path (UCS VIC)"
+		opt = fmt.Sprintf("'lun_queue_depth_per_path=%.0f'", n)
+	case "qlnativefc":
+		param, opt = "qlnativefc ql2xmaxqdepth", fmt.Sprintf("'ql2xmaxqdepth=%.0f'", n)
+	case "lpfc":
+		param, opt = "lpfc lpfc_lun_queue_depth", fmt.Sprintf("'lpfc_lun_queue_depth=%.0f'", n)
 	}
-	return fmt.Sprintf("Set the HBA driver's LUN queue depth on this host back to %s (%s): PowerCLI Get-VMHostModule -VMHost <host> -Name <driver> | Set-VMHostModule -Options, or the host profile; then reboot the host in a maintenance window.", want, param)
+	return fmt.Sprintf("Set the HBA driver's LUN queue depth on this host back to %s (%s): PowerCLI Get-VMHostModule -VMHost <host> -Name <driver> | Set-VMHostModule -Options %s (the options string replaces the module's others: keep them in it), or the host profile; then reboot the host in a maintenance window.", want, param, opt)
+}
+
+// portDrains reads the port-load page's slow-drainer ranking (fiDrain) for
+// the host-side ports that drop frames past the timeout or that DIRL holds
+// back, so the verdict names the same vHBA the port's page does (or says it
+// finds none). At most two ports; FI ports only.
+func (s *Server) portDrains(ctx context.Context, t *topology.Snapshot, hp *DiagHop) map[string]*FIDrain {
+	if hp == nil || s.Metrics == nil {
+		return nil
+	}
+	out := map[string]*FIDrain{}
+	for _, it := range hp.Items {
+		if len(out) >= 2 {
+			break
+		}
+		if !slices.ContainsFunc(it.Checks, func(c Check) bool {
+			return (strings.HasPrefix(c.Label, "Timeout discards") || strings.HasPrefix(c.Label, "DIRL rate limit")) && (c.State == "bad" || c.State == "warn")
+		}) {
+			continue
+		}
+		sw, port, ok := strings.Cut(it.Name, " ")
+		if !ok {
+			continue
+		}
+		pl, _, err := portHostsOf(ctx, t, sw, port)
+		if err != nil || pl.FI == "" {
+			continue
+		}
+		out[it.Name] = s.fiDrain(ctx, t, sw, pl.Hosts)
+	}
+	return out
 }

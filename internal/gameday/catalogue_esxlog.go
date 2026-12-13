@@ -135,6 +135,9 @@ var esxLogGames = []Scenario{
 			"What does D:0x18 mean?",
 			"Who else sees this LUN?",
 		},
+		// The new server: vCenter's inventory sync records it joining the cluster just before.
+		Changes: []ChangeRow{{At: -5 * time.Minute, Kind: "host", Action: "added", Object: "{{lun_peer_host}}",
+			Detail: "host {{lun_peer_host}} added to cluster {{cluster}} ({{vc}})", Refs: []string{"host:{{vc}}/{{lun_peer_host}}", "lun:{{naa}}"}}},
 		Sim: vmSlow(12, 10),
 		Logs: []LogLine{{App: "vmkernel", Msg: "NMP: nmp_ThrottleLogForDevice:3893: Cmd 0x2a (0x45d8c, 20998#N) to dev \"{{naa}}\" on path \"vmhba3:C0:T0:L4\" Failed: H:0x0 D:0x18 P:0x0 Invalid sense data: 0x0 0x0 0x0. Act:NONE",
 			Every: 20 * time.Second}},

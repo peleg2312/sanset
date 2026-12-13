@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"net/url"
 	"slices"
 	"sort"
 	"strings"
@@ -89,6 +90,9 @@ func (s *Server) hostFabMore(ctx context.Context, t *topology.Snapshot, d *topol
 	if lh := hop("log"); lh != nil && t != nil {
 		if hopHas(lh, "Paths dead", "bad", "warn") || hopHas(lh, "All paths down", "bad") {
 			fns = append(fns, func() { hf.zones = zoneChanges(ctx, t, d, evalAt(ctx)) })
+		}
+		if hopHas(lh, "QUEUE FULL", "bad") {
+			fns = append(fns, func() { hf.qf = s.queueFullTalker(ctx, t, d, lh) })
 		}
 		if hopHas(lh, "Reservation conflicts", "bad") {
 			fns = append(fns, func() { hf.resv = s.reservationHosts(ctx, t, d, lh) })
@@ -420,7 +424,14 @@ func zoneChanges(ctx context.Context, t *topology.Snapshot, d *topology.VMDetail
 type resvInfo struct {
 	naa            string
 	hosts, logging []string
+	// added: hosts among them that joined their cluster lately (the change
+	// feed's host rows, newest first), with when.
+	added   []string
+	addedAt map[string]time.Time
 }
+
+// resvAddedLookBack: how far back a host joining counts as "lately".
+const resvAddedLookBack = 7 * 24 * time.Hour
 
 func (s *Server) reservationHosts(ctx context.Context, t *topology.Snapshot, d *topology.VMDetail, lh *DiagHop) *resvInfo {
 	var naa string
@@ -434,14 +445,17 @@ func (s *Server) reservationHosts(ctx context.Context, t *topology.Snapshot, d *
 		return nil
 	}
 	ri := &resvInfo{naa: naa}
+	var refs []string
 	if ld, err := t.LUN(ctx, naa); err == nil && ld != nil {
 		for _, ref := range ld.HostRefs {
 			h := ref[strings.LastIndex(ref, "/")+1:]
 			if h != d.Host {
 				ri.hosts = append(ri.hosts, h)
+				refs = append(refs, "host:"+ref)
 			}
 		}
 	}
+	ri.added, ri.addedAt = hostsAdded(ctx, t, refs, evalAt(ctx))
 	if s.Events != nil {
 		if set, err := s.eventSet(24 * time.Hour); err == nil {
 			seen := map[string]bool{}
@@ -535,4 +549,102 @@ func naaPlatform(d *topology.VMDetail, naa string) string {
 		}
 	}
 	return ""
+}
+
+// hostsAdded: the hosts of refs ("host:vc/name") that the change feed saw
+// join a cluster in the last resvAddedLookBack, newest first.
+func hostsAdded(ctx context.Context, t *topology.Snapshot, refs []string, now time.Time) ([]string, map[string]time.Time) {
+	if t == nil || len(refs) == 0 {
+		return nil, nil
+	}
+	p, err := t.Changes(ctx, topology.ChangeQuery{Refs: refs, Kinds: []string{topology.ChangeHost}, From: now.Add(-resvAddedLookBack).UTC().Format(time.RFC3339)}, topology.Page{Limit: 20})
+	if err != nil {
+		return nil, nil
+	}
+	var out []string
+	at := map[string]time.Time{}
+	for _, r := range p.Rows { // newest first
+		if r.Action != "added" || slices.Contains(out, r.Object) {
+			continue
+		}
+		out = append(out, r.Object)
+		at[r.Object], _ = time.Parse(time.RFC3339, r.At)
+	}
+	return out, at
+}
+
+// qfTalker is the VM with the highest IOPS peak of the last hour on the
+// devices masked through the array ports a QUEUE FULL log names.
+type qfTalker struct {
+	vc, vm, host string
+	peak, avg    float64
+	ports, array string
+}
+
+// queueFullTalker reads the array port page's "Who drives the load through
+// it, by peak" (portTopTalkers) for the PowerMax ports of the logged path:
+// the same VM the page ranks first.
+func (s *Server) queueFullTalker(ctx context.Context, t *topology.Snapshot, d *topology.VMDetail, lh *DiagHop) *qfTalker {
+	var it *DiagItem
+	for i := range lh.Items {
+		if c := findCheck(&lh.Items[i], "QUEUE FULL"); c != nil && c.State == "bad" {
+			it = &lh.Items[i]
+			break
+		}
+	}
+	if it == nil {
+		return nil
+	}
+	naa := naaOfLink(it.Link)
+	ports := ""
+	if m := reArrayPortOfSub.FindStringSubmatch(it.Sub); m != nil {
+		ports = m[1]
+	} else if naa != "" {
+		ports = arrayPortOfPath(d, naa, it.Sub)
+	}
+	arr := ""
+	for _, p := range d.Paths {
+		if strings.EqualFold(p.NAA, naa) && p.Array != "" {
+			arr = p.Array
+		}
+	}
+	if ports == "" || arr == "" {
+		return nil
+	}
+	list := strings.Split(ports, " or ")
+	ph, args := sqlIn(list)
+	rows, err := t.Rows(ctx, `SELECT DISTINCT pg FROM pmax_pg_ports WHERE array = ? AND port IN (`+ph+`)`, append([]any{arr}, args...)...)
+	if err != nil || len(rows) == 0 {
+		return nil
+	}
+	var pgs []string
+	for _, r := range rows {
+		pgs = append(pgs, rowStr(r, "pg"))
+	}
+	tt, ok := s.portTopTalkers(ctx, t, arr, pmaxGroupsOfPGs(ctx, t, arr, pgs))
+	if !ok {
+		return nil
+	}
+	return qfTalkerOf(tt, ports, arr)
+}
+
+// qfTalkerOf: the first row of a "who drives the load" table, when its
+// peak stands out (at least 5x its 15-minute average and 1,000 IOPS).
+// Pure, for tests.
+func qfTalkerOf(tt ObjTable, ports, arr string) *qfTalker {
+	if len(tt.Rows) == 0 || len(tt.Rows[0].Cells) < 4 {
+		return nil
+	}
+	c := tt.Rows[0].Cells
+	vc, vm := "", c[0].Text
+	if rest, ok := strings.CutPrefix(c[0].Href, "/vms/"); ok {
+		if a, _, ok := strings.Cut(rest, "/"); ok {
+			vc, _ = url.PathUnescape(a)
+		}
+	}
+	q := &qfTalker{vc: vc, vm: vm, host: c[1].Text, peak: deref(c[2].Num), avg: deref(c[3].Num), ports: ports, array: arr}
+	if q.vm == "" || q.peak < 1000 || q.peak < 5*q.avg {
+		return nil
+	}
+	return q
 }

@@ -38,6 +38,7 @@ const causeWhy: Record<string, string> = {
   victim: "Held back: this device is fine; congestion elsewhere filled the switch's buffers",
   "isl-tx": "The switch at the far end of this link is not taking frames: congestion spreading between switches",
   "isl-rx": "This switch holds credits back on the link because its buffers are full: look for a slow device on this switch",
+  "timeout-drops": "Frames dropped: the switch threw frames away after they waited past the drop timeout; each is an I/O the host retries",
 };
 
 export function waitPct(v: number): string {

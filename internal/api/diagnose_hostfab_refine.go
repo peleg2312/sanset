@@ -10,6 +10,7 @@ package api
 // steps already show. A detective game hides the whole verdict (blinded).
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"slices"
@@ -113,6 +114,12 @@ func refineVerdict(d *Diagnosis, v *Verdict) {
 		if l, ok := hf.culprit("mb"); ok {
 			v.Detail += fmt.Sprintf(" Behind that port the big reader is %s%s.", l.text("mb", host), began)
 			v.Next[0] = fmt.Sprintf("Move or cap %s (vMotion, or an IOPS limit on its disks in vCenter): it reads more than the link drains.", l.vm)
+		} else if it, _ := find("host-port", "Timeout discards, last hour", "bad", "warn"); it != nil {
+			refineDrain(v, hf, it.Name, false)
+		}
+	case "fab-dirl-active":
+		if it, _ := find("host-port", "DIRL rate limit", "bad"); it != nil {
+			refineDrain(v, hf, it.Name, true)
 		}
 	}
 	// The ranked list says the same title as the verdict.
@@ -179,6 +186,18 @@ func refineQueueFull(d *Diagnosis, v *Verdict, find func(k, label string, states
 			v.Title = strings.Replace(v.Title, it.Name, "LUN "+naa, 1)
 			v.Detail = strings.Replace(v.Detail, "The array port's queue is full", "The array port's queue ("+orStr(port, "the port on that path")+") is full; the LUN is "+naaWhat(d.hf.vm, naa), 1)
 		}
+	}
+	if q := d.hf.qf; q != nil && (d.hf.vm == nil || q.vm != d.hf.vm.Name || q.vc != d.hf.vm.VC) {
+		x := ""
+		if q.avg > 0 {
+			x = fmt.Sprintf(", %.0fx its 15-minute average of %s", q.peak/q.avg, kNum(q.avg))
+		}
+		v.Detail += fmt.Sprintf(" The bursts come from VM %s on host %s: %s IOPS at its peak in the last hour%s, on the devices masked through %s %s (the port's page, Who drives the load). Averages hide them; the peaks do not.", q.vm, orStr(q.host, "another host"), kNum(q.peak), x, arrayName(q.array), q.ports)
+		v.Next = []string{
+			fmt.Sprintf("Put an IOPS limit on %s's virtual disks in vCenter (VM > Edit Settings > Hard disk > Limit - IOPs), or move its devices to other array ports, so its bursts stop filling the queue of %s.", q.vm, q.ports),
+			"Have the hosts that share the port back off together: adaptive queue depth (Disk.QFullSampleSize 32, Disk.QFullThreshold 8) in vCenter, host > Configure > Advanced System Settings, as the array vendor advises.",
+		}
+		return
 	}
 	if l, ok := d.hf.culprit("peak"); ok {
 		v.Detail += fmt.Sprintf(" The bursts come from %s%s: 15-minute averages hide them, its worst 20 seconds do not.", l.text("peak", ""), began)
@@ -593,11 +612,34 @@ func refineLog(d *Diagnosis, v *Verdict, find func(k, label string, states ...st
 			}
 			return strings.Join(l, ", ")
 		}
+		// A host that joined the cluster lately and logs no conflicts
+		// itself is the likely holder: it goes first, with when it joined.
+		var newHost string
+		for _, h := range ri.added {
+			if slices.Contains(quiet, h) {
+				newHost = h
+				break
+			}
+		}
+		if newHost != "" {
+			quiet = append([]string{newHost}, slices.DeleteFunc(quiet, func(h string) bool { return h == newHost })...)
+		}
 		v.Detail += fmt.Sprintf(" %d other hosts see this LUN; the holder is one that logs no conflicts itself: %s.", len(ri.hosts), list(quiet))
 		if len(quiet) == 1 {
 			v.Title += "; held by " + quiet[0]
 		}
 		v.Next[0] = "Find the holder among " + list(quiet) + ": the host added to the cluster lately, or one without ATS, is the usual one; release it by fixing that host (rescan, or reboot it in a window if the reservation stays)."
+		if newHost != "" {
+			at := ri.addedAt[newHost].Local().Format("15:04")
+			if len(quiet) > 1 {
+				v.Title += "; likely held by " + newHost + ", added to the cluster at " + at
+			}
+			v.Detail += fmt.Sprintf(" %s joined the cluster at %s (Changes: host added) and logs no conflicts: it most likely holds the reservation.", newHost, at)
+			v.Next[0] = fmt.Sprintf("Start with %s, the host added to the cluster at %s: in vCenter check its VMFS3.HardwareAcceleratedLocking (host > Configure > Advanced System Settings, must be 1) and that its multipathing and storage settings match the cluster (host profile compliance); rescan its storage, or reboot it in a window if the reservation stays.", newHost, at)
+			if rest := slices.DeleteFunc(slices.Clone(quiet), func(h string) bool { return h == newHost }); len(rest) > 0 {
+				v.Next[0] += " If it is not the holder, check the others: " + list(rest) + "."
+			}
+		}
 	}
 }
 
@@ -635,4 +677,35 @@ func arrayPortOfPath(d *topology.VMDetail, naa, text string) string {
 		return ""
 	}
 	return strings.Join(all, " or ")
+}
+
+// refineDrain: the slow drainer the port's page (Fabric > port load, SAN
+// Analytics per vHBA) ranks behind an FI port that drops frames or that
+// DIRL holds back. Named with its own numbers; when the page finds none,
+// the verdict says so instead of sending the reader to look for one.
+func refineDrain(v *Verdict, hf *hostFabDiag, item string, dirl bool) {
+	if hf == nil || hf.drain[item] == nil || len(v.Next) == 0 {
+		return
+	}
+	dr := hf.drain[item]
+	sw, port, _ := strings.Cut(item, " ")
+	page := fmt.Sprintf("port load page: Fabric > %s > %s > Who drives the load", sw, port)
+	switch {
+	case dr.Likely != nil:
+		l := dr.Likely
+		who := cmp.Or(l.Host, l.WWPN)
+		hba := l.WWPN
+		if l.HBA != "" {
+			hba = l.HBA + " (" + l.WWPN + ")"
+		}
+		v.Detail += fmt.Sprintf(" SAN Analytics behind the port ranks %s vHBA %s as the likely slow drainer: %s.", who, hba, l.Why)
+		v.Next[0] = fmt.Sprintf("Fix the slow drainer behind %s: host %s, vHBA %s (%s; %s). Check its HBA driver and firmware (nfnic) and its link in UCS Manager, and move its busiest VMs off it (vMotion) until it drains again.", item, who, hba, l.Why, page)
+	case dr.Read:
+		v.Detail += " SAN Analytics on the port finds no vHBA behind it that stands out as a slow drainer (ECT, outstanding I/Os and aborts alike)."
+		if dirl {
+			v.Next[0] = fmt.Sprintf("No vHBA behind %s stands out as a slow drainer now (%s): DIRL may have removed the symptom. Read the port's history for when DIRL cut in, then the hosts behind the FI with the most MB/s at that time (Hosts and VMs list, sort by MB/s), and cap or move the one that rose.", item, page)
+		} else {
+			v.Next[0] = fmt.Sprintf("No vHBA behind %s stands out as a slow drainer (%s): read the port's history for TxWait and MB/s when the drops began, then cap or move the hosts behind the FI with the most MB/s then (Hosts and VMs list, sort by MB/s).", item, page)
+		}
+	}
 }

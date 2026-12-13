@@ -151,6 +151,8 @@ export type SwitchHealthResp = { Switches: SwitchHealth[]; Fail: number; Warn: n
 export type PortHistory = {
   Switch: string; Port: string; Fabric: string; Speed: string; Range: "24h" | "7d" | "30d"; Start: number; End: number; Step: number;
   Rx: [number, number][]; Tx: [number, number][]; Util: [number, number][]; TxWait: [number, number][]; CRC: [number, number][]; Errors?: string[] | null;
+  // Counted in each step; left out when the port never counted any (DIRL: lowest rate % it allowed).
+  Discards?: [number, number][]; LinkResets?: [number, number][]; FEC?: [number, number][]; DIRL?: [number, number][];
 };
 // Top ports (/api/fabric/top): busiest or most troubled ports, one window.
 export type TopPort = {
@@ -249,6 +251,7 @@ export type PMonResp = { available: boolean; note: string; source: string; sourc
  */
 export const congestionCauseText: Record<string, string> = {
   "slow-drain": "Slow drain", "over-utilization": "Busy link", victim: "Held back", "isl-tx": "Far end congested", "isl-rx": "Holding credits",
+  "timeout-drops": "Frames dropped",
 };
 
 /** The same rule from a port's own numbers (TxWait %, busy 0..1): waiting on a link at or over utilWarn is a busy link. */

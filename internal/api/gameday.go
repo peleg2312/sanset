@@ -209,6 +209,8 @@ type GameVar struct {
 	Hint  string `json:"hint,omitempty"`
 }
 
+func init() { gameVarLabels["lun_peer_host"] = "Another ESXi host that sees the device" }
+
 var gameVarLabels = map[string]string{
 	"vm": "Test VM", "vc": "vCenter", "vc_host": "vCenter address", "host": "ESXi host", "cluster": "ESXi cluster", "datastore": "Datastore", "naa": "Device (NAA)",
 	"na_cluster": "NetApp cluster", "na_svm": "SVM", "na_volume": "Volume", "na_lun": "LUN", "na_path": "LUN path", "na_node": "Node owning the LUN", "na_aggr": "Aggregate",
@@ -272,6 +274,17 @@ func (s *Server) gameVars(ctx context.Context, t *topology.Snapshot, d *topology
 		}
 	}
 	v["naa"] = naa
+	// lun_peer_host: another host that sees the device (the last by name),
+	// for a game about the hosts sharing a LUN (a new host holding it).
+	if naa != "" {
+		if ld, err := t.LUN(ctx, naa); err == nil && ld != nil {
+			for _, ref := range ld.HostRefs {
+				if h := ref[strings.LastIndex(ref, "/")+1:]; h != d.Host && h > v["lun_peer_host"] {
+					v["lun_peer_host"] = h
+				}
+			}
+		}
+	}
 	var rows []topology.PathRow
 	for _, p := range d.Paths {
 		if p.NAA == naa {

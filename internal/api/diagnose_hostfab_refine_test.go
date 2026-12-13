@@ -124,7 +124,7 @@ func TestRefinePathDead(t *testing.T) {
 func TestQDepthFix(t *testing.T) {
 	c := &Check{Now: f64(16), Normal: f64(64)}
 	got := qdepthFix(c, "nfnic")
-	for _, w := range []string{"64, the value the cluster's other hosts run", "nfnic lun_queue_depth_per_path", "Set-VMHostModule"} {
+	for _, w := range []string{"64, the value the cluster's other hosts run", "nfnic lun_queue_depth_per_path", "Set-VMHostModule", "-Options 'lun_queue_depth_per_path=64'"} {
 		if !strings.Contains(got, w) {
 			t.Errorf("%q lacks %q", got, w)
 		}

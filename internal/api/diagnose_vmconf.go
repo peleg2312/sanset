@@ -149,7 +149,7 @@ func (c *vmConfData) dsCheck(ds string) Check {
 	ch := Check{Label: "Datastore free space", Unit: "%", Warn: dsFreeWarn, Bad: dsFreeBad, State: "nodata"}
 	free, okF := c.free[ds]
 	capac, okC := c.capac[ds]
-	if v := c.size[ds]; v > 0 { // one size on every page: the inventory's, as the datastore page shows it
+	if v := c.size[ds]; v > 0 && (!okC || capac <= 0) { // the series first, as the datastore page reads it (dsSpaceLive); else the inventory's size
 		capac, okC = v, true
 	}
 	if !okF || !okC || capac <= 0 {

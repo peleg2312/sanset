@@ -178,6 +178,10 @@ func (s *Server) loadCongestion(ctx context.Context, t *topology.Snapshot) (*con
 	return out, nil
 }
 
+// discardsMin: timeout discards in 24 h that list a port with no TxWait of
+// note (a frame or two is noise; dozens are I/Os the hosts retried).
+const discardsMin = 20.0
+
 // ticksPct turns TxWait/RxWait ticks (2.5 µs) over 15 minutes into % of
 // the time, at most 100.
 func ticksPct(ticks float64) float64 { return round2(min(ticks*2.5e-6/900*100, 100)) }
@@ -334,6 +338,11 @@ func classifyCongestion(ports []topology.FabricPort, c congCounters, warnPct, ut
 		case !isl && util >= utilBad:
 			cp.Role, cp.Cause = "culprit", "over-utilization"
 			cp.Text = "Over-utilization: the link runs near line rate; the device asks for more than it can take."
+		case !isl && cp.Discards >= discardsMin:
+			// Frames dropped past the drop timeout with little TxWait: the
+			// stalls are short, the drops are what shows them (fab-timeout-drops).
+			cp.Role, cp.Cause = "culprit", "timeout-drops"
+			cp.Text = fmt.Sprintf("Frames dropped: the switch threw away %s frames toward the attached device in 24 h after they waited past the drop timeout. Each one is an I/O the host times out and retries.", num(&cp.Discards))
 		case !isl && rx:
 			cp.Role, cp.Cause = "victim", "victim"
 			cp.Text = "Victim: the device has frames to send but the switch holds credits back, because congestion elsewhere filled its buffers."
@@ -353,6 +362,7 @@ func classifyCongestion(ports []topology.FabricPort, c congCounters, warnPct, ut
 	// Culprits, then spreading links, then victims; slow drain before
 	// over-utilization; then the longest wait.
 	rank := map[string]int{"slow-drain": 0, "over-utilization": 1, "isl-rx": 2, "isl-tx": 3, "victim": 4}
+	rank["timeout-drops"] = 1 // with over-utilization: a port at fault, after slow drain
 	sort.SliceStable(out.Ports, func(i, j int) bool {
 		a, b := out.Ports[i], out.Ports[j]
 		if rank[a.Cause] != rank[b.Cause] {

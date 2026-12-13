@@ -68,7 +68,8 @@ func (s *Server) logHop(d *topology.VMDetail, now time.Time) (DiagHop, bool) {
 		qfH, qfD, deadH, deadD, lost, senseH, senseD float64
 		code                                         string
 		x                                            esxLogAcc
-		first                                        map[string]time.Time // per check: the oldest line of the last 24 hours
+		first                                        map[string]time.Time // per check: when the current run of lines began
+		oldest                                       map[string]time.Time // per check: the oldest line of the last 24 hours
 	}
 	idx := map[string]*acc{}
 	var order []*acc
@@ -93,8 +94,19 @@ func (s *Server) logHop(d *topology.VMDetail, now time.Time) (DiagHop, bool) {
 		if a.first == nil {
 			a.first = map[string]time.Time{}
 		}
-		if k := firstKey(e.Kind); k != "" && (a.first[k].IsZero() || e.Time.Before(a.first[k])) {
-			a.first[k] = e.Time
+		if a.oldest == nil {
+			a.oldest = map[string]time.Time{}
+		}
+		// The run of lines going on now: back from the newest while lines
+		// come at most logRunGap apart. A line hours before (a warning in
+		// the morning) is not when the trouble began.
+		if k := firstKey(e.Kind); k != "" {
+			if a.first[k].IsZero() || e.Time.Before(a.first[k]) && a.first[k].Sub(e.Time) <= logRunGap && a.oldest[k].Equal(a.first[k]) {
+				a.first[k] = e.Time
+			}
+			if a.oldest[k].IsZero() || e.Time.Before(a.oldest[k]) {
+				a.oldest[k] = e.Time
+			}
 		}
 		switch e.Kind {
 		case events.KQueueFull:
@@ -152,6 +164,9 @@ func (s *Server) logHop(d *topology.VMDetail, now time.Time) (DiagHop, bool) {
 			c := &it.Checks[i]
 			if t := a.first[firstLabel(c.Label)]; !t.IsZero() && (c.State == "bad" || c.State == "warn") {
 				c.Note = strings.TrimPrefix(c.Note+"; first at "+t.Local().Format("15:04"), "; ")
+				if o := a.oldest[firstLabel(c.Label)]; !o.IsZero() && t.Sub(o) > logRunGap {
+					c.Note += "; a few earlier lines from " + o.Local().Format("15:04")
+				}
 			}
 		}
 		it.Status = worst(it.Checks)
@@ -203,6 +218,9 @@ func plural2(n int, one, many string) string {
 	}
 	return many
 }
+
+// logRunGap: lines further apart than this are not one run (when it began).
+const logRunGap = 2 * time.Hour
 
 // firstKey groups log kinds by the check they count in, for "first at".
 func firstKey(k string) string {
