@@ -416,6 +416,20 @@ func (c *cache[T]) reset() {
 	c.mu.Unlock()
 }
 
+// put stores v as the fresh answer for key (a reload run on demand). Loads
+// already running for it finish for their callers but are not kept.
+func (c *cache[T]) put(key string, v T) {
+	c.mu.Lock()
+	if c.val == nil {
+		c.val, c.at, c.inflight = map[string]T{}, map[string]time.Time{}, map[string]*call[T]{}
+	}
+	c.val[key], c.at[key] = v, time.Now()
+	delete(c.isThin, key)
+	delete(c.inflight, key)
+	c.gen++
+	c.mu.Unlock()
+}
+
 // setThin marks the answers that were built from an empty metrics window
 // (see cache.thin).
 func (c *cache[T]) setThin(thin func(T) bool) {

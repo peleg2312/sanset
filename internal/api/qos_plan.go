@@ -25,9 +25,11 @@ import (
 	"encoding/csv"
 	"fmt"
 	"github.com/peleg2312/sanset/internal/jsyield"
+	"github.com/peleg2312/sanset/internal/logx"
 	"math"
 	"net/http"
 	"net/url"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -170,6 +172,8 @@ func (s *Server) qosPlanRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/qos/plan", s.snap(s.qosPlan))
 	mux.HandleFunc("GET /api/qos/plan.csv", s.qosPlanCSV) // every VM in scope with its tier
 	mux.HandleFunc("GET /api/qos/plan/points", s.snap(s.qosPlanPoints))
+	mux.HandleFunc("GET /api/qos/plan/run", s.qosRunStatus) // the daily analysis: when, how long, running now
+	mux.HandleFunc("POST /api/qos/plan/run", s.qosRunStart) // run it again now (VictoriaMetrics reads only)
 }
 
 // QoSPoints is GET /api/qos/plan/points: every VM in scope as one point for
@@ -348,7 +352,10 @@ func (s *Server) planBaseNow() (*planBase, error) {
 		defer ref.Release()
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		return s.loadPlanBase(ctx, ref.Snap), nil
+		t0 := time.Now()
+		b := s.loadPlanBase(ctx, ref.Snap)
+		s.qosRun.loaded(b, time.Since(t0))
+		return b, nil
 	})
 }
 
@@ -431,6 +438,7 @@ func (s *Server) loadPlanBase(ctx context.Context, t *topology.Snapshot) *planBa
 	var mu sync.Mutex
 	read := func(q string) map[string][]float64 {
 		ser, err := s.Metrics.QueryRange(ctx, q, start, end, 24*time.Hour)
+		planStep(ctx)
 		out := map[string][]float64{}
 		if err != nil {
 			mu.Lock()
@@ -488,7 +496,9 @@ func (s *Server) loadPlanBase(ctx context.Context, t *topology.Snapshot) *planBa
 		func() {
 			lp = map[string]float64{}
 			for _, m := range []string{"sanset_vm_read_latency_ms", "sanset_vm_write_latency_ms"} {
-				for _, x := range s.qvec(ctx, "max by (vc, vm) (quantile_over_time(0.95, "+m+"[720h]))") {
+				xs := s.qvec(ctx, "max by (vc, vm) (quantile_over_time(0.95, "+m+"[720h]))")
+				planStep(ctx)
+				for _, x := range xs {
 					k := x.L["vc"] + "/" + x.L["vm"]
 					lp[k] = math.Max(lp[k], x.V)
 				}
@@ -1179,10 +1189,8 @@ func planAnswer(b *planBase, all *qosAll, cfg planCfg, sc planScope) *QoSPlanRes
 	// Scope and cascading facets.
 	fv, fc, fs := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	var res []planResult
+	var pick []int
 	for i := range b.vms {
-		if i%512 == 511 {
-			jsyield.Maybe() // the browser demo's one thread: let other pages' answers out
-		}
 		v := &b.vms[i]
 		if sc.site != "" && sc.vcSite[v.VC] != sc.site {
 			continue
@@ -1202,8 +1210,27 @@ func planAnswer(b *planBase, all *qosAll, cfg planCfg, sc planScope) *QoSPlanRes
 		if !okV || !okC || !okS {
 			continue
 		}
-		res = append(res, analyzeVM(v, cfg, b.end))
+		pick = append(pick, i)
 	}
+	// Each VM's analysis stands alone: spread them over the cores (0.6 s on
+	// one core at 36k VMs, so a new setting answers in a fraction of that).
+	res = make([]planResult, len(pick))
+	workers := min(runtime.GOMAXPROCS(0), 8, max(1, len(pick)/2000))
+	var wg sync.WaitGroup
+	for w := range workers {
+		wg.Add(1)
+		go func() {
+			defer logx.Recover("qos:analyze")
+			defer wg.Done()
+			for j := w; j < len(pick); j += workers {
+				if j%512 == 511 {
+					jsyield.Maybe()
+				}
+				res[j] = analyzeVM(&b.vms[pick[j]], cfg, b.end)
+			}
+		}()
+	}
+	wg.Wait()
 	out.Facets["vc"], out.Facets["cluster"], out.Facets["system"] = qosSet(fv), qosSet(fc), qosSet(fs)
 	out.InScope = len(res)
 	limits, notes := buildTiers(res, cfg)
