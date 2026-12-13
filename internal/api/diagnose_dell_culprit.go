@@ -236,13 +236,13 @@ func (s *Server) pmaxDellQueries(q *queries, t *topology.Snapshot, p *pmaxDeep, 
 				gPk = s.dq(q, "max by (array, id) (quantile_over_time(0.99, sanset_powermax_storage_group_host_ios"+sgSel(arr, sgs)+"[7d]))", ik)
 			},
 			func() {
-				ss := fmt.Sprintf("{array=~%s,sg=~%s}", metricRE(arr), metricRE(uniq(sgs)))
+				ss := fmt.Sprintf("{array=~%s,sg=~%s}", metricRE(arr), metricRE(uniq(slices.Clone(sgs))))
 				lims = s.dqRange(q, "max by (array, sg) (last_over_time(sanset_powermax_sg_host_io_limit_iops"+ss+"[15m]))",
 					func(l map[string]string) string { return l["array"] + "/" + l["sg"] }, 24*time.Hour, 15*time.Minute)
 			},
 		}
 		if len(ids) > 0 {
-			ds := fmt.Sprintf("{array=~%s,device=~%s}", metricRE(arr), metricRE(uniq(ids)))
+			ds := fmt.Sprintf("{array=~%s,device=~%s}", metricRE(arr), metricRE(uniq(slices.Clone(ids))))
 			fns = append(fns,
 				func() {
 					io = s.dq(q, "max by (array, device) (avg_over_time(sanset_powermax_device_io_rate"+ds+"[15m]))", dk)
@@ -335,7 +335,7 @@ func share(v, total float64) float64 {
 }
 
 func sgSel(arr, sgs []string) string {
-	return fmt.Sprintf("{array=~%s,id=~%s}", metricRE(arr), metricRE(uniq(sgs)))
+	return fmt.Sprintf("{array=~%s,id=~%s}", metricRE(arr), metricRE(uniq(slices.Clone(sgs)))) // uniq sorts in place; callers run in parallel
 }
 
 // pmaxWriterQueries: when an array's cache is filling with writes (write
