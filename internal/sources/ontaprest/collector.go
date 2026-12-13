@@ -126,7 +126,19 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	at := inv.Read
 	in := perfInput{vals: map[string]map[string]map[string]float64{}, rows: map[string]map[string]*row{}, at: map[string]time.Time{}}
 	objects := 0
+	// Harvest is the main NetApp source: numbers Harvest already has for this
+	// cluster are not read again here (only what Harvest lacks). The counter
+	// base is dropped, so a later read (Harvest gone) starts clean.
+	harvestPerf := metrics.HarvestHas(inv.Cluster, "perf")
+	if harvestPerf {
+		clear(col.prev)
+		col.ratesAt = time.Time{}
+	}
+	harvestEMS := metrics.HarvestHas(inv.Cluster, "events")
 	for _, t := range perfTables {
+		if harvestPerf {
+			break
+		}
 		if ctx.Err() != nil {
 			errs = append(errs, ctx.Err())
 			break
@@ -165,7 +177,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		in.vals[t.Table], in.rows[t.Table], in.at[t.Table] = vals, cur.Rows, ts
 	}
 	r.Samples = perfSamples(inv, in, col.dc, src.Name)
-	if src.ONTAP.QoSDetailOn() && len(inv.Workloads) > 0 && ctx.Err() == nil {
+	if src.ONTAP.QoSDetailOn() && !harvestPerf && len(inv.Workloads) > 0 && ctx.Err() == nil {
 		s, err := col.qos(ctx)
 		if err != nil && !errors.Is(err, errNotHere) {
 			warns = append(warns, "delay centers: "+httpx.ErrDetail(err))
@@ -175,9 +187,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 	if len(in.vals) > 0 {
 		col.ratesAt = now
 	}
-	inv.Kinds = col.kinds(src.ONTAP.EMSOn(), now)
+	inv.Kinds = col.kinds(src.ONTAP.EMSOn() && !harvestEMS, now)
 	r.State = inventorySamples(inv, col.dc, src.Name, src.ONTAP.Prefer, at)
-	if src.ONTAP.EMSOn() && ctx.Err() == nil {
+	if src.ONTAP.EMSOn() && !harvestEMS && ctx.Err() == nil {
 		if err := col.c.readEMS(ctx, &col.ems, now); err != nil && !errors.Is(err, errNotHere) {
 			warns = append(warns, "EMS events: "+httpx.ErrDetail(err))
 		}
