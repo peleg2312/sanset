@@ -221,6 +221,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 		r.ExportWritten = written
 	}
+	col.nameHosts(inv, vc)
 	r.State = append(r.State, col.stateSamples(inv, vc, now)...)
 	if col.eventsOn() {
 		n, readTo, eerr := col.readEvents(ctx, now, vc, prevInv, prevAt, inv)
@@ -637,7 +638,7 @@ func (col *Collector) stateSamples(inv *Inventory, vc string, now time.Time) []m
 		if !h.storageRead || h.Name == "" {
 			continue
 		}
-		hl := []metrics.Label{metrics.L("vc", vc), metrics.L("host", h.Name), il}
+		hl := []metrics.Label{metrics.L("vc", vc), metrics.L("host", h.metricName()), il}
 		canon := map[string]string{}
 		for _, l := range h.LUNs {
 			canon[l.Key] = l.Canonical
@@ -864,7 +865,7 @@ func hostSamples(d entityData, ps *perfSetup, h *Host, vc, inst string, start, e
 	var out []metrics.Sample
 	for k, s := range d {
 		cn := ps.names[k.counter]
-		base := []metrics.Label{metrics.L("vc", vc), metrics.L("host", h.Name), metrics.L("instance", inst)}
+		base := []metrics.Label{metrics.L("vc", vc), metrics.L("host", h.metricName()), metrics.L("instance", inst)}
 		var name string
 		switch {
 		case strings.HasPrefix(cn, "storageAdapter."):
@@ -970,4 +971,44 @@ func (col *Collector) SetVC(vc string) {
 	col.mu.Lock()
 	col.vc = vc
 	col.mu.Unlock()
+}
+
+// nameHosts gives each host the name the topology uses for it: the kuparashit
+// export's spelling of the host (other case, or short name against FQDN; not
+// for IP addresses, and not where two hosts share the short name), so the
+// host's numbers meet its page.
+func (col *Collector) nameHosts(inv *Inventory, vc string) {
+	if col.KupVCs == nil {
+		return
+	}
+	var kup []string
+	for k, hs := range col.KupVCs() {
+		if strings.EqualFold(k, vc) {
+			kup = hs
+		}
+	}
+	exact, short := map[string]string{}, map[string]string{}
+	for _, k := range kup {
+		l := strings.ToLower(strings.TrimSpace(k))
+		exact[l] = k
+		if net.ParseIP(l) != nil {
+			continue
+		}
+		s, _, _ := strings.Cut(l, ".")
+		if _, dup := short[s]; dup {
+			short[s] = ""
+		} else {
+			short[s] = k
+		}
+	}
+	for _, h := range inv.Hosts {
+		l := strings.ToLower(strings.TrimSpace(h.Name))
+		h.label = ""
+		if k := exact[l]; k != "" {
+			h.label = k
+		} else if net.ParseIP(l) == nil {
+			s, _, _ := strings.Cut(l, ".")
+			h.label = short[s]
+		}
+	}
 }

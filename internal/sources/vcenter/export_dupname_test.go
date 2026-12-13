@@ -103,3 +103,23 @@ func TestDuplicateNamesInMetricsAndFind(t *testing.T) {
 		t.Errorf("FindVM(app (vm-2)) = %+v", v)
 	}
 }
+
+// Host metrics carry the host name the topology has (the kuparashit export's
+// spelling), not the vCenter's other case or short form.
+func TestHostLabelsFollowKuparashitNames(t *testing.T) {
+	inv := &Inventory{Hosts: map[string]*Host{
+		"host-1": {MOID: "host-1", Name: "ESX01.corp.local"},
+		"host-2": {MOID: "host-2", Name: "esx02"},
+		"host-3": {MOID: "host-3", Name: "10.0.0.3"},
+		"host-4": {MOID: "host-4", Name: "esx04.corp.local"},
+	}}
+	col := &Collector{KupVCs: func() map[string][]string {
+		return map[string][]string{"vc01": {"esx01.corp.local", "esx02.corp.local", "10.0.0.3"}}
+	}}
+	col.nameHosts(inv, "VC01")
+	for id, want := range map[string]string{"host-1": "esx01.corp.local", "host-2": "esx02.corp.local", "host-3": "10.0.0.3", "host-4": "esx04.corp.local"} {
+		if got := inv.Hosts[id].metricName(); got != want {
+			t.Errorf("%s labelled %q, want %q", id, got, want)
+		}
+	}
+}

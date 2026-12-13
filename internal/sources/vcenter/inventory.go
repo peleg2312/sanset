@@ -141,6 +141,7 @@ type MPLun struct {
 // Host is one ESXi host.
 type Host struct {
 	MOID, Name, Parent, Conn string
+	label                    string // the host name the topology uses (kuparashit's spelling), set by the cycle
 	Maintenance              bool
 	Version, Build           string
 	HBAs                     []HBA

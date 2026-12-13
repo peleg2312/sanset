@@ -183,3 +183,11 @@ func (v *VM) metricName() string {
 	}
 	return v.Name
 }
+
+// metricName is the host's name in metric labels.
+func (h *Host) metricName() string {
+	if h.label != "" {
+		return h.label
+	}
+	return h.Name
+}
