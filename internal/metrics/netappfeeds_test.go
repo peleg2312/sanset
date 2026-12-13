@@ -105,7 +105,8 @@ func TestNetAppFeedsPerKind(t *testing.T) {
 
 // TestNetAppSplitOverTime: a range query reads each reader for the time it
 // fed: Harvest before the direct reader's first marker, the direct reader
-// after, never both for one step; the answers join into one series.
+// after, never both for one step; the answers join into one series. Harvest
+// has no c1 now (else Harvest wins throughout: it is the main NetApp source).
 func TestNetAppSplitOverTime(t *testing.T) {
 	const step = 300
 	t0 := time.Unix(1_800_000_000/step*step, 0) // aligned
@@ -135,7 +136,8 @@ func TestNetAppSplitOverTime(t *testing.T) {
 			res = append(res, map[string]any{"metric": map[string]string{"cluster": "c1", "sanset_source": "ontap-rest", "kinds": "inventory,paths,perf,events", "prefer": "direct"},
 				"values": vals(directFrom, e, "1")})
 		case strings.Contains(q, "group by (cluster)"):
-			res = append(res, map[string]any{"metric": map[string]string{"cluster": "c1"}, "values": vals(s, e, "1")})
+			// Harvest has c2 only (c1 left Harvest when the direct reader came).
+			res = append(res, map[string]any{"metric": map[string]string{"cluster": "c2"}, "values": vals(s, e, "1")})
 		default:
 			mu.Lock()
 			asks = append(asks, ask{q, s, e})
@@ -191,8 +193,14 @@ func TestNetAppSplitSegmentsSteady(t *testing.T) {
 	}
 	// Down for a while (the 15-minute lookback ran out): Harvest's in between.
 	m[0].Points = [][2]float64{{0, 1}, {180, 1}}
-	segs = netAppSegmentsOf(m, map[string]map[string]bool{"c1": {"perf": true}}, false, time.Unix(0, 0), time.Unix(180, 0), time.Minute)
+	segs = netAppSegmentsOf(m, nil, false, time.Unix(0, 0), time.Unix(180, 0), time.Minute)
 	if len(segs) != 3 || segs[1].win["c1"]["perf"] != "" || segs[1].from.Unix() != 60 || segs[1].to.Unix() != 120 {
+		t.Fatalf("segs %+v", segs)
+	}
+	// Harvest has perf for c1: Harvest wins throughout (Harvest first; a direct
+	// reader only fills what Harvest lacks).
+	segs = netAppSegmentsOf(m, map[string]map[string]bool{"c1": {"perf": true}}, false, time.Unix(0, 0), time.Unix(180, 0), time.Minute)
+	if len(segs) != 1 || segs[0].win["c1"]["perf"] != "" {
 		t.Fatalf("segs %+v", segs)
 	}
 }

@@ -378,7 +378,7 @@ func (c *VMClient) queryRange0(ctx context.Context, q string, start, end time.Ti
 	q = ucsSiteQuery(q) // UCS domains of one name on two Centrals (ucssites.go)
 	var ser []Series
 	var err error
-	if harvest && c.Direct == nil && netAppDirectOn() { // NetApp clusters read directly (netappdirect.go)
+	if harvest && c.Direct == nil && netAppDirectOn() && ctx.Value(naNoSplitKey{}) == nil { // NetApp clusters read directly (netappdirect.go)
 		ser, err = c.queryNetAppSplit(ctx, q, start, end, step)
 	} else {
 		ser, err = c.queryRangeRouted(ctx, q, start, end, step)

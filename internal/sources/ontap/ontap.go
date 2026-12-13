@@ -954,6 +954,7 @@ func FromHarvest(ctx context.Context, q Querier, now time.Time) (*Inventory, err
 	} else {
 		notes.LIFs = lifCountNote(inv.LIFs)
 	}
+	crossFill(ctx, q, inv, now)
 	inv.Read.Gone += notes.Gone
 	inv.Read.Failed = notes.Failed
 	inv.Read.LIFs = notes.LIFs
