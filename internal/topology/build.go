@@ -2264,6 +2264,32 @@ func canonPFDevices(exports []*kuparashit.Export, pf []*powerflex.Inventory) []*
 			}
 		}
 	}
+	// With no PowerFlex source loaded (or a volume it does not list) the eui.
+	// form still shows in a direct vCenter read: bare 32 hex from kuparashit
+	// is the same device, so it takes the eui. spelling too.
+	euiHex := func(n string) {
+		if h, ok := strings.CutPrefix(n, "eui."); ok && len(h) == 32 && isHex(h) {
+			to["naa."+h] = n
+		}
+	}
+	for _, e := range exports {
+		for _, h := range e.ESX {
+			for _, n := range h.LUNs {
+				euiHex(n)
+			}
+		}
+		for _, v := range e.VMs {
+			for _, n := range v.NAAs {
+				euiHex(n)
+			}
+		}
+		for _, d := range e.DS {
+			euiHex(d.NAA)
+			for _, n := range d.Extents {
+				euiHex(n)
+			}
+		}
+	}
 	if len(to) == 0 {
 		return exports
 	}
