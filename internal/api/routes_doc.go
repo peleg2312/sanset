@@ -53,6 +53,14 @@ var routeDocList = []routeDoc{
 		Token string       "json:\"token\""
 	})(nil)},
 	{Pat: "PUT /api/brain/token", Sum: "Save the brain's GitLab token (admin).", Body: (*struct{ Token string })(nil), Resp: (*map[string]string)(nil)},
+	{Pat: "GET /api/mcp", Sum: "SANset's MCP server: on/off, endpoint, clients (no tokens), tools, prompts, resources, plugin skills and agents.", Resp: (*mcpView)(nil)},
+	{Pat: "PUT /api/mcp/on", Sum: "Turn the MCP server on or off (admin).", Body: (*struct{ On bool })(nil), Resp: (*mcpView)(nil)},
+	{Pat: "POST /api/mcp/tokens", Sum: "Make an MCP client token, shown once; only its hash is kept (admin).", Body: (*struct {
+		Name string
+		Days int
+	})(nil), Resp: (*map[string]any)(nil)},
+	{Pat: "DELETE /api/mcp/tokens/{name}", Sum: "Revoke an MCP client token (admin).", Resp: (*map[string]string)(nil)},
+	{Pat: "POST /api/mcp/plugin", Sum: "The SANset Claude Code plugin as a zip, with the URL and optionally a current token filled in.", Body: (*struct{ URL, Token, Client string })(nil)},
 	{Pat: "GET /api/brief", Sum: "The morning brief: what happened in the last hours.", Query: "format hours", Resp: (*Brief)(nil)},
 	{Pat: "GET /api/capacity", Sum: "Capacity by array and pool, with a forecast.", Query: "site window", Resp: (*capacityResp)(nil)},
 	{Pat: "GET /api/capacity/find", Sum: "Find room: pools and groups with free space for a new need.", Query: "limit offset site sort window", Resp: (*capFindResp)(nil)},
