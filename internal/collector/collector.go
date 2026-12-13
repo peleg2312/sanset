@@ -343,6 +343,24 @@ func (c *Collector) Reload(n *config.Config) {
 	}
 }
 
+// directKeep is the source names whose direct vCenter inventory file stays:
+// the configured ones minus paused vcenter sources.
+func directKeep(names map[string]bool, all []config.Source) map[string]bool {
+	if names == nil {
+		return nil
+	}
+	keep := make(map[string]bool, len(names))
+	for n := range names {
+		keep[n] = true
+	}
+	for _, s := range all {
+		if s.Disabled && s.Type == config.TypeVCenter {
+			delete(keep, s.Name)
+		}
+	}
+	return keep
+}
+
 func sourceNames(srcs []config.Source) map[string]bool {
 	m := make(map[string]bool, len(srcs))
 	for _, s := range srcs {
@@ -1164,10 +1182,13 @@ func (c *Collector) topologyJob(dir, invDir string) sched.Job {
 			}
 		}
 		c.srcMu.Lock()
-		vcKeep := c.names
+		vcKeep := directKeep(c.names, c.all)
 		c.srcMu.Unlock()
 		if vcKeep != nil && dir != "" {
-			vcenter.Prune(dir, vcKeep) // a removed vcenter source's inventory file leaves
+			// A removed or paused vcenter source's inventory file leaves: a
+			// paused vCenter must not keep feeding the topology (site
+			// 2026-12-13); it writes the file again after it is resumed.
+			vcenter.Prune(dir, vcKeep)
 		}
 		ex, err := kuparashit.LoadDir(dir)
 		if err != nil {
