@@ -1942,6 +1942,7 @@ func buildPowerMax(w *writer, st *Stats, invs []*unisphere.Inventory, lunID map[
 	seen := map[string]int64{} // array/device -> row id: an array two Unisphere servers report is stored once
 	var nvIx pmaxNVMeIndex     // NVMe namespaces by device id (nvme.go), built when first needed
 	nvForms := map[string]int{}
+	linkedVol := map[int64]bool{} // row ids linked to a LUN
 	// Devices with their own identity first, then those that borrow another
 	// device's (SRDF/Metro R2, migration target): where two devices share an
 	// NAA, readers take the lowest row id, so the LUN's device is the one the
@@ -1960,6 +1961,14 @@ func buildPowerMax(w *writer, st *Stats, invs []*unisphere.Inventory, lunID map[
 						// The extra server only fills what the first one lacks.
 						w.exec("UPDATE pmax_volumes SET name=COALESCE(name,?), alloc_bytes=COALESCE(alloc_bytes,?), size_bytes=CASE WHEN size_bytes=0 THEN ? ELSE size_bytes END WHERE id=?",
 							nullable(v.Name), v.AllocBytes, v.SizeBytes, first)
+						// The NAA, and the LUN it names, the same way.
+						if l, ok := lunID[v.NAA]; ok && v.NAA != "" && !linkedVol[first] {
+							linkedVol[first] = true
+							if !arrayOnly[v.NAA] {
+								st.PowerMaxLinked++
+							}
+							w.exec("UPDATE pmax_volumes SET naa=COALESCE(naa,?), lun_id=COALESCE(lun_id,?) WHERE id=?", v.NAA, l, first)
+						}
 						continue
 					}
 					id++
@@ -1981,6 +1990,7 @@ func buildPowerMax(w *writer, st *Stats, invs []*unisphere.Inventory, lunID map[
 							nvForms[form]++
 						}
 					}
+					linkedVol[id] = lun != nil
 					w.exec("INSERT OR IGNORE INTO pmax_volumes(id,source,array,dev_id,name,naa,size_bytes,lun_id,alloc_bytes,sgs_sig) VALUES(?,?,?,?,?,?,?,?,?,?)",
 						id, inv.Source, a.Array, v.ID, nullable(v.Name), nullable(v.NAA), v.SizeBytes, lun, v.AllocBytes, sig(v.SGs))
 					for _, sg := range v.SGs {
