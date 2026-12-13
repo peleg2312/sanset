@@ -93,3 +93,24 @@ func TestQCWindow(t *testing.T) {
 		t.Fatalf("instant moved: %d %d", s, e)
 	}
 }
+
+// A load that panics (a decoder bug on odd data; net/http recovers the
+// handler) must not leave its key in flight: every later ask of the same
+// query waited on it until its own context ended.
+func TestQueryCachePanicReleasesKey(t *testing.T) {
+	c := &QueryCache{}
+	owner := &VMClient{}
+	end := time.Unix(1_800_000_030, 0)
+	start := end.Add(-time.Hour)
+	func() {
+		defer func() { _ = recover() }()
+		_, _ = c.get(context.Background(), owner, "q", start, end, time.Minute, func() ([]Series, error) { panic("boom") })
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	t0 := time.Now()
+	ser, err := c.get(ctx, owner, "q", start, end, time.Minute, func() ([]Series, error) { return []Series{{}}, nil })
+	if err != nil || len(ser) != 1 || time.Since(t0) > time.Second {
+		t.Fatalf("later ask waited %v: %v %v", time.Since(t0), ser, err)
+	}
+}

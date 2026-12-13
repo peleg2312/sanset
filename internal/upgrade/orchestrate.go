@@ -357,7 +357,7 @@ func (a *Agent) StartUpgrade(ctx context.Context, file string, opt UploadOptions
 		v := s.Step(StepVerify)
 		v.State, v.Detail, v.Started, v.Finished = StepDone, detail, now, now
 	})
-	run := &run{a: a, kind: kindUpgrade, rel: rel, dir: dir, from: installed, target: rel.Version, by: opt.By, holder: holder}
+	run := &run{a: a, kind: kindUpgrade, rel: rel, dir: dir, from: installed, target: rel.Version, by: opt.By, holder: holder, begun: time.Now()}
 	started = true
 	go run.upgrade(a.ctx)
 	a.Log.Info("upgrade started", "from", installed, "to", rel.Version, "by", opt.By)
@@ -427,7 +427,7 @@ func (a *Agent) StartRollback(ctx context.Context, by string) (Status, error) {
 		s.Nodes = nil
 		s.Steps = newSteps(RollbackSteps)
 	})
-	run := &run{a: a, kind: kindRollback, from: installed, target: previous, by: by, holder: holder}
+	run := &run{a: a, kind: kindRollback, from: installed, target: previous, by: by, holder: holder, begun: time.Now()}
 	// Helm from either version's files when they are here.
 	for _, v := range []string{previous, installed} {
 		if rel, err := readManifest(a.releaseDir(v)); err == nil && rel.Helm != "" {
@@ -457,7 +457,8 @@ type run struct {
 	target string
 	by     string
 
-	holder string // upgrade lock holder id
+	holder string    // upgrade lock holder id
+	begun  time.Time // when this run started: a pending revision made after it is from a helm of this run
 
 	nodes       []kubeNode
 	infos       map[string]NodeInfo
@@ -920,6 +921,9 @@ func (r *run) k3s(ctx context.Context) (string, error) {
 
 func (r *run) apply(ctx context.Context) (string, error) {
 	h := r.helm()
+	if err := r.clearPending(ctx, h); err != nil {
+		return "", err
+	}
 	r.detail(StepApply, "helm upgrade: pods roll one at a time")
 	// The image tag is set, so a tag pinned in the site's values cannot hold
 	// the pods on the old version (--reset-then-reuse-values keeps it).
@@ -1048,6 +1052,9 @@ func (r *run) rollbackAuto(ctx context.Context) {
 		h := r.helm()
 		live := r.liveSettings(ctx)
 		restore := r.keepAppData(ctx)
+		if err := r.clearPending(ctx, h); err != nil {
+			return "", err
+		}
 		if err := h.rollback(ctx, r.savedRev, r.a.Cfg.HelmTimeout); err != nil {
 			return "", fmt.Errorf("helm rollback to revision %d: %w", r.savedRev, err)
 		}
@@ -1065,7 +1072,7 @@ func (r *run) rollbackAuto(ctx context.Context) {
 
 // appDataConfigMaps are the ConfigMaps the api writes as it runs (the chart
 // makes them once and copies their data into each revision with lookup).
-var appDataConfigMaps = []string{"incidents", "memory", "plans", "advisories", "signouts", "gamedays", "interop"}
+var appDataConfigMaps = []string{"incidents", "memory", "plans", "advisories", "signouts", "gamedays", "interop", "views", "migrations"}
 
 // keepAppData reads those ConfigMaps just before a helm rollback and returns
 // what puts them back after it: the rollback re-applies the old revision's
@@ -1174,6 +1181,9 @@ func (r *run) helmRollbackTo(ctx context.Context) (string, error) {
 	}
 	live := r.liveSettings(ctx)
 	restore := r.keepAppData(ctx)
+	if err := r.clearPending(ctx, h); err != nil {
+		return "", err
+	}
 	if err := h.rollback(ctx, rev, r.a.Cfg.HelmTimeout); err != nil {
 		return "", fmt.Errorf("helm rollback to revision %d: %w", rev, err)
 	}
@@ -1303,3 +1313,36 @@ func fileSize(p string) int64 {
 }
 
 func gb(n int64) string { return fmt.Sprintf("%.1f GB", float64(n)/1e9) }
+
+// clearPending removes a Helm revision left "pending-upgrade" or
+// "pending-rollback" by a helm killed in the middle (agent restart, node
+// reboot). Helm refuses every later upgrade and rollback over it ("another
+// operation is in progress"). The agent holds the upgrade lock, so no helm of
+// ours is running; the revision before it stays as it was.
+func (r *run) clearPending(ctx context.Context, h *helm) error {
+	revs, err := h.history(ctx)
+	if err != nil {
+		return nil // the real helm call reports it
+	}
+	for _, v := range revs {
+		if v.Status != "pending-upgrade" && v.Status != "pending-rollback" {
+			continue
+		}
+		// A pending revision made before this run may belong to a helm that is
+		// still running (another node's agent whose lock lapsed, a manual
+		// helm). Helm stops itself at --timeout, so only one older than that
+		// is dead. One made after this run began is ours, and its helm has exited.
+		if up, err := time.Parse(time.RFC3339Nano, v.Updated); err == nil && up.Before(r.begun) {
+			if wait := r.a.Cfg.HelmTimeout + 2*time.Minute - time.Since(up); wait > 0 {
+				return fmt.Errorf("helm revision %d is %s, started %s ago: a helm may still be running; retry in %s",
+					v.Revision, v.Status, time.Since(up).Round(time.Second), wait.Round(time.Minute))
+			}
+		}
+		name := fmt.Sprintf("sh.helm.release.v1.%s.v%d", h.release, v.Revision)
+		if _, err := r.a.kube.kubectl(ctx, nil, "delete", "secret", name, "-n", h.ns, "--ignore-not-found"); err != nil {
+			return fmt.Errorf("helm revision %d was left %s by an interrupted helm; removing it: %w", v.Revision, v.Status, err)
+		}
+		r.a.Log.Warn("removed a Helm revision left pending", "revision", v.Revision, "status", v.Status)
+	}
+	return nil
+}

@@ -223,9 +223,23 @@ func Export(inv *Inventory, vc, base, uuid string) ([]byte, error) {
 		}
 		doc.DS[d.Name] = x
 	}
-	for _, v := range inv.VMs {
+	// vCenter allows one VM name in several folders: the export is keyed by
+	// name, so a repeat would overwrite the other VM (and which one survived
+	// depended on map order), losing its disks and RDMs. Visit in moid order;
+	// a repeated name is kept as "name (moid)".
+	vmIDs := make([]string, 0, len(inv.VMs))
+	for id := range inv.VMs {
+		vmIDs = append(vmIDs, id)
+	}
+	sort.Strings(vmIDs)
+	for _, id := range vmIDs {
+		v := inv.VMs[id]
 		if v.Name == "" {
 			continue
+		}
+		name := v.Name
+		if _, dup := doc.VMs[name]; dup {
+			name += " (" + v.MOID + ")"
 		}
 		x := expVM{Hostname: hostName[v.Host], Datastores: []string{}, NAAs: []string{}, URL: link("VirtualMachine", v.MOID, "vm;nav=v")}
 		add := func(n string) {
@@ -247,7 +261,7 @@ func Export(inv *Inventory, vc, base, uuid string) ([]byte, error) {
 			add(dsName[d.Datastore])
 			x.VDisks = append(x.VDisks, vdiskOf(d, dsName[d.Datastore], lunByUUID))
 		}
-		doc.VMs[v.Name] = x
+		doc.VMs[name] = x
 	}
 	return json.Marshal(doc)
 }

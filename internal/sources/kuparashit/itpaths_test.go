@@ -94,3 +94,16 @@ func TestMergeDirect(t *testing.T) {
 		t.Fatalf("alone: %+v", ex)
 	}
 }
+
+func TestMergeDirectSameLabelDifferentFQDN(t *testing.T) {
+	mk := func(vc, file string) *Export { return &Export{VC: vc, File: file, VMs: map[string]VM{}} }
+	k := mk("vc01.sitea.corp", "/x/vc01.sitea.corp.json")
+	dB := mk("vc01.siteb.corp", "/x/"+DirectDir+"/b.json")
+	if got := MergeDirect([]*Export{k, dB}); len(got) != 2 {
+		t.Errorf("two FQDNs with one first label merged: %d exports, want 2", len(got))
+	}
+	d1, d2 := mk("vc01", "/x/"+DirectDir+"/1.json"), mk("vc01.other", "/x/"+DirectDir+"/2.json")
+	if got := MergeDirect([]*Export{k, d1, d2}); len(got) != 3 {
+		t.Errorf("two direct vCenters sharing a label folded into one: %d, want 3", len(got))
+	}
+}

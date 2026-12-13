@@ -480,15 +480,16 @@ func (s *Server) loadPaths(ctx context.Context, t *topology.Snapshot, w string) 
 		}
 	}
 	ends := map[string]map[string]topology.Endpoint{}
-	endpoint := func(fabric string, vsan int, fcid string) FlowEnd {
-		if ends[fabric] == nil {
-			m, err := t.Endpoints(ctx, fabric)
+	endpoint := func(sw, fabric string, vsan int, fcid string) FlowEnd {
+		ek := fabric + "|" + sw
+		if ends[ek] == nil {
+			m, err := t.EndpointsAt(ctx, fabric, sw)
 			if err != nil {
 				set.errs = append(set.errs, err.Error())
 			}
-			ends[fabric] = m
+			ends[ek] = m
 		}
-		e := ends[fabric][topology.EndpointKey(vsan, fcid)]
+		e := ends[ek][topology.EndpointKey(vsan, fcid)]
 		return FlowEnd{FCID: fcid, WWPN: e.WWPN, Switch: e.Switch, Port: e.Port, VC: e.VC, Host: e.Host, Cluster: e.Cluster, VMs: e.VMs, Array: e.Array, FEPort: e.FEPort}
 	}
 	ratio := func(a, b, scale float64) *float64 {
@@ -533,7 +534,7 @@ func (s *Server) loadPaths(ctx context.Context, t *topology.Snapshot, w string) 
 			p.WriteHostDelayMs = ratio(a.hd, a.seqs, 1e-3)
 			p.WriteArrayDelayMs = ratio(a.ad, a.seqs, 1e-3)
 		}
-		p.Initiator, p.Target = endpoint(p.Fabric, vsan, l[5]), endpoint(p.Fabric, vsan, l[6])
+		p.Initiator, p.Target = endpoint(p.Switch, p.Fabric, vsan, l[5]), endpoint(p.Switch, p.Fabric, vsan, l[6])
 		if p.Initiator.WWPN == "" {
 			p.Initiator.WWPN = "fcid " + l[5]
 		}
@@ -575,7 +576,7 @@ func (s *Server) loadPaths(ctx context.Context, t *topology.Snapshot, w string) 
 	for id, v := range itlAt {
 		p := strings.Split(id, "|")
 		vsan, _ := strconv.Atoi(p[4])
-		ie, te := endpoint(p[1], vsan, p[5]), endpoint(p[1], vsan, p[6])
+		ie, te := endpoint(p[0], p[1], vsan, p[5]), endpoint(p[0], p[1], vsan, p[6])
 		host := ie.Host
 		if ie.VC != "" {
 			host = ie.VC + "/" + ie.Host

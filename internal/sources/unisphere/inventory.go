@@ -586,15 +586,14 @@ func isWWPN(s string) bool { return len(s) == 23 && strings.Count(s, ":") == 7 }
 
 // sgNames reads ["SG1"], [{"id":"SG1"}] or [{"storage_group_id":"SG1"}].
 func sgNames(v any) []string {
-	list, ok := v.([]any)
-	if !ok {
-		return nil
-	}
+	list := asList(v)
 	var out []string
 	for _, x := range list {
 		switch t := x.(type) {
 		case string:
-			out = append(out, t)
+			if t != "" {
+				out = append(out, t)
+			}
 		case map[string]any:
 			for _, k := range []string{"id", "storage_group_id", "name"} {
 				if s := strOf(t[k]); s != "" {
@@ -636,4 +635,17 @@ func nguidOf(it map[string]any) string {
 		}
 	}
 	return ""
+}
+
+// asList is v as a list: a list stays, one value (a string or an object, as
+// a server that unwraps one-element lists sends it) becomes a list of one,
+// null and absent are empty.
+func asList(v any) []any {
+	switch t := v.(type) {
+	case nil:
+		return nil
+	case []any:
+		return t
+	}
+	return []any{v}
 }

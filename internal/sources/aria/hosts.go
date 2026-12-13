@@ -1,7 +1,9 @@
 package aria
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -323,7 +325,10 @@ func parseHostProps(k hostKeys, props map[string]string) HostProps {
 // PropertiesOf lists one resource's properties (name -> value).
 func (c *Client) PropertiesOf(ctx context.Context, id string) (map[string]string, error) {
 	var resp struct {
-		Property []struct{ Name, Value string } `json:"property"`
+		Property []struct {
+			Name  string
+			Value anyText
+		} `json:"property"`
 	}
 	path := pathList + "/" + url.PathEscape(id) + "/properties"
 	if err := c.authed(ctx, func() error { return c.http.GetJSON(ctx, path, &resp) }); err != nil {
@@ -331,7 +336,7 @@ func (c *Client) PropertiesOf(ctx context.Context, id string) (map[string]string
 	}
 	out := make(map[string]string, len(resp.Property))
 	for _, p := range resp.Property {
-		out[p.Name] = p.Value
+		out[p.Name] = string(p.Value)
 	}
 	return out, nil
 }
@@ -340,9 +345,29 @@ func (c *Client) PropertiesOf(ctx context.Context, id string) (map[string]string
 // a string or {"key": ...}, string values or numbers.
 type propContent struct {
 	StatKey    any       `json:"statKey"`
-	Values     []string  `json:"values"`
+	Values     []anyText `json:"values"`
 	Data       []statNum `json:"data"`
 	Timestamps []statNum `json:"timestamps"`
+}
+
+// anyText is a property value read as text whatever JSON type it came as
+// (string, number, boolean); null is "".
+type anyText string
+
+func (t *anyText) UnmarshalJSON(b []byte) error {
+	b = bytes.TrimSpace(b)
+	if len(b) > 0 && b[0] == '"' {
+		var s string
+		if err := json.Unmarshal(b, &s); err != nil {
+			return nil
+		}
+		*t = anyText(s)
+		return nil
+	}
+	if string(b) != "null" && len(b) > 0 && b[0] != '{' && b[0] != '[' {
+		*t = anyText(b)
+	}
+	return nil
 }
 
 func (p propContent) key() string {
@@ -358,7 +383,7 @@ func (p propContent) key() string {
 
 func (p propContent) value() (string, bool) {
 	if n := len(p.Values); n > 0 {
-		return p.Values[n-1], true
+		return string(p.Values[n-1]), true
 	}
 	if n := len(p.Data); n > 0 && p.Data[n-1].ok {
 		return strconv.FormatFloat(p.Data[n-1].v, 'f', -1, 64), true
@@ -418,8 +443,11 @@ func (c *Client) QueryProperties(ctx context.Context, ids, keys []string) (out m
 		}
 		var resp struct {
 			List []struct {
-				ResourceID string                         `json:"resourceId"`
-				Property   []struct{ Name, Value string } `json:"property"`
+				ResourceID string `json:"resourceId"`
+				Property   []struct {
+					Name  string
+					Value anyText
+				} `json:"property"`
 			} `json:"resourcePropertiesList"`
 		}
 		if err := c.authed(ctx, func() error { return c.http.GetJSON(ctx, pathPropsBulk+"?"+q.Encode(), &resp) }); err != nil {
@@ -428,7 +456,7 @@ func (c *Client) QueryProperties(ctx context.Context, ids, keys []string) (out m
 		for _, r := range resp.List {
 			m := map[string]string{}
 			for _, p := range r.Property {
-				m[p.Name] = p.Value
+				m[p.Name] = string(p.Value)
 			}
 			out[r.ResourceID] = m
 		}
