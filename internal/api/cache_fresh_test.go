@@ -142,6 +142,7 @@ func TestWarmSoonRunsAPass(t *testing.T) {
 	if err := snaps.LoadFile(fixtureDB(t)); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	var asked atomic.Int32
 	s := &Server{Snaps: snaps, inner: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/summary" {

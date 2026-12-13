@@ -52,6 +52,7 @@ func TestDemoArrayView(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
 	// VMs on each platform: the NetApp and PowerFlex clusters' (demo
 	// workloads na-sql-, pf-app-) and PowerMax ones.

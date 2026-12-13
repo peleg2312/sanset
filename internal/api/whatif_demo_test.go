@@ -34,6 +34,7 @@ func whatIfDemo(t *testing.T) (*Server, *demo.Estate) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	return &Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}, e
 }
 

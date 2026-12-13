@@ -33,6 +33,7 @@ func TestDemoWalk(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	srv := &Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL, Direct: dm}}
 	h := srv.Handler()
 	var sh sharedResp
@@ -75,6 +76,7 @@ func TestDemoWalkBadDay(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	old := *lim()
 	defer SetThresholds(old)
 	th := old
@@ -134,6 +136,7 @@ func TestDemoWalkCases(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	srv := &Server{Snaps: snaps, Metrics: &VMClient{Direct: dm}}
 	ref, err := snaps.Acquire()
 	if err != nil {
@@ -252,6 +255,7 @@ func TestDemoWalkIncident(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	ic := &IncidentConf{Engine: &incidents.Engine{Store: &MemStore{}, Self: "api-0", ReadEvery: time.Nanosecond}, Seed: e.IncidentHistory(time.Now())}
 	srv := &Server{Snaps: snaps, Metrics: &VMClient{Direct: dm}, Incidents: ic}
 	h := srv.Handler()

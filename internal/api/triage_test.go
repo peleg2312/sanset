@@ -128,6 +128,7 @@ func TestTriageEndToEnd(t *testing.T) {
 	if err := s.Snaps.LoadFile(fixtureDB(t)); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(s.Snaps.Close)
 	h := s.Handler()
 	var a checksResp
 	if code := get(t, h, "/api/checks", &a); code != 200 {

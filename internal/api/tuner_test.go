@@ -234,6 +234,7 @@ func TestTunerDemoEstate(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	base := &config.Config{}
 	base.API.Thresholds = config.DefaultThresholds
 	srv := &Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL},

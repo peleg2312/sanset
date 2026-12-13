@@ -29,6 +29,7 @@ func TestDemoPflexLimits(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
 	want := map[string]bool{} // VM name -> near limit
 	for _, cv := range e.PFCaseVols {

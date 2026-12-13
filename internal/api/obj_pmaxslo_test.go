@@ -55,6 +55,7 @@ func TestPmaxDirectorDevicesDemo(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
 	snap, _ := snaps.Get()
 	rows, err := snap.Rows(context.Background(), `SELECT p.array, p.port FROM pmax_pg_ports p JOIN pmax_mviews m ON m.array = p.array AND m.pg = p.pg ORDER BY p.array, p.port LIMIT 1`)

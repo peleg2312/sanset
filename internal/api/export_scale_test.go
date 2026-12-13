@@ -28,6 +28,7 @@ func TestExportScaleManual(t *testing.T) {
 	}
 	snaps := &Snapshots{}
 	snaps.LoadFile(db)
+	t.Cleanup(snaps.Close)
 	srv := &Server{Snaps: snaps, Metrics: &VMClient{URL: "http://metrics.demo", Direct: &demo.Metrics{E: e}}}
 	h := srv.Handler()
 	runtime.GC()
@@ -56,6 +57,7 @@ func TestListCSVScaleManual(t *testing.T) {
 	}
 	snaps := &Snapshots{}
 	snaps.LoadFile(db)
+	t.Cleanup(snaps.Close)
 	srv := &Server{Snaps: snaps, Metrics: &VMClient{URL: "http://metrics.demo", Direct: &demo.Metrics{E: e}}}
 	h := srv.Handler()
 	for _, p := range []string{"/api/luns", "/api/luns?sort=-size", "/api/vms", "/api/vms?sort=-lat", "/api/hosts", "/api/fabric/devices"} {

@@ -33,6 +33,7 @@ func TestDemoFIDrainAndSmartZones(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
 	var cong congestionResp
 	if code := get(t, h, "/api/fabric/congestion", &cong); code != 200 {

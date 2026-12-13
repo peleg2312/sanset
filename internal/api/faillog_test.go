@@ -91,6 +91,7 @@ func miniSnaps(t *testing.T) *Snapshots {
 	if err := snaps.LoadFile(p); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	return snaps
 }
 

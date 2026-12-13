@@ -5,10 +5,10 @@ import (
 	"math"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/metrics"
+	"github.com/peleg2312/sanset/internal/weakmap"
 )
 
 // "Definition changed" markers (docs/definition-changes.md): two upgrades
@@ -40,12 +40,11 @@ const (
 
 type defPick struct{ cluster, array string }
 
-var defPicks sync.Map // *Estate -> defPick
+var defPicks weakmap.Map[Estate, defPick] // not kept past its estate
 
 // DefChangePick names the demo's upgraded ONTAP cluster and PowerMax array.
 func (m *Metrics) DefChangePick() (cluster, array string) {
-	if p, ok := defPicks.Load(m.E); ok {
-		d := p.(defPick)
+	if d, ok := defPicks.Load(m.E); ok {
 		return d.cluster, d.array
 	}
 	e := m.E
@@ -90,8 +89,7 @@ func (m *Metrics) DefChangePick() (cluster, array string) {
 			break
 		}
 	}
-	got, _ := defPicks.LoadOrStore(m.E, d)
-	g := got.(defPick)
+	g := defPicks.LoadOrStore(m.E, d)
 	return g.cluster, g.array
 }
 

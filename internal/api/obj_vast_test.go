@@ -45,6 +45,7 @@ func TestObjVastPages(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	h := (&Server{Snaps: snaps}).Handler()
 	get := func(u string) ObjPage {
 		rec := httptest.NewRecorder()

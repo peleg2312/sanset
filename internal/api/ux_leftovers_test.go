@@ -27,6 +27,7 @@ func TestReclaimNoHostMatchesOwners(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	h := (&Server{Snaps: snaps}).Handler()
 	var sum capSummary
 	if code := get(t, h, "/api/capacity/summary", &sum); code != 200 {
@@ -68,6 +69,7 @@ func leftoverDemo(t *testing.T) (http.Handler, *topology.Snapshot) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	snap, err := topology.Open(db)
 	if err != nil {
 		t.Fatal(err)

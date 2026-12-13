@@ -21,6 +21,7 @@ import (
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/sched"
 	"github.com/peleg2312/sanset/internal/upgrade"
+	"github.com/peleg2312/sanset/internal/weakmap"
 )
 
 // ConfigMapLimit is what one ConfigMap may hold (etcd's object limit).
@@ -243,7 +244,7 @@ func (s *Server) stateStores() []namedStore {
 		add("Team views", s.Views.Store)
 	}
 	if v, ok := migBooks.Load(s); ok {
-		add("Migrations", v.(*MigrationBook).Store)
+		add("Migrations", v.Store)
 	}
 	if s.Team != nil {
 		for i, sh := range s.Team.Shards {
@@ -448,11 +449,10 @@ type selfHealthCached struct {
 	val *SelfHealth
 }
 
-var selfHealthCaches sync.Map // *Server -> *selfHealthCached (30 s)
+var selfHealthCaches weakmap.Map[Server, *selfHealthCached] // 30 s; not kept past its server
 
 func (s *Server) selfHealth(ctx context.Context) *SelfHealth {
-	v, _ := selfHealthCaches.LoadOrStore(s, &selfHealthCached{})
-	selfHealthCache := v.(*selfHealthCached)
+	selfHealthCache := selfHealthCaches.LoadOrStore(s, &selfHealthCached{})
 	selfHealthCache.Lock()
 	defer selfHealthCache.Unlock()
 	now := time.Now()

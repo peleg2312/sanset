@@ -38,6 +38,7 @@ func TestChecksCached(t *testing.T) {
 	if err := snaps.LoadFile(fixtureDB(t)); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	srv := &Server{Snaps: snaps}
 	h := srv.Handler()
 	var a checksResp

@@ -41,6 +41,7 @@ func aiDemo(t *testing.T) (*Server, http.Handler) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	tok := filepath.Join(t.TempDir(), "tokens")
 	os.WriteFile(tok, []byte("# brain clients\nbrain-san 0123456789abcdef0123\n"), 0o600)
 	s := &Server{Snaps: snaps, UI: fstest.MapFS{"index.html": {Data: []byte("<html>ui</html>")}}, Metrics: &VMClient{URL: vm.URL}, CollectorURL: col.URL, MCP: &MCPConfig{TokensFile: tok, Version: "test"}}

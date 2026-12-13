@@ -126,6 +126,7 @@ func newPmaxRig(t *testing.T, faults string, cycles int) *pmaxRig {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	rig.snap, _ = topology.Open(db)
 	rig.h = (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
 	return rig

@@ -42,6 +42,7 @@ func sgServer(t *testing.T) (*Server, *topology.Elements) {
 	if err := snaps.LoadFile(p); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	snap, err := snaps.Get()
 	if err != nil {
 		t.Fatal(err)

@@ -177,6 +177,7 @@ func newAbsent(t *testing.T, c absentCase) *absentEstate {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	var srcs []config.Source
 	var ds []demo.Source
 	add := func(typ, name string) {

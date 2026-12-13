@@ -175,6 +175,24 @@ func (s *Snapshots) closeOld(c *current, forced bool) {
 	}
 }
 
+// Close closes every snapshot still open, the live one included (shutdown,
+// tests): their files and page caches are let go at once. Reads after it
+// fail; background loads that Hold one are refused.
+func (s *Snapshots) Close() {
+	s.mu.Lock()
+	var cs []*current
+	for _, c := range s.open {
+		if !c.closed {
+			c.closed = true
+			cs = append(cs, c)
+		}
+	}
+	s.mu.Unlock()
+	for _, c := range cs {
+		s.closeOld(c, false)
+	}
+}
+
 func (s *Snapshots) maxHold() time.Duration {
 	if s.MaxHold > 0 {
 		return s.MaxHold

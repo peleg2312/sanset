@@ -189,6 +189,7 @@ func TestAPIDocShapes(t *testing.T) {
 	if err := s.Snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(s.Snaps.Close)
 	s.Metrics, s.CollectorURL = &VMClient{URL: vm.URL}, col.URL
 	s.Plans = &PlanBook{Store: &MemStore{}}
 	s.Views = &ViewBook{Store: &MemStore{}, Seed: func() []SavedView {

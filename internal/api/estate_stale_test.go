@@ -47,6 +47,7 @@ func TestEstateRootCausesAndAriaDown(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	newSrv := func() *Server {
 		return &Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}, Sources: SourceList(srcs)}
 	}

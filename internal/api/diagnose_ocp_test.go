@@ -73,6 +73,7 @@ func TestDemoPVDiagnosis(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
 	for _, sc := range e.PVScenarios {
 		var p ObjPage

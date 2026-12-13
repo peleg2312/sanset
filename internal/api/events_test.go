@@ -155,6 +155,7 @@ func TestEventsHostRef(t *testing.T) {
 	if err := snaps.LoadFile(fixtureDB(t)); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	st := &events.Sample{E: events.SampleEstate{
 		Hosts: []events.SampleHost{
 			{Name: "esx-qf.corp.local", Devices: []string{"naa.60000970000197900123533030303141"}},

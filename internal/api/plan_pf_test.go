@@ -113,6 +113,7 @@ func TestCheckPlanPowerFlex(t *testing.T) {
 	if err := s.Snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(s.Snaps.Close)
 	type step struct {
 		verdict, pf, finding string
 	}

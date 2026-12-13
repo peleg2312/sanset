@@ -48,6 +48,7 @@ func TestDemoSourceFields(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	s := &Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL},
 		Sources: []config.Source{{Type: "unisphere", Name: "unis03"}, {Type: "mds", Name: "mds-a1"}, {Type: "aria", Name: "aria"}}}
 	h := s.Handler()

@@ -204,6 +204,7 @@ func demoReportServer(t *testing.T) (*Server, http.Handler) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	ic := &IncidentConf{Engine: &incidents.Engine{Store: &MemStore{}, Self: "api-0", ReadEvery: time.Nanosecond}, Seed: e.IncidentHistory(time.Now())}
 	srv := &Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}, Incidents: ic}
 	h := srv.Handler()

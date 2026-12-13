@@ -42,6 +42,7 @@ func migDemo(t *testing.T) (*Server, http.Handler, demo.SampleMigration) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	sm, ok := e.SampleMigration(now)
 	if !ok {
 		t.Fatal("the demo has no migration case")

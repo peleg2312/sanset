@@ -145,6 +145,7 @@ func TestWhatIfStarterExamples(t *testing.T) {
 	if err := snaps.LoadFile(fixtureDB(t)); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	h := (&Server{Snaps: snaps}).Handler()
 	var ex []WhatIfExample
 	if code := get(t, h, "/api/whatif/examples", &ex); code != 200 || len(ex) == 0 {

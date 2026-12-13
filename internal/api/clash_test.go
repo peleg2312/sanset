@@ -394,6 +394,7 @@ func TestStorageGroupClash(t *testing.T) {
 	if err := snaps.LoadFile(p); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	sg := func(arr string) map[string]string { return map[string]string{"array": arr, "id": "SG_SHARED_APP"} }
 	vm := httptest.NewServer(promFake{
 		{"sanset_powermax_storage_group_write_response_time", sg(a1), 12},

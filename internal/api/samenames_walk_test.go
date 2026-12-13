@@ -120,6 +120,7 @@ func buildDupEstate(t *testing.T) *dupEstate {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	d.h = &Server{Snaps: snaps}
 	return d
 }
@@ -395,6 +396,7 @@ func TestSameNamesOpenShift(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	h := (&Server{Snaps: snaps}).Handler()
 	_, name, _ := strings.Cut(claim, "/")
 	var r struct{ Hits []topology.Hit }
@@ -457,6 +459,7 @@ func TestSameNamesTwoSites(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	defer metrics.SetPFShared(nil)
 	h := (&Server{Snaps: snaps}).Handler()
 	qa, qb := bare+"@maof", bare+"@fn"

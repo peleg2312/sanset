@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/topology"
+	"github.com/peleg2312/sanset/internal/weakmap"
 )
 
 // MigArray names one array of a migration.
@@ -127,22 +128,20 @@ func (b *MigrationBook) update(ctx context.Context, fn func([]Migration) ([]Migr
 	}
 }
 
-var migBooks sync.Map // *Server -> *MigrationBook
+var migBooks weakmap.Map[Server, *MigrationBook] // not kept past its server
 
 // SetMigrations sets where migrations are kept (main, the demos). Without
 // it they live in this replica's memory.
 func (s *Server) SetMigrations(b *MigrationBook) { migBooks.Store(s, b) }
 
 func (s *Server) migBook() *MigrationBook {
-	v, _ := migBooks.LoadOrStore(s, &MigrationBook{Store: &MemStore{}})
-	return v.(*MigrationBook)
+	return migBooks.LoadOrStore(s, &MigrationBook{Store: &MemStore{}})
 }
 
-var migCaches sync.Map // *Server -> *cache[*migFull]
+var migCaches weakmap.Map[Server, *cache[*migFull]] // not kept past its server
 
 func (s *Server) migCache() *cache[*migFull] {
-	v, _ := migCaches.LoadOrStore(s, &cache[*migFull]{})
-	return v.(*cache[*migFull])
+	return migCaches.LoadOrStore(s, &cache[*migFull]{})
 }
 
 // MigCounts sums a migration.

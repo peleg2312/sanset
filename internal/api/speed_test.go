@@ -456,6 +456,7 @@ func demoSpeedServer(t testing.TB, sc demo.Scale) (*Server, http.Handler) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	// The fake metrics over HTTP, as sanset-demo serves them to "sanset api":
 	// the answers are encoded and decoded as in production.
 	dm := &demo.Metrics{E: e}

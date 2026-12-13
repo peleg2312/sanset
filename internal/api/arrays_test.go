@@ -44,6 +44,7 @@ func TestArrays(t *testing.T) {
 	if err := snaps.LoadFile(p); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	sg := func(id, v string) map[string]string { return map[string]string{"array": arr, "id": id, "value": v} }
 	na := func(vol, v string) map[string]string {
 		return map[string]string{"cluster": "na1", "svm": "svm1", "volume": vol, "value": v}
@@ -165,6 +166,7 @@ func TestArrayPageSameNameTwoPlatforms(t *testing.T) {
 	if err := snaps.LoadFile(p); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	h := (&Server{Snaps: snaps}).Handler()
 	for _, c := range []struct{ q, plat string }{{"?platform=ontap", "ontap"}, {"?platform=NetApp", "ontap"}, {"?platform=powerflex", "powerflex"}, {"", ""}} {
 		var pg struct {
@@ -211,6 +213,7 @@ func TestArrayPageSameNameTwoSites(t *testing.T) {
 	if err := snaps.LoadFile(p); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	defer metrics.SetPFShared(nil)
 	h := (&Server{Snaps: snaps}).Handler()
 	var list struct{ Arrays []ArrayRow }

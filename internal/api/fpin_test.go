@@ -60,6 +60,7 @@ func TestDemoFPIN(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	srv := &Server{Snaps: snaps, Metrics: &VMClient{Direct: &demo.Metrics{E: e}}}
 	h := srv.Handler()
 	cases := e.FPINCases()

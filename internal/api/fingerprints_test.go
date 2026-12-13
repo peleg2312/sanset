@@ -146,6 +146,7 @@ func TestDemoFingerprints(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	srv := &Server{Snaps: snaps, Metrics: &VMClient{Direct: dm}, CollectorURL: col.URL}
 	h := srv.Handler()
 	t0 := time.Now()

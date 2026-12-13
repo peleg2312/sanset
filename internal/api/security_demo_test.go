@@ -36,6 +36,7 @@ func TestDemoAdvisoriesAndRansomware(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	srv := &Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}, Settings: &SettingsConf{Demo: true, Store: &MemStore{}}}
 	h := srv.Handler()
 

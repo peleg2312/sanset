@@ -4,7 +4,8 @@ import (
 	"math"
 	"sort"
 	"strings"
-	"sync"
+
+	"github.com/peleg2312/sanset/internal/weakmap"
 )
 
 // Slow decay in the demo (docs/decay.md): a few objects crept worse over
@@ -46,11 +47,11 @@ type decayPick struct {
 	vmCluster, srpPool, srpPool2 string
 }
 
-var decayPicks sync.Map // *Estate -> *decayPick
+var decayPicks weakmap.Map[Estate, *decayPick] // not kept past its estate
 
 func (m *Metrics) decayPick() *decayPick {
 	if p, ok := decayPicks.Load(m.E); ok {
-		return p.(*decayPick)
+		return p
 	}
 	e := m.E
 	p := &decayPick{sg: map[string]bool{}}
@@ -125,8 +126,7 @@ func (m *Metrics) decayPick() *decayPick {
 			break
 		}
 	}
-	got, _ := decayPicks.LoadOrStore(m.E, p)
-	return got.(*decayPick)
+	return decayPicks.LoadOrStore(m.E, p)
 }
 
 // decayFactor is what a value at t is multiplied by: 1 now and for the
@@ -190,7 +190,7 @@ func (m *Metrics) decayFactor(name string, l map[string]string, t float64) float
 	return 1 - k*math.Max(0, a-1)/4
 }
 
-var vmClusterIdx sync.Map // *Estate -> map[vc/vm]vc/cluster
+var vmClusterIdx weakmap.Map[Estate, map[string]string] // vc/vm -> vc/cluster; not kept past its estate
 
 func (m *Metrics) vmInCluster(l map[string]string, cl string) bool {
 	idx, ok := vmClusterIdx.Load(m.E)
@@ -199,7 +199,7 @@ func (m *Metrics) vmInCluster(l map[string]string, cl string) bool {
 		for _, v := range m.E.VMs {
 			x[v.VC+"/"+v.Name] = v.VC + "/" + v.Cluster
 		}
-		idx, _ = vmClusterIdx.LoadOrStore(m.E, x)
+		idx = vmClusterIdx.LoadOrStore(m.E, x)
 	}
-	return idx.(map[string]string)[l["vc"]+"/"+l["vm"]] == cl
+	return idx[l["vc"]+"/"+l["vm"]] == cl
 }

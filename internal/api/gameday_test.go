@@ -30,6 +30,7 @@ func gameDemo(t *testing.T) (*demo.Estate, http.Handler, *Server) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	s := &Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}, Events: demo.Events(e)}
 	return e, s.Handler(), s
 }

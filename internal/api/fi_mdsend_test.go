@@ -29,6 +29,7 @@ func TestFIMDSEnd(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	s := &Server{Snaps: snaps}
 	try := func(q string, key func(map[string]string) string) map[string]float64 {
 		switch {

@@ -24,6 +24,7 @@ func TestSwitchConfig(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	srv := &Server{Snaps: snaps}
 	h := srv.Handler()
 

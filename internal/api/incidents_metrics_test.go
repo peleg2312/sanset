@@ -24,6 +24,7 @@ func TestIncidentMetrics(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	ts, err := topology.Open(db)
 	if err != nil {
 		t.Fatal(err)

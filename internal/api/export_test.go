@@ -91,6 +91,7 @@ func TestEstateExport(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	dm := &demo.Metrics{E: e}
 	srv := &Server{Snaps: snaps, Metrics: &VMClient{URL: "http://metrics.demo", Direct: dm}}
 	h := srv.Handler()

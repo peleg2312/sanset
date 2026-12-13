@@ -40,6 +40,7 @@ func TestLinkCheck(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	srv := &Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}
 	h := srv.Handler()
 	snap, err := topology.Open(db)
@@ -286,6 +287,7 @@ func TestLinkCheckGoneLUN(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	h := (&Server{Snaps: snaps}).Handler()
 	const gone = "lun:naa.60000970000197900111533030304646"
 	var pg topology.ChangePage

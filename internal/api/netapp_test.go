@@ -34,6 +34,7 @@ func TestDemoNetApp(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	srv := &Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}
 	h := srv.Handler()
 
@@ -125,6 +126,7 @@ func TestCapacityNoData(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	// A store with no aggregate metrics: Harvest's Aggregate template is off.
 	dm := &demo.Metrics{E: e}
 	vm := httptest.NewServer(dropMetric(dm, "aggr_space"))

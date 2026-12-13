@@ -159,6 +159,7 @@ func TestDemoPortNormals(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
 	pn := e.PortNorm
 	if pn.Surge == "" || pn.Backup == "" || pn.FE == "" {
