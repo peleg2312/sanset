@@ -381,7 +381,7 @@ export function UserMenu() {
     <span className="user">
       <span className="who" title={me.user}>
         <span className="user-ini" aria-hidden="true">{initials(me.name || me.user)}</span>
-        {me.name || me.user}
+        <span className="who-n">{me.name || me.user}</span>
       </span>
       <button
         type="button"
