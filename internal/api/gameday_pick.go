@@ -256,11 +256,12 @@ func (s *Server) pickCandidates(ctx context.Context, t *topology.Snapshot, sc ga
 			rows, _, _ := t.ListVMs(ctx, f, topology.Page{Limit: n})
 			return rows
 		}
-		// Ten small windows spread over the list: one window of neighbours
-		// shares a cluster, a host or a busy group, and fails together.
+		// Three small windows spread over the list: one window of
+		// neighbours shares a cluster, a host or a busy group, and fails
+		// together. Each read of a big list costs (tens of ms), so few.
 		var rows []topology.VMRow
-		w := max(n/10, 5)
-		for range 10 {
+		w := max(n/3, 5)
+		for range 3 {
 			r, _, _ := t.ListVMs(ctx, f, topology.Page{Offset: rand.IntN(total - w + 1), Limit: w})
 			rows = append(rows, r...)
 		}
@@ -281,8 +282,8 @@ func (s *Server) pickCandidates(ctx context.Context, t *topology.Snapshot, sc ga
 	}
 	arrays := platformArrays(ctx, t, sc)
 	rand.Shuffle(len(arrays), func(i, j int) { arrays[i], arrays[j] = arrays[j], arrays[i] })
-	if len(arrays) > 6 {
-		arrays = arrays[:6] // a few arrays a draw: each list read costs, and the next draw takes others
+	if len(arrays) > 4 {
+		arrays = arrays[:4] // a few arrays a draw: each list read costs, and the next draw takes others
 	}
 	if len(arrays) > 0 {
 		// A platform case: only VMs on that platform's arrays can fit
