@@ -80,6 +80,28 @@ func TestQoSSpeedDirect(t *testing.T) {
 			t.Errorf("tier %d: editor %d VMs, %d over; cards %d VMs, %d over", x.No, c[x.No], over[x.No], x.VMs, x.Over)
 		}
 	}
+	// Run the daily analysis again on demand: progress, then the new plan in use.
+	t0 = time.Now()
+	var st QoSRunStatus
+	if code := post(t, h, "/api/qos/plan/run", nil, &st); code != 200 || !st.Running {
+		t.Fatalf("run: %d %+v", code, st)
+	}
+	before := st.BuiltAt
+	steps := map[int]bool{}
+	for st.Running {
+		time.Sleep(50 * time.Millisecond)
+		get(t, h, "/api/qos/plan/run", &st)
+		steps[st.Step] = true
+	}
+	t.Logf("run on demand %v (%d ms), %d progress values, %d VMs", time.Since(t0).Round(time.Millisecond), st.TookMs, len(steps), st.VMs)
+	if st.Error != "" || st.VMs < 30000 || st.BuiltAt == "" || st.BuiltAt == before {
+		t.Errorf("after the run %+v", st)
+	}
+	t0 = time.Now()
+	get(t, h, "/api/qos/plan/points?tiers=4&headroom=1.5&days=30&tzo=-120", nil)
+	if d := time.Since(t0); d > 300*time.Millisecond {
+		t.Errorf("the plan right after a run took %v: not rebuilt by the run", d)
+	}
 	rec := s.qosRecent.list()
 	if len(rec) != 2 || !strings.Contains(rec[1]+rec[0], "tzo=-120") {
 		t.Errorf("recent plan settings %q", rec)

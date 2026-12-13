@@ -140,6 +140,7 @@ type Server struct {
 	qosC      cache[*qosAll]      // limits in place, 5 minutes
 	planC     cache[*planBase]    // 30 days of daily VM numbers, until the next day is in
 	planAns   cache[*QoSPlanResp] // whole plan answers per settings and scope
+	qosRun    planRun             // the daily analysis run on demand (qos_run.go)
 	qosRecent recentURLs          // plan settings people used lately: warmed with the rest
 
 	// Interop is the interop (HCL) pack and imports (interop.go). nil: built

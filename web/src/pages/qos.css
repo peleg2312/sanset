@@ -112,3 +112,8 @@ main .qs-big { display: flex; flex-wrap: wrap; align-items: center; justify-cont
 main .qs-big-act { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 main .qs-legend i.big { background: #1e1b2e; box-shadow: 0 0 0 1.5px var(--critical); }
 main .qs-ov .qs-big-lab { pointer-events: none; paint-order: stroke; stroke: #fff; stroke-width: 3px; }
+
+/* Run the daily analysis now */
+main .qs-run { display: inline-flex; align-items: center; gap: 10px; margin-left: auto; }
+main .qs-run-bar { display: inline-block; width: 120px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+main .qs-run-bar i { display: block; height: 100%; background: var(--fabric-a); transition: width var(--dur-2, 200ms) var(--ease-out, ease-out); }

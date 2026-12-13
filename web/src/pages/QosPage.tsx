@@ -7,9 +7,10 @@ import "./fabric.css";
 import "./qos.css";
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { postJSON } from "../data/client";
 import { api, arrayLabel, fmtDate } from "../api";
-import { num, ratio } from "../format";
+import { fmtWhen, num, ratio } from "../format";
 import { Failed, Loading, LoadingRows } from "../components/Status";
 import { Purpose } from "../components/Purpose";
 import { Select, type Opt } from "../components/Select";
@@ -155,6 +156,7 @@ export function QosPage() {
         <Select label="Storage" prefix="Storage" value={u.sys} onChange={(v) => set({ sys: v })} options={sysOpts} size="sm" />
         {(u.vc || u.cluster || u.sys) && <button type="button" className="more" onClick={() => set({ vc: "", cluster: "", sys: "" })}>Clear</button>}
         {(plan.isFetching || lim.isFetching) && <span className="note">Updating…</span>}
+        <RunBar />
       </div>
       <div className="st-kpis qs-kpis">
         <button type="button" className="kpi" onClick={() => set({ sec: "plan", look: "", tier: "" })}><b>{p && !noHist ? num(p.InScope) : "–"}</b><div><span>VMs in the plan</span><small>{noHist ? "no IOPS history yet" : p ? `${num(p.Idle)} almost idle` : ""}</small></div></button>
@@ -172,6 +174,55 @@ export function QosPage() {
         { key: "levels", label: "Service levels", hide: !l?.Levels.length, node: l ? <Levels l={l} set={set} /> : null },
       ]} />
     </>
+  );
+}
+
+type RunStatus = { Running: boolean; Step: number; Steps: number; Started?: string; BuiltAt?: string; TookMs: number; DataTo?: string; VMs: number; Error?: string };
+
+// RunBar: when the daily analysis (30 days of every VM) was made, and a
+// button to run it again now. It reads the metrics database only.
+function RunBar() {
+  const qc = useQueryClient();
+  const [err, setErr] = useState("");
+  const st = useQuery({
+    queryKey: ["qos-run"],
+    queryFn: ({ signal }) => api<RunStatus>("/api/qos/plan/run", signal),
+    refetchInterval: (q) => (q.state.data?.Running ? 500 : 60_000),
+  });
+  const s = st.data;
+  const [was, setWas] = useState(false);
+  if (s && was && !s.Running) { // just finished: show the new plan
+    setWas(false);
+    qc.invalidateQueries({ queryKey: ["qos-plan"] });
+    qc.invalidateQueries({ queryKey: ["qos-points"] });
+    qc.invalidateQueries({ queryKey: ["qos-limits"] });
+  }
+  const run = async () => {
+    setErr("");
+    try {
+      const r = await postJSON<RunStatus>("/api/qos/plan/run", {});
+      qc.setQueryData(["qos-run"], r);
+      setWas(true);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const secs = (ms: number) => (ms < 10_000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms / 1000)} s`);
+  return (
+    <span className="qs-run" role="status">
+      {s?.Running ? (
+        <>
+          <span className="qs-run-bar" aria-hidden="true"><i style={{ width: `${Math.round((100 * s.Step) / Math.max(1, s.Steps))}%` }} /></span>
+          <span className="note">Running the analysis… {s.Step} of {s.Steps}</span>
+        </>
+      ) : s?.BuiltAt ? (
+        <span className="note" title={s.DataTo ? `Days up to ${fmtWhen(s.DataTo)} (whole days), ${num(s.VMs)} VMs` : undefined}>Analysis from {fmtWhen(s.BuiltAt)}, took {secs(s.TookMs)}</span>
+      ) : (
+        <span className="note">Analysis runs on the first visit, then once a day</span>
+      )}
+      <button type="button" className="btn xs" disabled={!!s?.Running} onClick={run} title="Read the last 30 days of every VM again now and rebuild the plan (metrics database only, no source is called)">{s?.Running ? "Running…" : "Run analysis now"}</button>
+      {(err || s?.Error) && <span className="note"><ErrText list={[err || s?.Error || ""]} /></span>}
+    </span>
   );
 }
 
