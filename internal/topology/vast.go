@@ -63,57 +63,77 @@ func buildVAST(w *writer, st *Stats, in []*vast.Inventory, lunID map[string]int6
 	next := int64(0)
 	linked, total := 0, 0
 	seenCluster := map[string]string{}
+	guidCluster := map[string]string{} // cluster GUID -> shown name: one cluster reached by two sources
+	seenVol := map[string]map[string]bool{}
 	for _, inv := range in {
 		cl := inv.Cluster
-		if prev, dup := seenCluster[cl]; dup {
+		same := false
+		if c0, ok := guidCluster[inv.GUID]; ok && inv.GUID != "" {
+			// The same cluster through a second source: it only fills what the first lacks.
+			cl, same = c0, true
+			w.issue("duplicate_object", "", inv.Name, fmt.Sprintf("VAST cluster %s (GUID %s) is also read by source %s: counted once", inv.Cluster, inv.GUID, seenCluster[c0]))
+		} else if prev, dup := seenCluster[cl]; dup {
 			// Two sources name their clusters alike (two sites): keep both apart.
 			cl = cl + " (" + inv.Name + ")"
 			w.issue("duplicate_object", "", inv.Name, fmt.Sprintf("VAST cluster name %s is also used by source %s: shown as %s", inv.Cluster, prev, cl))
 		}
-		seenCluster[cl] = inv.Name
-		down := 0
-		for _, n := range inv.CNodes {
-			if !vast.NodeUp(n.State) {
-				down++
+		if !same {
+			seenCluster[cl] = inv.Name
+			if inv.GUID != "" {
+				guidCluster[inv.GUID] = cl
 			}
-			w.exec("INSERT INTO vast_nodes(cluster,kind,name,ip,state,box,up) VALUES(?,?,?,?,?,?,?)", cl, "cnode", firstOf(n.Name, n.ID), n.IP, n.State, n.Box, boolInt(vast.NodeUp(n.State)))
 		}
-		for _, n := range inv.DNodes {
-			if !vast.NodeUp(n.State) {
-				down++
+		if !same {
+			down := 0
+			for _, n := range inv.CNodes {
+				if !vast.NodeUp(n.State) {
+					down++
+				}
+				w.exec("INSERT INTO vast_nodes(cluster,kind,name,ip,state,box,up) VALUES(?,?,?,?,?,?,?)", cl, "cnode", firstOf(n.Name, n.ID), n.IP, n.State, n.Box, boolInt(vast.NodeUp(n.State)))
 			}
-			w.exec("INSERT INTO vast_nodes(cluster,kind,name,ip,state,box,up) VALUES(?,?,?,?,?,?,?)", cl, "dnode", firstOf(n.Name, n.ID), n.IP, n.State, n.Box, boolInt(vast.NodeUp(n.State)))
-		}
-		c := inv.Capacity
-		w.exec(`INSERT OR REPLACE INTO vast_clusters(source,name,guid,psnt,version,api,state,physical_bytes,physical_used_bytes,logical_bytes,logical_used_bytes,drr,cnodes,dnodes,nodes_down,mapping,collected)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, inv.Name, cl, inv.GUID, inv.PSNT, inv.Version, inv.API, inv.State, c.PhysicalBytes, c.PhysicalUsedBytes,
-			c.LogicalBytes, c.LogicalUsedBytes, c.DRR, len(inv.CNodes), len(inv.DNodes), down, inv.Mapping, inv.Collected.UTC().Format("2006-01-02T15:04:05Z"))
-		quota := map[string]vast.Quota{}
-		for _, q := range inv.Quotas {
-			quota[strings.TrimRight(q.Path, "/")] = q
-		}
-		for _, v := range inv.Views {
-			q, ok := quota[strings.TrimRight(v.Path, "/")]
-			var hard, used any
-			if ok {
-				hard, used = zeroNull(q.HardBytes), q.UsedBytes
+			for _, n := range inv.DNodes {
+				if !vast.NodeUp(n.State) {
+					down++
+				}
+				w.exec("INSERT INTO vast_nodes(cluster,kind,name,ip,state,box,up) VALUES(?,?,?,?,?,?,?)", cl, "dnode", firstOf(n.Name, n.ID), n.IP, n.State, n.Box, boolInt(vast.NodeUp(n.State)))
 			}
-			w.exec("INSERT INTO vast_views(cluster,view_id,path,name,tenant,protocols,used_bytes,quota_hard_bytes,quota_used_bytes) VALUES(?,?,?,?,?,?,?,?,?)",
-				cl, v.ID, firstOf(v.Path, v.Name), v.Name, v.Tenant, strings.Join(v.Protocols, ","), v.UsedBytes, hard, used)
-		}
-		for _, q := range inv.Quotas {
-			w.exec("INSERT INTO vast_quotas(source,cluster,quota_id,path,tenant,hard_bytes,used_bytes) VALUES(?,?,?,?,?,?,?)",
-				inv.Name, cl, nullable(q.ID), strings.TrimRight(q.Path, "/"), q.Tenant, zeroNull(q.HardBytes), q.UsedBytes)
+			c := inv.Capacity
+			w.exec(`INSERT OR REPLACE INTO vast_clusters(source,name,guid,psnt,version,api,state,physical_bytes,physical_used_bytes,logical_bytes,logical_used_bytes,drr,cnodes,dnodes,nodes_down,mapping,collected)
+	VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, inv.Name, cl, inv.GUID, inv.PSNT, inv.Version, inv.API, inv.State, c.PhysicalBytes, c.PhysicalUsedBytes,
+				c.LogicalBytes, c.LogicalUsedBytes, c.DRR, len(inv.CNodes), len(inv.DNodes), down, inv.Mapping, inv.Collected.UTC().Format("2006-01-02T15:04:05Z"))
+			quota := map[string]vast.Quota{}
+			for _, q := range inv.Quotas {
+				quota[strings.TrimRight(q.Path, "/")] = q
+			}
+			for _, v := range inv.Views {
+				q, ok := quota[strings.TrimRight(v.Path, "/")]
+				var hard, used any
+				if ok {
+					hard, used = zeroNull(q.HardBytes), q.UsedBytes
+				}
+				w.exec("INSERT INTO vast_views(cluster,view_id,path,name,tenant,protocols,used_bytes,quota_hard_bytes,quota_used_bytes) VALUES(?,?,?,?,?,?,?,?,?)",
+					cl, v.ID, firstOf(v.Path, v.Name), v.Name, v.Tenant, strings.Join(v.Protocols, ","), v.UsedBytes, hard, used)
+			}
+			for _, q := range inv.Quotas {
+				w.exec("INSERT INTO vast_quotas(source,cluster,quota_id,path,tenant,hard_bytes,used_bytes) VALUES(?,?,?,?,?,?,?)",
+					inv.Name, cl, nullable(q.ID), strings.TrimRight(q.Path, "/"), q.Tenant, zeroNull(q.HardBytes), q.UsedBytes)
+			}
 		}
 		hostName := map[string]string{}
 		for _, h := range inv.Hosts {
 			hostName[h.ID] = firstOf(h.Name, h.ID)
 			w.exec("INSERT OR IGNORE INTO vast_hosts(cluster,host_ref,name,nqn,tenant,os,volumes) VALUES(?,?,?,?,?,?,?)", cl, h.ID, firstOf(h.Name, h.ID), h.NQN, h.Tenant, h.OS, h.Volumes)
 		}
-		seen := map[string]bool{}
+		seen := seenVol[cl]
+		if seen == nil {
+			seen = map[string]bool{}
+			seenVol[cl] = seen
+		}
 		for _, v := range inv.Volumes {
 			if seen[v.ID] {
-				w.issue("duplicate_object", "", inv.Name+"/"+v.ID, "VAST volume listed twice in the inventory: one kept")
+				if !same {
+					w.issue("duplicate_object", "", inv.Name+"/"+v.ID, "VAST volume listed twice in the inventory: one kept")
+				}
 				continue
 			}
 			seen[v.ID] = true
