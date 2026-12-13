@@ -56,3 +56,16 @@ func Exclusive(name string, job Job) Job {
 		return job(ctx, now)
 	}
 }
+
+// CatchInto is deferred at the top of a worker goroutine (or a callback run
+// in one) that parses a source's answer: a panic there is not caught by
+// Recover, which only guards the cycle's own goroutine, and ends the whole
+// process. It comes back as a *PanicError in *err (and a log line with the
+// stack), so that batch fails like any other failed call.
+func CatchInto(err *error) {
+	if v := recover(); v != nil {
+		pe := &PanicError{Value: v, Stack: string(debug.Stack())}
+		slog.Error("worker panicked; its batch is counted as failed", "panic", pe.Value, "stack", pe.Stack)
+		*err = pe
+	}
+}

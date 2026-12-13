@@ -32,3 +32,16 @@ func TestStuckCycleIsReported(t *testing.T) {
 		t.Fatalf("stuck not cleared after return: %d", got.Load())
 	}
 }
+
+// A worker that panics must come back as an error, not end the process.
+func TestCatchIntoTurnsPanicIntoError(t *testing.T) {
+	var short []int
+	err := func() (err error) {
+		defer CatchInto(&err)
+		_ = short[3]
+		return nil
+	}()
+	if !IsPanic(err) {
+		t.Fatalf("want a PanicError, got %v", err)
+	}
+}

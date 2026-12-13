@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/sched"
 	"github.com/vmware/govmomi/fault"
 	"github.com/vmware/govmomi/vim25"
 	"github.com/vmware/govmomi/vim25/methods"
@@ -417,8 +418,8 @@ func runBatches(ctx context.Context, c *Client, bs [][]querySpec, start time.Tim
 				defer func() { <-sem; wg.Done() }()
 				var res map[string]entityData
 				t0 := time.Now()
-				err := c.Call(ctx, func(ctx context.Context, v *vim25.Client, _ int) error {
-					var err error
+				err := c.Call(ctx, func(ctx context.Context, v *vim25.Client, _ int) (err error) {
+					defer sched.CatchInto(&err)
 					cctx := ctx
 					if len(b) > 1 {
 						var cancel context.CancelFunc
