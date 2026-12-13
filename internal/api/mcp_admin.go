@@ -297,6 +297,9 @@ type mcpView struct {
 }
 
 func (s *Server) mcpAdminRoutes(mux *http.ServeMux) {
+	if s.MCP == nil {
+		s.MCP = &MCPConfig{} // off, no tokens: the screen still lists what it would give
+	}
 	mux.HandleFunc("GET /api/mcp", s.getMCP)
 	mux.HandleFunc("PUT /api/mcp/on", s.putMCPOn)
 	mux.HandleFunc("POST /api/mcp/tokens", s.postMCPToken)
