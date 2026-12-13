@@ -15,9 +15,9 @@ import (
 // disk_user_read_latency, disk_user_write_latency: the Disk template with
 // export_data on; the default template exports only the aggregate's
 // Aggregator and Max numbers). ok is false when no disk series exist.
-func (s *Server) naAggrDisks(ctx context.Context, cluster, aggr string) (ObjTable, bool) {
+func (s *Server) naAggrDisks(ctx context.Context, cluster, aggr string) (ObjTable, *ObjLine, bool) {
 	if s.Metrics == nil {
-		return ObjTable{}, false
+		return ObjTable{}, nil, false
 	}
 	sel := "{cluster=" + strconv.Quote(cluster) + ",aggr=" + strconv.Quote(aggr) + "}"
 	dk := func(l map[string]string) string { return l["disk"] }
@@ -36,9 +36,32 @@ func (s *Server) naAggrDisks(ctx context.Context, cluster, aggr string) (ObjTabl
 		},
 	)
 	if len(busy) == 0 {
-		return ObjTable{}, false
+		return ObjTable{}, nil, false
 	}
-	return naDiskTable(busy, norm, rl, wl, rg), true
+	return naDiskTable(busy, norm, rl, wl, rg), naDiskLagLine(busy), true
+}
+
+// naDiskLagLine is the aggregate page's problem for one disk far busier
+// than its peers (the VM verdict's na-slow-disk, the same limits: at least
+// naDiskMax busy and naDiskSkew times the aggregate's average); nil when
+// no disk lags.
+func naDiskLagLine(busy map[string]float64) *ObjLine {
+	if len(busy) < 2 {
+		return nil
+	}
+	top, sum := "", 0.0
+	for d, v := range busy {
+		sum += v
+		if top == "" || v > busy[top] || v == busy[top] && d < top {
+			top = d
+		}
+	}
+	b, avg := busy[top], sum/float64(len(busy))
+	if b < naDiskMax || avg <= 0 || b < naDiskSkew*avg {
+		return nil
+	}
+	peers := (sum - b) / float64(len(busy)-1)
+	return &ObjLine{Tone: "crit", Text: fmt.Sprintf("Disk %s is %.0f%% busy while its peers average %.0f%%: one slow or failing disk holds back every stripe of the aggregate (storage disk show -broken; statit on its node)", top, b, peers)}
 }
 
 // naDiskTable builds the per-disk table from the per-disk numbers. Pure, for tests.

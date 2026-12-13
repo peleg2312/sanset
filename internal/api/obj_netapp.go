@@ -929,6 +929,14 @@ func objNetAppAggr(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 	if disk != nil && disk.Now != nil && (disk.Tone == "crit" || disk.Tone == "warn") {
 		p.Problems = append(p.Problems, ObjLine{Tone: disk.Tone, Text: fmt.Sprintf("Its disks are %.0f%% busy on average", *disk.Now)})
 	}
+	// One disk far busier than the aggregate's average: the VM page's na-slow-disk, on the
+	// aggregate's own numbers (the per-disk table below names the disk when Harvest exports it).
+	diskLag := ""
+	if dm := metricOf(p.Metrics, "diskmax"); dm != nil && dm.Now != nil && disk != nil && disk.Now != nil && *disk.Now > 0 &&
+		*dm.Now >= naDiskMax && *dm.Now >= naDiskSkew**disk.Now {
+		diskLag = fmt.Sprintf("One disk lags its peers: the busiest disk is %.0f%% busy while the aggregate averages %.0f%%; every stripe waits for it", *dm.Now, *disk.Now)
+		p.Problems = append(p.Problems, ObjLine{Tone: "crit", Text: diskLag})
+	}
 	if used != nil && used.Now != nil && used.Limit != nil && (used.Tone == "crit" || used.Tone == "warn") {
 		p.Problems = append(p.Problems, ObjLine{Tone: used.Tone, Text: fmt.Sprintf("It is %.0f%% full", *used.Now / *used.Limit * 100)})
 	}
@@ -963,8 +971,13 @@ func objNetAppAggr(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 		p.Actions = append(p.Actions, ObjLink{Name: "Its node", Href: naNodeHref(cluster, node)})
 	}
 	p.Notes = []string{"Headroom, disk busy and consistency points come from Harvest's Headroom, Disk and WAFL objects; a Harvest without them leaves those numbers out."}
-	if dt, ok := s.naAggrDisks(ctx, cluster, aggr); ok {
+	if dt, lag, ok := s.naAggrDisks(ctx, cluster, aggr); ok {
 		p.Tables = append(p.Tables, dt)
+		if lag != nil { // the disk table's own finding speaks first, as on the VM page, and names the disk
+			p.Problems = slices.DeleteFunc(p.Problems, func(l ObjLine) bool { return l.Text == diskLag })
+			p.Problems = append([]ObjLine{*lag}, p.Problems...)
+			sort.SliceStable(p.Problems, func(i, j int) bool { return toneRank(p.Problems[i].Tone) < toneRank(p.Problems[j].Tone) })
+		}
 	} else {
 		p.Notes = append(p.Notes, "Which disk is busy: Harvest's Disk template does not export per-disk series (export_data: false), so only the aggregate's average and busiest-disk numbers show.")
 	}

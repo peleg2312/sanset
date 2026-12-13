@@ -112,7 +112,7 @@ var netappVastGames = []Scenario{
 	{
 		ID: "dinner-rush", Title: "The loud sibling", Level: "medium", Platforms: []string{"netapp"}, Minutes: 20,
 		Story: "\"{{vm}} has crawled for about an hour. We did not deploy anything and its traffic looks the same as usual.\"",
-		Cause: "na-disks-busy", Accept: []string{"na-disk", "na-aggr"}, AcceptFull: []string{"na-neighbour", "na-lun-load"}, Where: "backend",
+		Cause: "na-disks-busy", Accept: []string{"na-disk"}, AcceptFull: []string{"na-neighbour", "na-lun-load", "na-aggr"}, Where: "backend", // na-aggr: its headroom is past the optimal point too, from the same load
 		Root: &Root{Kind: "volume-lun", Ask: "Which LUN in the volume runs the read storm, and which VM on it?"},
 		Fix:  "Move the busy LUN (or its VM) to a volume on a quieter aggregate, or cap it with its own QoS policy, so its reads stop filling the aggregate's disks.",
 		Explain: "{{root_vm}}, on another LUN in the same volume ({{root}} in {{na_volume}}), started a random-read storm: about 12.6k reads of 8 KB a second on top of its usual load. " +
@@ -185,7 +185,7 @@ var netappVastGames = []Scenario{
 	{
 		ID: "chatterbox", Title: "The chatterbox", Level: "hard", Platforms: []string{"netapp"}, Minutes: 25,
 		Story: "\"{{vm}} has been sluggish for about an hour. Nothing changed on it and the SAN team says the disks are fine.\"",
-		Cause: "na-cpu-protocol", Accept: []string{"na-frontend", "na-node"}, Where: "backend",
+		Cause: "na-cpu-protocol", Accept: []string{"na-frontend", "na-node"}, Where: "backend", AcceptWhere: []string{"array-port"}, // protocol work is the front end's, on the node's CPU
 		Root: &Root{Kind: "volume-lun", Ask: "Which LUN in the volume keeps the node busy, and which VM on it?"},
 		Fix:  "Find the app behind the busy LUN sending tens of thousands of tiny I/Os (or SCSI commands), make it batch them, or move that LUN to the HA partner node.",
 		Explain: "{{root_vm}}, on another LUN in {{na_volume}} ({{root}}), began sending about 41k tiny I/Os a second (half a kilobyte each). The node's protocol domain (the CPU that takes every FC command in) " +
