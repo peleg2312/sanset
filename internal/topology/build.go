@@ -1992,11 +1992,20 @@ func buildPowerMax(w *writer, st *Stats, invs []*unisphere.Inventory, lunID map[
 		w.issue("nvme_powermax", "", "", fmt.Sprintf("%d PowerMax devices linked to an ESXi NVMe namespace (by nguid %d, by device id and serial %d)",
 			st.PowerMaxNVMe, nvForms["nguid"], nvForms["device id and serial"]))
 	}
+	// An array two servers report: the port list of any of them resolves the
+	// port groups of all (the extra server may have read none).
+	allPorts := map[string][]unisphere.Port{}
+	for _, inv := range invs {
+		for _, a := range inv.Arrays {
+			allPorts[a.Array] = append(allPorts[a.Array], a.Ports...)
+		}
+	}
 	for _, inv := range invs {
 		for _, a := range inv.Arrays {
 			for _, p := range a.Ports {
 				w.exec("INSERT OR IGNORE INTO pmax_ports(wwpn,array,port) VALUES(?,?,?)", kuparashit.NormWWPN(p.WWPN), a.Array, p.ID)
 			}
+			a.Ports = allPorts[a.Array]
 			buildMasking(w, a)
 		}
 	}
@@ -2031,7 +2040,7 @@ func buildMasking(w *writer, a unisphere.ArrayInventory) {
 				}
 			}
 			ethernet = ethernet && !ok && ethernetPort(p, len(a.Ports) > 0)
-			w.exec("INSERT OR IGNORE INTO pmax_pg_ports(array,pg,port,wwpn) VALUES(?,?,?,?)", a.Array, pg.ID, port, nullable(map[bool]string{true: wv}[ok]))
+			w.exec("INSERT INTO pmax_pg_ports(array,pg,port,wwpn) VALUES(?,?,?,?) ON CONFLICT(array,pg,port) DO UPDATE SET wwpn=COALESCE(wwpn,excluded.wwpn)", a.Array, pg.ID, port, nullable(map[bool]string{true: wv}[ok]))
 		}
 		if ethernet {
 			w.exec("INSERT OR IGNORE INTO pmax_pg_ip(array,pg) VALUES(?,?)", a.Array, pg.ID)
