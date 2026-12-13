@@ -120,6 +120,18 @@ const qc = new QueryClient({
 });
 
 
+// After an upgrade an open page asks for chunks of its old build, which the
+// new server no longer has: load the new build once instead of a broken page.
+addEventListener("vite:preloadError", (ev) => {
+  const k = "sanset.reloadedFor";
+  const was = sessionStorage.getItem(k);
+  const now = String(Date.now());
+  if (was && Date.now() - Number(was) < 60_000) return; // reloaded a moment ago: let the page show the error
+  ev.preventDefault();
+  sessionStorage.setItem(k, now);
+  location.reload();
+});
+
 installPrefetch(qc, basename);
 persistAnswers(qc);
 trackUpdates(qc);
