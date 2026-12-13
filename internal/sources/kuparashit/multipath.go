@@ -327,9 +327,16 @@ func records(b json.RawMessage, each func(key string, f map[string]json.RawMessa
 // UnmarshalJSON reads a host record: the export fields, and the optional
 // multipath and HBA forms above.
 func (h *Host) UnmarshalJSON(b []byte) error {
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(b, &raw); err != nil {
+	var in map[string]json.RawMessage
+	if err := json.Unmarshal(b, &in); err != nil {
 		return err
+	}
+	// Keys in any case, like encoding/json's struct fields ("PWWNs", "Cluster").
+	raw := make(map[string]json.RawMessage, len(in))
+	for k, x := range in {
+		if l := strings.ToLower(k); l == k || raw[l] == nil {
+			raw[l] = x
+		}
 	}
 	*h = Host{}
 	str := func(k string) string { return looseStr(raw[k]) }
