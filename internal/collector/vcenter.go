@@ -115,9 +115,7 @@ func (l *vcLive) forVM(vc, vm string) (string, *vcenter.Collector) {
 
 // equalFoldVC compares vCenter names, also a short name with its FQDN.
 func equalFoldVC(a, b string) bool {
-	sa, _, _ := strings.Cut(a, ".")
-	sb, _, _ := strings.Cut(b, ".")
-	return strings.EqualFold(a, b) || strings.EqualFold(sa, sb)
+	return strings.EqualFold(a, b) || metrics.VCKey(a) == metrics.VCKey(b)
 }
 
 // vcenterVM answers GET /ondemand/vcenter/vm?vc=&vm=[&window=1h]: one VM's
@@ -223,7 +221,7 @@ type vcCover struct {
 }
 
 func coverKey(vc, vm string) string {
-	vc, _, _ = strings.Cut(strings.ToLower(vc), ".") // Aria and vCenter may differ in the domain part
+	vc = metrics.VCKey(vc) // Aria and vCenter may differ in the domain part
 	return vc + "\x00" + strings.ToLower(vm)
 }
 

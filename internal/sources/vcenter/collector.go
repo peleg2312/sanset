@@ -964,3 +964,10 @@ func vmLimitSamples(inv *Inventory, vc, inst string, now time.Time) []metrics.Sa
 	out = append(out, metrics.NewSample("sanset_vm_disk_iops_limits", float64(n), now, metrics.L("vc", vc), metrics.L("instance", inst)))
 	return out
 }
+
+// SetVC names the vCenter before the first cycle has (tests of callers).
+func (col *Collector) SetVC(vc string) {
+	col.mu.Lock()
+	col.vc = vc
+	col.mu.Unlock()
+}
