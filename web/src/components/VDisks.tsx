@@ -40,7 +40,7 @@ export function VDisks({ vc, vm }: { vc: string; vm: string }) {
       {head}
       <div className="scroll">
         <table className="disklist vdl">
-          <thead><tr><th title="Controller and unit, as the guest and vCenter name it">Disk</th><th className="n">Size</th><th>Type</th><th>On</th><th title="Disk sharing (multi-writer) and the SCSI controller's bus sharing">Sharing</th><th>Mode</th></tr></thead>
+          <thead><tr><th title="Controller and unit, as the guest and vCenter name it">Disk</th><th className="n">Size</th><th>Type</th><th>On</th><th title="Disk sharing (multi-writer) and the SCSI controller's bus sharing">Sharing</th><th>Mode</th><th className="n" title="vCenter Limit - IOPs on the disk: I/O over it waits in ESXi">IOPS limit</th></tr></thead>
           <tbody>
             {shown.map((d, i) => {
               const k = kind(d);
@@ -53,6 +53,7 @@ export function VDisks({ vc, vm }: { vc: string; vm: string }) {
                   <td>{d.RDM ? <Link className="mono" to={`/luns/${enc(d.RDM)}`} title={d.RDM}>NAA {shortNAA(d.RDM)}</Link> : d.Datastore ? <Link to={objLink("datastore", { vc, name: d.Datastore })}>{d.Datastore}</Link> : <span className="muted">–</span>}</td>
                   <td>{d.Sharing === "sharingMultiWriter" ? "multi-writer" : ""}{d.Sharing === "sharingMultiWriter" && bus ? ", " : ""}{bus ? `bus ${bus}` : ""}{!bus && d.Sharing !== "sharingMultiWriter" && <span className="muted">none</span>}</td>
                   <td className="muted">{(d.Mode || "").replace(/_/g, " ")}</td>
+                  <td className="n">{d.IOPSLimit != null ? <b className="crit">{num(d.IOPSLimit)}</b> : <span className="muted">none</span>}</td>
                 </tr>
               );
             })}

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -311,6 +312,7 @@ func (p *pmaxDeep) srpSpaceChecks(a string) []Check {
 	if pct == nil {
 		return nil
 	}
+	*pct = math.Min(math.Round(*pct*10)/10, 100) // used over total can pass 100 between two polls: a pool is never more than full
 	c := limitCheck("SRP space used", "%", pct, nil, srpFullWarn, srpFullBad)
 	c.Note = name
 	if n > 1 {

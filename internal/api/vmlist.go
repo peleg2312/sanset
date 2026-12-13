@@ -219,13 +219,54 @@ func (s *Server) listVMRows(r *http.Request, t *topology.Snapshot) (any, error) 
 			break
 		}
 	}
-	out := make([]topology.VMRow, 0, len(pg))
+	out := make([]vmListRow, 0, len(pg))
+	vals, _ := s.vmMetric(key) // cached: the map the list was sorted by
+	vi := s.vmNameIndex(t)
 	for _, k := range pg {
 		if row, ok := byKey[k]; ok {
-			out = append(out, row)
+			lr := vmListRow{VMRow: row}
+			if v, ok := vi.get(vals, k.VC, k.Name); ok {
+				lr.setSorted(key, v)
+			}
+			out = append(out, lr)
 		}
 	}
 	return list(out, len(keys)), nil
+}
+
+// vmListRow is a VM list row with the number it was sorted by (or filtered
+// on), so a list sorted by MB/s shows each VM's MB/s.
+type vmListRow struct {
+	topology.VMRow
+	LatencyMs     *float64 `json:",omitempty"` // write latency, 15-minute average
+	ReadLatencyMs *float64 `json:",omitempty"`
+	IOPS          *float64 `json:",omitempty"` // read + write, 15-minute average
+	MBps          *float64 `json:",omitempty"` // read + write, 15-minute average
+	IOPSMax       *float64 `json:",omitempty"` // the highest of the last 15 minutes
+	MBpsMax       *float64 `json:",omitempty"`
+}
+
+// setSorted puts v (in the sort's own unit: MB/s keys come in bytes/s) in
+// the row's field for that sort.
+func (r *vmListRow) setSorted(key string, v float64) {
+	v = math.Round(v*100) / 100
+	switch key {
+	case "lat":
+		r.LatencyMs = &v
+	case "rlat":
+		r.ReadLatencyMs = &v
+	case "iops":
+		r.IOPS = &v
+	case "iopsmax":
+		r.IOPSMax = &v
+	case "mbps", "mbpsmax":
+		mb := math.Round(v/1e6*100) / 100
+		if key == "mbps" {
+			r.MBps = &mb
+		} else {
+			r.MBpsMax = &mb
+		}
+	}
 }
 
 // groupFilter is the storage-group filter: group=<array>/<sg>[,<array>/<sg>...]

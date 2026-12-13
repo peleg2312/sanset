@@ -1182,8 +1182,8 @@ func diagVerdict(d *Diagnosis) Verdict {
 			v.Detail += fmt.Sprintf(" It peaked at %s in the last 24 hours: the numbers under each step show the peaks.", msText(d.VM.WritePeak))
 		}
 	}
-	if d.PathsDown > 0 {
-		v.Also = append(v.Also, fmt.Sprintf("%d of its HBA paths carry no I/O (not logged in, not zoned or no port in the port group): no redundancy until fixed", d.PathsDown))
+	if d.PathsDown > 0 && !pathsDownExplained(v.Case) {
+		v.Also = append(v.Also, pathsDownLine(d.PathsDown, v.State == "cause"))
 	}
 	v.Also = append(v.Also, d.Flapping...)
 	// Mark hops.
@@ -1820,6 +1820,10 @@ func b2bZeroCheck(n *float64, txwState string) Check {
 	switch {
 	case n == nil:
 		c.State, c.Note = "nodata", "counter not reported by this NX-OS release; TxWait covers it"
+	case (txwState == "warn" || txwState == "bad") && *n <= 0:
+		// none counted in the window (the counter lags or reads per member):
+		// TxWait carries the starvation, a 0 here is no second alarm
+		c.Now, c.Note = n, "none counted in the window; TxWait shows the wait"
 	case txwState == "warn" || txwState == "bad":
 		c.Now, c.State, c.Note = n, txwState, "credits ran out and frames waited (TxWait): credit starvation"
 	default:

@@ -749,6 +749,11 @@ func finishRigor(d *Diagnosis, v *Verdict) {
 			continue
 		}
 		if line := okLine(h); line != "" {
+			if v.Case == "host-queue-full" && (h.Key == "fe" || h.Key == "tport") {
+				// not "the front end is fine": a port's command queue fills in
+				// bursts of seconds that its busy % never shows
+				line = strings.TrimSuffix(line, ".") + "; busy % does not show a command queue that fills in bursts (QUEUE FULL)."
+			}
 			v.RuledOut = append(v.RuledOut, line)
 		}
 	}

@@ -98,6 +98,11 @@ export const causeHelp: Record<string, { means: string; causes: string; fix: str
     causes: "A pulled or broken cable, a shut port, or a failed optic, HBA or FI port.",
     fix: "Bring the link back (no shutdown, reseat or replace the cable or optic), then check the hosts show all their paths again.",
   },
+  "timeout-drops": {
+    means: "The switch threw frames away after they waited past the drop timeout (500 ms by default). Each one is an I/O the host waits out and retries, so VMs freeze for seconds while averages look almost normal.",
+    causes: "A device behind the port that takes its frames too slowly (a slow-drain host or vHBA behind the FI), or a link that resets.",
+    fix: "Find the slow drainer below (Who drives the load, SAN Analytics per vHBA) and fix it; then consider a lower edge congestion-drop timeout, no-credit-drop or DIRL on the switch.",
+  },
   "isl-rx": {
     means: "This switch holds credits back on the link because its own buffers are full.",
     causes: "A slow device on this switch.",
