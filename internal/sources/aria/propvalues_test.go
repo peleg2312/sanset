@@ -28,3 +28,20 @@ func TestPropContentOddValues(t *testing.T) {
 		t.Errorf("got %v", got)
 	}
 }
+
+// The bulk and single properties answers carry {"name","value"}; one number
+// must not fail the whole batch, and string values stay as sent.
+func TestPropertyListOddValues(t *testing.T) {
+	var resp struct {
+		Property []struct {
+			Name  string
+			Value anyText
+		} `json:"property"`
+	}
+	if err := json.Unmarshal([]byte(`{"property":[{"name":"a","value":"x \"q\" é"},{"name":"n","value":7},{"name":"z","value":null}]}`), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Property[0].Value != `x "q" é` || resp.Property[1].Value != "7" || resp.Property[2].Value != "" {
+		t.Errorf("%v", resp.Property)
+	}
+}
