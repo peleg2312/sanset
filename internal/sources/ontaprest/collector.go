@@ -195,6 +195,11 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 		r.State = append(r.State, emsSamples(&col.ems, inv.Cluster, col.dc, src.Name, at)...)
 	}
+	if harvestPerf {
+		// Numbers left to Harvest: this reader keeps the inventory current
+		// (what Harvest lacks), so the Sources page does not read "0 objects".
+		objects = len(inv.Volumes) + len(inv.LUNs) + len(inv.LunMaps) + len(inv.LIFs)
+	}
 	r.Pull.Objects = objects
 	r.Newest = at
 	r.Pull.Lag = now.Sub(at)

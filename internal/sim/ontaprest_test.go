@@ -353,6 +353,9 @@ func TestONTAPRestSkipsWhatHarvestHas(t *testing.T) {
 			t.Errorf("EMS read although Harvest has events: %s", s.Name)
 		}
 	}
+	if r.Pull.Objects == 0 {
+		t.Errorf("0 objects: the Sources page would call the source late")
+	}
 	if r.Pull.Calls >= full.Pull.Calls {
 		t.Errorf("calls %d, want fewer than a full read's %d", r.Pull.Calls, full.Pull.Calls)
 	}
