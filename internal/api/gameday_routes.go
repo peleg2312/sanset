@@ -203,17 +203,28 @@ func (s *Server) gamedayPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	sc.HasSim = sc.Simulated()
 	vc, name, ok := vmArg(q.Get("vm"))
-	if !ok {
+	if !ok && q.Get("vm") != "" {
 		writeErr(w, http.StatusBadRequest, errors.New("vm must be vc/name"))
 		return
 	}
 	s.snap(func(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
-		d, err := s.vmDetail(t, vc, name)
-		if err != nil {
-			return nil, httpErr{http.StatusNotFound, fmt.Errorf("no VM %s in %s", name, vc)}
-		}
 		mode := cmp.Or(q.Get("mode"), "lab")
-		p := s.buildPlan(r.Context(), t, sc, d, q.Get("naa"), q.Get("fabric"), typedVars(r), mode)
+		var p *gamePlan
+		if q.Get("vm") == "" { // SANset picks the best matching VM (gameday_pick.go)
+			d, pp, err := s.pickGameVM(r.Context(), t, sc, mode, s.gamePicker(r), typedVars(r), pickBudget)
+			if err != nil {
+				return nil, httpErr{http.StatusNotFound, err}
+			}
+			p = pp
+			p.VM = d.VC + "/" + d.Name
+		} else {
+			d, err := s.vmDetail(t, vc, name)
+			if err != nil {
+				return nil, httpErr{http.StatusNotFound, fmt.Errorf("no VM %s in %s", name, vc)}
+			}
+			p = s.buildPlan(r.Context(), t, sc, d, q.Get("naa"), q.Get("fabric"), typedVars(r), mode)
+			p.VM = d.VC + "/" + d.Name
+		}
 		// The commands, the values and the test objects past the VM name the
 		// answer: only a lab plan asked for on purpose (master=1, the setup
 		// screen of a lab game) gets them, and never while the caller plays
@@ -278,8 +289,8 @@ func (s *Server) gamedayStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	vc, name, ok := vmArg(req.VM)
-	if !ok {
-		writeErr(w, http.StatusBadRequest, errors.New("pick the test VM"))
+	if !ok && req.VM != "" {
+		writeErr(w, http.StatusBadRequest, errors.New("vm must be vc/name"))
 		return
 	}
 	ref, err := s.Snaps.Acquire()
@@ -289,14 +300,27 @@ func (s *Server) gamedayStart(w http.ResponseWriter, r *http.Request) {
 	}
 	defer ref.Release()
 	t := ref.Snap
-	d, err := s.vmDetail(t, vc, name)
-	if err != nil {
-		writeErr(w, http.StatusNotFound, fmt.Errorf("no VM %s in %s", name, vc))
-		return
-	}
 	user := s.gamePlayer(r)
 	var sc gameday.Scenario
 	var plan *gamePlan
+	var d *topology.VMDetail
+	if req.VM == "" { // SANset picks the VM (and, for "Surprise me", the case)
+		if req.Scenario == "random" || req.Scenario == "" {
+			sc, d, _, err = s.pickRandomGame(r.Context(), t, req.Level, req.Mode, s.gamePicker(r), req.Vars)
+		} else if sc, ok = gameday.Get(req.Scenario); !ok {
+			err = errors.New("unknown scenario")
+		} else {
+			d, _, err = s.pickGameVM(r.Context(), t, sc, req.Mode, s.gamePicker(r), req.Vars, pickBudget)
+		}
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		vc, name, req.Scenario = d.VC, d.Name, sc.ID
+	} else if d, err = s.vmDetail(t, vc, name); err != nil {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("no VM %s in %s", name, vc))
+		return
+	}
 	if req.Scenario == "random" || req.Scenario == "" {
 		var fit []gameday.Scenario
 		for _, x := range gameday.All() {
@@ -1568,4 +1592,9 @@ func (s *Server) spreadAggrVolRules(rules []gameday.Rule) []gameday.Rule {
 
 func isAggrVolRule(r gameday.Rule) bool {
 	return strings.HasPrefix(r.Metric, "volume_") && r.Labels["aggr"] != "" && r.Labels["volume"] == ""
+}
+
+// gamePicker: who a VM pick is kept for (the player and their browser tab).
+func (s *Server) gamePicker(r *http.Request) string {
+	return s.gamePlayer(r) + "|" + cleanClientID(r.Header.Get(clientHeader))
 }

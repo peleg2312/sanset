@@ -562,3 +562,18 @@ what to do (a fix naming the object, platform-correct, ESXi only via vCenter/Pow
   busy, CPU domain, port errors, snapshot, VM limits). A state with no history reads "already there when its history
   starts", never an invented time.
 - Every new conclusion is hidden in a blind game like the verdict; the numbers stay.
+
+## SANset picks the VM (2026-12-13)
+
+Gilad: "select the best matching VM, don't let me select". The page has no VM, device or fabric picker. Picking a case
+asks `GET /api/gameday/plan?scenario=..&mode=..` with no `vm`; the API picks (`internal/api/gameday_pick.go`): VMs on
+an array of the case's platform first (NetApp cluster, PowerMax array, PowerFlex system), else ten random windows of
+the whole VM list, shuffled; the first whose plan fits wins (path has what the case needs, enough neighbours for the
+root, nothing off already). After three VMs of one cluster fail with trouble already on their path, that cluster is
+skipped. Up to 400 VMs a draw, 8 s (the API answers within 10 s), several draws; the page retries twice. The pick is
+kept 15 minutes per player and tab and case, so the plan and the start agree (`plan.vm`). A start with no `vm` picks
+too; "Surprise me" picks a random case that some VM fits. Lab games pick only VMs that look like test gear
+(`gameday.TestNames`: test, lab, dev, poc, sandbox...) or sit in a lab vCenter, never a production VM. The API still
+takes a `vm` when a caller sends one (Replay keeps its VM picker). Full demo (36k VMs): every sim case picks a VM,
+most in under 2 s. `TestGameDayAutoPick`.
+

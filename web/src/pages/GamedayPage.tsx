@@ -164,14 +164,11 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
   const qc = useQueryClient();
   const nav = useNavigate();
   const [mode, setMode] = useState<"sim" | "lab">("sim");
-  const [vm, setVm] = useState("");
   const [scenario, setScenario] = useState("random");
   const [lv, setLv] = useState(""); // a level filter on the cards, and the level of "Surprise me"
   const [player, setPlayer] = useState("");
   const [forOther, setForOther] = useState(false);
   const [blind, setBlind] = useState(true);
-  const [naa, setNaa] = useState("");
-  const [fabric, setFabric] = useState("");
   const [typed, setTyped] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -184,16 +181,20 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
   }, [mode, scenario, home.scenarios]);
   const varQs = Object.fromEntries(Object.entries(typed).map(([k, v]) => ["var." + k, v]));
   const plan = useQuery({
-    queryKey: ["gameday-plan", scenario, vm, mode, naa, fabric, typed],
-    queryFn: ({ signal }) => api<GamePlan>(`/api/gameday/plan${qs({ scenario, vm, mode, naa, fabric, ...varQs, ...(mode === "lab" ? { master: "1" } : {}) })}`, signal),
-    enabled: !!vm && !!sc,
+    // No vm: SANset picks the best matching VM for the case (and keeps it for this tab a while).
+    queryKey: ["gameday-plan", scenario, mode, typed],
+    queryFn: ({ signal }) => api<GamePlan>(`/api/gameday/plan${qs({ scenario, mode, ...varQs, ...(mode === "lab" ? { master: "1" } : {}) })}`, signal),
+    enabled: !!sc,
+    staleTime: 10 * 60_000,
+    retry: 2, // a case few VMs fit can miss in one random draw: draw again
   });
   const p = plan.data;
+  const vm = sc ? p?.vm ?? "" : "";
   const start = async () => {
     setBusy(true);
     setErr("");
     try {
-      const v = await startRun({ scenario, level: lv, mode, vm, naa, fabric, vars: typed, player: forOther ? player.trim() : "", blind });
+      const v = await startRun({ scenario, level: lv, mode, vm, naa: "", fabric: "", vars: typed, player: forOther ? player.trim() : "", blind });
       setBlocked(null);
       setWaiting(false);
       void qc.invalidateQueries({ queryKey: ["gameday"] });
@@ -219,7 +220,7 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
     const t = setInterval(() => void startRef.current(), 20_000);
     return () => clearInterval(t);
   }, [waiting, isBlocked]);
-  const canStart = !!vm && (mode === "sim" || (p?.fits && !(p.missing ?? []).length)) && (!sc || !p || p.fits);
+  const canStart = scenario === "random" ? mode === "sim" : !!vm && !!p?.fits && (mode === "sim" || !(p.missing ?? []).length);
   const cards = home.scenarios.filter(fitsMode).filter((s) => !lv || s.level === lv);
   return (
     <div className="gd-setup">
@@ -238,13 +239,8 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
           </div>
         </section>
         <section className="pn gd-pad">
-          <h2><Num n={2} />The test VM</h2>
-          <p className="muted gd-sub">The complaint is about this VM. Its path decides which games fit.{mode === "lab" && " In the lab: a VM on your test host, LUN and switch."}</p>
-          <VmPicker value={vm} onChange={(v) => { setVm(v); setNaa(""); setFabric(""); setTyped({}); }} />
-        </section>
-        <section className="pn gd-pad">
           <div className="gd-h2row">
-            <h2><Num n={3} />Pick a case</h2>
+            <h2><Num n={2} />Pick a case</h2>
             <div className="gd-filt" role="group" aria-label="Level">
               {[["", "All"], ["easy", "Easy"], ["medium", "Medium"], ["hard", "Hard"]].map(([k, l]) => (
                 <button key={k} type="button" aria-pressed={lv === k} onClick={() => setLv(k)}>{l}</button>
@@ -256,7 +252,7 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
               <button type="button" className="gd-card gd-surprise" aria-pressed={scenario === "random"} onClick={() => setScenario("random")}>
                 <span className="gd-cno">?</span>
                 <b>Surprise me</b>
-                <span className="gd-teaser">A case that fits this VM, picked at random{lv ? `, ${levelText[lv].toLowerCase()}` : ""}.</span>
+                <span className="gd-teaser">A case picked at random, on a VM SANset picks{lv ? `, ${levelText[lv].toLowerCase()}` : ""}.</span>
               </button>
             )}
             {cards.map((s) => (
@@ -271,16 +267,21 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
           </div>
           {mode === "sim" && home.scenarios.some((s) => !s.has_sim) && <p className="muted gd-sub">{home.scenarios.filter((s) => !s.has_sim).length} more cases exist only in the lab: they change zoning or paths, which a simulation cannot fake.</p>}
         </section>
-        {mode === "lab" && vm && sc && (plan.isPending ? <Loading what="the plan" /> : plan.isError ? <ErrLine onRetry={() => void plan.refetch()}>{errorText(plan.error)}</ErrLine> : p && (
-          <PlanView p={p} mode={mode} typed={typed} setTyped={setTyped} naa={naa} setNaa={setNaa} fabric={fabric} setFabric={setFabric} />
-        ))}
+        {sc && (
+          <section className="pn gd-pad">
+            <h2><Num n={3} />The test VM</h2>
+            <p className="muted gd-sub">SANset picks the VM that fits this case best: its path has what the case needs and nothing on it is off already{mode === "lab" ? ", and it looks like test gear (named test, lab, dev… or in a lab vCenter)" : ""}.</p>
+            {plan.isPending ? <Loading what="the best matching VM" /> : plan.isError ? <ErrLine onRetry={() => void plan.refetch()}>{errorText(plan.error)}</ErrLine> : vm && <p className="gd-ready">Picked: <b>{vm.split("/").pop()}</b> <span className="muted">in {vm.split("/")[0]}</span></p>}
+          </section>
+        )}
+        {mode === "lab" && vm && sc && p && <PlanView p={p} mode={mode} typed={typed} setTyped={setTyped} />}
       </div>
       <aside className="gd-side">
         <div className="pn gd-sum">
           <h2>Your game</h2>
           <dl>
             <div><dt>Mode</dt><dd>{mode === "sim" ? "Simulated" : "Real lab"}</dd></div>
-            <div><dt>VM</dt><dd>{vm ? vm.split("/").pop() : <span className="muted">pick one</span>}</dd></div>
+            <div><dt>VM</dt><dd>{vm ? vm.split("/").pop() : <span className="muted">{scenario === "random" ? "SANset picks it" : sc && plan.isPending ? "picking…" : "SANset picks it"}</span>}</dd></div>
             <div><dt>Case</dt><dd>{sc ? sc.title : scenario === "random" ? `Surprise${lv ? ` · ${levelText[lv]}` : ""}` : <span className="muted">pick one</span>}</dd></div>
           </dl>
           <label className="gd-sw"><input type="checkbox" checked={blind} onChange={(e) => setBlind(e.target.checked)} /><span className="gd-knob" aria-hidden="true" />
@@ -294,7 +295,6 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
           </>}
           {mode === "lab" && !forOther && <p className="muted gd-small">Playing a lab game alone you see the commands too. For a blind game, let a colleague be game master.</p>}
           {mode === "sim" && vm && sc && p && (p.fits ? <p className="gd-ready">Ready: the complaint will name {p.objects[0]}.</p> : <p className="gd-warn">{p.why}</p>)}
-          {mode === "sim" && vm && sc && plan.isError && <ErrLine onRetry={() => void plan.refetch()}>{errorText(plan.error)}</ErrLine>}
           {err && <ErrLine>{err}</ErrLine>}
           {blocked && (
             <div className="gd-busy" role="status">
@@ -340,16 +340,14 @@ function VmPicker({ value, onChange }: { value: string; onChange: (v: string) =>
   );
 }
 
-function PlanView({ p, mode, typed, setTyped, naa, setNaa, fabric, setFabric }: {
-  p: GamePlan; mode: string; typed: Record<string, string>; setTyped: (v: Record<string, string>) => void; naa: string; setNaa: (v: string) => void; fabric: string; setFabric: (v: string) => void;
+function PlanView({ p, mode, typed, setTyped }: {
+  p: GamePlan; mode: string; typed: Record<string, string>; setTyped: (v: Record<string, string>) => void;
 }) {
   return (
     <section className="pn gd-pad gd-plan">
       <h2><Num n={4} />{mode === "lab" ? "The commands, filled in for your gear" : "The game on this VM"}</h2>
       {!p.fits && <p className="gd-warn">{p.why}</p>}
       {mode === "lab" && <div className="gd-row">
-        {p.devices.length > 1 && <Select size="sm" label="Device" prefix="Device" value={naa || p.naa} onChange={setNaa} options={p.devices.map((d) => ({ value: d.naa, label: d.label }))} />}
-        {p.fabrics.length > 1 && <Select size="sm" label="Fabric" prefix="Fabric" value={fabric || p.fabric} onChange={setFabric} options={p.fabrics.map((f) => ({ value: f, label: f }))} />}
       </div>}
       {mode === "lab" && (
         <>
