@@ -31,19 +31,23 @@ func mergeSameVC(exports []*kuparashit.Export) ([]*kuparashit.Export, []joinedVC
 			out = append(out, e)
 			continue
 		}
-		if _, ok := byVC[e.VC]; !ok {
-			order = append(order, e.VC)
+		// The same vCenter in another case ("VC-A", "vc-a") is the same vCenter.
+		k := strings.ToLower(e.VC)
+		if _, ok := byVC[k]; !ok {
+			order = append(order, k)
 		}
-		byVC[e.VC] = append(byVC[e.VC], e)
+		byVC[k] = append(byVC[k], e)
 	}
 	var notes []joinedVC
-	for _, vc := range order {
-		es := byVC[vc]
+	for _, key := range order {
+		es := byVC[key]
+		vc := key
 		if len(es) == 1 {
 			out = append(out, es[0])
 			continue
 		}
 		sort.SliceStable(es, func(i, j int) bool { return es[i].File < es[j].File })
+		vc = es[0].VC
 		m := &kuparashit.Export{VC: vc, File: es[0].File,
 			ESX: map[string]kuparashit.Host{}, VMs: map[string]kuparashit.VM{}, DS: map[string]kuparashit.Datastore{}}
 		var files, hashes []string
