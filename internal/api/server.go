@@ -400,6 +400,7 @@ func (s *Server) Handler() http.Handler {
 	s.viewRoutes(mux)   // team views (views.go, docs/views.md)
 	s.apiDocRoutes(mux) // OpenAPI reference (apidoc.go, docs/api.md)
 	s.routes = mux
+	s.mcpAdminRoutes(mux) // Settings > MCP server (mcp_admin.go, docs/mcp-plugin.md)
 	if s.MCP != nil {
 		// Its own bearer tokens: the sign-in guard covers /api/ only.
 		h := s.mcpHandler()

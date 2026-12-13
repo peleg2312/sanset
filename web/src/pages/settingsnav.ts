@@ -37,6 +37,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       { id: "ai", label: "AI gateway", purpose: "The on-site model behind Ask SANset and Check a change, and which features may use it." },
       { id: "aiactivity", label: "AI activity", purpose: "Every model call: who asked, tokens, tools, and values not found in the data." },
       { id: "brain", label: "Brain", purpose: "The storage team's Claude Code brain in GitLab: skills, notes and MCP servers for Ask SANset." },
+      { id: "mcp", label: "MCP server", purpose: "SANset's own read-only MCP server for Claude Code: turn it on, make tokens, download the plugin with skills." },
     ],
   },
   {
@@ -62,6 +63,7 @@ const ALIAS: Record<string, string> = {
   owner: "owners", capacity_owners: "owners",
   ticket: "tickets",
   auth: "signin", sign_in: "signin", ldap: "signin",
+  mcp_server: "mcp", plugin: "mcp", tokens: "mcp",
   ai_gateway: "ai", ai_activity: "aiactivity", activity: "aiactivity",
   upgrade: "system", upgrades: "system", version: "system",
   game_lab: "gamelab", lab: "gamelab",
