@@ -61,7 +61,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     return (
       <div className={`signin${waiting ? " signin-waiting" : ""}${entering ? " signin-entering" : ""}`}>
         <Dusk />
-        <div className="dusk-flood" aria-hidden="true" />
+        {entering && <BarMorph />}
         {waiting ? (
           // Only before the first answer: once signed in, a failed check keeps the app (the header says the API is not answering).
           <div className="signin-card signin-wait" role={me.isError ? "alert" : "status"} aria-busy={!me.isError}>
@@ -93,7 +93,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
               tellTabs("in");
               setEntering(user || " ");
               const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-              const [next] = await Promise.all([fetchMe().catch(() => undefined), new Promise((r) => setTimeout(r, reduced ? 0 : 1050))]);
+              const [next] = await Promise.all([fetchMe().catch(() => undefined), new Promise((r) => setTimeout(r, reduced ? 0 : 940))]);
               qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "me" });
               if (next === undefined) void qc.resetQueries({ queryKey: ["me"] });
               else qc.setQueryData(["me"], next);
@@ -185,6 +185,31 @@ function Dusk() {
           ))}
         </g>
       </svg>
+    </div>
+  );
+}
+
+/** The way in: the card's dark brand bar grows into the app's top bar (same gradient, same sunset stripe, the logo
+ *  glides to its place), while the card fades and the sun sets behind it. The app then mounts under it, header in the
+ *  same place, so nothing jumps. One element, about 0.6 s; the rest is opacity and transform. */
+function BarMorph() {
+  const el = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const bar = el.current;
+    const from = document.querySelector(".signin-card .signin-brand")?.getBoundingClientRect();
+    if (!bar || !from || !bar.animate) return;
+    const h = 59; // the app's .top at one row (10 + 36 + 13 px); a wrapped header still lines up at the top
+    bar.animate(
+      [
+        { top: `${from.top}px`, left: `${from.left}px`, width: `${from.width}px`, height: `${from.height}px`, borderRadius: "16px 16px 0 0" },
+        { top: "0px", left: "0px", width: `${window.innerWidth}px`, height: `${h}px`, borderRadius: "0px" },
+      ],
+      { duration: 620, delay: 300, easing: "cubic-bezier(.65, 0, .2, 1)", fill: "both" },
+    );
+  }, []);
+  return (
+    <div ref={el} className="signin-morph" aria-hidden="true">
+      <span className="brand"><Logo /><span className="wm">SAN<b>set</b></span></span>
     </div>
   );
 }
