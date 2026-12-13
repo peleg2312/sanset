@@ -19,6 +19,7 @@ import { MCPTab } from "./SettingsMCP";
 import { AIActivityTab, AIDutyFields, AI_FEATURES } from "./SettingsAI";
 import { SitesTab, type SiteSetting } from "./SettingsSites";
 import { NetAppTab, type NetAppExclude } from "./SettingsNetApp";
+import { SecretFields } from "./SettingsSourceSecret";
 import "./settings.css";
 import { Purpose } from "../components/Purpose";
 import { anyDirty, backStep, leavesInApp, LEAVE_TEXT, okToLeave, onDirtyChange } from "./unsaved";
@@ -38,6 +39,7 @@ type SourceSetting = {
   oauth_url?: string; oauth_ca_file?: string; // OpenShift with a username: OAuth server and its CA
   ontap_prefer?: string; // ontap-rest: "harvest" when Harvest's copy of the cluster wins (default: this direct read)
   perf_source?: string; perf_source_arrays?: Record<string, string>; // unisphere: poll | telemetry | auto, and per array (docs/powermax-telemetry.md)
+  password?: string; // typed here, write-only: to the credentials Secret on save (SettingsSourceSecret.tsx)
 };
 type OwnerRule = { Match: string; On: string; Owner: string };
 type GoldenRule = { name: string; match: string; fabric?: string };
@@ -56,6 +58,7 @@ export type Settings = {
   netapp_exclude?: NetAppExclude[];
   game_lab?: GameLabSetting;
   ticket?: TicketSetting;
+  creds?: string; secrets_dir?: string; // where a typed source password goes ("" = typing off)
 };
 type Expiry = { name: string; kind?: string; ends: string; note?: string };
 type Section = "sources" | "sites" | "thresholds" | "owners" | "golden" | "ai" | "metrics" | "auth" | "brain" | "expiries" | "netapp_exclude" | "game_lab" | "ticket";
@@ -305,7 +308,8 @@ function sourceProblems(x: SourceSetting, all: SourceSetting[]): Partial<Record<
   if (!/^https?:\/\/[^/\s]+\/?$/i.test(x.url.trim())) p.url = "https:// (or http://) and the host name";
   if (!x.username.trim() && (x.type !== "openshift") && x.type !== "kuparashit" && x.type !== "vast") p.username = "The read-only account is needed";
   const secret = x.type === "kuparashit" ? (x.token_env ? "" : x.token_file ?? "") : (x.password_env ? "" : x.password_file);
-  if (secret.endsWith("/")) p[x.type === "kuparashit" ? "token_file" : "password_file"] = "Add the key name after /";
+  if (secret.endsWith("/") && !x.password) p[x.type === "kuparashit" ? "token_file" : "password_file"] = "Add the key name after /";
+  if (!x.was && !x.password && !secret && !(x.token_file ?? "") && !x.password_env && !x.token_env && x.type !== "kuparashit") p.password = "Type the password or token";
   return p;
 }
 
@@ -333,7 +337,9 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [edit]);
   const add = (t: string) => {
-    d.setDraft([blank(t), ...d.draft]);
+    // With typing on, the password is typed and SANset names the file.
+    const b = blank(t);
+    d.setDraft([s.creds ? { ...b, password_file: "", ...(b.token_file !== undefined ? { token_file: "" } : {}) } : b, ...d.draft]);
     setF({ stype: "all", sq: "" }); setOpen(0); setAdding(false);
   };
   const rows = d.draft.map((x, i) => ({ x, i })).filter(({ x }) => (type === "all" || x.type === type) && (!q || x.name.toLowerCase().includes(q.toLowerCase()) || x.url.includes(q)));
@@ -411,7 +417,7 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
               </tr>,
               isOpen && (
                 <tr key={`e${i}`} className="set-edit"><td colSpan={cols}>
-                  <SourceForm x={x} ro={ro} bad={bad[i]} onChange={(p) => upd(i, p)} onRemove={() => { d.setDraft(d.draft.filter((_, j) => j !== i)); setOpen(null); }} />
+                  <SourceForm x={x} ro={ro} bad={bad[i]} creds={s.creds ?? ""} secretsDir={s.secrets_dir || "/etc/sanset/secrets"} onChange={(p) => upd(i, p)} onRemove={() => { d.setDraft(d.draft.filter((_, j) => j !== i)); setOpen(null); }} />
                 </td></tr>
               ),
             ];
@@ -427,7 +433,7 @@ function SourcesTab({ s, ro, save, reset }: { s: Settings; ro: boolean; save: (v
         if (!extra.length) return null;
         return <p className="note pad">Also on the Sources page, set elsewhere: {extra.map((x, i) => <span key={x.Name}>{i ? ", " : ""}<Link to={sourceStatusLink(x.Name, x.Type)}>{x.Name.split("/").pop()}</Link> ({x.Type})</span>)}.</p>;
       })()}
-      <p className="note pad" title="A source names its file under /etc/sanset/secrets; SANset never shows it. Pausing stops polling; the source keeps its place.">Passwords stay in the Kubernetes Secret. Grey numbers are defaults. How each source is doing (last success, errors, calls a minute, certificates) is on the <Link to="/sources">Sources page</Link>. If a source answers "busy", SANset halves its pace for 5 minutes; live reads from the UI are capped at 30 a minute per source.</p>
+      <p className="note pad" title="A source names its file under /etc/sanset/secrets; SANset never shows it. Pausing stops polling; the source keeps its place.">{s.creds ? "A password typed here goes to the Kubernetes Secret on Save and is never shown again." : "Passwords stay in the Kubernetes Secret."} Grey numbers are defaults. How each source is doing (last success, errors, calls a minute, certificates) is on the <Link to="/sources">Sources page</Link>. If a source answers "busy", SANset halves its pace for 5 minutes; live reads from the UI are capped at 30 a minute per source.</p>
       <SaveBar dirty={d.dirty} busy={d.busy} what={firstBad >= 0 ? `${what}. Fix the fields in red` : what} onDiscard={() => { d.discard(); setOpen(null); }} onSave={onSave} />
     </section>
   );
@@ -440,7 +446,7 @@ function Field({ label, hint, children, wide, group }: { label: string; hint?: s
   return <label className={`set-f${wide ? " wide" : ""}`}>{body}</label>;
 }
 
-function SourceForm({ x, ro, bad, onChange, onRemove }: { x: SourceSetting; ro: boolean; bad: Partial<Record<keyof SourceSetting, string>>; onChange: (p: Partial<SourceSetting>) => void; onRemove: () => void }) {
+function SourceForm({ x, ro, bad, creds, secretsDir, onChange, onRemove }: { x: SourceSetting; ro: boolean; bad: Partial<Record<keyof SourceSetting, string>>; creds: string; secretsDir: string; onChange: (p: Partial<SourceSetting>) => void; onRemove: () => void }) {
   const [sure, setSure] = useState(false);
   // OpenShift: a service account token (no username) or user name + password through OAuth.
   const [ocpUser, setOcpUser] = useState(x.type === "openshift" && x.username !== "");
@@ -459,7 +465,8 @@ function SourceForm({ x, ro, bad, onChange, onRemove }: { x: SourceSetting; ro: 
       </Field>
       {urlScheme(x.url) === "http" && <p className="note pad set-plain" role="note"><span className="tag warn">plain http</span> The password and every answer cross the network unencrypted. Use it only where the source has no https port{x.type === "mds" ? " (MDS: 'show nxapi' gives the http port, default 80)" : ""}.</p>}
       {x.type === "kuparashit" ? (<>
-        <Field label="Token file" hint={bad.token_file ?? "a key of the mounted Secret"}>{txt("token_file", "/etc/sanset/secrets/kuparashit")}</Field>
+        <SecretFields x={x} ro={ro} label="Token" fileKey="token_file" creds={creds} secretsDir={secretsDir} problem={bad.password} onChange={onChange}
+          fileField={<Field label="Token file" hint={bad.token_file ?? bad.password ?? "a key of the mounted Secret"}>{txt("token_file", "/etc/sanset/secrets/kuparashit")}</Field>} />
         <Field label="Token env" hint="instead of a file: env var name">{txt("token_env")}</Field>
         <Field label="Token header" hint="empty = Authorization (Bearer)">{txt("token_header", "Authorization")}</Field>
         <Field label="ESX path">{txt("esx_path", "/esx")}</Field>
@@ -478,7 +485,9 @@ function SourceForm({ x, ro, bad, onChange, onRemove }: { x: SourceSetting; ro: 
         {(x.type !== "openshift" || ocpUser) && (
           <Field label="Username" hint={bad.username ?? (x.type === "vast" ? "read-only VMS user; empty = the file holds an API token" : "read-only account")}>{txt("username")}</Field>
         )}
-        <Field label={x.type === "openshift" && !ocpUser ? "Token file" : "Password file"} hint={bad.password_file ?? "a key of the mounted Secret"}>{txt("password_file", "/etc/sanset/secrets/name")}</Field>
+        <SecretFields x={x} ro={ro} label={(x.type === "openshift" && !ocpUser) || (x.type === "vast" && !x.username) ? "Token" : "Password"}
+          fileKey={x.type === "vast" && x.token_file ? "token_file" : "password_file"} creds={creds} secretsDir={secretsDir} problem={bad.password} onChange={onChange}
+          fileField={<Field label={x.type === "openshift" && !ocpUser ? "Token file" : "Password file"} hint={bad.password_file ?? bad.password ?? "a key of the mounted Secret"}>{txt("password_file", "/etc/sanset/secrets/name")}</Field>} />
         {x.password_env !== "" && <Field label="Password env" hint="from config.yaml; empty it to use the file">{txt("password_env")}</Field>}
       </>)}
       {x.type !== "vcenter" && (<>

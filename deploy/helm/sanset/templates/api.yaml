@@ -100,6 +100,10 @@ spec:
             # The GitLab token typed on Settings is saved into this Secret.
             - {name: SANSET_BRAIN_SECRET, value: {{ $brain }}}
             {{- end }}
+            {{- if and .Values.api.settings.enabled .Values.credentials.typedPasswords }}
+            # Passwords typed on Settings > Sources go into this Secret (patch only).
+            - {name: SANSET_CREDENTIALS_SECRET, value: {{ .Values.credentials.existingSecret | quote }}}
+            {{- end }}
             {{- if $mcp }}
             # Settings > MCP server keeps its switch and token hashes here.
             - {name: SANSET_MCP_SECRET, value: {{ $mcp }}}
@@ -323,6 +327,14 @@ rules:
     resources: [secrets]
     resourceNames: [{{ $brain }}]
     verbs: [get, update]
+  {{- end }}
+  {{- if .Values.credentials.typedPasswords }}
+  # ...and passwords typed on Settings > Sources: patch (set or remove a key
+  # of) the credentials Secret only. No get: the api never reads one back.
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [{{ .Values.credentials.existingSecret | quote }}]
+    verbs: [patch]
   {{- end }}
   {{- if $mcp }}
   # ...and Settings > MCP server: the on/off switch and token hashes.

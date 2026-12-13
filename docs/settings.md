@@ -45,6 +45,33 @@ Check the layout on a running UI with `node web/test/settingswidth.mjs http://12
 375 and 1440 px by default, `--sizes`): it opens every section, the old links and the Sources page, fails on
 any element wider than the window, and saves screenshots to `/tmp/settingswidth`. Not part of CI, like crawl.mjs.
 
+## Passwords typed on the screen
+
+An admin types a source's password (or token: kuparashit, OpenShift token sign-in, VAST API token) in the
+source's form. On Save SANset writes it as one key of the credentials Secret (`credentials.existingSecret`,
+default `sanset-credentials`) and sets the source's `password_file` (`token_file`) to
+`<secrets_dir>/<key>` itself. The key is the source's own: the key its file already names when no other
+source uses that file (a typed password then replaces it in place), else `src-<source name>`. Removing a
+source removes its `src-` key; keys made by hand are never removed. The collector mounts the whole Secret,
+so a new or changed key reaches it within about a minute; a refused sign-in is never retried with the same
+password (AD lockout guard), a changed one is tried at once.
+
+- The password is never sent back, never logged, never written to the settings overlay or its history
+  (history says "Password typed for <source>"). It is one line, at most 16 KB.
+- The api may only `patch` that one Secret (Helm Role, `credentials.typedPasswords: true`, the default). It
+  has no `get`, so it never reads a password back. `credentials.typedPasswords: false` turns typing off:
+  the form shows only the file path, as before.
+- One process without Kubernetes (`api.settings.configmap` empty): the file is written into `secrets_dir`
+  (0600). Browser demo: nothing is kept.
+- The file path way keeps working: "Use a file instead" shows the Password file field.
+- **Test sign-in** (`POST /api/settings/sources/test`, admins): one light read-only sign-in with the form as
+  it is, without saving. A typed password is used from a private temporary file, removed right after. With
+  no typed password the saved one is used only where this page can read it (the api pods do not mount the
+  source keys: type it, or look at the Sources page after saving). The call per type: Aria token acquire +
+  release, Unisphere `/version`, MDS `show clock`, PowerFlex login, UCS login + logout, OpenShift one PV
+  (`limit=1`), kuparashit the datastore download's status only, VAST the API root + one cluster, vCenter
+  session + logout, NetApp the address detection (ONTAP `/api/cluster`, Unified Manager, Console, Harvest).
+
 ## Metrics database
 
 Live, no helm. "Test connection" must pass before save (the api tests again on save).
@@ -157,7 +184,8 @@ Outside Kubernetes the api writes `api.settings.file` directly.
 
 ## Safety rules (in code)
 
-- Passwords are never shown or stored here. A source names a password file,
+- Passwords are never shown or stored in the overlay. A typed one goes to the
+  credentials Secret (above). A source names a password file,
   which must be under `api.settings.secrets_dir` (default
   `/etc/sanset/secrets`) or already be used in config.yaml; SANset's own
   secrets (session key, MCP tokens, AI key, metrics password) are refused.

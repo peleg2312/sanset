@@ -29,6 +29,9 @@ type SettingsConf struct {
 	// Apply takes a saved config in this process at once; other pods pick
 	// the overlay up from the mounted ConfigMap within about a minute.
 	Apply func(*config.Config)
+	// Creds takes passwords typed on Settings > Sources (the credentials
+	// Secret, or the secrets folder in one-process mode); nil: only files.
+	Creds CredStore
 
 	mu    sync.Mutex // one save at a time in this process
 	tests signInTests
@@ -76,6 +79,10 @@ type SourceSetting struct {
 	// rename keeps the fields the screen does not show (Aria stat keys,
 	// MDS commands, budget retries, TLS server name...). Empty: new.
 	Was string `json:"was,omitempty"`
+	// Password: typed on the screen, write-only (settings_passwords.go).
+	// Never sent back; on save it goes to the credentials Secret and the
+	// source's password_file (token_file) is set to its key.
+	Password string `json:"password,omitempty"`
 }
 
 func toSetting(s config.Source) SourceSetting {
@@ -198,6 +205,10 @@ type settingsResp struct {
 	GameLab    gameLabView            `json:"game_lab"` // Settings > Game lab (settings_gamelab.go)
 	Ticket     ticketView             `json:"ticket"`   // Settings > Tickets (settings_ticket.go)
 	Error      string                 `json:"error,omitempty"`
+	// Creds: where a password typed on Sources goes ("" = typing is off,
+	// only password_file paths); SecretsDir: where the collector sees it.
+	Creds      string `json:"creds,omitempty"`
+	SecretsDir string `json:"secrets_dir"`
 }
 
 func (s *Server) canEditSettings(r *http.Request) (bool, string, string) {
@@ -279,6 +290,10 @@ func (s *Server) settingsView(r *http.Request, base *config.Config, ov *config.O
 	}
 	out.NetAppEx = append([]config.NetAppExclude{}, raw.NetAppExclude...)
 	out.GameLab = gameLabOf(raw)
+	out.SecretsDir = firstNonEmpty(base.API.Settings.SecretsDir, "/etc/sanset/secrets")
+	if sc.Creds != nil {
+		out.Creds = sc.Creds.Where()
+	}
 	out.Ticket = ticketViewOf(raw.API.Ticket)
 	out.Owners = raw.API.Owners
 	if out.Owners == nil {
@@ -405,10 +420,20 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	section := r.PathValue("section")
 	before := ov.Apply(base)
+	var typed *typedPasswords // passwords typed on Sources (settings_passwords.go)
+	if section == "sources" && !reset {
+		if typed, err = s.takePasswords(&in.Value, before); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+	}
 	what, err := setSection(ov, section, in.Value, reset, before)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
+	}
+	if tw := typed.what(); tw != "" {
+		what = strings.TrimPrefix(what+"; "+tw, "; ")
 	}
 	if section == "sources" || section == "sites" {
 		ov.StampSources(base) // config.yaml as it is now (config/settings_sources.go)
@@ -456,6 +481,14 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusRequestEntityTooLarge, config.ErrOverlayTooBig)
 		return
 	}
+	if typed != nil && len(typed.put) > 0 { // the Secret first: the saved path then names a key that exists
+		if err := sc.Creds.Put(r.Context(), typed.put); err != nil {
+			slog.Error("settings: could not save typed passwords", "user", user, "sources", typed.names, "err", err)
+			writeErr(w, http.StatusBadGateway, fmt.Errorf("the password was not saved (nothing changed): %w", err))
+			return
+		}
+		slog.Info("settings: typed passwords saved", "user", user, "sources", typed.names, "where", sc.Creds.Where())
+	}
 	nv, err := sc.Store.Write(r.Context(), data, ver)
 	if errors.Is(err, ErrSettingsConflict) {
 		writeErr(w, http.StatusConflict, err)
@@ -467,6 +500,9 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.Info("settings changed", "user", user, "section", section, "what", what, "where", sc.Store.Where())
+	if section == "sources" {
+		s.dropOrphans(r.Context(), before, ov.Apply(base), base)
+	}
 	if sc.Apply != nil {
 		sc.Apply(eff)
 	}
