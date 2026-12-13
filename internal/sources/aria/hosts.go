@@ -1,7 +1,9 @@
 package aria
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -340,9 +342,29 @@ func (c *Client) PropertiesOf(ctx context.Context, id string) (map[string]string
 // a string or {"key": ...}, string values or numbers.
 type propContent struct {
 	StatKey    any       `json:"statKey"`
-	Values     []string  `json:"values"`
+	Values     []anyText `json:"values"`
 	Data       []statNum `json:"data"`
 	Timestamps []statNum `json:"timestamps"`
+}
+
+// anyText is a property value read as text whatever JSON type it came as
+// (string, number, boolean); null is "".
+type anyText string
+
+func (t *anyText) UnmarshalJSON(b []byte) error {
+	b = bytes.TrimSpace(b)
+	if len(b) > 0 && b[0] == '"' {
+		var s string
+		if err := json.Unmarshal(b, &s); err != nil {
+			return nil
+		}
+		*t = anyText(s)
+		return nil
+	}
+	if string(b) != "null" && len(b) > 0 && b[0] != '{' && b[0] != '[' {
+		*t = anyText(b)
+	}
+	return nil
 }
 
 func (p propContent) key() string {
@@ -358,7 +380,7 @@ func (p propContent) key() string {
 
 func (p propContent) value() (string, bool) {
 	if n := len(p.Values); n > 0 {
-		return p.Values[n-1], true
+		return string(p.Values[n-1]), true
 	}
 	if n := len(p.Data); n > 0 && p.Data[n-1].ok {
 		return strconv.FormatFloat(p.Data[n-1].v, 'f', -1, 64), true
