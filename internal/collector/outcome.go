@@ -209,3 +209,12 @@ func pruneOutcomes(keep map[string]bool) {
 		}
 	}
 }
+
+func init() {
+	// A cycle that never returns stops its source with no error to show:
+	// this gauge (seconds past its deadline, 0 again once it returns) is the
+	// sign, next to the stale last-success timestamp.
+	sched.OnStuck = func(job string, over time.Duration) {
+		metrics.Gauge(fmt.Sprintf(`sanset_cycle_stuck_seconds{job=%q}`, job), over.Seconds())
+	}
+}

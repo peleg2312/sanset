@@ -13,6 +13,7 @@ import (
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/httpx"
 	"github.com/peleg2312/sanset/internal/metrics"
+	"github.com/peleg2312/sanset/internal/sched"
 	"github.com/peleg2312/sanset/internal/sources"
 )
 
@@ -715,7 +716,10 @@ func (col *Collector) fetch(ctx context.Context, ids []string, begin, end time.T
 		go func(b []string) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			a, e := col.c.QueryBatch(ctx, b, begin, end, &noSplit)
+			a, e := func() (a Answer, e error) {
+				defer sched.CatchInto(&e)
+				return col.c.QueryBatch(ctx, b, begin, end, &noSplit)
+			}()
 			mu.Lock()
 			defer mu.Unlock()
 			if e != nil {

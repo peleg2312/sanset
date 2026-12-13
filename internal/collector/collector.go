@@ -238,10 +238,33 @@ func (c *Collector) vcenterNames() []string {
 		slog.Warn("aria: kuparashit vCenter names", "err", err)
 		return nil
 	}
+	ex = sameCaseVC(ex)
 	c.vcNames = exportVCs(ex)
 	c.vmVCs = exportVMVCs(ex)
 	c.kupHosts = aria.HostsFromExports(ex)
 	return c.vcNames
+}
+
+// ariaVCNames are the vCenter names Aria's VCURL mapping may name: the
+// kuparashit ones, plus those of vcenter sources no kuparashit file names
+// (the topology carries them under that name; without it their VMs got no
+// vc label and their numbers only reached a VM whose name is unique).
+func (c *Collector) ariaVCNames() []string {
+	names := slices.Clone(c.vcenterNames())
+	have := map[string]bool{}
+	for _, n := range names {
+		have[strings.ToLower(n)] = true
+	}
+	c.vcLive.mu.RLock()
+	var direct []string
+	for _, col := range c.vcLive.col {
+		if n := col.VC(); n != "" && !have[strings.ToLower(n)] {
+			direct = append(direct, n)
+		}
+	}
+	c.vcLive.mu.RUnlock()
+	sort.Strings(direct)
+	return append(names, slices.Compact(direct)...)
 }
 
 // kupDir is the folder of kuparashit export files: collector.kuparashit_dir,
@@ -269,7 +292,35 @@ func kupStale(dir string, interval time.Duration, now time.Time) bool {
 	return true
 }
 
+// sameCaseVC gives exports that name one vCenter in different case ("VC-A",
+// "vc-a") the name the topology keeps: that of the first file by name
+// (topology mergeSameVC). Aria's and the vcenter source's mapping then reach
+// the vCenter the pages show. The inputs are not changed.
+func sameCaseVC(ex []*kuparashit.Export) []*kuparashit.Export {
+	first := map[string]*kuparashit.Export{}
+	for _, e := range ex {
+		if e.Unread {
+			continue
+		}
+		k := strings.ToLower(e.VC)
+		if f := first[k]; f == nil || e.File < f.File {
+			first[k] = e
+		}
+	}
+	out := make([]*kuparashit.Export, len(ex))
+	for i, e := range ex {
+		out[i] = e
+		if f := first[strings.ToLower(e.VC)]; !e.Unread && f != nil && f.VC != e.VC {
+			cp := *e
+			cp.VC = f.VC
+			out[i] = &cp
+		}
+	}
+	return out
+}
+
 func (c *Collector) setVCNames(ex []*kuparashit.Export) {
+	ex = sameCaseVC(ex)
 	n, vms := exportVCs(ex), exportVMVCs(ex)
 	hosts := aria.HostsFromExports(ex)
 	c.vcMu.Lock()
@@ -281,7 +332,9 @@ func (c *Collector) setVCNames(ex []*kuparashit.Export) {
 func exportVCs(ex []*kuparashit.Export) []string {
 	out := make([]string, 0, len(ex))
 	for _, e := range ex {
-		out = append(out, e.VC)
+		if !slices.Contains(out, e.VC) {
+			out = append(out, e.VC)
+		}
 	}
 	return out
 }
@@ -878,7 +931,7 @@ func (c *Collector) sourceCycle(src config.Source) (sched.Job, func(time.Time), 
 			return nil, nil, err
 		}
 		col := aria.NewCollector(cl)
-		col.VCNames = c.vcenterNames
+		col.VCNames = c.ariaVCNames
 		col.VMVCs = c.vmVCsOf
 		col.Hosts = c.ariaHosts
 		col.MaxRefill = c.cfg.Collector.RefillMax.Duration

@@ -147,11 +147,21 @@ func (s *SDC) UnmarshalJSON(b []byte) error {
 		// gateways) and installedSoftwareVersionInfo; versionInfo wins.
 		Software  string `json:"softwareVersionInfo,omitempty"`
 		Installed string `json:"installedSoftwareVersionInfo,omitempty"`
+		// sdcIps as a list, or one address as a plain string (shadows plain.IPs).
+		IPList json.RawMessage `json:"sdcIps"`
 	}
 	if err := json.Unmarshal(b, &w); err != nil {
 		return err
 	}
 	*s = SDC(w.plain)
+	var ips []string
+	if json.Unmarshal(w.IPList, &ips) != nil {
+		var one string
+		if json.Unmarshal(w.IPList, &one) == nil && strings.TrimSpace(one) != "" {
+			ips = []string{one}
+		}
+	}
+	s.IPs = ips
 	s.Version = strings.TrimSpace(cmpOr(s.Version, cmpOr(w.Software, w.Installed)))
 	s.State = strings.TrimSpace(s.State)
 	s.IP = strings.TrimSpace(s.IP)

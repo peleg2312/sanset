@@ -107,6 +107,7 @@ func vmConfSamples(inv *Inventory, vc, inst string, now time.Time) []metrics.Sam
 	il, vl := metrics.L("instance", inst), metrics.L("vc", vc)
 	var out []metrics.Sample
 	read := 0
+	vmNames, dsNames := inv.exportNames()
 	ids := make([]string, 0, len(inv.VMs))
 	for id := range inv.VMs {
 		ids = append(ids, id)
@@ -123,7 +124,7 @@ func vmConfSamples(inv *Inventory, vc, inst string, now time.Time) []metrics.Sam
 			depth = max(depth, d.SnapDepth)
 		}
 		if depth > 0 {
-			out = append(out, metrics.NewSample("sanset_vm_snapshot_depth", float64(depth), now, metrics.L("vm", v.Name), vl, metrics.L("moid", v.MOID), il))
+			out = append(out, metrics.NewSample("sanset_vm_snapshot_depth", float64(depth), now, metrics.L("vm", pick(vmNames, v.MOID, v.Name)), vl, metrics.L("moid", v.MOID), il))
 		}
 	}
 	out = append(out, metrics.NewSample("sanset_vcenter_vmconf_vms", float64(read), now, il, vl))
@@ -137,7 +138,7 @@ func vmConfSamples(inv *Inventory, vc, inst string, now time.Time) []metrics.Sam
 		if d.Name == "" || d.Capacity <= 0 {
 			continue
 		}
-		l := []metrics.Label{metrics.L("datastore", d.Name), vl, metrics.L("moid", d.MOID), metrics.L("type", d.Type), il}
+		l := []metrics.Label{metrics.L("datastore", pick(dsNames, d.MOID, d.Name)), vl, metrics.L("moid", d.MOID), metrics.L("type", d.Type), il}
 		out = append(out, metrics.NewSample("sanset_datastore_capacity_bytes", float64(d.Capacity), now, l...),
 			metrics.NewSample("sanset_datastore_free_bytes", float64(d.Free), now, l...))
 	}

@@ -93,9 +93,13 @@ ORDER BY v.name LIMIT ?`
 JOIN vms v ON v.id = p.vm_id JOIN vcenters c ON c.id = v.vc_id WHERE l.naa = ? AND NOT (c.name = ? AND v.name = ?) ORDER BY v.name LIMIT ?`
 		args = append(args, naa, vc, name, limit)
 	case "arrayport-vm": // VMs on any host zoned to the game's array port
-		q = `SELECT DISTINCT v.name, c.name || char(31) || v.name, v.ds_name, '', v.host_name, '', '' FROM zone_members zt
-JOIN zone_members zi ON zi.zone_id = zt.zone_id AND zi.wwpn != zt.wwpn JOIN vm_paths p ON p.wwpn = zi.wwpn
-JOIN vms v ON v.id = p.vm_id JOIN vcenters c ON c.id = v.vc_id WHERE zt.wwpn = ? AND NOT (c.name = ? AND v.name = ?) ORDER BY v.name LIMIT ?`
+		// By host first (hbas, vms by host_id), then one path through a
+		// zoned HBA per VM: joining every path of every VM on a busy array
+		// port took seconds at full scale.
+		q = `SELECT v.name, c.name || char(31) || v.name, v.ds_name, '', v.host_name, '', '' FROM vms v JOIN vcenters c ON c.id = v.vc_id
+WHERE v.host_id IN (SELECT h.host_id FROM zone_members zt JOIN zone_members zi ON zi.zone_id = zt.zone_id AND zi.wwpn != zt.wwpn JOIN hbas h ON h.wwpn = zi.wwpn WHERE zt.wwpn = ?)
+AND EXISTS (SELECT 1 FROM vm_paths p WHERE p.vm_id = v.id AND p.wwpn IN (SELECT zi.wwpn FROM zone_members zt JOIN zone_members zi ON zi.zone_id = zt.zone_id AND zi.wwpn != zt.wwpn WHERE zt.wwpn = ?1))
+AND NOT (c.name = ? AND v.name = ?) ORDER BY v.name LIMIT ?`
 		args = append(args, strings.ToLower(v["target_wwpn"]), vc, name, limit)
 	case "volume-lun":
 		q = `SELECT o.name, ` + usersOf("l.id") + `, ` + dsOf("l.naa") + `, l.naa, o.svm || '/' || o.volume, '', '' FROM ontap_luns o0 JOIN luns l0 ON l0.id = o0.lun_id
