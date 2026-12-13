@@ -72,6 +72,7 @@ type Diagnosis struct {
 
 	systems       []string           // the VM's arrays and PowerFlex systems (for Stale)
 	vmSeen        bool               // Aria sent latency for this VM in the last day
+	culpritRises  chan *VMRises      // What changed, read while the rest runs (diagnose_culprit.go)
 	noAria        bool               // no Aria source is configured: VM latency never comes
 	ariaQuiet     time.Duration      // Aria stale: how long since it last answered (0 = fresh or unknown)
 	vmQueryFailed bool               // the metrics database did not answer the VM's latency query
@@ -83,11 +84,15 @@ type Diagnosis struct {
 	tsel          map[string]string // selectors for the timing range queries
 	ranked        []rankedCand      // the last ranking, for finishRigor
 	ipOnly        bool              // every disk goes over IP (PowerFlex SDC): no HBA, FI or SAN switch
+	dell          *dellDiag         // PowerMax and PowerFlex culprits: device, VM, writer, volume (diagnose_dell_culprit.go)
 
 	// naPorts: cluster/node/port -> queue full and link errors (diagnose_platforms.go), for the tport step.
 	naPorts map[string]naPortNums
 	// naLIFState: cluster/lif -> the LIF's live oper state (fc_lif_labels), for the tport step.
 	naLIFState map[string]string
+	// naCul, naDeep: the NetApp culprit reads and the inside-the-node reads, for the verdict (diagnose_ontap_culprit.go).
+	naCul  *naCul
+	naDeep *naDeep
 }
 
 // DiagVM is the VM's own latency.
@@ -122,6 +127,13 @@ type Verdict struct {
 	Hypotheses []Hypothesis `json:",omitempty"`
 	RuledOut   []string     `json:",omitempty"`
 	Missing    []string     `json:",omitempty"`
+	// Culprit: the object (and the VM behind it) whose own number explains
+	// the cause, with that number against its normal and when it rose
+	// (diagnose_culprit.go). Began: when the VM's latency rose (unix). When:
+	// one line, when it began and when the cause row of What changed did.
+	Culprit *Culprit `json:",omitempty"`
+	Began   int64    `json:",omitempty"`
+	When    string   `json:",omitempty"`
 }
 
 // DiagHop is one layer of the path.
@@ -543,6 +555,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	if !out.VM.Slow && isSlow(out.VM.ReadNow, out.VM.ReadNormal) {
 		out.VM.Slow, out.VM.SlowRead = true, true
 	}
+	s.startCulpritRises(ctx, t, out, d) // What changed for the culprit, read while the rest runs (diagnose_culprit.go)
 
 	// Hops, built from the path inward.
 	var arrayWorst *float64
@@ -805,6 +818,8 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 		out.Verdict = diagVerdict(out)
 	}
 	s.diagContention(ctx, t, out, groups, gNow, pd)
+	s.diagCulprit(ctx, t, out, d) // who drives a load-driven cause, and when it began (diagnose_culprit.go)
+	dellAfterCulprit(out)         // PowerFlex: one SDS line, the SDC's trigger (diagnose_dell_culprit.go)
 	return out
 }
 
@@ -1168,8 +1183,8 @@ func diagVerdict(d *Diagnosis) Verdict {
 			v.Detail += fmt.Sprintf(" It peaked at %s in the last 24 hours: the numbers under each step show the peaks.", msText(d.VM.WritePeak))
 		}
 	}
-	if d.PathsDown > 0 {
-		v.Also = append(v.Also, fmt.Sprintf("%d of its HBA paths carry no I/O (not logged in, not zoned or no port in the port group): no redundancy until fixed", d.PathsDown))
+	if d.PathsDown > 0 && !pathsDownExplained(v.Case) {
+		v.Also = append(v.Also, pathsDownLine(d.PathsDown, v.State == "cause"))
 	}
 	v.Also = append(v.Also, d.Flapping...)
 	// Mark hops.
@@ -1217,7 +1232,10 @@ func diagVerdict(d *Diagnosis) Verdict {
 	}
 	pmaxDeepAfter(d, &v) // the host I/O limit's delay, SRDF/A lag
 	explainVerdict(d, &v)
-	finishRigor(d, &v) // where each hypothesis sits, what was ruled out, what is missing
+	// The Dell culprit's evidence line, the SDS network's place (diagnose_dell_culprit.go).
+	dellAfterExplain(d, &v)
+	naAfterExplain(d, &v) // NetApp: effects and below-limit findings marked (diagnose_platforms.go)
+	finishRigor(d, &v)    // where each hypothesis sits, what was ruled out, what is missing
 	return v
 }
 
@@ -1320,6 +1338,9 @@ func hopWhy(h *DiagHop, lead *DiagItem) string {
 			}
 			if c.State == "bad" || c.State == "warn" {
 				text := it.Name + ": " + strings.TrimLeft(shortLabel(c.Label)+" "+valText(c.Now, c.Unit), " ")
+				if c.Unit == "text" { // a text check's value is its note ("MRU", "2 active, 2 dead"), never "unknown"
+					text = it.Name + ": " + shortLabel(c.Label) + " " + textValue(c)
+				}
 				if h.Key == "vm" {
 					text = shortLabel(c.Label) + " " + valText(c.Now, c.Unit)
 					if strings.HasPrefix(c.Label, "Other VMs") {
@@ -1801,6 +1822,10 @@ func b2bZeroCheck(n *float64, txwState string) Check {
 	switch {
 	case n == nil:
 		c.State, c.Note = "nodata", "counter not reported by this NX-OS release; TxWait covers it"
+	case (txwState == "warn" || txwState == "bad") && *n <= 0:
+		// none counted in the window (the counter lags or reads per member):
+		// TxWait carries the starvation, a 0 here is no second alarm
+		c.Now, c.Note = n, "none counted in the window; TxWait shows the wait"
 	case txwState == "warn" || txwState == "bad":
 		c.Now, c.State, c.Note = n, txwState, "credits ran out and frames waited (TxWait): credit starvation"
 	default:

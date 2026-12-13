@@ -186,3 +186,28 @@ func mpPathsNamed(paths []topology.PathRow, naa string) string {
 	}
 	return strings.Join(out, "; ")
 }
+
+// pathsDownExplained: verdicts that are about the paths that carry no I/O
+// (a zone lost its member, paths died, an HBA is down): the Also line would
+// say it again, with another count (HBA-to-array paths, not ESXi paths).
+func pathsDownExplained(code string) bool {
+	switch code {
+	case "path-dead-events", "fab-zone-change", "host-hba-down", "host-one-fabric", "fi-uplink-down", "pmax-port-down":
+		return true
+	}
+	return false
+}
+
+// pathsDownLine is the Also line for HBA-to-array paths that carry no I/O.
+// With a verdict on something else it says it is a standing gap, not
+// today's slowness.
+func pathsDownLine(n int, otherCause bool) string {
+	s := fmt.Sprintf("%d of its HBA-to-array paths carry no I/O (not logged in, not zoned or no port in the port group): no redundancy until fixed", n)
+	if n == 1 {
+		s = "1 of its HBA-to-array paths carries no I/O (not logged in, not zoned or no port in the port group): no redundancy until fixed"
+	}
+	if otherCause {
+		s += "; a standing gap in the setup, not what slows it now"
+	}
+	return s
+}

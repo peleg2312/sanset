@@ -16,8 +16,12 @@ import (
 // vCenter) says so; it is never shown as 0 or fine.
 
 // dsSpaceFacts adds the facts and the problems of one datastore.
-func dsSpaceFacts(ctx context.Context, t *topology.Snapshot, p *ObjPage, dsID int64, size float64, naa string) {
+func dsSpaceFacts(ctx context.Context, t *topology.Snapshot, p *ObjPage, dsID int64, size float64, naa string, live *dsLive) {
 	x, ok := t.DSSpaceOf(ctx, dsID)
+	if live != nil && live.free != nil { // the 5-minute series is newer than the hourly inventory
+		f := int64(*live.free)
+		x.Free, ok = &f, true
+	}
 	lim := t.VSphereLimitsOf(ctx)
 	var arr *float64
 	if naa != "" {
@@ -128,4 +132,33 @@ func clusterReleaseFacts(ctx context.Context, t *topology.Snapshot, p *ObjPage, 
 	if len(rels) > 1 {
 		p.Problems = append(p.Problems, ObjLine{Tone: "info", Text: "Mixed ESXi releases in this cluster: " + strings.Join(parts, ", ") + "."})
 	}
+}
+
+// dsLive is a datastore's space from the vCenter series (5-minute), the
+// numbers the VM diagnosis reads: the page and the verdict agree.
+type dsLive struct {
+	free     *float64
+	capacity float64
+}
+
+// dsSpaceLive reads sanset_datastore_free_bytes and _capacity_bytes for one
+// datastore; nil when not stored (a kuparashit-only vCenter).
+func (s *Server) dsSpaceLive(ctx context.Context, vc, name string) *dsLive {
+	if s.Metrics == nil || vc == "" || name == "" {
+		return nil
+	}
+	sel := "{vc=" + pql(vc) + ",datastore=" + pql(name) + "}"
+	one := func(map[string]string) string { return "" }
+	var free, capb map[string]float64
+	parallel(
+		func() { free, _ = s.instant(ctx, "max(last_over_time(sanset_datastore_free_bytes"+sel+"[30m]))", one) },
+		func() {
+			capb, _ = s.instant(ctx, "max(last_over_time(sanset_datastore_capacity_bytes"+sel+"[30m]))", one)
+		},
+	)
+	f, ok := free[""]
+	if !ok {
+		return nil
+	}
+	return &dsLive{free: &f, capacity: capb[""]}
 }

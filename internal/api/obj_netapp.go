@@ -929,6 +929,14 @@ func objNetAppAggr(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 	if disk != nil && disk.Now != nil && (disk.Tone == "crit" || disk.Tone == "warn") {
 		p.Problems = append(p.Problems, ObjLine{Tone: disk.Tone, Text: fmt.Sprintf("Its disks are %.0f%% busy on average", *disk.Now)})
 	}
+	// One disk far busier than the aggregate's average: the VM page's na-slow-disk, on the
+	// aggregate's own numbers (the per-disk table below names the disk when Harvest exports it).
+	diskLag := ""
+	if dm := metricOf(p.Metrics, "diskmax"); dm != nil && dm.Now != nil && disk != nil && disk.Now != nil && *disk.Now > 0 &&
+		*dm.Now >= naDiskMax && *dm.Now >= naDiskSkew**disk.Now {
+		diskLag = fmt.Sprintf("One disk lags its peers: the busiest disk is %.0f%% busy while the aggregate averages %.0f%%; every stripe waits for it", *dm.Now, *disk.Now)
+		p.Problems = append(p.Problems, ObjLine{Tone: "crit", Text: diskLag})
+	}
 	if used != nil && used.Now != nil && used.Limit != nil && (used.Tone == "crit" || used.Tone == "warn") {
 		p.Problems = append(p.Problems, ObjLine{Tone: used.Tone, Text: fmt.Sprintf("It is %.0f%% full", *used.Now / *used.Limit * 100)})
 	}
@@ -963,8 +971,13 @@ func objNetAppAggr(ctx context.Context, s *Server, t *topology.Snapshot, q url.V
 		p.Actions = append(p.Actions, ObjLink{Name: "Its node", Href: naNodeHref(cluster, node)})
 	}
 	p.Notes = []string{"Headroom, disk busy and consistency points come from Harvest's Headroom, Disk and WAFL objects; a Harvest without them leaves those numbers out."}
-	if dt, ok := s.naAggrDisks(ctx, cluster, aggr); ok {
+	if dt, lag, ok := s.naAggrDisks(ctx, cluster, aggr); ok {
 		p.Tables = append(p.Tables, dt)
+		if lag != nil { // the disk table's own finding speaks first, as on the VM page, and names the disk
+			p.Problems = slices.DeleteFunc(p.Problems, func(l ObjLine) bool { return l.Text == diskLag })
+			p.Problems = append([]ObjLine{*lag}, p.Problems...)
+			sort.SliceStable(p.Problems, func(i, j int) bool { return toneRank(p.Problems[i].Tone) < toneRank(p.Problems[j].Tone) })
+		}
 	} else {
 		p.Notes = append(p.Notes, "Which disk is busy: Harvest's Disk template does not export per-disk series (export_data: false), so only the aggregate's average and busiest-disk numbers show.")
 	}
@@ -1328,6 +1341,7 @@ func (s *Server) naQoSContention(ctx context.Context, c contReq, out *contention
 		strings.TrimPrefix(strings.Split(sel, " or ")[0], "{") + `,resource=~"(?i)throttle"}[15m])) / 1000`
 	thr, ok := s.objOne(ctx, q)
 	if !ok || thr < 0.5 {
+		s.naLIFContention(ctx, c, out) // the owning node's FC LIFs down: not a neighbour either
 		return
 	}
 	qos := s.readQoS(ctx, c.cluster, c.svm, c.volume)
@@ -1348,6 +1362,61 @@ func (s *Server) naQoSContention(ctx context.Context, c contReq, out *contention
 	out.Title = "Not a neighbour: a QoS limit on " + on + " holds its I/O back"
 	out.Detail = fmt.Sprintf("No neighbour rose with it. ONTAP delays each I/O by %s on purpose to keep %s under its QoS maximum%s. The volume page shows its IOPS against the limit.",
 		fmtUnit(thr, "ms"), on, pol)
+	if !strings.HasPrefix(on, "volume ") {
+		return
+	}
+	// A volume policy is shared by every LUN of the volume: the one whose
+	// IOPS rose used it up (diagnose_ontap_culprit.go ranks them the same way).
+	if w := s.naVolumeRiser(ctx, c.cluster, c.svm, c.volume, c.lun); w != nil {
+		out.Verdict = "contention"
+		sp := ContSuspect{Name: w.lun, Kind: "na-lun", Shared: "QoS limit of volume " + c.volume, Rise: w.now / max(w.norm, 1), Before: w.norm, After: w.now, First: true}
+		if !w.rose.IsZero() {
+			at := w.rose
+			sp.ChangedAt = &at
+		}
+		if w.vm != "" {
+			sp.TopVM, sp.TopVMLink, sp.TopVMIOPS = w.vm, vmHref(w.vmVC, w.vm), w.vmNow
+		}
+		out.Suspects = append(out.Suspects, sp)
+		out.Title = fmt.Sprintf("A neighbour in the same volume: %s uses up the QoS limit volume %s shares", w.who(), c.volume)
+		out.Detail = fmt.Sprintf("The QoS limit on volume %s%s is shared by all its LUNs. %s, and ONTAP now delays each I/O of the volume by %s to keep it under the max, LUN %s's too. Give %s its own policy or volume.",
+			c.volume, pol, upperFirst(w.text()), fmtUnit(thr, "ms"), c.lun, w.who())
+	}
+}
+
+// naVolumeRiser is the LUN of a volume (not lun) whose IOPS rose most past
+// twice its 4-week normal, with its busiest VM and when it rose; nil none.
+func (s *Server) naVolumeRiser(ctx context.Context, cluster, svm, volume, lun string) *naCulprit {
+	sel := "{cluster=" + strconv.Quote(cluster) + ",volume=" + strconv.Quote(volume) + "}"
+	by := "max by (" + naLUNBy + ") "
+	var now, norm map[string]float64
+	parallel(
+		func() {
+			now, _ = s.instant(ctx, by+naOps(func(m string) string { return "avg_over_time(" + m + sel + "[15m])" }), naLUNKey)
+		},
+		func() {
+			norm, _ = s.instant(ctx, norm28(by+naOps(func(m string) string { return "quantile_over_time(0.5, " + m + sel + "[28d])" })), naLUNKey)
+		},
+	)
+	var ls []naLunLoad
+	for k, v := range now {
+		f := strings.Split(k, "/")
+		if len(f) != 4 || f[1] != svm {
+			continue
+		}
+		ls = append(ls, naLunLoad{cluster: f[0], svm: f[1], volume: f[2], lun: f[3], io: v, ioN: norm[k], hasIO: true})
+	}
+	sort.Slice(ls, func(i, j int) bool { return ls[i].lun < ls[j].lun })
+	vk := naKeyStr(cluster, svm, volume)
+	w := naTopRiser(ls, map[string]bool{naKeyStr(vk, lun): true}, map[string]bool{vk: true}, "IOPS")
+	if w == nil {
+		return nil
+	}
+	if ref, err := s.Snaps.Acquire(); err == nil {
+		s.naCulVM(ctx, ref.Snap, w)
+		ref.Release()
+	}
+	return w
 }
 
 // naWorstWriteQ is the write latency of each volume of sel, ms: its LUNs'
@@ -1491,4 +1560,36 @@ func dropObjCol(tb ObjTable, key string) ObjTable {
 		}
 	}
 	return tb
+}
+
+// naLIFContention: a LUN whose owning node's FC LIFs are down gets its I/O
+// through the partner node; no load explains that rise, the LIFs do.
+func (s *Server) naLIFContention(ctx context.Context, c contReq, out *contentionResp) {
+	ls := s.objLabels(ctx, "last_over_time(lun_labels"+naLUNSel([]string{c.cluster}, []string{c.volume}, []string{c.lun})+"[2h])")
+	node := ""
+	for _, l := range ls {
+		if l["node"] != "" {
+			node = l["node"]
+		}
+	}
+	if node == "" {
+		return
+	}
+	ref, err := s.Snaps.Acquire()
+	if err != nil {
+		return
+	}
+	defer ref.Release()
+	var down []string
+	for _, l := range s.liveLIFs(ctx, ref.Snap, "cluster = ? AND svm = ?", c.cluster, c.svm) {
+		if !lifUp(l.State) && orStr(l.HomeNode, l.Node) == node {
+			down = append(down, l.Name)
+		}
+	}
+	if len(down) == 0 {
+		return
+	}
+	out.Title = "Not a neighbour: the FC LIFs of the LUN's owning node are down"
+	out.Detail = fmt.Sprintf("LIF %s on node %s, which owns LUN %s, %s down, so the hosts reach the LUN through the partner node and every I/O crosses the cluster interconnect. No load rose: bring the LIFs back up.",
+		strings.Join(down, " and "), node, c.lun, map[bool]string{true: "are", false: "is"}[len(down) > 1])
 }

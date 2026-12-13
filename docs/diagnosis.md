@@ -699,3 +699,18 @@ contributors, `SideEffects` with Role `side-effect` and never as the case,
 after its cause and the VM's latency; a timing decoy's was already high before.
 `internal/api/diag_accuracy_test.go` (TestDiagAccuracy) scores them, every other
 scenario and 2,000 sampled VMs: docs/diagnosis-accuracy.md.
+
+## Host and fabric: the culprit
+
+Once the verdict is chosen, `refineVerdict` (internal/api/diagnose_hostfab_refine.go) rewrites its words with the
+exact culprit, from series SANset already stores (read in diagnose_hostfab_more.go, only for a slow VM):
+
+- Port-channel errors and imbalance: the member (credit loss, CRC, TxWait, receive light against the other members),
+  and its FI uplink when known. Credit-loss recoveries rank above the CRC errors of the same optic.
+- Host queues, slow drain, QUEUE FULL, an FI uplink down: the VM of the host whose IOPS, MB/s or worst 20 seconds rose
+  to 3x its last hours and its usual at this hour (a nightly job that runs every day is never named).
+- Dead paths: the zone change on the path in the last 3 hours, and the WWPN to put back.
+- Log causes: the device in full (naa, datastore, array object), the time it began ("since 19:05"), the platform's fix;
+  reservation conflicts list the hosts that see the LUN and log none (the holder is among them).
+- CPU and memory limits on the VM, with the host not short.
+ESXi fixes go through vCenter or PowerCLI only, never esxcli. A detective game hides all of it with the verdict.

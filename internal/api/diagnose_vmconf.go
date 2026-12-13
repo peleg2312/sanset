@@ -42,12 +42,16 @@ type vmConfData struct {
 	datastores                            []string
 	marker, depth, snapN, swapIn, swapped map[string]float64
 	balloon, free, capac                  map[string]float64
+	size                                  map[string]float64 // the datastore's size in the inventory (the datastore page's)
 }
 
 // vmConfQueries adds the VM configuration reads to the diagnosis' parallel queries.
 func (s *Server) vmConfQueries(q *queries, t *topology.Snapshot, d *topology.VMDetail) *vmConfData {
-	c := &vmConfData{vc: d.VC}
+	c := &vmConfData{vc: d.VC, size: map[string]float64{}}
 	for _, ds := range d.Datastores {
+		if ds.SizeBytes > 0 {
+			c.size[ds.Name] = float64(ds.SizeBytes)
+		}
 		if ds.Name != "" && !in(ds.Name, c.datastores...) {
 			c.datastores = append(c.datastores, ds.Name)
 		}
@@ -106,6 +110,9 @@ func (c *vmConfData) snapCheck() Check {
 	}
 	hours := c.snapN[""] * vmconfCycleMin / 60
 	ch.Note = fmt.Sprintf("%.0f delta disk%s deep, on a snapshot about %s of the last 7 days", depth, plural(int(depth)), hoursText(hours))
+	if hours < 1 { // too few samples to say how long (a new source, or no history kept)
+		ch.Note = fmt.Sprintf("%.0f delta disk%s deep; how long it has run on them is not known", depth, plural(int(depth)))
+	}
 	if hours >= snapHoursBad {
 		ch.State = "bad"
 		ch.Note += ": older than 72 hours"
@@ -126,7 +133,7 @@ func (c *vmConfData) swapCheck() Check {
 		parts = append(parts, fmt.Sprintf("%s swapped out to the datastore", mbText(v)))
 	}
 	if v := c.balloon[""]; v > 0 {
-		parts = append(parts, fmt.Sprintf("%s ballooned: the host is short of memory", mbText(v)))
+		parts = append(parts, fmt.Sprintf("%s ballooned", mbText(v)))
 	}
 	switch {
 	case len(parts) > 0:
@@ -142,6 +149,9 @@ func (c *vmConfData) dsCheck(ds string) Check {
 	ch := Check{Label: "Datastore free space", Unit: "%", Warn: dsFreeWarn, Bad: dsFreeBad, State: "nodata"}
 	free, okF := c.free[ds]
 	capac, okC := c.capac[ds]
+	if v := c.size[ds]; v > 0 && (!okC || capac <= 0) { // the series first, as the datastore page reads it (dsSpaceLive); else the inventory's size
+		capac, okC = v, true
+	}
 	if !okF || !okC || capac <= 0 {
 		ch.Note = "not reported by vCenter"
 		return ch
@@ -168,10 +178,27 @@ func vmConfVerdict(d *Diagnosis, vmNow *float64, find func(k, label string, stat
 		return // the array is not measured: "the SAN is not" would be a guess
 	}
 	if it, c := find("vm-config", "Memory swapped in", "bad", "warn"); it != nil {
+		// Swapping alone does not say why: a memory limit on the VM (ESXi
+		// balloons and swaps a VM that reaches its limit while the host has
+		// memory to spare) or a host short of memory (its other VMs suffer
+		// too). vCenter's memory limit is not read, so the host's other VMs decide.
+		hostNote := " Either a memory limit on the VM (ESXi swaps and balloons a VM at its limit even when the host has memory to spare) or a host short of memory."
+		next := []string{
+			fmt.Sprintf("Check the VM's memory limit first: vCenter, VM > Edit Settings > Memory > Limit (PowerCLI: Get-VM '%s' | Get-VMResourceConfiguration | Select MemLimitMB); set it to Unlimited or above what the guest uses.", it.Name),
+			"If it has no limit, the host is short of memory: vMotion the VM to a host with free memory, or add memory to the host.",
+		}
+		if _, o := find("vm", "Other VMs on this host", "bad"); o != nil {
+			hostNote = " " + upperFirst(o.Note) + ", so the host is short of memory."
+			next = []string{
+				"vMotion the VM, or other big VMs, to hosts with free memory, or add memory to the host.",
+				fmt.Sprintf("Check the VM has no memory limit either: VM > Edit Settings > Memory > Limit (PowerCLI: Get-VM '%s' | Get-VMResourceConfiguration | Select MemLimitMB).", it.Name),
+			}
+		} else if _, o := find("vm", "Other VMs on this host", "ok"); o != nil && o.Note != "" {
+			hostNote = fmt.Sprintf(" Only this VM suffers (%s other VMs on the host are slow): most likely a memory limit set on it (ESXi swaps and balloons a VM at its limit even when the host has memory to spare).", o.Note)
+		}
 		set("vm-config", "host-vm-swap", fmt.Sprintf("%s waits for its own memory: ESXi reads it back from disk at %s", it.Name, kbpsText(c.Now)),
-			fmt.Sprintf("ESXi has swapped part of the VM's memory to its swap file on the datastore (%s), so the guest stalls on disk reads of its own RAM; from inside it looks like slow storage. The VM sees %s while the array answers normally.", c.Note, msText(vmNow)),
-			"Remove the VM's memory limit (or a reservation smaller than what it uses), or vMotion it to a host with free memory.",
-			"Check the host's other VMs for ballooning: the host is short of RAM; add memory or move VMs off it.")
+			fmt.Sprintf("ESXi has swapped part of the VM's memory to its swap file on the datastore (%s), so the guest stalls on disk reads of its own RAM; from inside it looks like slow storage. The VM sees %s while the array answers normally.%s", c.Note, msText(vmNow), hostNote),
+			next...)
 	}
 	if it, c := find("vm-config", "Running on a snapshot", "bad", "warn"); it != nil {
 		set("vm-config", "host-vm-snapshot", fmt.Sprintf("%s runs on a snapshot: %s delta disk%s deep", it.Name, num(c.Now), plural(int(deref(c.Now)))),

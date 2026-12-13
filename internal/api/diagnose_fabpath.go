@@ -318,7 +318,7 @@ func fabPathVerdict(d *Diagnosis, slow bool, find func(k, label string, states .
 			where, _, _ = strings.Cut(x, " waited")
 		}
 		where = "toward " + where
-		fix := "Find the slow drain on that port (Fabric page, congestion): TxWait, and the hosts and VMs behind it that read more than the link drains."
+		fix := "Find what that port waits on: its TxWait in the switch-port step of this page and in the port's history (Fabric page), then the hosts and VMs behind it that read more than the link drains (Hosts and VMs list, sort by MB/s)."
 		if h.side == "array-port" {
 			fix = "Check the array port on that link (Congestion page, the array's port busy % and errors): it takes frames too slowly."
 		}

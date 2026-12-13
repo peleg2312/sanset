@@ -209,6 +209,8 @@ type GameVar struct {
 	Hint  string `json:"hint,omitempty"`
 }
 
+func init() { gameVarLabels["lun_peer_host"] = "Another ESXi host that sees the device" }
+
 var gameVarLabels = map[string]string{
 	"vm": "Test VM", "vc": "vCenter", "vc_host": "vCenter address", "host": "ESXi host", "cluster": "ESXi cluster", "datastore": "Datastore", "naa": "Device (NAA)",
 	"na_cluster": "NetApp cluster", "na_svm": "SVM", "na_volume": "Volume", "na_lun": "LUN", "na_path": "LUN path", "na_node": "Node owning the LUN", "na_aggr": "Aggregate",
@@ -220,6 +222,7 @@ var gameVarLabels = map[string]string{
 	"pmax_sg_iops": "Storage group IOPS, usual (7-day median)", "pf_pool_wiops": "PowerFlex pool write IOPS, usual (7-day median)", "vm_iops": "VM IOPS, usual (7-day median)",
 	"pmax_dir_1": "PowerMax front-end director on the VM's paths", "pmax_dir_2": "Second front-end director on the VM's paths",
 	"nxos": "NX-OS release (switch)", "zoneset": "Active zoneset", "ontap": "ONTAP release (cluster)", "esxi": "ESXi build (host)",
+	"na_partner": "HA partner of the owning node",
 }
 
 // gameVars reads every value SANset knows for the VM's path.
@@ -271,6 +274,17 @@ func (s *Server) gameVars(ctx context.Context, t *topology.Snapshot, d *topology
 		}
 	}
 	v["naa"] = naa
+	// lun_peer_host: another host that sees the device (the last by name),
+	// for a game about the hosts sharing a LUN (a new host holding it).
+	if naa != "" {
+		if ld, err := t.LUN(ctx, naa); err == nil && ld != nil {
+			for _, ref := range ld.HostRefs {
+				if h := ref[strings.LastIndex(ref, "/")+1:]; h != d.Host && h > v["lun_peer_host"] {
+					v["lun_peer_host"] = h
+				}
+			}
+		}
+	}
 	var rows []topology.PathRow
 	for _, p := range d.Paths {
 		if p.NAA == naa {
@@ -391,6 +405,18 @@ func (s *Server) gameVars(ctx context.Context, t *topology.Snapshot, d *topology
 			for k := range m {
 				if v["ontap"] == "" || k < v["ontap"] {
 					v["ontap"] = k
+				}
+			}
+		}
+		cancel()
+	}
+	// The HA partner of the LUN's node (na_partner), for a takeover game.
+	if c, n := v["na_cluster"], v["na_node"]; c != "" && n != "" && s.Metrics != nil {
+		qctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		if m, err := s.instant(qctx, `max by (cluster, node, ha_partner, state) (last_over_time(node_labels{cluster="`+c+`",node="`+n+`"}[3h]))`, func(l map[string]string) string { return l["ha_partner"] }); err == nil {
+			for k := range m {
+				if k != "" && (v["na_partner"] == "" || k < v["na_partner"]) {
+					v["na_partner"] = k
 				}
 			}
 		}
@@ -741,6 +767,7 @@ func gameObjects(sc gameday.Scenario, v map[string]string) []string {
 // inventory sync") tells what kind of problem it is.
 func publicScenario(sc gameday.Scenario) gameday.Scenario {
 	return gameday.Scenario{ID: gameday.CaseID(sc.ID), Title: gameday.Codename(sc.ID), Story: sc.Story, Level: sc.Level, Platforms: sc.Platforms, Minutes: sc.Minutes, HasSim: sc.HasSim,
+		Techs: gameday.SortedTechs(sc.Techs), Teaches: sc.Teaches,
 		Lab: func() *gameday.Lab {
 			if sc.Lab == nil {
 				return nil
@@ -773,6 +800,8 @@ type gameReveal struct {
 	Where    string   `json:"where"`
 	Fix      string   `json:"fix"`
 	Explain  string   `json:"explain"`
+	Teaches  string   `json:"teaches,omitempty"` // the skill the case trains
+	Techs    []string `json:"techs,omitempty"`   // cause first
 	Herrings []string `json:"herrings,omitempty"`
 	// Walkthrough: every clue, page by page, to the answer.
 	Walkthrough []gameday.Clue `json:"walkthrough"`
@@ -817,7 +846,7 @@ func (s *Server) gameViewOf(r GameRun, user string) gameView {
 	v.FixOpts = fixOptions(sc, r.ID)
 	if r.End != nil || v.IsMaster {
 		explain, _ := gameday.Fill(sc.Explain, r.Vars)
-		v.Reveal = &gameReveal{Title: sc.Title, Root: rootWas(sc, r), Cause: sc.Cause, CauseTxt: gameday.CauseName(sc.Cause), Where: sc.Where, Fix: sc.Fix, Explain: explain, Herrings: sc.Herrings, Walkthrough: clues}
+		v.Reveal = &gameReveal{Title: sc.Title, Root: rootWas(sc, r), Cause: sc.Cause, CauseTxt: gameday.CauseName(sc.Cause), Where: sc.Where, Fix: sc.Fix, Explain: explain, Teaches: sc.Teaches, Techs: sc.Techs, Herrings: sc.Herrings, Walkthrough: clues}
 	}
 	if r.Mode == "lab" && sc.Lab != nil && (r.End != nil || v.IsMaster || r.Master == "") {
 		lab := gameday.Lab{Wait: sc.Lab.Wait}
@@ -1005,7 +1034,7 @@ func scoreAnswer(sc gameday.Scenario, r GameRun, a GameAnswer) *GameScore {
 	g.CauseNear = !g.CauseOK && a.Cause != "" && (slices.Contains(sc.Accept, a.Cause) || slices.Contains(sc.AcceptFull, a.Cause))
 	g.WhereOK = a.Where == sc.Where || slices.Contains(sc.AcceptWhere, a.Where)
 	for _, o := range fixOptions(sc, r.ID) {
-		if o.Value == a.Fix {
+		if o.Value == a.Fix || o.Label == a.Fix { // the choice's value, or its words (a scripted player)
 			g.FixOK = o.Label == sc.Fix
 		}
 	}

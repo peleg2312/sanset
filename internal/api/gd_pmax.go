@@ -222,3 +222,34 @@ func topTalkersTable(avg, pk, pk5 map[string]float64, host map[string]string) Ob
 	}
 	return tb
 }
+
+// dirShareCap keeps "IOPS on this director (est.)" within the director's
+// own IOPS (dirIO, its t_ios now): Round Robin's even split is a guess, and
+// a director can never carry more than it reports, so when the estimates
+// add up to more they are scaled down to it (a group's whole IOPS stays in
+// its own column). Pure, for tests.
+func dirShareCap(tb *ObjTable, dirIO float64) {
+	k := objColIdx(tb.Cols, "ondir")
+	if k < 0 || dirIO <= 0 {
+		return
+	}
+	var sum float64
+	for _, r := range tb.Rows {
+		if k < len(r.Cells) && r.Cells[k].Num != nil {
+			sum += *r.Cells[k].Num
+		}
+	}
+	if sum <= dirIO {
+		return
+	}
+	f := dirIO / sum
+	for i := range tb.Rows {
+		if c := &tb.Rows[i].Cells[k]; c.Num != nil {
+			*c = cNum(*c.Num * f)
+		}
+	}
+	if tb.Totals != nil && k < len(tb.Totals) {
+		tb.Totals[k] = ObjCell{Num: fp(dirIO)}
+	}
+	tb.Cols[k].Title += ", scaled down so the column adds up to no more than the director's own IOPS"
+}

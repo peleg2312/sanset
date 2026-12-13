@@ -69,6 +69,9 @@
 .gd-teaser { flex: 1; font: italic 13px/1.45 Inter, sans-serif; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
 .gd-cfoot { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 12px; }
 .gd-cfoot .muted { margin-left: auto; }
+.gd-techs { display: flex; flex-wrap: wrap; gap: 4px; font-size: 11px; }
+.gd-teaches { font-size: 12px; color: var(--ink-2); text-decoration: underline dotted; cursor: pointer; }
+.gd-teach { background: #f3eefc; border-radius: 6px; padding: 8px 10px; }
 .gd-surprise { background: linear-gradient(140deg, #fff7ea 0%, #fde9de 55%, #f3e3ef 100%); border-style: dashed; border-color: #e4b79a; }
 .gd-surprise b { font: 600 16px Sora, sans-serif; }
 .gd-surprise .gd-cno::before { content: "CASE "; }

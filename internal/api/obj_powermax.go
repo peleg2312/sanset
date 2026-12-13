@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/events"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -211,9 +212,9 @@ func objPmaxSG(ctx context.Context, s *Server, t *topology.Snapshot, q url.Value
 				tone := ""
 				if regexp.MustCompile(`(?i)suspended|failed|partitioned|split|invalid`).MatchString(f[1]) {
 					tone = "crit"
-					p.Problems = append(p.Problems, ObjLine{Tone: "crit", Text: fmt.Sprintf("SRDF group %s to %s is %s", f[3], arrayName(f[2]), f[1]), Href: "/replication", LinkText: "Replication"})
+					p.Problems = append(p.Problems, ObjLine{Tone: "crit", Text: fmt.Sprintf("SRDF group %s%s is %s", f[3], remoteText(f[2]), f[1]), Href: "/replication", LinkText: "Replication"})
 				}
-				p.Facts = append(p.Facts, ObjFact{Label: "SRDF " + f[0], Value: fmt.Sprintf("%s, group %s to %s", f[1], f[3], arrayName(f[2])), Tone: tone})
+				p.Facts = append(p.Facts, ObjFact{Label: "SRDF " + f[0], Value: srdfFactText(f[1], f[3], f[2]), Tone: tone})
 			}
 		}
 		if v, ok := s.instant1(ctx, "max(last_over_time(sanset_powermax_srdf_lag_seconds"+lsel+"[1h]))"); ok {
@@ -406,7 +407,7 @@ func (s *Server) pmaxGroupsTable(ctx context.Context, t *topology.Snapshot, a st
 	ion := s.instantBy(ctx, "max by (id) (quantile_over_time(0.5, sanset_powermax_storage_group_host_ios"+asel+"[7d]))", "id")
 	wrt := s.instantBy(ctx, "max by (id) (avg_over_time(sanset_powermax_storage_group_write_response_time"+asel+"[15m]))", "id")
 	over := s.instantBy(ctx, "max by (id) (avg_over_time(sanset_powermax_storage_group_host_io_limit_percent_time_exceeded"+asel+"[15m]))", "id")
-	var wio, wion, wmb, wmbn map[string]float64 // writes and write MB/s against their normal (gd_pmax.go)
+	var wio, wion, wmb, wmbn, mbs, mbsn map[string]float64 // writes and write MB/s against their normal (gd_pmax.go)
 	parallel(
 		func() {
 			wio = s.instantBy(ctx, "max by (id) (avg_over_time(sanset_powermax_storage_group_host_writes"+asel+"[15m]))", "id")
@@ -420,7 +421,20 @@ func (s *Server) pmaxGroupsTable(ctx context.Context, t *topology.Snapshot, a st
 		func() {
 			wmbn = s.instantBy(ctx, "max by (id) (quantile_over_time(0.5, sanset_powermax_storage_group_mb_written"+asel+"[7d]))", "id")
 		},
+		func() {
+			mbs = s.instantBy(ctx, "max by (id) (avg_over_time(sanset_powermax_storage_group_host_mbs"+asel+"[15m]))", "id")
+		},
+		func() {
+			mbsn = s.instantBy(ctx, "max by (id) (quantile_over_time(0.5, sanset_powermax_storage_group_host_mbs"+asel+"[7d]))", "id")
+		},
 	)
+	// Unisphere releases that send no MBWritten: the group's MB/s times its share of writes (an estimate).
+	wmbEst := pmaxWriteMBEst(wmb, mbs, wio, io)
+	wmbnEst := pmaxWriteMBEst(wmbn, mbsn, wion, ion)
+	if len(wmbEst) > len(wmb) {
+		tb.Cols[objColIdx(tb.Cols, "wmb")].Title += "; where Unisphere sends no MBWritten, the group's MB/s times its share of writes (est.)"
+	}
+	wmb, wmbn = wmbEst, wmbnEst
 	th := lim()
 	seen := map[string]bool{}
 	add := func(sg string, n, size float64, alloc ObjCell, inv bool) {
@@ -672,6 +686,9 @@ func objPmaxDirector(ctx context.Context, s *Server, t *topology.Snapshot, q url
 		objWholeNotShare(&gt, "group totals over all their ports", "io")
 		gt.Note = "Groups masked through a port group that holds one of its ports. IOPS is each group's whole load over all its ports, not its share of this director."
 		pmaxDirShare(ctx, t, a, dir, &gt) // who fills this director: each group's IOPS spread over its ports (gd_pmax.go)
+		if v, ok := metricNow(p.Metrics, "t_ios"); ok {
+			dirShareCap(&gt, v) // never more than the director's own IOPS (gd_pmax.go)
+		}
 		p.Tables = append(p.Tables, gt)
 		if l, ok := s.servedLatLine(ctx, a, only, p.Metrics, "director"); ok {
 			p.Problems = append(p.Problems, l)
@@ -774,10 +791,13 @@ func objPmaxPort(ctx context.Context, s *Server, t *topology.Snapshot, q url.Val
 			objWholeNotShare(&gt, "group totals over all their ports", "io")
 			gt.Note = "IOPS is each group's whole load over all the ports it is masked through, not its share of this port."
 			p.Tables = append(p.Tables, gt)
-			if l, ok := s.servedLatLine(ctx, a, only, p.Metrics, "port"); ok {
+			tt, hasTT := s.portTopTalkers(ctx, t, a, only) // who drives the load, by peak (gd_pmax.go)
+			if l, ok := s.portQueueFullLine(ctx, t, a, only, tt); ok {
+				p.Problems = append(p.Problems, l) // the hosts' logs name this port's devices: never "the cause is not this port"
+			} else if l, ok := s.servedLatLine(ctx, a, only, p.Metrics, "port"); ok {
 				p.Problems = append(p.Problems, l)
 			}
-			if tt, ok := s.portTopTalkers(ctx, t, a, only); ok { // who drives the load, by peak (gd_pmax.go)
+			if hasTT {
 				p.Tables = append(p.Tables, tt)
 			}
 		}
@@ -822,4 +842,111 @@ func srpReconcile(cp *Pool, tb ObjTable, nSRP int) (ObjFact, bool) {
 		f.Value += fmt.Sprintf(": %s apart. Likely %s.", ratioPct(math.Abs(d)), why)
 	}
 	return f, true
+}
+
+// pmaxWriteMBEst is each group's MB written a second: MBWritten where it is
+// sent, else MB/s times writes over IOPS. Pure, for tests.
+func pmaxWriteMBEst(wmb, mbs, w, io map[string]float64) map[string]float64 {
+	out := make(map[string]float64, len(mbs))
+	for k, v := range wmb {
+		out[k] = v
+	}
+	for k, m := range mbs {
+		if _, ok := out[k]; ok {
+			continue
+		}
+		if i := io[k]; i > 0 {
+			if x, ok := w[k]; ok {
+				out[k] = m * math.Min(1, x/i)
+			}
+		}
+	}
+	return out
+}
+
+// srdfFactText: "Synchronized, group 40 to PowerMax 000197900511", leaving
+// out what Unisphere did not send (no ", group 40 to " with nothing after).
+func srdfFactText(state, group, remote string) string {
+	var parts []string
+	if state != "" {
+		parts = append(parts, state)
+	}
+	if group != "" {
+		parts = append(parts, "group "+group+remoteText(remote))
+	} else if remote != "" {
+		parts = append(parts, strings.TrimPrefix(remoteText(remote), " "))
+	}
+	if len(parts) == 0 {
+		return "set up (state not reported)"
+	}
+	return strings.Join(parts, ", ")
+}
+
+// remoteText: " to PowerMax 000197900511", or " (remote array not reported)".
+func remoteText(remote string) string {
+	if remote == "" {
+		return " (remote array not reported)"
+	}
+	return " to " + arrayName(remote)
+}
+
+// portQueueFullLine: the ESXi hosts logged QUEUE FULL (D:0x28) or BUSY in
+// the last hour for devices masked through this port. Its % busy is an
+// average and hides the bursts that fill its command queue, so the page
+// says the port answers QUEUE FULL, since when, and who drives it by peak
+// (the top row of "Who drives the load"). ok false when no host logged one.
+func (s *Server) portQueueFullLine(ctx context.Context, t *topology.Snapshot, a string, groups map[string]bool, talkers ObjTable) (ObjLine, bool) {
+	if s.Events == nil || len(groups) == 0 {
+		return ObjLine{}, false
+	}
+	set, err := s.eventSet(24 * time.Hour)
+	if err != nil {
+		return ObjLine{}, false
+	}
+	evs := set.Pick(events.Filter{Src: events.SrcESXi, Kinds: []string{events.KQueueFull}, Since: evalAt(ctx).Add(-time.Hour)})
+	if len(evs) == 0 {
+		return ObjLine{}, false
+	}
+	ph, args := sqlIn(keysOf(groups))
+	rows, err := t.Rows(ctx, `SELECT DISTINCT lower(v.naa) AS naa FROM pmax_vol_sgs g JOIN pmax_volumes v ON v.id = g.volume
+ WHERE v.array = ? AND g.sg IN (`+ph+`) AND v.naa IS NOT NULL AND v.naa != ''`, append([]any{a}, args...)...)
+	if err != nil || len(rows) == 0 {
+		return ObjLine{}, false
+	}
+	mine := map[string]bool{}
+	for _, r := range rows {
+		mine[rowStr(r, "naa")] = true
+	}
+	return queueFullLine(evs, mine, talkers)
+}
+
+// queueFullLine is portQueueFullLine's words. Pure, for tests.
+func queueFullLine(evs []events.Event, mine map[string]bool, talkers ObjTable) (ObjLine, bool) {
+	n := 0
+	hosts := map[string]bool{}
+	var first time.Time
+	for _, e := range evs {
+		if e.Kind != events.KQueueFull || !mine[strings.ToLower(e.NAA)] {
+			continue
+		}
+		n++
+		hosts[events.ShortHost(e.Host)] = true
+		if first.IsZero() || e.Time.Before(first) {
+			first = e.Time
+		}
+	}
+	if n == 0 {
+		return ObjLine{}, false
+	}
+	tone := "warn"
+	if n >= qfBad {
+		tone = "crit"
+	}
+	text := fmt.Sprintf("Hosts logged %d QUEUE FULL or BUSY answers (D:0x28, D:0x8) in the last hour for devices masked through this port, from %d %s, first at %s: "+
+		"this port's command queue fills in bursts that its %% busy, an average, does not show", n, len(hosts), plural2(len(hosts), "host", "hosts"), first.Local().Format("15:04"))
+	if len(talkers.Rows) > 0 && len(talkers.Rows[0].Cells) > 2 && talkers.Rows[0].Cells[2].Num != nil {
+		top := talkers.Rows[0].Cells
+		text += fmt.Sprintf(". Busiest by peak: VM %s (%s IOPS in its worst moment of the hour; Who drives the load below)", top[0].Text, humanNum(*top[2].Num))
+	}
+	return ObjLine{Tone: tone, Text: text + "."}, true
 }

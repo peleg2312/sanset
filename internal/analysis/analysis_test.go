@@ -195,14 +195,20 @@ func TestAttribute(t *testing.T) {
 				t.Fatalf("verdict %s, want %s (%+v)", a.Verdict, c.verdict, a)
 			}
 			if c.first != "" {
-				if len(a.Suspects) != 2 || a.Suspects[0].Name != c.first || !a.Suspects[0].First || a.Suspects[0].LeadSteps != 2 {
+				// The late riser (2 steps after the latency) is not a suspect at all.
+				if len(a.Suspects) != 1 || a.Suspects[0].Name != c.first || !a.Suspects[0].First || a.Suspects[0].LeadSteps != 2 {
 					t.Fatalf("suspects: %+v", a.Suspects)
-				}
-				if a.Suspects[1].First {
-					t.Errorf("late riser marked first: %+v", a.Suspects[1])
 				}
 			}
 		})
+	}
+	// Only a neighbour that rose 2 steps after the latency: not the cause.
+	if a := Attribute(lat, Load{IOPS: flat}, []Candidate{{Name: "late", Load: Load{IOPS: late}}}, AttribOpts{}); a.Verdict != "unclear" || len(a.Suspects) != 0 {
+		t.Errorf("late riser named: %s %+v", a.Verdict, a.Suspects)
+	}
+	// One step after still counts (5-minute samples can split one change).
+	if a := Attribute(lat, Load{IOPS: flat}, []Candidate{{Name: "next", Load: Load{IOPS: steps(n, at+1, 500, 1500)}}}, AttribOpts{}); a.Verdict != "contention" {
+		t.Errorf("one-step-late riser dropped: %s %+v", a.Verdict, a.Suspects)
 	}
 	if a := Attribute(lat, Load{IOPS: flat}, []Candidate{{Name: "quiet", Load: Load{IOPS: quiet}}}, AttribOpts{}); a.Verdict != "unclear" {
 		t.Errorf("nobody rose: %s", a.Verdict)

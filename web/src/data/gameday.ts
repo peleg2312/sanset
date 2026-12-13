@@ -1,7 +1,7 @@
 // Game days (docs/gamedays.md). Part of the API types by area (docs/dev-areas.md).
 export type GameStep = { where: string; say: string; cmd?: string };
 export type GameLab = { before?: GameStep[]; do?: GameStep[]; undo?: GameStep[]; safety?: string[]; wait: string };
-export type GameScenario = { id: string; title: string; story: string; level: "easy" | "medium" | "hard"; platforms: string[]; minutes: number; has_sim: boolean; lab?: GameLab };
+export type GameScenario = { id: string; title: string; story: string; level: "easy" | "medium" | "hard"; platforms: string[]; minutes: number; has_sim: boolean; lab?: GameLab; techs?: string[]; teaches?: string };
 export type GameChoice = { value: string; label: string; group?: string; platform?: string; layer?: string };
 export type GameRun = {
   id: string; scenario: string; mode: "sim" | "lab"; player: string; master?: string; vc: string; vm: string; naa?: string; fabric?: string;
@@ -14,7 +14,7 @@ export type GameRun = {
 };
 export type GameView = {
   run: GameRun; title: string; level: string; story: string; par: number; hints?: GameClue[]; hints_max: number; fix_options: GameChoice[]; root_ask?: string;
-  reveal?: { title: string; root?: string; cause: string; cause_text: string; where: string; fix: string; explain: string; herrings?: string[]; walkthrough?: GameClue[] };
+  reveal?: { title: string; root?: string; cause: string; cause_text: string; where: string; fix: string; explain: string; teaches?: string; techs?: string[]; herrings?: string[]; walkthrough?: GameClue[] };
   lab?: GameLab; is_master: boolean;
 };
 export type PracticeNote = { player: string; objects: string[]; start: string };

@@ -306,16 +306,16 @@ func fabLinkVerdict(d *Diagnosis, slow bool, find func(k, label string, states .
 				ratio += ", and some it cannot"
 			}
 			set(h.side, "fab-fec-degrading", fmt.Sprintf("Link %s (%s) is degrading: %s; CRC errors come next", h.it.Name, what, ratio),
-				fmt.Sprintf("On 32G and 64G links FEC corrects bit errors before they become CRC errors. %s. The link still carries the I/O, retries and aborts start when FEC can no longer correct.", h.c.Note),
-				"Clean or replace the optic and the patch cable on that link (both ends) in a change window, before it fails.",
-				"Read the optic's Rx power on the Optics page; check the link's CRC errors over the next hours.")
+				fmt.Sprintf("On 32G and 64G links FEC corrects bit errors before they become CRC errors. %s. The link still carries the I/O, retries and aborts start when FEC can no longer correct.", upFirst(h.c.Note)),
+				fmt.Sprintf("Clean or replace the optic and the patch cable on %s (toward %s, both ends) in a change window, before it fails.", linkWhere(h.it.Name, h.c.Note), what),
+				fmt.Sprintf("Read the optics' Rx power on the Optics page (%s); watch its FEC and CRC counters on the port's page over the next hours.", h.it.Name))
 		}
 	}
 	if h := pick("Link resets"); h != nil {
 		set(h.side, "fab-link-reset", fmt.Sprintf("%s (%s) re-initialised %s in the last hour", h.it.Name, linkTo(h.c.Note, h.it.Sub), linkTimes(deref(h.c.Now))),
 			fmt.Sprintf("The link resets itself (%s). Each reset loses the frames in flight, so I/Os abort and are retried after a timeout, while the port is back up before the 5-minute poll could see it down.", h.c.Note),
-			"Check the optic and cable at both ends of that link (Optics page: Rx power; CRC and FEC on the port).",
-			"Read the attached device's logs (FI or array port) for link-down events; replace the SFP if it continues.")
+			fmt.Sprintf("Check and replace the optic and cable at both ends of %s (toward %s): Optics page for Rx power, then watch the link resets on the port's page stay flat.", linkWhere(h.it.Name, h.c.Note), linkTo(h.c.Note, h.it.Sub)),
+			"Read the attached device's logs (FI or array port) for link-down events at the same times; if the resets continue with new optics, move the link to another port.")
 	}
 }
 
@@ -340,4 +340,14 @@ func linkTo(note, sub string) string {
 		}
 	}
 	return strings.TrimPrefix(sub, "to the ")
+}
+
+// linkWhere: the port, with the member the counter is on ("mds-a-01
+// port-channel104, member fc1/9") when the note names one.
+func linkWhere(item, note string) string {
+	if _, m, ok := strings.Cut(note, "(member "); ok {
+		m, _, _ = strings.Cut(m, ")")
+		return item + ", member " + m
+	}
+	return item
 }

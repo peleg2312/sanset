@@ -131,6 +131,21 @@ simulated only), The ceiling (pmax-io-limit, simulated only), After the failure
 (pf-rebuild, simulated only). A scenario's `Sim` rules set numbers in each query's own
 unit; the 4-week normals are never touched, so the problem shows as off normal.
 
+Round 4 (`internal/gameday/catalogue_round4.go`, appended last by `clues.go`'s init so earlier case numbers do not
+move; research/gameday-cases.md C1, C2, C4, C5, C6, C8): Out of touch (pf-sdc-disconnected: the host's SDC
+Disconnected, inventory kind `sdc-down`; rebalance herring), Moving house (pmax-xcopy: VAAI XCOPY 850 MB/s on the VM's
+group; FE queue herring 8 minutes later), Gone dark (na-ems-space: `wafl.vol.full` then `LUN.offline` EMS events,
+PDL and dead-path lines as herring), Carrying two (na-takeover: the partner `{{na_partner}}` taken over in
+`node_labels`/`node_new_status`, dead paths as herring), Two arrays, one write (pmax-rdf-director: SRDF/S write time
+9 ms and SRDF directors 91/86% busy; write pending herring), Halfway there (path-dead-events: after an FI firmware
+change the host's vHBA on it stays dead; the readiness question "can we reboot the other FI?"). All simulated only,
+NoRoot. Engine additions for them (add-only): game var `na_partner` (the LUN node's HA partner, from `node_labels`),
+inventory kind `sdc-down` {host, vc, system?}, overlay reads of `ems_events` (by message only) and of SRDF state and
+RDF write time (by array and group) see the added series, and `pf-sdc-disconnected` explains `host-wide`,
+`host-peer-outlier`, `host-davg` and `pf-rebalance` (diagnose_rank.go).
+A path-dead verdict whose dead paths are all on one HBA, with no zoning change, now says what to do: keep the other
+fabric up (no reboot, upgrade or rezone) and get that HBA logged in again (`refinePathDead`).
+
 Tests: `TestGameDaySimulated` plays every simulated scenario on a healthy VM of the demo
 estate and checks the practice view names the cause while the normal view stays healthy
 and POST is refused; `TestCatalogue` checks every command uses only values SANset reads
@@ -518,3 +533,32 @@ Engine additions for these: `Rule.Of` (Value is a multiple of a usual number rea
 none of them); game vars `pmax_dir_1`/`pmax_dir_2`; a PowerMax NVMe namespace is not a PowerMax game device (no
 device numbers); an added `sanset_powerflex_sds_*` series is listed in per-SDS reads (they select by system and pool).
 The case VM step clues read `/api/vms?group=<array>/<sg>&sort=-iops` (or `-mbps`).
+
+## What each case teaches (2026-12-13)
+
+Every case has `techs` (the technologies the player works through: ESXi, VM, UCS, MDS, NetApp, PowerMax, PowerFlex,
+OpenShift, VAST) and `teaches` (the skill, one line), in `internal/gameday/teaches.go` (round-4 cases in
+`catalogue_round4.go`). The case list sends techs in `gameday.TechOrder` (never cause first) and the card shows them;
+the lesson sits behind "What it teaches (a small hint)". The reveal shows both. A teaches line names the skill, never
+the mechanism ("Splitting a NetApp LUN's latency into where ONTAP spends the time", not "spotting a QoS cap").
+`TestTeaches` requires both on every case. Linux hosts are not a tech: SANset collects nothing from them.
+
+The answer's `fix` may be the choice's value or its exact words; anything else is refused (it used to score +0 silently).
+
+## Answer check rounds (2026-12-12/13)
+
+Agent teams played every case blind and then graded SANset's own (unblinded) answer on four questions: why (mechanism
+and the exact culprit object), how we know (numbers vs normal or limit, same on every page), what changed and when, and
+what to do (a fix naming the object, platform-correct, ESXi only via vCenter/PowerCLI). Rules the fixes settled:
+
+- The verdict names a culprit (`Verdict.Culprit`: kind, name, its VM, number vs normal, when it rose) for load causes,
+  and the first Next step acts on it. Non-load causes name their object (LIF, disk, SDS, zone, member, policy, limit).
+- A suspect must sit on the cause's scope (a throttle: its volume's LUNs; an aggregate cause: that aggregate's volumes)
+  and rise within 5 minutes of the victim's onset. One that rose later, or is usual at this hour, is never named.
+- "Who is hurting it" agrees with the verdict: under a non-load verdict it says the load fits or is not the cause.
+- Findings under their limit and side effects in Also are tagged ("under its limit: not the cause", "follows from the
+  cause above"). Evidence text gives the same limit as the step ("limit X, warning from Y").
+- What changed shows the cause's own row (QoS, misaligned writes, neighbour rise, SDS state, takeover, XCOPY, RDF
+  busy, CPU domain, port errors, snapshot, VM limits). A state with no history reads "already there when its history
+  starts", never an invented time.
+- Every new conclusion is hidden in a blind game like the verdict; the numbers stay.

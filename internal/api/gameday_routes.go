@@ -467,6 +467,9 @@ func (s *Server) gamedayAnswer(w http.ResponseWriter, r *http.Request) {
 			return errors.New("only the player answers")
 		}
 		sc, _ := gameday.Get(g.Scenario)
+		if a.Fix != "" && !slices.ContainsFunc(fixOptions(sc, g.ID), func(o fixChoice) bool { return o.Value == a.Fix || o.Label == a.Fix }) {
+			return errors.New("that fix is not one of the choices") // a silent +0 read as a wrong fix
+		}
 		now := time.Now()
 		a.At = now
 		g.Answer, g.Score = &a, scoreAnswer(sc, *g, a)
@@ -937,7 +940,10 @@ func blinded(d *Diagnosis) *Diagnosis {
 		v.Budget = nil     // its parts are named after the delay centers: the steps below keep the same numbers
 		v.State = "nodata" // the page then says SANset has not tied it to one cause (no team, no culprit)
 	}
+	v.Culprit, v.When = nil, "" // the culprit and the cause's time name the answer (diagnose_culprit.go)
+	v.Began = 0                 // SANset's own onset goes with its verdict; What changed rows keep their times
 	c.Verdict = v
+	c.Layers = blindLayers(c.Layers) // the measured split, without the verdict's place
 	c.Contention = nil
 	// The steps keep every number, but not which one SANset blames: a step
 	// it calls the cause reads as one to check, and its own summary goes.

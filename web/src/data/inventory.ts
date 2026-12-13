@@ -113,7 +113,8 @@ export type DownHBA = { WWPN: string; Fabric: string; Why: string; Switch?: stri
 /** A host's ESXi release ("8.0U3", build) and its LUNs and paths against the ESXi configuration maximum. */
 export type HostESXi = { Version: string; Release: string; Build: string; LUNs: number; Paths: number | null; MaxLUNs: number; MaxPaths: number; LimitNote?: string; State: "ok" | "near" | "over" };
 /** One virtual disk of a VM (GET /api/vsphere/vm-disks). */
-export type VDisk = { Unit: string; Datastore: string; SizeKB: number | null; Provision: string; RDM: string; RDMMode: string; Sharing: string; BusSharing: string; Mode: string };
+export type VDisk = { Unit: string; Datastore: string; SizeKB: number | null; Provision: string; RDM: string; RDMMode: string; Sharing: string; BusSharing: string; Mode: string;
+  /** vCenter's Limit - IOPs on the disk; absent: unlimited or not read. */ IOPSLimit?: number };
 export type VMDisksResp = { Read: boolean; Disks: VDisk[] };
 /** An array a host reaches (behind the LUNs it sees): PowerMax serial, NetApp cluster or PowerFlex system. */
 export type HostArray = { Name: string; Platform: "powermax" | "netapp" | "powerflex"; LUNs: number };

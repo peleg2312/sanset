@@ -284,6 +284,9 @@ func objPflexVolume(ctx context.Context, s *Server, t *topology.Snapshot, q url.
 				p.Problems = append(p.Problems, ObjLine{Tone: "crit", Text: fmt.Sprintf("Its pool %s is rebuilding at %.0f MB/s: the rebuild competes with this volume's I/O", pool, rb/(1<<20)),
 					Href: objHref("pflex-pool", "system", sys, "pool", pool), LinkText: "Open the pool"})
 			}
+			if l, ok := pfVolumeLoadLine(p.Metrics, pool); ok {
+				p.Problems = append(p.Problems, l)
+			}
 		}
 		p.Facts = append(p.Facts, ObjFact{Label: "Pool", Value: pool, Href: objHref("pflex-pool", "system", sys, "pool", pool)},
 			ObjFact{Label: "Size", Value: objBytes(rowFloat(r, "size"))}, ObjFact{Label: "Volume id", Value: rowStr(r, "vol_id")})
@@ -552,9 +555,24 @@ func objPflexSDS(ctx context.Context, s *Server, t *topology.Snapshot, q url.Val
  FROM pflex_sds x LEFT JOIN pflex_pds d ON d.source = x.source AND d.pd_id = x.pd_id WHERE x.system = ? AND x.name = ? LIMIT 1`, sys, name)
 	sel := "{system=" + promQ(sys) + ",sds=" + promQ(name) + "}"
 	p := &ObjPage{Kind: "pflex-sds", KindLabel: "PowerFlex storage server (SDS)", Name: name, Sub: "On PowerFlex " + sys}
+	rsel := sel // its rebalance traffic, read by pool (the collector labels it per pool)
+	if len(r) > 0 {
+		pn, _ := t.Rows(ctx, `SELECT p.name FROM pflex_sds_pools sp JOIN pflex_pools p ON p.source = sp.source AND p.pool_id = sp.pool_id WHERE sp.source = ? AND sp.sds_id = ?`,
+			rowStr(r[0], "source"), rowStr(r[0], "sds_id"))
+		var names []string
+		for _, x := range pn {
+			names = append(names, rowStr(x, "name"))
+		}
+		if len(names) > 0 {
+			rsel = "{system=" + promQ(sys) + ",pool=~" + metricRE(names) + ",sds=" + promQ(name) + "}"
+		}
+	}
 	p.Metrics = s.objMetrics(ctx, []metricSpec{
 		{Key: "w", Label: "Disk write latency (worst pool)", Unit: "ms", Group: "latency", Q: "max(sanset_powerflex_sds_disk_write_latency_ms" + sel + ")", Warn: 5, Bad: 20},
 		{Key: "r", Label: "Disk read latency (worst pool)", Unit: "ms", Group: "latency", Q: "max(sanset_powerflex_sds_disk_read_latency_ms" + sel + ")", Warn: 5, Bad: 20},
+		// Data moving to or from it (all its pools): a new or returning SDS takes most of a rebalance.
+		{Key: "reb", Label: "Rebalance traffic", Unit: "MB/s", Group: "mbps", Q: "sum(sanset_powerflex_sds_rebalance_bytes_per_second" + rsel + ")", Scale: 1.0 / (1 << 20),
+			Note: "data PowerFlex moves to or from this SDS to even out its pools"},
 	}, rng)
 	if len(r) == 0 && len(p.Metrics) == 0 {
 		return nil, errObjNotFound
@@ -663,4 +681,24 @@ func pfRawFact(raw float64, cp *Pool) ObjFact {
 		f.Value = objBytes(raw) + " (below the usable " + objBytes(cp.Total) + ": the gateway's raw figure is not usable)"
 	}
 	return f
+}
+
+// pfVolumeLoadLine: the volume's own IOPS, reads + writes as the diagnosis
+// counts them, at least hogRatio times its normal and 300 IOPS over it: its
+// page says its load grew and that the pool's other volumes wait behind it,
+// not only its latency. Pure, for tests.
+func pfVolumeLoadLine(ms []ObjMetric, pool string) (ObjLine, bool) {
+	r, w := metricOf(ms, "rio"), metricOf(ms, "wio")
+	var now, norm float64
+	for _, m := range []*ObjMetric{r, w} {
+		if m == nil || m.Now == nil || m.Normal == nil {
+			return ObjLine{}, false
+		}
+		now, norm = now+*m.Now, norm+*m.Normal
+	}
+	if norm <= 0 || now/norm < hogRatio || now-norm < 300 {
+		return ObjLine{}, false
+	}
+	return ObjLine{Tone: "warn", Text: fmt.Sprintf("Its own load grew: %s IOPS, reads + writes (%s reads, %s writes), %s its normal %s. Every volume of pool %s shares its disks and SDSs, so they wait behind it",
+		humanNum(now), humanNum(*r.Now), humanNum(*w.Now), ratioText(now/norm), humanNum(norm), pool)}, true
 }
