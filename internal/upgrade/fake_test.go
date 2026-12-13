@@ -277,6 +277,17 @@ func (c *fakeCluster) kubectl(node string, stdin []byte, args []string) ([]byte,
 		l.Metadata.ResourceVersion = strconv.Itoa(c.rv)
 		c.leases[l.Metadata.Name] = &l
 		return nil, nil
+	case strings.HasPrefix(j, "delete secret sh.helm.release.v1."):
+		// helm keeps each revision in a Secret named sh.helm.release.v1.<release>.v<N>
+		name := strings.TrimPrefix(args[2], "sh.helm.release.v1.sanset.v")
+		n, _ := strconv.Atoi(name)
+		for i, r := range c.revs {
+			if r.Revision == n {
+				c.revs = append(c.revs[:i], c.revs[i+1:]...)
+				break
+			}
+		}
+		return nil, nil
 	case strings.HasPrefix(j, "delete lease "):
 		delete(c.leases, args[2])
 		return nil, nil
@@ -343,7 +354,18 @@ func (c *fakeCluster) helm(ctx context.Context, args []string) ([]byte, error) {
 		return json.Marshal(c.revs)
 	case "get":
 		return []byte("images:\n  sanset: {tag: \"\"}\n"), nil
-	case "upgrade":
+	case "upgrade", "rollback":
+		c.mu.Lock()
+		for _, r := range c.revs {
+			if strings.HasPrefix(r.Status, "pending-") {
+				c.mu.Unlock()
+				return nil, fail("helm "+args[0], 1, "Error: another operation (install/upgrade/rollback) is in progress")
+			}
+		}
+		c.mu.Unlock()
+		if args[0] == "rollback" {
+			return c.helmRollback(args)
+		}
 		version := filepath.Base(filepath.Dir(args[2]))
 		c.upgradeBegan <- struct{}{}
 		c.mu.Lock()
@@ -364,7 +386,12 @@ func (c *fakeCluster) helm(ctx context.Context, args []string) ([]byte, error) {
 		}
 		c.deploy(strings.TrimPrefix(version, "v"))
 		return nil, nil
-	case "rollback":
+	}
+	return nil, fail("helm", 1, "fake: unknown helm "+args[0])
+}
+
+func (c *fakeCluster) helmRollback(args []string) ([]byte, error) {
+	{
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		rev, _ := strconv.Atoi(args[2])
@@ -392,7 +419,6 @@ func (c *fakeCluster) helm(ctx context.Context, args []string) ([]byte, error) {
 		}
 		return nil, fail("helm rollback", 1, "release: not found")
 	}
-	return nil, fail("helm", 1, "fake: unknown helm "+args[0])
 }
 
 func (c *fakeCluster) deploy(app string) {

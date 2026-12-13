@@ -500,3 +500,20 @@ func TestUpgradeOverFailedHelmRevision(t *testing.T) {
 		t.Fatalf("%s %+v %+v", stepStates(st), st.Step(StepPreflight), st.Step(StepBackup))
 	}
 }
+
+// The agent (or helm) killed in the middle of helm upgrade leaves a
+// pending-upgrade revision; Helm then refuses every later upgrade and
+// rollback "another operation is in progress". The agent clears it.
+func TestUpgradeOverPendingHelmRevision(t *testing.T) {
+	h := newHarness(t)
+	h.c.mu.Lock()
+	h.c.revs = append(h.c.revs, helmRevision{Revision: len(h.c.revs) + 1, Status: "pending-upgrade", AppVersion: "1.1.5"})
+	h.c.mu.Unlock()
+	if _, err := h.upload("node-1", h.bundle("v1.2.0", bundleOpts{}), UploadOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	st := h.wait("node-1")
+	if st.State != StateDone {
+		t.Fatalf("%s %+v", stepStates(st), st.Step(StepApply))
+	}
+}

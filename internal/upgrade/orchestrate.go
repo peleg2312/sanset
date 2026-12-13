@@ -920,6 +920,9 @@ func (r *run) k3s(ctx context.Context) (string, error) {
 
 func (r *run) apply(ctx context.Context) (string, error) {
 	h := r.helm()
+	if err := r.clearPending(ctx, h); err != nil {
+		return "", err
+	}
 	r.detail(StepApply, "helm upgrade: pods roll one at a time")
 	// The image tag is set, so a tag pinned in the site's values cannot hold
 	// the pods on the old version (--reset-then-reuse-values keeps it).
@@ -1048,6 +1051,9 @@ func (r *run) rollbackAuto(ctx context.Context) {
 		h := r.helm()
 		live := r.liveSettings(ctx)
 		restore := r.keepAppData(ctx)
+		if err := r.clearPending(ctx, h); err != nil {
+			return "", err
+		}
 		if err := h.rollback(ctx, r.savedRev, r.a.Cfg.HelmTimeout); err != nil {
 			return "", fmt.Errorf("helm rollback to revision %d: %w", r.savedRev, err)
 		}
@@ -1174,6 +1180,9 @@ func (r *run) helmRollbackTo(ctx context.Context) (string, error) {
 	}
 	live := r.liveSettings(ctx)
 	restore := r.keepAppData(ctx)
+	if err := r.clearPending(ctx, h); err != nil {
+		return "", err
+	}
 	if err := h.rollback(ctx, rev, r.a.Cfg.HelmTimeout); err != nil {
 		return "", fmt.Errorf("helm rollback to revision %d: %w", rev, err)
 	}
@@ -1303,3 +1312,26 @@ func fileSize(p string) int64 {
 }
 
 func gb(n int64) string { return fmt.Sprintf("%.1f GB", float64(n)/1e9) }
+
+// clearPending removes a Helm revision left "pending-upgrade" or
+// "pending-rollback" by a helm killed in the middle (agent restart, node
+// reboot). Helm refuses every later upgrade and rollback over it ("another
+// operation is in progress"). The agent holds the upgrade lock, so no helm of
+// ours is running; the revision before it stays as it was.
+func (r *run) clearPending(ctx context.Context, h *helm) error {
+	revs, err := h.history(ctx)
+	if err != nil {
+		return nil // the real helm call reports it
+	}
+	for _, v := range revs {
+		if v.Status != "pending-upgrade" && v.Status != "pending-rollback" {
+			continue
+		}
+		name := fmt.Sprintf("sh.helm.release.v1.%s.v%d", h.release, v.Revision)
+		if _, err := r.a.kube.kubectl(ctx, nil, "delete", "secret", name, "-n", h.ns, "--ignore-not-found"); err != nil {
+			return fmt.Errorf("helm revision %d was left %s by an interrupted helm; removing it: %w", v.Revision, v.Status, err)
+		}
+		r.a.Log.Warn("removed a Helm revision left pending", "revision", v.Revision, "status", v.Status)
+	}
+	return nil
+}
