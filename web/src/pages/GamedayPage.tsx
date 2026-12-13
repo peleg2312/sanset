@@ -174,6 +174,17 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
   const [err, setErr] = useState("");
   const [blocked, setBlocked] = useState<Busy | null>(null);
   const [waiting, setWaiting] = useState(false);
+  // Where SANset looks for the VM: any site and vCenter by default, or one the player names.
+  const [site, setSite] = useState("");
+  const [vc, setVc] = useState("");
+  const [own, setOwn] = useState(false); // "Choose the VM myself": off = SANset picks it
+  const [ownVm, setOwnVm] = useState("");
+  const vcs = home.vcenters ?? [];
+  const sites = [...new Set(vcs.map((v) => v.site).filter(Boolean))].sort();
+  const vcOpts = vcs.filter((v) => !site || v.site === site);
+  useEffect(() => {
+    if (vc && !vcOpts.some((v) => v.name === vc)) setVc(""); // a vCenter of another site
+  }, [site, vc, vcOpts]);
   const sc = scenario === "random" ? undefined : home.scenarios.find((s) => s.id === scenario);
   const fitsMode = (s: GameScenario) => (mode === "sim" ? s.has_sim : !!s.lab);
   useEffect(() => {
@@ -182,19 +193,19 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
   const varQs = Object.fromEntries(Object.entries(typed).map(([k, v]) => ["var." + k, v]));
   const plan = useQuery({
     // No vm: SANset picks the best matching VM for the case (and keeps it for this tab a while).
-    queryKey: ["gameday-plan", scenario, mode, typed],
-    queryFn: ({ signal }) => api<GamePlan>(`/api/gameday/plan${qs({ scenario, mode, ...varQs, ...(mode === "lab" ? { master: "1" } : {}) })}`, signal),
-    enabled: !!sc,
+    queryKey: ["gameday-plan", scenario, mode, typed, own ? ownVm : "", own ? "" : site, own ? "" : vc],
+    queryFn: ({ signal }) => api<GamePlan>(`/api/gameday/plan${qs({ scenario, mode, ...varQs, ...(own ? { vm: ownVm } : { site, vc }), ...(mode === "lab" ? { master: "1" } : {}) })}`, signal),
+    enabled: !!sc && (!own || !!ownVm),
     staleTime: 10 * 60_000,
     retry: 2, // a case few VMs fit can miss in one random draw: draw again
   });
   const p = plan.data;
-  const vm = sc ? p?.vm ?? "" : "";
+  const vm = sc ? (own ? ownVm : p?.vm ?? "") : "";
   const start = async () => {
     setBusy(true);
     setErr("");
     try {
-      const v = await startRun({ scenario, level: lv, mode, vm, naa: "", fabric: "", vars: typed, player: forOther ? player.trim() : "", blind });
+      const v = await startRun({ scenario, level: lv, mode, vm, site: own ? "" : site, vc: own ? "" : vc, naa: "", fabric: "", vars: typed, player: forOther ? player.trim() : "", blind });
       setBlocked(null);
       setWaiting(false);
       void qc.invalidateQueries({ queryKey: ["gameday"] });
@@ -270,8 +281,18 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
         {sc && (
           <section className="pn gd-pad">
             <h2><Num n={3} />The test VM</h2>
-            <p className="muted gd-sub">SANset picks the VM that fits this case best: its path has what the case needs and nothing on it is off already{mode === "lab" ? ", and it looks like test gear (named test, lab, dev… or in a lab vCenter)" : ""}.</p>
-            {plan.isPending ? <Loading what="the best matching VM" /> : plan.isError ? <ErrLine onRetry={() => void plan.refetch()}>{errorText(plan.error)}</ErrLine> : vm && <p className="gd-ready">Picked: <b>{vm.split("/").pop()}</b> <span className="muted">in {vm.split("/")[0]}</span></p>}
+            <p className="muted gd-sub">{own ? "Pick the VM yourself. SANset checks that its path has what the case needs." : <>SANset picks the VM that fits this case best: its disk sits on the case's platform{sc.platforms.length ? ` (${sc.platforms.map((x) => platText[x] ?? x).join(", ")})` : ""}, its path has what the case needs and nothing on it is off already{mode === "lab" ? ", and it looks like test gear (named test, lab, dev… or in a lab vCenter)" : ""}.</>}</p>
+            {!own && vcs.length > 0 && <WherePick sites={sites} site={site} setSite={setSite} vcs={vcOpts} vc={vc} setVc={setVc} />}
+            <label className="gd-check"><input type="checkbox" checked={own} onChange={(e) => setOwn(e.target.checked)} /> Choose the VM myself</label>
+            {own && <VmPicker value={ownVm} onChange={setOwnVm} />}
+            {own && !ownVm ? null : plan.isPending ? <Loading what={own ? "the case on this VM" : "the best matching VM"} /> : plan.isError ? <ErrLine onRetry={() => void plan.refetch()}>{errorText(plan.error)}</ErrLine> : vm && <p className={own && !p?.fits ? "gd-warn" : "gd-ready"}>{own ? (p?.fits ? "Fits: " : `Does not fit: ${p?.why ?? ""} `) : "Picked: "}<b>{vm.split("/").pop()}</b> <span className="muted">in {vm.split("/")[0]}</span></p>}
+          </section>
+        )}
+        {scenario === "random" && mode === "sim" && vcs.length > 0 && (
+          <section className="pn gd-pad">
+            <h2><Num n={3} />Where to look</h2>
+            <p className="muted gd-sub">SANset picks the case and the VM. Narrow it to one site or vCenter if you like.</p>
+            <WherePick sites={sites} site={site} setSite={setSite} vcs={vcOpts} vc={vc} setVc={setVc} />
           </section>
         )}
         {mode === "lab" && vm && sc && p && <PlanView p={p} mode={mode} typed={typed} setTyped={setTyped} />}
@@ -281,6 +302,7 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
           <h2>Your game</h2>
           <dl>
             <div><dt>Mode</dt><dd>{mode === "sim" ? "Simulated" : "Real lab"}</dd></div>
+            {!own && (site || vc) && <div><dt>Where</dt><dd>{vc || site}</dd></div>}
             <div><dt>VM</dt><dd>{vm ? vm.split("/").pop() : <span className="muted">{scenario === "random" ? "SANset picks it" : sc && plan.isPending ? "picking…" : "SANset picks it"}</span>}</dd></div>
             <div><dt>Case</dt><dd>{sc ? sc.title : scenario === "random" ? `Surprise${lv ? ` · ${levelText[lv]}` : ""}` : <span className="muted">pick one</span>}</dd></div>
           </dl>
@@ -310,6 +332,16 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
           {mode === "lab" && <p className="muted gd-small">Start before the Do steps: SANset times its detection from here.{waitsForInventory(sc?.lab?.wait) && " This case shows only after SANset's next inventory read: start the clock after that sync, not when you make the change."}</p>}
         </div>
       </aside>
+    </div>
+  );
+}
+
+// Optional site and vCenter for SANset's VM pick. "Any" leaves the whole estate open.
+function WherePick({ sites, site, setSite, vcs, vc, setVc }: { sites: string[]; site: string; setSite: (v: string) => void; vcs: { name: string; site: string }[]; vc: string; setVc: (v: string) => void }) {
+  return (
+    <div className="gd-row gd-where">
+      {sites.length > 0 && <Select label="Site" prefix="Site" size="sm" value={site} onChange={setSite} options={[{ value: "", label: "Any" }, ...sites.map((x) => ({ value: x, label: x }))]} />}
+      <Select label="vCenter" prefix="vCenter" size="sm" value={vc} onChange={setVc} search options={[{ value: "", label: "Any" }, ...vcs.map((x) => ({ value: x.name, label: x.name, hint: x.site || undefined }))]} />
     </div>
   );
 }

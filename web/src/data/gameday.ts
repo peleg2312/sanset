@@ -18,7 +18,7 @@ export type GameView = {
   lab?: GameLab; is_master: boolean;
 };
 export type PracticeNote = { player: string; objects: string[]; start: string };
-export type GameHome = { scenarios: GameScenario[]; layers: GameChoice[]; causes: GameChoice[]; runs: GameView[]; practice: PracticeNote[]; user: string };
+export type GameHome = { scenarios: GameScenario[]; layers: GameChoice[]; causes: GameChoice[]; runs: GameView[]; practice: PracticeNote[]; user: string; vcenters?: { name: string; site: string }[] };
 export type GameVar = { key: string; label: string; value: string; from: "sanset" | "you"; hint?: string };
 export type GamePlan = {
   vm?: string;

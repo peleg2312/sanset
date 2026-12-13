@@ -545,8 +545,20 @@ const (
 )
 
 func (s *Server) buildPlan(ctx context.Context, t *topology.Snapshot, sc gameday.Scenario, d *topology.VMDetail, naa, fabric string, typed map[string]string, mode string) *gamePlan {
+	offPlatform := ""
+	if naa == "" {
+		naa = platformDevice(sc, d) // a NetApp case on the VM's NetApp disk, its datastore first
+		if naa == "" && platformNamed(sc) != "" {
+			offPlatform = platformNamed(sc)
+		}
+	}
 	v, devs, have := s.gameVars(ctx, t, d, naa, fabric)
 	p := &gamePlan{Scenario: publicScenario(sc), Devices: devs, NAA: v["naa"], Fabric: v["fabric"], Fits: true}
+	if offPlatform != "" {
+		// A VM the player chose by hand with no disk on the case's platform.
+		p.Fits, p.Why = false, "this VM has no disk on "+offPlatform+": pick a VM whose disk sits there"
+		return p
+	}
 	p.simVars = map[string]string{}
 	for k, x := range v {
 		if strings.HasPrefix(k, "pc_member_") || k == "target_fe" || k == "target_array" {
@@ -1413,4 +1425,54 @@ func esxHasLUN(p *ESXPaths, d *topology.VMDetail, naa string) bool {
 		return false
 	}
 	return slices.ContainsFunc(p.LUNs, func(l ESXLUN) bool { return l.NAA == naa })
+}
+
+// platformDevice: the VM's disk on the case's storage platform (NetApp LUN,
+// PowerMax device, PowerFlex volume), the datastore before an RDM, so a
+// NetApp case plays on the VM's NetApp datastore and never on a PowerMax
+// disk next to it. "" when the case names no array platform (the default
+// device order of gameVars then).
+func platformDevice(sc gameday.Scenario, d *topology.VMDetail) string {
+	var on func(p topology.PathRow) bool
+	for _, pl := range sc.Platforms {
+		switch pl {
+		case "netapp":
+			on = func(p topology.PathRow) bool { return p.NetApp != nil && !nvmeNS(p.NAA) }
+		case "pmax":
+			on = func(p topology.PathRow) bool { return len(p.StorageGroups) > 0 && !nvmeNS(p.NAA) }
+		case "pflex":
+			on = func(p topology.PathRow) bool { return p.PFVolume != "" }
+		}
+	}
+	if on == nil {
+		return ""
+	}
+	best := ""
+	for _, p := range d.Paths {
+		if p.NAA == "" || !on(p) {
+			continue
+		}
+		if p.NAA == d.DatastoreNAA {
+			return p.NAA
+		}
+		if best == "" {
+			best = p.NAA
+		}
+	}
+	return best
+}
+
+// platformNamed: the array platform a case plays on, in words ("" for none).
+func platformNamed(sc gameday.Scenario) string {
+	for _, pl := range sc.Platforms {
+		switch pl {
+		case "netapp":
+			return "NetApp"
+		case "pmax":
+			return "PowerMax"
+		case "pflex":
+			return "PowerFlex"
+		}
+	}
+	return ""
 }

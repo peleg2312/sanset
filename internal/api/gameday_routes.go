@@ -134,7 +134,14 @@ func (s *Server) gamedayHome(w http.ResponseWriter, r *http.Request) {
 			notes = append(notes, practiceNote{Player: g.Player, Objects: g.Objects, Start: g.Start})
 		}
 	}
-	writeJSON(w, map[string]any{"scenarios": sc, "layers": gameday.Layers, "causes": causesByLayer(), "runs": mine, "practice": notes, "user": user})
+	// vCenters with their site: the page lets the player narrow where
+	// SANset picks the test VM (optional).
+	var vcs []topology.VCenterSite
+	if ref, err := s.Snaps.Acquire(); err == nil {
+		vcs, _ = ref.Snap.VCenterSites(r.Context())
+		ref.Release()
+	}
+	writeJSON(w, map[string]any{"scenarios": sc, "layers": gameday.Layers, "causes": causesByLayer(), "runs": mine, "practice": notes, "user": user, "vcenters": vcs})
 }
 
 // causeOut is a cause with the layer it belongs to (the page groups the
@@ -211,7 +218,7 @@ func (s *Server) gamedayPlan(w http.ResponseWriter, r *http.Request) {
 		mode := cmp.Or(q.Get("mode"), "lab")
 		var p *gamePlan
 		if q.Get("vm") == "" { // SANset picks the best matching VM (gameday_pick.go)
-			d, pp, err := s.pickGameVM(r.Context(), t, sc, mode, s.gamePicker(r), typedVars(r), pickBudget)
+			d, pp, err := s.pickGameVM(r.Context(), t, sc, mode, s.gamePicker(r), typedVars(r), pickBudget, pickWhere{Site: q.Get("site"), VC: q.Get("vc")})
 			if err != nil {
 				return nil, httpErr{http.StatusNotFound, err}
 			}
@@ -276,6 +283,9 @@ type startReq struct {
 	Vars     map[string]string `json:"vars"`
 	Player   string            `json:"player"` // a game master sets up for someone else
 	Blind    bool              `json:"blind"`  // detective game: SANset's verdict hidden in the practice view
+	// Site, VC: with no vm, SANset picks the VM at this site / in this vCenter (both optional).
+	Site string `json:"site,omitempty"`
+	VC   string `json:"vc,omitempty"`
 }
 
 func (s *Server) gamedayStart(w http.ResponseWriter, r *http.Request) {
@@ -306,11 +316,11 @@ func (s *Server) gamedayStart(w http.ResponseWriter, r *http.Request) {
 	var d *topology.VMDetail
 	if req.VM == "" { // SANset picks the VM (and, for "Surprise me", the case)
 		if req.Scenario == "random" || req.Scenario == "" {
-			sc, d, _, err = s.pickRandomGame(r.Context(), t, req.Level, req.Mode, s.gamePicker(r), req.Vars)
+			sc, d, _, err = s.pickRandomGame(r.Context(), t, req.Level, req.Mode, s.gamePicker(r), req.Vars, pickWhere{Site: req.Site, VC: req.VC})
 		} else if sc, ok = gameday.Get(req.Scenario); !ok {
 			err = errors.New("unknown scenario")
 		} else {
-			d, _, err = s.pickGameVM(r.Context(), t, sc, req.Mode, s.gamePicker(r), req.Vars, pickBudget)
+			d, _, err = s.pickGameVM(r.Context(), t, sc, req.Mode, s.gamePicker(r), req.Vars, pickBudget, pickWhere{Site: req.Site, VC: req.VC})
 		}
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err)
