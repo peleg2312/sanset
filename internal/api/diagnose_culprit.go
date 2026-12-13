@@ -766,7 +766,7 @@ func (s *Server) contentionLine(d *Diagnosis, drivers []Culprit) {
 			return
 		}
 		if load && v.Culprit == nil {
-			v.Also = append(v.Also, head+"no neighbour sharing its node, pool or front end rose with it, and its own load is flat. "+
+			v.Also = append(v.Also, head+"no neighbour sharing its node, pool or front end rose with it, and its own host I/O is flat. "+
 				strings.TrimSuffix(strings.SplitN(r.Detail, ". ", 2)[0], ".")+".")
 		}
 	}
