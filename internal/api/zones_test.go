@@ -60,6 +60,7 @@ func zonesServer(t *testing.T) *Server {
 	if err := snaps.LoadFile(p); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	return &Server{Snaps: snaps}
 }
 

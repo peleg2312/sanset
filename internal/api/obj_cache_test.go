@@ -31,6 +31,7 @@ func TestObjCacheSameAnswer(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	vm := httptest.NewServer(&demo.Metrics{E: e})
 	t.Cleanup(vm.Close)
 	s := &Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}

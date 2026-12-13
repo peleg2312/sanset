@@ -23,6 +23,7 @@ func TestStatsNormals(t *testing.T) {
 	if err := snaps.LoadFile(fixtureDB(t)); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
 
 	var vs map[string]*VMStat
@@ -70,6 +71,7 @@ func TestVMStatsShared(t *testing.T) {
 	if err := snaps.LoadFile(fixtureDB(t)); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
 	ask := func(q string) map[string]*VMStat {
 		t.Helper()
@@ -128,6 +130,7 @@ func TestGroupStatsShared(t *testing.T) {
 	if err := snaps.LoadFile(fixtureDB(t)); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
 	ask := func(q string) map[string]*VMStat {
 		t.Helper()

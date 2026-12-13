@@ -26,6 +26,7 @@ func TestReadyzWaitsForFirstWarm(t *testing.T) {
 	if err := s.Snaps.LoadFile(fixtureDB(t)); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(s.Snaps.Close)
 	h := s.Handler()
 	if c := code(h, "/readyz"); c != http.StatusServiceUnavailable {
 		t.Errorf("before the first warm pass: %d", c)
@@ -43,6 +44,7 @@ func TestReadyzWaitsForFirstWarm(t *testing.T) {
 	if err := s2.Snaps.LoadFile(fixtureDB(t)); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(s2.Snaps.Close)
 	s2.Snaps.cur.Load().at = time.Now().Add(-readyWarmMax - time.Second)
 	if c := code(s2.Handler(), "/readyz"); c != http.StatusOK {
 		t.Errorf("past readyWarmMax: %d", c)

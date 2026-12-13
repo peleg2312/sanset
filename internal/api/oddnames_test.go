@@ -28,6 +28,7 @@ func TestOddNamesOpen(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	h := (&Server{Snaps: snaps}).Handler()
 	for _, n := range names {
 		var d struct{ Name, Host string }

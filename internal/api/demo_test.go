@@ -36,6 +36,7 @@ func TestDemoEstate(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	srv := &Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}, CollectorURL: col.URL}
 	h := srv.Handler()
 
@@ -624,6 +625,7 @@ func TestDemoDiagnosis(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}, Events: demo.Events(e)}).Handler()
 	if len(e.Scenarios) < 40 {
 		t.Fatalf("scenarios: %+v", e.Scenarios)
@@ -707,6 +709,7 @@ func TestDemoMultipathAndEMS(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
 	planted := e.MPPlanted()
 	if len(planted) != 6 {
@@ -768,6 +771,7 @@ func TestDemoCapacityBreakdown(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}, Owners: demo.OwnerRules}).Handler()
 	t0 := time.Now()
 	var sum capSummary
@@ -837,6 +841,7 @@ func TestNoSwitches(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
 	checked := 0
 	for _, sc := range e.Scenarios {

@@ -33,6 +33,7 @@ func TestDiagnosisMetricsDown(t *testing.T) {
 			if err := snaps.LoadFile(fixtureDB(t)); err != nil {
 				t.Fatal(err)
 			}
+			t.Cleanup(snaps.Close)
 			srv := &Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}, Sources: SourceList([]config.Source{{Name: "aria-1", Type: config.TypeAria}})}
 			var d Diagnosis
 			if code := get(t, srv.Handler(), "/api/vms/vc-a/db01/diagnosis", &d); code != 200 {

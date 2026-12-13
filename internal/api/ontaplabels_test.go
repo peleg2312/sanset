@@ -262,6 +262,7 @@ func TestLoadIdleSiteLabels(t *testing.T) {
 	if err := snaps.LoadFile(p); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	size := func(name, v string) map[string]string {
 		return map[string]string{"cluster": "na1", "vserver": "svm1", "volume": "vol1", "path": "/vol/vol1/" + name, "value": v}
 	}

@@ -77,6 +77,7 @@ func walkServer(t *testing.T) http.Handler {
 	if err := s.Snaps.LoadFile(fixtureDB(t)); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(s.Snaps.Close)
 	vm := httptest.NewServer(fakeVM{})
 	t.Cleanup(vm.Close)
 	s.Metrics = &VMClient{URL: vm.URL}

@@ -57,6 +57,7 @@ func TestEndpoints(t *testing.T) {
 	if err := snaps.LoadFile(fixtureDB(t)); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 
 	var vms struct {
 		Rows  []topology.VMRow

@@ -35,6 +35,7 @@ func TestSlowVMsOutsideTopology(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}, Sources: SourceList([]config.Source{src})}).Handler()
 	var sl slowResp
 	if code := get(t, h, "/api/estate/slow", &sl); code != 200 {

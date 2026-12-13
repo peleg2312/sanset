@@ -85,6 +85,7 @@ func TestPathLatency(t *testing.T) {
 	if err := s.Snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(s.Snaps.Close)
 	h := s.Handler()
 
 	var out PathLatencyResult
@@ -177,6 +178,7 @@ func TestDemoPathLatency(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
 	var out PathLatencyResult
 	if code := get(t, h, "/api/paths/latency?limit=500", &out); code != 200 {

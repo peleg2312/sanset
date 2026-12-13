@@ -27,6 +27,7 @@ func TestLoadIdleClusterPerfStopped(t *testing.T) {
 	if err := snaps.LoadFile(p); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	lun := func(c, v string) map[string]string {
 		return map[string]string{"cluster": c, "svm": "svm1", "volume": "vol1", "lun": "lun1", "value": v}
 	}

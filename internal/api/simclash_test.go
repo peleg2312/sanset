@@ -66,6 +66,7 @@ func TestSimVMNameClash(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
 
 	pairs := map[string][2]string{} // name -> slow key, healthy key

@@ -26,6 +26,7 @@ func TestQoSSpeedDirect(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	s := &Server{Snaps: snaps, Metrics: &VMClient{URL: "http://metrics.demo", Direct: &demo.Metrics{E: e}}}
 	h := s.Handler()
 	for _, p := range []string{
@@ -44,6 +45,7 @@ func TestQoSSpeedDirect(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	t0 := time.Now()
 	get(t, h, "/api/qos/plan/points?tiers=4&headroom=1.5&days=30&tzo=-120", nil)
 	if d := time.Since(t0); d > time.Second {

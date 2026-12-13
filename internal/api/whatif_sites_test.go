@@ -28,6 +28,7 @@ func TestWhatIfPlaceSites(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	s := &Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}
 	ref, _ := snaps.Acquire()
 	defer ref.Release()

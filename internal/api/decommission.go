@@ -18,12 +18,12 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/topology"
+	"github.com/peleg2312/sanset/internal/weakmap"
 )
 
 var decomCfg atomic.Pointer[config.Decommission]
@@ -139,11 +139,10 @@ type decomIn struct {
 	now         time.Time
 }
 
-var decomCaches sync.Map // *Server -> *cache[*DecomResp]
+var decomCaches weakmap.Map[Server, *cache[*DecomResp]] // not kept past its server
 
 func (s *Server) decomCache() *cache[*DecomResp] {
-	v, _ := decomCaches.LoadOrStore(s, &cache[*DecomResp]{})
-	return v.(*cache[*DecomResp])
+	return decomCaches.LoadOrStore(s, &cache[*DecomResp]{})
 }
 
 // arrayDecommission answers GET /api/arrays/{name}/decommission[?platform=].

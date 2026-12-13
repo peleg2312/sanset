@@ -62,6 +62,7 @@ func newFullDemo(t *testing.T) *fullDemo {
 	if err := d.snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(d.snaps.Close)
 	return d
 }
 

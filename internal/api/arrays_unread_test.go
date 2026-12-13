@@ -32,6 +32,7 @@ func TestArraysUnread(t *testing.T) {
 	if err := snaps.LoadFile(p); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	vm := httptest.NewServer(fakeVM{})
 	defer vm.Close()
 	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()

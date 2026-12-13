@@ -181,6 +181,7 @@ func TestOneNormalDemo(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
 	var list struct{ Arrays []ArrayRow }
 	if code := get(t, h, "/api/arrays?platform=powermax", &list); code != 200 {

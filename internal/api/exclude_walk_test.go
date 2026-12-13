@@ -64,6 +64,7 @@ func TestExcludedClusterNowhere(t *testing.T) {
 		if err := snaps.LoadFile(db); err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(snaps.Close)
 		srv := &Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}
 		h := srv.Handler()
 		out := map[string]string{}
@@ -160,6 +161,7 @@ func TestRemovedSourceNowhere(t *testing.T) {
 		if err := snaps.LoadFile(db); err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(snaps.Close)
 		// No metrics store: the series of a removed source stay there for hours
 		// (bounded by each page's look-back); the topology must not keep it at all.
 		h := (&Server{Snaps: snaps}).Handler()

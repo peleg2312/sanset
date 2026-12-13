@@ -34,6 +34,7 @@ func TestSlowListPerSite(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}, Sources: SourceList([]config.Source{src})}).Handler()
 	var all slowResp
 	if code := get(t, h, "/api/estate/slow", &all); code != 200 || all.SlowTotal == 0 {

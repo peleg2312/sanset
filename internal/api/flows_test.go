@@ -68,6 +68,7 @@ func TestFlows(t *testing.T) {
 	if err := s.Snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(s.Snaps.Close)
 	h := s.Handler()
 
 	var out flowsResp

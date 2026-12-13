@@ -89,6 +89,7 @@ func TestDemoFailurePairs(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	dm := &demo.Metrics{E: e, NoBaselines: true}
 	vm := httptest.NewServer(dm)
 	defer vm.Close()

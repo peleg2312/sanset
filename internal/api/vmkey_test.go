@@ -124,6 +124,7 @@ func TestVMNameClash(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
 	name := a.Name
 	ka, kb := a.VC+"/"+name, b.VC+"/"+name
@@ -228,6 +229,7 @@ func TestVMListMinLatKeepsSort(t *testing.T) {
 	if err := snaps.LoadFile(fixtureDB(t)); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	type row struct{ VC, Name, Cluster, Host string }
 	var all struct {
 		Rows  []row

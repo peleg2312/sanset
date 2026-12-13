@@ -160,6 +160,7 @@ func TestDemoDefChangesESXi(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	SetDefChange(config.DefChange{})
 	defReset()
 	srv := &Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}

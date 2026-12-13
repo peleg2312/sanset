@@ -116,6 +116,7 @@ func TestLoadIdle(t *testing.T) {
 	if err := snaps.LoadFile(p); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	sg := func(id, v string) map[string]string { return map[string]string{"array": arr, "id": id, "value": v} }
 	lun := func(l, v string) map[string]string {
 		return map[string]string{"cluster": "na1", "svm": "svm1", "volume": "vol_" + l, "lun": l, "value": v}

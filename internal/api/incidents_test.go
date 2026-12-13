@@ -35,6 +35,7 @@ func TestIncidentsDemo(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	store := &MemStore{}
 	ic := &IncidentConf{Engine: &incidents.Engine{Store: store, Self: "api-0", ReadEvery: time.Nanosecond}, Tokens: []string{"s3cret"},
 		Seed: e.IncidentHistory(time.Now())}

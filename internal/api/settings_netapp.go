@@ -22,6 +22,7 @@ import (
 	"github.com/peleg2312/sanset/internal/config"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/topology"
+	"github.com/peleg2312/sanset/internal/weakmap"
 )
 
 // NetAppSVM is one SVM Harvest reports.
@@ -129,7 +130,7 @@ func (s *Server) netappFound(w http.ResponseWriter, r *http.Request) {
 	} else {
 		// The reads take 0.3-0.7 s at full scale; the tree (with the exclude
 		// list, which a save changes) is built per request from a copy kept 1 minute.
-		f, _ := naFoundCache.getTTL(fmt.Sprintf("%p", s), time.Minute, func() (*naFound, error) {
+		f, _ := naFoundCaches.LoadOrStore(s, &cache[*naFound]{}).getTTL("found", time.Minute, func() (*naFound, error) {
 			return s.loadNAFound(context.WithoutCancel(r.Context())), nil
 		})
 		out.Error, out.Addresses = f.err, f.addrs
@@ -351,11 +352,9 @@ type naFound struct {
 	err               string
 }
 
-var naFoundCache = func() *cache[*naFound] {
-	c := &cache[*naFound]{}
-	c.setMax(4)
-	return c
-}()
+// naFoundCaches: one per server, not kept past it (a key made of the
+// server's address could be found again by a later server at that address).
+var naFoundCaches weakmap.Map[Server, *cache[*naFound]]
 
 func (s *Server) loadNAFound(parent context.Context) *naFound {
 	f := &naFound{}

@@ -23,6 +23,7 @@ func TestNetAppLUNWithoutSerialAPI(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	h := (&Server{Snaps: snaps}).Handler()
 	var l listResp[topology.LUNRow]
 	if code := get(t, h, "/api/luns?sort=naa&offset=0&limit=10", &l); code != 200 || l.Total != 1 || l.Rows[0].System != "ntap-01" {

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/fingerprint"
+	"github.com/peleg2312/sanset/internal/weakmap"
 )
 
 // Workload fingerprints for the demo (docs/fingerprints.md): the fake
@@ -35,12 +36,11 @@ type fpDemo struct {
 	planted map[fingerprint.Key]string
 }
 
-var fpDemos sync.Map // *Metrics -> *fpDemo
+var fpDemos weakmap.Map[Metrics, *fpDemo] // not kept past its Metrics
 
 // FingerprintEngine is the demo's engine, run for the current hour.
 func (m *Metrics) FingerprintEngine() *fingerprint.Engine {
-	v, _ := fpDemos.LoadOrStore(m, &fpDemo{})
-	d := v.(*fpDemo)
+	d := fpDemos.LoadOrStore(m, &fpDemo{})
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	now := time.Unix(int64(m.now()), 0)
@@ -55,8 +55,8 @@ func (m *Metrics) FingerprintEngine() *fingerprint.Engine {
 // FingerprintPlanted lists the planted objects and their case.
 func (m *Metrics) FingerprintPlanted() map[fingerprint.Key]string {
 	m.FingerprintEngine()
-	v, _ := fpDemos.Load(m)
-	return v.(*fpDemo).planted
+	d, _ := fpDemos.Load(m)
+	return d.planted
 }
 
 type fpObj struct {

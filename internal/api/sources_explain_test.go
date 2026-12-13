@@ -18,6 +18,9 @@ import (
 // the part it missed (a switch's zones not read), clears the reason once a
 // good cycle came after it, counts data problems, and lists paused sources.
 func TestSourcesExplainProblems(t *testing.T) {
+	// ApplyConfig below sets the process-wide limits from a bare config (all
+	// zero): put the defaults back, or every later test sees every path off.
+	t.Cleanup(func() { SetThresholds(config.DefaultThresholds) })
 	now := time.Now().Unix()
 	vm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.FormValue("query")

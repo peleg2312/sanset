@@ -28,6 +28,7 @@ func TestHopsCancelledRequestNotCached(t *testing.T) {
 	if err := snaps.LoadFile(fixtureDB(t)); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -58,6 +59,7 @@ func TestImpactIgnoresCallerCancel(t *testing.T) {
 	if err := snaps.LoadFile(fixtureDB(t)); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	h := (&Server{Snaps: snaps}).Handler()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -161,6 +163,7 @@ func TestHopsCacheKeyedBySnapshot(t *testing.T) {
 	if err := snaps.LoadFile(fixture); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
 	for _, tc := range []struct {
 		name    string
@@ -240,6 +243,7 @@ func TestImpactCacheBounded(t *testing.T) {
 	if err := snaps.LoadFile(fixtureDB(t)); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	srv := &Server{Snaps: snaps}
 	h := srv.Handler()
 	t1, _ := snaps.Get()
@@ -271,6 +275,7 @@ func TestSharedLoadsIgnoreCallerCancel(t *testing.T) {
 	if err := snaps.LoadFile(fixtureDB(t)); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	srv := &Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}
 	h := srv.Handler()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -360,6 +365,7 @@ func TestVMSortRefreshKeepsEveryVM(t *testing.T) {
 	if err := snaps.LoadFile(fixtureDB(t)); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	srv := &Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}
 	h := srv.Handler()
 	total := func() int {

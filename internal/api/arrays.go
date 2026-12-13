@@ -22,6 +22,7 @@ import (
 
 	"github.com/peleg2312/sanset/internal/advisory"
 	"github.com/peleg2312/sanset/internal/topology"
+	"github.com/peleg2312/sanset/internal/weakmap"
 )
 
 // ArrayRow is one array on the list (and the head of its page).
@@ -178,11 +179,10 @@ type arraySet struct {
 	at     time.Time
 }
 
-var arrayCaches sync.Map // *Server -> *cache[*arraySet]
+var arrayCaches weakmap.Map[Server, *cache[*arraySet]] // not kept past its server
 
 func (s *Server) arrayCache() *cache[*arraySet] {
-	v, _ := arrayCaches.LoadOrStore(s, &cache[*arraySet]{})
-	return v.(*cache[*arraySet])
+	return arrayCaches.LoadOrStore(s, &cache[*arraySet]{})
 }
 
 // arrayInv is the topology's array list, kept per snapshot.

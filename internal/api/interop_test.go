@@ -146,6 +146,7 @@ func TestDemoInterop(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	s := &Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}, Interop: demoInteropConf()}
 	h := s.Handler()
 	var v interopResp

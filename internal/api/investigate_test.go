@@ -193,6 +193,7 @@ func TestInvestigationsDemo(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	store := &MemStore{}
 	srv := &Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL},
 		Incidents:      &IncidentConf{Engine: &incidents.Engine{Store: &MemStore{}, Self: "api-0"}},

@@ -33,6 +33,7 @@ func TestFIPageMDSPortChannelMembers(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	vm := httptest.NewServer(fakeVM{
 		"sanset_mds_port_utilization_ratio": {{"instance": "mds-a1", "port": "port-channel101", "value": "0.4"}},
 		"sanset_mds_port_txwait_total":      {{"instance": "mds-a1", "port": "fc1/1", "value": "0"}, {"instance": "mds-a1", "port": "fc1/2", "value": "36000"}},

@@ -18,6 +18,7 @@ func TestPlanFullScale(t *testing.T) {
 	if err := s.Snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(s.Snaps.Close)
 	s.Handler()
 	ctx := context.Background()
 	tt, _ := s.Snaps.Get()

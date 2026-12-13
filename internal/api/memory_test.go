@@ -182,6 +182,7 @@ func TestMemoryDemo(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	srv := &Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL},
 		Incidents: &IncidentConf{Engine: &incidents.Engine{Store: &MemStore{}, Self: "demo", ReadEvery: time.Nanosecond}, Seed: e.IncidentHistory(time.Now())},
 		Memory:    &MemoryConf{Engine: &memory.Engine{Store: &MemStore{}, ReadEvery: time.Nanosecond}, Seed: demo.MemoryHistory}}

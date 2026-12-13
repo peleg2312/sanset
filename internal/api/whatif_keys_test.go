@@ -59,6 +59,7 @@ func TestWhatIfNamesRepeat(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	s := &Server{Snaps: snaps}
 	ref, err := snaps.Acquire()
 	if err != nil {

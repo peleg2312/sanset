@@ -118,6 +118,7 @@ func overlayWith(t *testing.T, tr config.Triage) *MemStore {
 }
 
 func TestTeamStoreMove(t *testing.T) {
+	t.Cleanup(func() { SetThresholds(config.DefaultThresholds) }) // ApplyConfig of a bare config below
 	now := time.Now().UTC().Truncate(time.Second)
 	at := now.Add(-time.Hour).Format(time.RFC3339)
 	old := config.Triage{

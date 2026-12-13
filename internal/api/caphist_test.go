@@ -123,6 +123,7 @@ func TestDemoCapHistory(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
 	var all capHistResp
 	if code := get(t, h, "/api/capacity/history?range=90d", &all); code != 200 || len(all.Pools) == 0 {

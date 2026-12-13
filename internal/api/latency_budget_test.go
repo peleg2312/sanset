@@ -234,6 +234,7 @@ func TestDemoLatencyBudget(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}, Events: demo.Events(e)}).Handler()
 	byVM := map[string]string{}
 	for _, sc := range e.Scenarios {

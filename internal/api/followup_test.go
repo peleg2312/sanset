@@ -186,6 +186,7 @@ func followDemo(t *testing.T) (*Server, http.Handler) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	dm := &demo.Metrics{E: e}
 	s := &Server{Snaps: snaps, Metrics: &VMClient{URL: "http://metrics.test", Direct: dm}}
 	s.Plans = &PlanBook{Store: &MemStore{}, Seed: func() []SavedPlan {

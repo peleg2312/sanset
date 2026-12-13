@@ -29,6 +29,7 @@ func TestDemoReclaim(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	vm := httptest.NewServer(dm)
 	defer vm.Close()
 	srv := &Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}
@@ -106,6 +107,7 @@ func TestReclaimUnreadVCenter(t *testing.T) {
 	if err := snaps.LoadFile(db); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(snaps.Close)
 	vm := httptest.NewServer(&demo.Metrics{E: e})
 	defer vm.Close()
 	h := (&Server{Snaps: snaps, Metrics: &VMClient{URL: vm.URL}}).Handler()
