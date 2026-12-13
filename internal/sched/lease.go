@@ -162,8 +162,11 @@ func (e *Elector) Run(ctx context.Context, lead func(ctx context.Context)) {
 		stop()
 		// Shutting down while leading (pod deleted, rolling upgrade): hand
 		// the lease back so the standby takes it at its next check instead
-		// of after a whole lease.
-		e.release()
+		// of after a whole lease. Not while a stuck job may still poll: the
+		// lease then runs out by itself (one poller per source).
+		if stuck == nil {
+			e.release()
+		}
 	}()
 	tick := time.NewTicker(e.RenewEvery)
 	defer tick.Stop()
@@ -219,7 +222,9 @@ func (e *Elector) Run(ctx context.Context, lead func(ctx context.Context)) {
 		case <-ctx.Done():
 			if cur != nil {
 				stop() // every job has ended: only now may another replica start
-				e.release()
+				if stuck == nil {
+					e.release()
+				}
 			}
 			return
 		case <-wait:

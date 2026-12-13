@@ -346,3 +346,32 @@ func TestStuckTermDoesNotWedgeElector(t *testing.T) {
 		t.Fatal("still reports leading after the term was given up")
 	}
 }
+
+// A stuck term at shutdown: the lease is not handed back, so no standby
+// starts polling while the stuck job may still run.
+func TestStuckTermKeepsLeaseOnShutdown(t *testing.T) {
+	api := &fakeLeaseAPI{}
+	srv := httptest.NewServer(api)
+	defer srv.Close()
+	e := &Elector{APIServer: srv.URL, Namespace: "ns", Name: "l", Identity: "a", Client: srv.Client(),
+		LeaseDuration: 3 * time.Second, RenewEvery: 50 * time.Millisecond, StopGrace: 100 * time.Millisecond}
+	block := make(chan struct{})
+	defer close(block)
+	var started atomic.Int64
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		e.Run(ctx, func(ctx context.Context) { started.Add(1); <-block })
+	}()
+	for i := 0; started.Load() == 0 && i < 100; i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	if api.l == nil || api.l.Spec.HolderIdentity != "a" {
+		t.Fatalf("lease handed back while a stuck job may still poll: %+v", api.l)
+	}
+}
