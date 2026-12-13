@@ -1,7 +1,10 @@
 package api
 
 import (
+	"context"
+	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/peleg2312/sanset/internal/gameday"
 )
@@ -10,9 +13,23 @@ import (
 // fits, the same VM again for the same tab, and a start with no vm (a case
 // or "Surprise me") runs on a VM it picked.
 func TestGameDayAutoPick(t *testing.T) {
-	_, h, _ := gameDemo(t)
+	_, h, srv := gameDemo(t)
+	old := pickBudget
+	pickBudget = 60 * time.Second // -race runs the plans many times slower; the answer limit is not under test here
+	t.Cleanup(func() { pickBudget = old })
 	for _, id := range []string{"quiet-throttle", "the-ceiling", "rebuild", "queue-jam"} {
 		sc, _ := gameday.Get(id)
+		// The pick itself, with no 10 s answer limit (slow under -race); the
+		// plan below then reads the VM kept for this player and tab.
+		ref, err := srv.Snaps.Acquire()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = srv.pickGameVM(context.Background(), ref.Snap, sc, "sim", srv.gamePicker(httptest.NewRequest("GET", "/api/gameday/plan", nil)), nil, pickBudget)
+		ref.Release()
+		if err != nil {
+			t.Fatalf("%s: pick: %v", id, err)
+		}
 		var p gamePlan
 		if c := get(t, h, "/api/gameday/plan?mode=sim&scenario="+gameday.CaseID(sc.ID), &p); c != 200 || !p.Fits || p.VM == "" {
 			t.Fatalf("%s: plan with no vm: %d fits=%v vm=%q why=%q", id, c, p.Fits, p.VM, p.Why)
