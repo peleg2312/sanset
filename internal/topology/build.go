@@ -782,6 +782,12 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 			}
 			sees := make(map[int64]bool, len(h.LUNs))
 			for i, n := range h.LUNs {
+				if sees[lunID[n]] {
+					// The same device twice (a direct vCenter read gives eui.X
+					// where kuparashit gives X, canonPFDevices made both eui.X):
+					// the first record stands.
+					continue
+				}
 				var mp any
 				if p := h.PathOf(i); p.Known() {
 					pid, ok := mpID[p]
@@ -845,8 +851,15 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 				vmID, vcID, name, nullID(hid, okH), nullID(did, okD), webURL(v.URL), cluster, v.Hostname, v.Datastore, sig(v.NAAs))
 			w.searchAt("vm", ref(e.VC, name), name, v.Hostname+" "+v.Datastore+" "+strings.Join(v.NAAs, " "), e.VC)
 			st.VMs++
+			rdmSeen := make(map[int64]bool, len(v.NAAs))
 			for _, n := range v.NAAs {
-				w.exec("INSERT INTO vm_rdms(vm_id,lun_id) VALUES(?,?)", vmID, lunID[n])
+				// One row per device: two spellings of one device (eui.X from a
+				// direct vCenter read, X from kuparashit) end as one id, and a
+				// second INSERT failed the whole build (UNIQUE, SQLite 1555).
+				if id, ok := lunID[n]; ok && !rdmSeen[id] {
+					rdmSeen[id] = true
+					w.exec("INSERT INTO vm_rdms(vm_id,lun_id) VALUES(?,?)", vmID, id)
+				}
 			}
 			// Every datastore the export names (home first): each device gets paths.
 			var dsNAAs []string
@@ -2267,6 +2280,23 @@ func canonPFDevices(exports []*kuparashit.Export, pf []*powerflex.Inventory) []*
 		}
 		return out, true
 	}
+	// fixSet is fix for lists with no index alignment (RDMs, extents): a
+	// device named both ways (kuparashit's X and a direct vCenter's eui.X,
+	// joined by MergeDirect) is kept once.
+	fixSet := func(l []string) ([]string, bool) {
+		out, ok := fix(l)
+		if !ok {
+			return l, false
+		}
+		seen := make(map[string]bool, len(out))
+		return slices.DeleteFunc(out, func(n string) bool {
+			if seen[n] {
+				return true
+			}
+			seen[n] = true
+			return false
+		}), true
+	}
 	out := make([]*kuparashit.Export, len(exports))
 	for i, e := range exports {
 		out[i] = e
@@ -2285,7 +2315,7 @@ func canonPFDevices(exports []*kuparashit.Export, pf []*powerflex.Inventory) []*
 		}
 		vmCloned := false
 		for name, v := range e.VMs {
-			if l, ok := fix(v.NAAs); ok {
+			if l, ok := fixSet(v.NAAs); ok {
 				if !vmCloned {
 					c.VMs, vmCloned = maps.Clone(e.VMs), true
 				}
@@ -2297,7 +2327,7 @@ func canonPFDevices(exports []*kuparashit.Export, pf []*powerflex.Inventory) []*
 		dsCloned := false
 		for name, d := range e.DS {
 			n, ok1 := to[d.NAA]
-			x, ok2 := fix(d.Extents)
+			x, ok2 := fixSet(d.Extents)
 			if !ok1 && !ok2 {
 				continue
 			}

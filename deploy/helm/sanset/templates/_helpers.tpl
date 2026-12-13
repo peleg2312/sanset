@@ -343,6 +343,11 @@ storageClassName: {{ . }}
 - name: SANSET_LOG_LEVEL
   value: {{ . | quote }}
 {{- end }}
+{{- if not .ctx.Values.victoriametrics.external.enabled }}
+# vmauth serves /replica/0 .. /replica/<n-1>: the replica check asks only those.
+- name: SANSET_VM_REPLICAS
+  value: {{ .ctx.Values.victoriametrics.replicas | quote }}
+{{- end }}
 {{- end -}}
 
 {{/* even spread over nodes, soft: (dict "labels" <matchLabels>) */}}

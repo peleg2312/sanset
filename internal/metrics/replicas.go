@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -68,6 +69,17 @@ func (p *ReplicaPicker) Found() string {
 
 const maxReplicas = 8
 
+// replicaCount is how many /replica/<i> routes to ask: SANSET_VM_REPLICAS
+// (the chart sets it to victoriametrics.replicas), else up to maxReplicas
+// until vmauth says a route is missing. Asking one past the end made vmauth
+// log "missing route for /replica/2" every check.
+func replicaCount() int {
+	if n, err := strconv.Atoi(os.Getenv("SANSET_VM_REPLICAS")); err == nil && n > 0 {
+		return min(n, maxReplicas)
+	}
+	return maxReplicas
+}
+
 // replicaAge reads the newest heartbeat on one replica. ok=false: the replica
 // route is not served or the replica does not answer (err says which).
 func replicaAge(ctx context.Context, q *VMClient, i int, now time.Time) (newest time.Time, err error) {
@@ -121,7 +133,7 @@ func replicaAge(ctx context.Context, q *VMClient, i int, now time.Time) (newest 
 func (p *ReplicaPicker) Check(ctx context.Context, q *VMClient, now time.Time) {
 	var ages []time.Time
 	var errs []error
-	for i := 0; i < maxReplicas; i++ {
+	for i, n := 0, replicaCount(); i < n; i++ {
 		t, err := replicaAge(ctx, q, i, now)
 		notServed := err != nil && strings.HasPrefix(err.Error(), "HTTP 4") // vmauth: no such route
 		if notServed && i == 0 {
