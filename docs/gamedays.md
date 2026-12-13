@@ -533,3 +533,32 @@ Engine additions for these: `Rule.Of` (Value is a multiple of a usual number rea
 none of them); game vars `pmax_dir_1`/`pmax_dir_2`; a PowerMax NVMe namespace is not a PowerMax game device (no
 device numbers); an added `sanset_powerflex_sds_*` series is listed in per-SDS reads (they select by system and pool).
 The case VM step clues read `/api/vms?group=<array>/<sg>&sort=-iops` (or `-mbps`).
+
+## What each case teaches (2026-12-13)
+
+Every case has `techs` (the technologies the player works through: ESXi, VM, UCS, MDS, NetApp, PowerMax, PowerFlex,
+OpenShift, VAST) and `teaches` (the skill, one line), in `internal/gameday/teaches.go` (round-4 cases in
+`catalogue_round4.go`). The case list sends techs in `gameday.TechOrder` (never cause first) and the card shows them;
+the lesson sits behind "What it teaches (a small hint)". The reveal shows both. A teaches line names the skill, never
+the mechanism ("Splitting a NetApp LUN's latency into where ONTAP spends the time", not "spotting a QoS cap").
+`TestTeaches` requires both on every case. Linux hosts are not a tech: SANset collects nothing from them.
+
+The answer's `fix` may be the choice's value or its exact words; anything else is refused (it used to score +0 silently).
+
+## Answer check rounds (2026-12-12/13)
+
+Agent teams played every case blind and then graded SANset's own (unblinded) answer on four questions: why (mechanism
+and the exact culprit object), how we know (numbers vs normal or limit, same on every page), what changed and when, and
+what to do (a fix naming the object, platform-correct, ESXi only via vCenter/PowerCLI). Rules the fixes settled:
+
+- The verdict names a culprit (`Verdict.Culprit`: kind, name, its VM, number vs normal, when it rose) for load causes,
+  and the first Next step acts on it. Non-load causes name their object (LIF, disk, SDS, zone, member, policy, limit).
+- A suspect must sit on the cause's scope (a throttle: its volume's LUNs; an aggregate cause: that aggregate's volumes)
+  and rise within 5 minutes of the victim's onset. One that rose later, or is usual at this hour, is never named.
+- "Who is hurting it" agrees with the verdict: under a non-load verdict it says the load fits or is not the cause.
+- Findings under their limit and side effects in Also are tagged ("under its limit: not the cause", "follows from the
+  cause above"). Evidence text gives the same limit as the step ("limit X, warning from Y").
+- What changed shows the cause's own row (QoS, misaligned writes, neighbour rise, SDS state, takeover, XCOPY, RDF
+  busy, CPU domain, port errors, snapshot, VM limits). A state with no history reads "already there when its history
+  starts", never an invented time.
+- Every new conclusion is hidden in a blind game like the verdict; the numbers stay.
