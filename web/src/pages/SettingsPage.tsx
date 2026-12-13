@@ -32,7 +32,7 @@ import { lastSuccessText, SOURCE_TYPES, sourcesQ, statusByName } from "../source
 type SourceSetting = {
   name: string; type: string; url: string; username: string; password_file: string; password_env: string; auth_source: string;
   ca_file: string; insecure: boolean; disabled: boolean; interval: string; max_sessions: number; max_calls_per_second: number;
-  fabric: string; zones: boolean | null; arrays: string[]; device_metrics?: boolean; ucs_mode: string;
+  fabric: string; vsan_fabrics?: string; zones: boolean | null; arrays: string[]; device_metrics?: boolean; ucs_mode: string;
   token_file?: string; token_env?: string; token_header?: string; esx_path?: string; vms_path?: string; ds_path?: string;
   was?: string; // the name when loaded: a rename keeps what only config.yaml sets
   site?: string; // its data center (Sites tab)
@@ -503,7 +503,12 @@ function SourceForm({ x, ro, bad, creds, secretsDir, onChange, onRemove }: { x: 
       </>)}
       {x.type === "aria" && <Field label="Auth source" hint="AD source name; empty = local">{txt("auth_source")}</Field>}
       {x.type === "mds" && (
-        <Field label="Fabric" group><div className="seg sm">{["A", "B"].map((f) => <button key={f} type="button" disabled={ro} aria-pressed={x.fabric === f} onClick={() => onChange({ fabric: f })}>{f}</button>)}</div>
+        <Field label="Fabric" hint="Auto: found per VSAN, also for a switch that carries fabric A and B as two VSANs" group><div className="seg sm">{[["A", "A"], ["B", "B"], ["", "Auto"]].map(([f, l]) => <button key={l} type="button" disabled={ro} aria-pressed={(x.fabric ?? "") === f} onClick={() => onChange({ fabric: f })}>{l}</button>)}</div>
+        </Field>
+      )}
+      {x.type === "mds" && (x.fabric === "" || !!x.vsan_fabrics) && (
+        <Field label="VSAN fabrics" hint="optional, like 10=A 20=B; empty = found from the UCS FI side, the other switches and the VSAN names">
+          <input className="inp sm" value={x.vsan_fabrics ?? ""} disabled={ro} placeholder="10=A 20=B" aria-label="VSAN fabrics" onChange={(e) => onChange({ vsan_fabrics: e.target.value })} />
         </Field>
       )}
       {x.type === "mds" && (

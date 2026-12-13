@@ -126,7 +126,7 @@ func (s *zoneSmart) write(w *writer) {
 
 // buildZoneSmart stores smart zoning per VSAN and the fcalias database, and
 // runs the smart-zoning and fcalias checks into zonesmart_rows.
-func buildZoneSmart(w *writer, fabric []*mds.Inventory, configs []*mds.ConfigHistory) {
+func buildZoneSmart(w *writer, fabric []*mds.Inventory, fm *fabricMap, configs []*mds.ConfigHistory) {
 	zoneSmartTables(w)
 	if w.err != nil {
 		return
@@ -144,15 +144,18 @@ func buildZoneSmart(w *writer, fabric []*mds.Inventory, configs []*mds.ConfigHis
 	// else the newest running-config copy (VSANs it does not enable are off).
 	smart := map[vk]bool{}
 	smartSrc := map[vk]string{}
+	// k is the switch's fabric (fm.switchLabel: "A+B" on a switch that
+	// carries both); each VSAN is stored under its own fabric (vk).
 	newest := map[fk]time.Time{}
+	vkOf := func(sw string, v int) vk { return vk{fk{site[sw], fm.of(sw, v)}, v} }
 	for _, inv := range fabric {
-		k := fk{site[inv.Switch], inv.Fabric}
+		k := fk{site[inv.Switch], fm.switchLabel(inv.Switch)}
 		if t, ok := newest[k]; inv.SmartZoning == nil || ok && inv.Collected.Before(t) {
 			continue
 		}
 		newest[k] = inv.Collected
 		for v, on := range inv.SmartZoning {
-			smart[vk{k, v}], smartSrc[vk{k, v}] = on, "show zone status on "+inv.Switch
+			smart[vkOf(inv.Switch, v)], smartSrc[vkOf(inv.Switch, v)] = on, "show zone status on "+inv.Switch
 		}
 	}
 	zoneVSANs := map[fk][]int{}
@@ -162,6 +165,7 @@ func buildZoneSmart(w *writer, fabric []*mds.Inventory, configs []*mds.ConfigHis
 	}
 	cfgAt := map[fk]string{}
 	type dbEntry struct {
+		sw    string
 		src   string
 		pwwns map[string][]string
 		alias map[string][]string
@@ -172,7 +176,10 @@ func buildZoneSmart(w *writer, fabric []*mds.Inventory, configs []*mds.ConfigHis
 			continue
 		}
 		c := h.Copies[len(h.Copies)-1]
-		k := fk{site[h.Switch], h.Fabric}
+		k := fk{site[h.Switch], fm.switchLabel(h.Switch)}
+		if _, polled := fm.byName[h.Switch]; !polled {
+			k.fabric = h.Fabric // a config copy of a switch no longer polled
+		}
 		day := c.Day()
 		if day < cfgAt[k] {
 			continue
@@ -181,20 +188,24 @@ func buildZoneSmart(w *writer, fabric []*mds.Inventory, configs []*mds.ConfigHis
 		src := "running-config of " + h.Switch + " " + day
 		if _, ok := newest[k]; !ok {
 			on := mds.SmartZoningFromConfig(c.Text)
-			for _, v := range zoneVSANs[k] {
-				smart[vk{k, v}], smartSrc[vk{k, v}] = on[v], src
+			for _, lf := range fm.letters(h.Switch) {
+				for _, v := range zoneVSANs[fk{k.site, lf}] {
+					if fm.of(h.Switch, v) == lf {
+						smart[vkOf(h.Switch, v)], smartSrc[vkOf(h.Switch, v)] = on[v], src
+					}
+				}
 			}
 			for v, e := range on {
-				smart[vk{k, v}], smartSrc[vk{k, v}] = e, src
+				smart[vkOf(h.Switch, v)], smartSrc[vkOf(h.Switch, v)] = e, src
 			}
 		}
 		pw, al := mds.FCAliasesFromConfig(c.Text)
-		db[k] = dbEntry{src, pw, al}
+		db[k] = dbEntry{h.Switch, src, pw, al}
 	}
 	// "show fcalias" read this hour wins over a day-old config copy.
 	for _, inv := range fabric {
 		if inv.FCAliasDB != nil {
-			db[fk{site[inv.Switch], inv.Fabric}] = dbEntry{"show fcalias on " + inv.Switch, inv.FCAliasDB, nil}
+			db[fk{site[inv.Switch], fm.switchLabel(inv.Switch)}] = dbEntry{inv.Switch, "show fcalias on " + inv.Switch, inv.FCAliasDB, nil}
 		}
 	}
 	for k, on := range smart {
@@ -205,20 +216,36 @@ func buildZoneSmart(w *writer, fabric []*mds.Inventory, configs []*mds.ConfigHis
 		devAlias[r[0]+"/"+r[1]+"/"+r[2]] = r[3]
 	}
 	for k, e := range db {
-		w.exec("INSERT INTO fcalias_db_read(site,fabric,src) VALUES(?,?,?)", k.site, k.fabric, e.src)
+		// Each fcalias belongs to a VSAN, so to that VSAN's fabric.
+		fabOf := func(v int) string { return fm.of(e.sw, v) }
+		if _, polled := fm.byName[e.sw]; !polled {
+			fabOf = func(int) string { return k.fabric }
+		}
+		read := map[string]bool{}
+		if _, polled := fm.byName[e.sw]; polled {
+			for _, lf := range fm.letters(e.sw) {
+				read[lf] = true
+			}
+		} else {
+			read[k.fabric] = true
+		}
+		for lf := range read {
+			w.exec("INSERT OR IGNORE INTO fcalias_db_read(site,fabric,src) VALUES(?,?,?)", k.site, lf, e.src)
+		}
 		for key, ws := range e.pwwns {
 			vs, name, _ := strings.Cut(key, "/")
 			v, _ := strconv.Atoi(vs)
+			f := fabOf(v)
 			for _, a := range e.alias[key] {
-				if x := devAlias[k.site+"/"+k.fabric+"/"+a]; x != "" {
+				if x := devAlias[k.site+"/"+f+"/"+a]; x != "" {
 					ws = append(ws, x)
 				}
 			}
 			if len(ws) == 0 && len(e.alias[key]) == 0 {
-				w.exec("INSERT INTO fcaliases(site,fabric,vsan,name,wwpn) VALUES(?,?,?,?,?)", k.site, k.fabric, v, name, "")
+				w.exec("INSERT INTO fcaliases(site,fabric,vsan,name,wwpn) VALUES(?,?,?,?,?)", k.site, f, v, name, "")
 			}
 			for _, x := range ws {
-				w.exec("INSERT INTO fcaliases(site,fabric,vsan,name,wwpn) VALUES(?,?,?,?,?)", k.site, k.fabric, v, name, x)
+				w.exec("INSERT INTO fcaliases(site,fabric,vsan,name,wwpn) VALUES(?,?,?,?,?)", k.site, f, v, name, x)
 			}
 		}
 	}

@@ -43,6 +43,22 @@ FROM hbas b JOIN wwpn_hop w ON w.wwpn = b.wwpn JOIN hosts h ON h.id = b.host_id 
 WHERE NOT EXISTS (SELECT 1 FROM hba_login_unknown u JOIN hbas x ON x.wwpn = u.wwpn WHERE x.host_id = h.id)
   AND b.wwpn NOT IN (SELECT wwpn FROM hba_targets_down)
 GROUP BY h.id HAVING count(DISTINCT w.fabric) = 1`},
+	{ID: "host_fabrics_one_switch", Area: "hosts", Severity: "warn", needs: "two",
+		Title: "Host's two fabrics run through one switch",
+		Why: "The host's HBAs are on fabric A and fabric B, but both fabrics are VSANs of the same MDS switch: " +
+			"rebooting, upgrading or losing that one switch cuts the host off its storage, although it looks redundant.",
+		Fix: "Cable the second HBA (or the FI's SAN uplink) to a switch of the other fabric, or accept the risk and plan that switch's windows with the host's VMs moved off.",
+		sql: `SELECT c.name || '/' || h.name, 'fabrics ' || group_concat(DISTINCT w.fabric) || ' both on switch ' || min(w.switch),
+  'host:' || c.name || '/' || h.name || ' switch:' || min(w.switch)
+FROM hbas b JOIN wwpn_hop w ON w.wwpn = b.wwpn JOIN hosts h ON h.id = b.host_id JOIN vcenters c ON c.id = h.vc_id
+WHERE w.fabric != '' AND b.wwpn NOT IN (SELECT wwpn FROM hba_targets_down)
+GROUP BY h.id HAVING count(DISTINCT w.fabric) >= 2 AND count(DISTINCT w.switch) = 1`},
+	{ID: "switch_two_fabrics", Area: "zoning", Severity: "info", needs: "fabric",
+		Title: "Switch carries both fabrics as VSANs",
+		Why: "One MDS switch has fabric A in one VSAN and fabric B in another. SANset keeps the fabrics apart per VSAN, " +
+			"but the switch itself is shared: a reboot, upgrade or power loss takes both fabrics on it.",
+		Fix: "Nothing to change if this is by design. Check each VSAN's fabric is right; set mds.vsan_fabrics on the switch if one was guessed wrong.",
+		sql: `SELECT i.object, i.detail, 'switch:' || i.object FROM issues i WHERE i.kind = 'switch_two_fabrics'`},
 	{ID: "host_single_hba", Area: "hosts", Severity: "crit",
 		Title: "Host has fewer than two HBAs",
 		Why:   "With one HBA there is a single path: any fault on it, its cable or its switch port takes the storage away.",
@@ -270,7 +286,7 @@ func runChecks(w *writer, at string) {
 		}
 	}
 	q("SELECT count(*) FROM switches", &nSw)
-	q("SELECT count(DISTINCT fabric) FROM switches", &nFab)
+	q("SELECT count(DISTINCT fabric) FROM switch_fabrics", &nFab)
 	q("SELECT count(*) FROM switches WHERE zones_read = 1", &nZones)
 	q("SELECT count(*) FROM ucs_vhbas", &nUCS)
 	q("SELECT count(*) FROM pmax_ports", &nPorts)

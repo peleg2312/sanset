@@ -125,6 +125,14 @@ CREATE INDEX vm_paths_host ON vm_paths(host_id);
 CREATE TABLE switches (name TEXT PRIMARY KEY, fabric TEXT NOT NULL, collected TEXT NOT NULL, zones_read INTEGER NOT NULL,
   analytics_ports TEXT NOT NULL DEFAULT '', analytics_note TEXT NOT NULL DEFAULT '', site TEXT NOT NULL DEFAULT '',
   flogi_state TEXT NOT NULL DEFAULT '', flogi_why TEXT NOT NULL DEFAULT ''); -- flogi_*: how the FLOGI read went (mds.Flogi*); '' = old inventory; added without a schema bump, readers check the column
+-- Fabric per VSAN (vsanfabric.go, docs/vsan-fabrics.md): switch_fabrics has one row per
+-- fabric of each switch (two for a switch that carries fabric A and B as two VSANs;
+-- switches.fabric then says "A+B"), vsan_fabrics how each VSAN's fabric was decided,
+-- port_fabrics the fabric of each port of such a two-fabric switch. Added without a
+-- schema bump: readers check the tables exist (switchFabricsSQL, portFabricSQL).
+CREATE TABLE switch_fabrics (switch TEXT NOT NULL, site TEXT NOT NULL, fabric TEXT NOT NULL, PRIMARY KEY (switch, fabric)) WITHOUT ROWID;
+CREATE TABLE vsan_fabrics (switch TEXT NOT NULL, vsan INTEGER NOT NULL, fabric TEXT NOT NULL, how TEXT NOT NULL, PRIMARY KEY (switch, vsan)) WITHOUT ROWID;
+CREATE TABLE port_fabrics (switch TEXT NOT NULL, port TEXT NOT NULL, fabric TEXT NOT NULL, PRIMARY KEY (switch, port)) WITHOUT ROWID;
 CREATE TABLE switch_ports (
   switch TEXT NOT NULL, port TEXT NOT NULL, vsan INTEGER, state TEXT, mode TEXT, speed TEXT, port_wwn TEXT,
   logins INTEGER NOT NULL, PRIMARY KEY (switch, port)) WITHOUT ROWID;
@@ -430,6 +438,9 @@ type Inputs struct {
 	// inventory leaves the logins of its HBAs unknown: they are not
 	// reported "not logged in to any polled switch".
 	MDSExpected []string
+	// VSANFabrics: mds.vsan_fabrics per switch (switch -> VSAN -> A|B) for a
+	// switch that carries both fabrics, one per VSAN (vsanfabric.go).
+	VSANFabrics map[string]map[int]string
 	// PowerMaxExpected and PowerFlexExpected are the configured Unisphere
 	// and PowerFlex sources. One with no readable inventory (never read,
 	// deleted or corrupt) is recorded as unread (issue inventory_unread, meta
@@ -905,7 +916,9 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	}
 
 	buildNVMe(w, &st, exports, hostID, lunID)
-	buildFabric(w, &st, in.Fabric, hostWWPNs, hostName, switchSites(in, hostWWPNs, hostName), at, in.mdsUnread())
+	swSite := switchSites(in, hostWWPNs, hostName)
+	fm := resolveVSANFabrics(in.Fabric, in.UCS, in.VSANFabrics, swSite)
+	buildFabric(w, &st, in.Fabric, fm, hostWWPNs, hostName, swSite, at, in.mdsUnread())
 	buildConfigs(w, in.Configs, in.Fabric)
 	buildUCS(w, &st, in.UCS)
 	matchNoWWPNVHBAs(w, in.UCS)
@@ -940,7 +953,7 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 	w.exec(`INSERT OR IGNORE INTO initiators(wwpn) SELECT wwpn FROM hbas UNION
 SELECT wwpn FROM (SELECT wwpn FROM ucs_vhbas UNION SELECT wwpn FROM pmax_ig_wwpns)
 WHERE wwpn NOT IN (SELECT wwpn FROM pmax_ports UNION SELECT wwpn FROM ontap_lifs)`)
-	markFabrics(w, in.Fabric) // after ipLanes (PowerFlex lanes use no fabric), the array ports and the ONTAP LIFs
+	markFabrics(w, fm) // after ipLanes (PowerFlex lanes use no fabric), the array ports and the ONTAP LIFs
 	markOpenShiftUse(w)
 	addCounts(w)
 	addSites(w, exports, in)
@@ -951,7 +964,7 @@ WHERE wwpn NOT IN (SELECT wwpn FROM pmax_ports UNION SELECT wwpn FROM ontap_lifs
 	buildVersions(w, exports, in)
 	buildVSphere(w, exports, in.VSphere)
 	buildPortMonitor(w, in.Configs, in.Fabric, in.PortMonitor) // after addSites: twins within a site
-	buildZoneSmart(w, in.Fabric, in.Configs)                   // smart zoning per VSAN, fcalias database and their checks (zones_smart.go)
+	buildZoneSmart(w, in.Fabric, fm, in.Configs)               // smart zoning per VSAN, fcalias database and their checks (zones_smart.go)
 	zoneMask(w)                                                // zoned vs masked per host, array and fabric (zonemask.go), read by its checks
 	// SRDF modes, MDM, SDS and disk states for the Dell checks (dell_extras.go).
 	buildDellExtras(w, in)
@@ -1286,7 +1299,7 @@ type Ref struct{ VC, Name string }
 // With sites, every site has its own fabrics A and B: the fabric of a login,
 // zone or alias is site + letter (fabricDom), so the same zone name, FCID or
 // alias at two sites never mixes.
-func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[int64][]string, hostName map[int64]Ref, swSite map[string]string, at time.Time, unread []string) {
+func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, fm *fabricMap, hostWWPNs map[int64][]string, hostName map[int64]Ref, swSite map[string]string, at time.Time, unread []string) {
 	if len(fabric) == 0 {
 		return
 	}
@@ -1319,7 +1332,10 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 	bySwitchPort := map[string][]string{} // switch wwn/port -> wwpns
 	aliases := map[string]string{}        // fabric/alias -> wwpn
 	byDomainPort := map[string][]string{} // fabric/vsan/domain/port -> wwpns (FCID domain of the login)
-	dom := func(inv *mds.Inventory) string { return fabricDom(swSite[inv.Switch], inv.Fabric) }
+	// The fabric of a row is the fabric of its VSAN (vsanfabric.go): one
+	// letter for most switches, two on a switch that carries both fabrics.
+	letter := func(inv *mds.Inventory, vsan int) string { return fm.of(inv.Switch, vsan) }
+	dom := func(inv *mds.Inventory, vsan int) string { return fabricDom(swSite[inv.Switch], letter(inv, vsan)) }
 	// A fabric letter whose switches sit at two sites (one zoneset spread
 	// over both sites, as the simulator has it; whether the real site does
 	// is not decided here): a zone read at one site may name a switch
@@ -1332,8 +1348,7 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 	// of VSAN 10 does not zone a WWPN logged in only on VSAN 20.
 	loginVSANs := map[string][]int{} // fabric/wwpn -> vsans
 	for _, inv := range fabric {
-		w.exec("INSERT INTO switches(name,fabric,collected,zones_read,analytics_ports,analytics_note,site,flogi_state,flogi_why) VALUES(?,?,?,?,?,?,?,?,?)", inv.Switch, inv.Fabric, inv.Collected.UTC().Format(time.RFC3339), boolInt(inv.ZonesRead), strings.Join(inv.AnalyticsPorts, " "), inv.AnalyticsNote, swSite[inv.Switch], inv.FlogiState, inv.FlogiWhy)
-		fd := dom(inv)
+		w.exec("INSERT INTO switches(name,fabric,collected,zones_read,analytics_ports,analytics_note,site,flogi_state,flogi_why) VALUES(?,?,?,?,?,?,?,?,?)", inv.Switch, fm.switchLabel(inv.Switch), inv.Collected.UTC().Format(time.RFC3339), boolInt(inv.ZonesRead), strings.Join(inv.AnalyticsPorts, " "), inv.AnalyticsNote, swSite[inv.Switch], inv.FlogiState, inv.FlogiWhy)
 		st.Switches++
 		perPort := map[string]int{}
 		seenPortLogin := map[string]bool{}
@@ -1344,12 +1359,14 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 			}
 		}
 		for _, l := range inv.Logins {
-			w.exec("INSERT OR IGNORE INTO fabric_logins(wwpn,switch,fabric,port,vsan,fcid) VALUES(?,?,?,?,?,?)", l.WWPN, inv.Switch, inv.Fabric, l.Port, l.VSAN, l.FCID)
+			lf := letter(inv, l.VSAN)
+			fd := dom(inv, l.VSAN)
+			w.exec("INSERT OR IGNORE INTO fabric_logins(wwpn,switch,fabric,port,vsan,fcid) VALUES(?,?,?,?,?,?)", l.WWPN, inv.Switch, lf, l.Port, l.VSAN, l.FCID)
 			if h, ok := hop[l.WWPN]; !ok || h.stale && !mdsStale(inv, at) {
 				if !ok {
 					hopOrder = append(hopOrder, l.WWPN)
 				}
-				hop[l.WWPN] = hopT{inv.Fabric, inv.Switch, l.Port, mdsStale(inv, at)}
+				hop[l.WWPN] = hopT{lf, inv.Switch, l.Port, mdsStale(inv, at)}
 				loggedIn[l.WWPN] = fd
 			}
 			// A WWPN on a TF trunk logs in once per VSAN (an FI's own
@@ -1364,7 +1381,7 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 			}
 			if l.FCID != "" {
 				byFCID[fmt.Sprintf("%s/%d/%s", fd, l.VSAN, l.FCID)] = l.WWPN
-				xs.add("fcid", fmt.Sprintf("%s/%d/%s", inv.Fabric, l.VSAN, l.FCID), swSite[inv.Switch], l.WWPN)
+				xs.add("fcid", fmt.Sprintf("%s/%d/%s", lf, l.VSAN, l.FCID), swSite[inv.Switch], l.WWPN)
 				k := fd + "/" + l.FCID
 				if !slices.Contains(byFCIDAny[k], l.WWPN) {
 					byFCIDAny[k] = append(byFCIDAny[k], l.WWPN)
@@ -1376,17 +1393,22 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 			if d := mds.FCIDDomain(l.FCID); d > 0 { // "interface fc1/5 domain-id 10" zone members
 				k := fmt.Sprintf("%s/%d/%d/%s", fd, l.VSAN, d, zonePort(l.Port))
 				byDomainPort[k] = append(byDomainPort[k], l.WWPN)
-				xs.add("dom", fmt.Sprintf("%s/%d/%d/%s", inv.Fabric, l.VSAN, d, zonePort(l.Port)), swSite[inv.Switch], l.WWPN)
+				xs.add("dom", fmt.Sprintf("%s/%d/%d/%s", lf, l.VSAN, d, zonePort(l.Port)), swSite[inv.Switch], l.WWPN)
 			}
 			if inv.SwitchWWN != "" {
 				k := inv.SwitchWWN + "/" + zonePort(l.Port) // switch WWNs are unique worldwide too
 				bySwitchPort[k] = append(bySwitchPort[k], l.WWPN)
 			}
 		}
-		for a, ww := range inv.Aliases {
-			aliases[fd+"/"+a] = ww
-			xs.add("alias", inv.Fabric+"/"+a, swSite[inv.Switch], ww)
-			w.exec("INSERT OR IGNORE INTO device_aliases(site,fabric,name,wwpn) VALUES(?,?,?,?)", swSite[inv.Switch], inv.Fabric, a, ww)
+		// The device-alias database is the switch's, for all its VSANs: on
+		// a switch that carries both fabrics it serves both.
+		for _, lf := range fm.letters(inv.Switch) {
+			fd := fabricDom(swSite[inv.Switch], lf)
+			for a, ww := range inv.Aliases {
+				aliases[fd+"/"+a] = ww
+				xs.add("alias", lf+"/"+a, swSite[inv.Switch], ww)
+				w.exec("INSERT OR IGNORE INTO device_aliases(site,fabric,name,wwpn) VALUES(?,?,?,?)", swSite[inv.Switch], lf, a, ww)
+			}
 		}
 		for _, p := range inv.Ports {
 			w.exec("INSERT OR IGNORE INTO switch_ports(switch,port,vsan,state,mode,speed,port_wwn,logins) VALUES(?,?,?,?,?,?,?,?)",
@@ -1401,9 +1423,12 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 			}
 		}
 		if inv.ZonesRead {
-			zonesRead[fd] = true
+			for _, lf := range fm.letters(inv.Switch) {
+				zonesRead[fabricDom(swSite[inv.Switch], lf)] = true
+			}
 		}
 	}
+	writeVSANFabrics(w, fabric, fm, swSite)
 	buildISLs(w, fabric)
 	// The active zoneset is fabric-wide (per VSAN): any switch's copy will
 	// do, and the freshest wins. A switch whose zone read keeps failing (or
@@ -1442,7 +1467,7 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 	newest := map[string]time.Time{} // fabric/vsan -> freshest zone read
 	for _, inv := range zinv {
 		for _, z := range inv.Zones {
-			k := fmt.Sprintf("%s/%d", dom(inv), z.VSAN)
+			k := fmt.Sprintf("%s/%d", dom(inv, z.VSAN), z.VSAN)
 			if t := zonesAt(inv); t.After(newest[k]) {
 				newest[k] = t
 			}
@@ -1450,8 +1475,8 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 	}
 	zsm := newZoneSmart() // smart-zoning roles and fcalias names per zone (zones_smart.go)
 	for _, inv := range zinv {
-		fd := dom(inv)
 		for _, z := range inv.Zones {
+			fd, zf := dom(inv, z.VSAN), letter(inv, z.VSAN)
 			key := fmt.Sprintf("%s/%d/%s", fd, z.VSAN, z.Name)
 			if _, dup := zoneID[key]; dup {
 				continue
@@ -1461,8 +1486,8 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 			}
 			id := int64(len(zoneID) + 1)
 			zoneID[key] = id
-			w.exec("INSERT INTO zones(id,fabric,vsan,zoneset,name,site) VALUES(?,?,?,?,?,?)", id, inv.Fabric, z.VSAN, z.Zoneset, z.Name, swSite[inv.Switch])
-			if lk := fmt.Sprintf("%s/%d/%s", inv.Fabric, z.VSAN, z.Name); !zoneLetter[lk] { // the same zone at two sites counts once
+			w.exec("INSERT INTO zones(id,fabric,vsan,zoneset,name,site) VALUES(?,?,?,?,?,?)", id, zf, z.VSAN, z.Zoneset, z.Name, swSite[inv.Switch])
+			if lk := fmt.Sprintf("%s/%d/%s", zf, z.VSAN, z.Name); !zoneLetter[lk] { // the same zone at two sites counts once
 				zoneLetter[lk] = true
 				st.Zones++
 			}
@@ -1486,7 +1511,7 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 				if ws := byFCIDAny[fd+"/"+f]; z.VSAN == 0 && len(ws) == 1 {
 					return ws[0], true
 				}
-				if ws := xs.get("fcid", fmt.Sprintf("%s/%d/%s", inv.Fabric, z.VSAN, f), site); len(ws) == 1 {
+				if ws := xs.get("fcid", fmt.Sprintf("%s/%d/%s", zf, z.VSAN, f), site); len(ws) == 1 {
 					return ws[0], true
 				}
 				return "", false
@@ -1506,7 +1531,7 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 					// Not the reporting switch: the switch whose domain the logins' FCIDs carry.
 					got = byDomainPort[fmt.Sprintf("%s/%d/%d/%s", fd, z.VSAN, r.Domain, zonePort(r.Port))]
 					if len(got) == 0 {
-						got = xs.get("dom", fmt.Sprintf("%s/%d/%d/%s", inv.Fabric, z.VSAN, r.Domain, zonePort(r.Port)), site)
+						got = xs.get("dom", fmt.Sprintf("%s/%d/%d/%s", zf, z.VSAN, r.Domain, zonePort(r.Port)), site)
 					}
 				case r.Port != "":
 					sw := r.SWWN
@@ -1517,7 +1542,7 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 				case r.Alias != "":
 					if ww := aliases[fd+"/"+r.Alias]; ww != "" {
 						got = []string{ww}
-					} else if ws := xs.get("alias", inv.Fabric+"/"+r.Alias, site); len(ws) == 1 {
+					} else if ws := xs.get("alias", zf+"/"+r.Alias, site); len(ws) == 1 {
 						got = ws
 					}
 				}
@@ -1552,14 +1577,16 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 	// IVR zones (docs/mds.md): members of several VSANs, each zoned in its
 	// own VSAN. Stored as zones with no VSAN and zoneset "IVR <name>"; the
 	// freshest switch's copy wins, as for the regular zoneset.
+	// IVR zones are kept under the switch's (first) fabric.
+	ivrDom := func(inv *mds.Inventory) string { return fabricDom(swSite[inv.Switch], fm.letters(inv.Switch)[0]) }
 	newestIVR := map[string]time.Time{}
 	for _, inv := range zinv {
-		if t := zonesAt(inv); len(inv.IVRZones) > 0 && t.After(newestIVR[dom(inv)]) {
-			newestIVR[dom(inv)] = t
+		if t, fd := zonesAt(inv), ivrDom(inv); len(inv.IVRZones) > 0 && t.After(newestIVR[fd]) {
+			newestIVR[fd] = t
 		}
 	}
 	for _, inv := range zinv {
-		fd, site := dom(inv), swSite[inv.Switch]
+		fd, site, ivrL := ivrDom(inv), swSite[inv.Switch], fm.letters(inv.Switch)[0]
 		if n := newestIVR[fd]; len(inv.IVRZones) > 0 && !zonesAt(inv).IsZero() && n.Sub(zonesAt(inv)) > MDSMaxAge {
 			continue // an old copy: the fresh one rules
 		}
@@ -1570,8 +1597,8 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 			}
 			id := int64(len(zoneID) + 1)
 			zoneID[key] = id
-			w.exec("INSERT INTO zones(id,fabric,vsan,zoneset,name,site) VALUES(?,?,NULL,?,?,?)", id, inv.Fabric, "IVR "+z.Zoneset, z.Name, site)
-			if lk := inv.Fabric + "/ivr/" + z.Name; !zoneLetter[lk] {
+			w.exec("INSERT INTO zones(id,fabric,vsan,zoneset,name,site) VALUES(?,?,NULL,?,?,?)", id, ivrL, "IVR "+z.Zoneset, z.Name, site)
+			if lk := ivrL + "/ivr/" + z.Name; !zoneLetter[lk] {
 				zoneLetter[lk] = true
 				st.Zones++
 			}
@@ -1582,7 +1609,7 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 				ww := m.WWPN
 				if ww == "" && m.Alias != "" {
 					ww = aliases[fd+"/"+m.Alias]
-					if ws := xs.get("alias", inv.Fabric+"/"+m.Alias, site); ww == "" && len(ws) == 1 {
+					if ws := xs.get("alias", ivrL+"/"+m.Alias, site); ww == "" && len(ws) == 1 {
 						ww = ws[0]
 					}
 					w.exec("INSERT INTO zone_refs(zone_id,kind,given,wwpn) VALUES(?,?,?,?)", id, "device-alias", m.Alias, ww)
@@ -1610,8 +1637,10 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 	// a configured switch is unread, nor when only one fabric is polled.
 	letters := map[string]bool{}
 	for _, inv := range fabric {
-		if inv.Fabric != "" {
-			letters[inv.Fabric] = true
+		for _, f := range fm.letters(inv.Switch) {
+			if f != "" {
+				letters[f] = true
+			}
 		}
 	}
 	// A switch that has not answered for hours is as unread as one never
@@ -1724,10 +1753,12 @@ WHERE p.wwpn = '' AND p.host_sees_lun = 0 AND p.lun_id IN (SELECT id FROM pf_lun
 // flags a VM whose storage reaches one fabric only: losing that fabric takes
 // its disks away. Only when both fabrics were polled; otherwise every VM
 // would look single-fabric.
-func markFabrics(w *writer, fabric []*mds.Inventory) {
+func markFabrics(w *writer, fm *fabricMap) {
 	seen := map[string]bool{}
-	for _, inv := range fabric {
-		seen[inv.Fabric] = true
+	for sw := range fm.byName {
+		for _, f := range fm.letters(sw) {
+			seen[f] = true
+		}
 	}
 	if len(seen) < 2 {
 		return

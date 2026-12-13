@@ -405,7 +405,8 @@ One entry per system read. Common keys first, then the per-type blocks.
 | `sources[].unisphere.perf_source` | `poll` | Where performance numbers come from: `poll` (REST), `telemetry` (the array's OpenTelemetry stream; REST when it stops for 2 intervals) or `auto` (stream where a 10.5+ array sends one). Arrays below 10.5 always poll. Hot-reload; Settings > Sources (docs/powermax-telemetry.md). |
 | `sources[].unisphere.perf_source_arrays` | | Per array override: serial -> `poll`, `telemetry` or `auto`. |
 | `sources[].mds` | | One source per MDS switch ([docs/mds.md](mds.md)). |
-| `sources[].mds.fabric` | | `A` or `B`. |
+| `sources[].mds.fabric` | | `A` or `B`; empty for a switch that carries both fabrics as VSANs. |
+| `sources[].mds.vsan_fabrics` | detected | A switch with both fabrics: VSAN -> `A`/`B`, e.g. `{10: A, 20: B}`. Empty = found from the UCS FI side, the same VSAN on other switches, the VSAN name (docs/vsan-fabrics.md). |
 | `sources[].mds.counter_commands` | `show interface`, `show interface counters detailed` | Plain `show` commands only. |
 | `sources[].mds.zones` | true | Read the active zoneset hourly (one switch per fabric is enough). |
 | `sources[].mds.optics` | true | SFP readings hourly. |

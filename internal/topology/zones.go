@@ -374,7 +374,7 @@ FROM zones z LEFT JOIN zone_members m ON m.zone_id = z.id ORDER BY z.id`, func(r
 		sets[k].Zones++
 	}
 	read := map[string]string{} // dom -> newest collected of a switch that read zones
-	if err := s.each(ctx, `SELECT site, fabric, max(collected) FROM switches WHERE zones_read = 1 GROUP BY site, fabric`, func(r *sql.Rows) error {
+	if err := s.each(ctx, `SELECT f.site, f.fabric, max(w.collected) FROM `+s.switchFabricsSQL(ctx)+` f JOIN switches w ON w.name = f.switch WHERE w.zones_read = 1 GROUP BY f.site, f.fabric`, func(r *sql.Rows) error {
 		var site, f, c string
 		if err := r.Scan(&site, &f, &c); err != nil {
 			return err

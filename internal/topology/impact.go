@@ -135,6 +135,7 @@ func (s *Snapshot) Impact(ctx context.Context, kind, value string) (*Impact, err
 // down is what a change window takes down, resolved to names and WWPNs.
 type down struct {
 	switches, fabrics, ports map[string]bool // ports: "switch/port"
+	swFabrics                map[string]bool // "switch\x00letter": one fabric of a switch that carries both (fabric at a site)
 	initiators               map[string]bool // host HBAs cut at the host side (FI)
 	targets                  map[string]bool // array ports taken down by name
 	hosts                    map[int64]bool
@@ -390,7 +391,7 @@ func (s *Snapshot) readImpactBase(ctx context.Context) (*impactBase, error) {
 			return nil, err
 		}
 	}
-	if err := s.db.QueryRowContext(ctx, "SELECT count(DISTINCT fabric) FROM switches").Scan(&b.fabrics); err != nil {
+	if err := s.db.QueryRowContext(ctx, "SELECT count(DISTINCT fabric) FROM "+s.switchFabricsSQL(ctx)).Scan(&b.fabrics); err != nil {
 		return nil, err
 	}
 	if s.hasTable(ctx, "mds_logins_unknown") {
@@ -488,19 +489,25 @@ func (s *Snapshot) resolve(ctx context.Context, e Element, d *down) error {
 		}
 	case "fabric":
 		if site, f, cut := strings.Cut(e.Value, "/"); cut {
-			// One site's fabric (each site has its own A and B): every switch of it.
-			err = s.each(ctx, "SELECT name FROM switches WHERE site = ? AND fabric = ?", func(rs *sql.Rows) error {
+			// One site's fabric (each site has its own A and B): every switch
+			// of it; of a switch that carries both fabrics, only this one's VSANs.
+			err = s.each(ctx, "SELECT f.switch, (SELECT count(*) FROM "+s.switchFabricsSQL(ctx)+" g WHERE g.switch = f.switch) FROM "+s.switchFabricsSQL(ctx)+" f WHERE f.site = ? AND f.fabric = ?", func(rs *sql.Rows) error {
 				var sw string
+				var n int
 				ok = true
-				if err := rs.Scan(&sw); err != nil {
+				if err := rs.Scan(&sw, &n); err != nil {
 					return err
 				}
-				d.switches[sw] = true
+				if n > 1 {
+					d.swFabrics[sw+"\x00"+f] = true
+				} else {
+					d.switches[sw] = true
+				}
 				return nil
 			}, site, f)
 			break
 		}
-		if ok, err = exists("SELECT 1 FROM switches WHERE fabric = ?", e.Value); ok {
+		if ok, err = exists("SELECT 1 FROM "+s.switchFabricsSQL(ctx)+" WHERE fabric = ?", e.Value); ok {
 			d.fabrics[e.Value] = true
 		}
 	case "port":
@@ -676,7 +683,7 @@ func (s *Snapshot) ImpactMany(ctx context.Context, elems []Element) (*Impact, er
 	if len(elems) == 0 {
 		return nil, BadElement("no element")
 	}
-	d := &down{switches: map[string]bool{}, fabrics: map[string]bool{}, ports: map[string]bool{},
+	d := &down{switches: map[string]bool{}, fabrics: map[string]bool{}, swFabrics: map[string]bool{}, ports: map[string]bool{},
 		initiators: map[string]bool{}, targets: map[string]bool{}, hosts: map[int64]bool{}}
 	var names []string
 	kinds := map[string]bool{}
@@ -775,7 +782,7 @@ func (s *Snapshot) impactFC(ctx context.Context, d *down, kinds map[string]bool,
 	}
 	fabricHit := func(w string) bool {
 		h, ok := b.hop[w]
-		return ok && (d.fabrics[h[0]] || d.switches[h[1]] || d.ports[h[1]+"/"+h[2]])
+		return ok && (d.fabrics[h[0]] || d.switches[h[1]] || d.ports[h[1]+"/"+h[2]] || d.swFabrics[h[1]+"\x00"+h[0]])
 	}
 	initHit := func(w string) bool { return d.initiators[w] || fabricHit(w) }
 	tgtHit := func(w string) bool { return d.targets[w] || fabricHit(w) }
@@ -1148,7 +1155,7 @@ func (s *Snapshot) transit(ctx context.Context, d *down, b *impactBase) (*Transi
 		var fab string
 		var state, mode string
 		var logins int
-		err := s.db.QueryRowContext(ctx, `SELECT COALESCE(p.state,''), COALESCE(p.mode,''), p.logins, COALESCE(w.fabric,'') FROM switch_ports p
+		err := s.db.QueryRowContext(ctx, `SELECT COALESCE(p.state,''), COALESCE(p.mode,''), p.logins, COALESCE(`+s.portFabricSQL(ctx, "p", "w")+`,'') FROM switch_ports p
 LEFT JOIN switches w ON w.name = p.switch WHERE p.switch = ?1 AND p.port = ?2`, sw, port).Scan(&state, &mode, &logins, &fab)
 		if err != nil && err != sql.ErrNoRows {
 			return nil, err
@@ -1277,8 +1284,12 @@ func (s *Snapshot) islGraph(ctx context.Context, d *down, fabrics map[string]boo
 // unreadZoneSwitches lists the switches of a fabric whose zoneset no switch
 // reported. A fabric is site + letter (each site has its own A and B), so
 // fabric B read at one site leaves the other site's fabric B unknown.
-const unreadZoneSwitches = `SELECT s.name FROM switches s WHERE NOT EXISTS
-  (SELECT 1 FROM switches z WHERE z.site = s.site AND z.fabric = s.fabric AND z.zones_read = 1)`
+// A switch that carries both fabrics counts for both.
+func (s *Snapshot) unreadZoneSwitches(ctx context.Context) string {
+	sf := s.switchFabricsSQL(ctx)
+	return `SELECT f.switch FROM ` + sf + ` f WHERE NOT EXISTS
+  (SELECT 1 FROM ` + sf + ` z JOIN switches zs ON zs.name = z.switch WHERE z.site = f.site AND z.fabric = f.fabric AND zs.zones_read = 1)`
+}
 
 // impactUnknown counts the FC lanes SANset cannot judge for these kinds.
 func (s *Snapshot) impactUnknown(ctx context.Context, im *Impact, kinds map[string]bool, fabrics int, d *down) error {
@@ -1302,11 +1313,11 @@ func (s *Snapshot) impactUnknown(ctx context.Context, im *Impact, kinds map[stri
 		im.UnknownWhy = "zoning"
 		if !kinds["array"] && !kinds["arrayport"] && !kinds["director"] && !kinds["node"] {
 			return s.impCount(ctx, &im.Unknown, `SELECT count(*) FROM vm_paths p JOIN wwpn_hop h ON h.wwpn = p.wwpn
-WHERE h.switch IN (`+unreadZoneSwitches+`)
+WHERE h.switch IN (`+s.unreadZoneSwitches(ctx)+`)
   AND h.fabric NOT IN (SELECT value FROM json_each(?))`, fabricsDown)
 		}
 		return s.impCount(ctx, &im.Unknown, `SELECT count(*) FROM vm_paths p JOIN wwpn_hop h ON h.wwpn = p.wwpn
-WHERE h.switch IN (`+unreadZoneSwitches+`)`)
+WHERE h.switch IN (`+s.unreadZoneSwitches(ctx)+`)`)
 	}
 	return nil
 }

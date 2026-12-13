@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -41,24 +43,27 @@ type SettingsConf struct {
 // not show (Aria stat keys, MDS commands, Unisphere categories...) are kept
 // from the current config on save.
 type SourceSetting struct {
-	Name              string   `json:"name"`
-	Type              string   `json:"type"`
-	URL               string   `json:"url"`
-	Username          string   `json:"username"`
-	PasswordFile      string   `json:"password_file"`
-	PasswordEnv       string   `json:"password_env"`
-	AuthSource        string   `json:"auth_source"`
-	CAFile            string   `json:"ca_file"`
-	Insecure          bool     `json:"insecure"`
-	Disabled          bool     `json:"disabled"`
-	Interval          string   `json:"interval"`
-	MaxSessions       int      `json:"max_sessions"`
-	MaxCallsPerSecond float64  `json:"max_calls_per_second"`
-	Fabric            string   `json:"fabric"`
-	Zones             *bool    `json:"zones"`
-	Arrays            []string `json:"arrays"`
-	DeviceMetrics     bool     `json:"device_metrics"` // Unisphere: per-device latency and IOPS every 5 minutes
-	UCSMode           string   `json:"ucs_mode"`
+	Name              string  `json:"name"`
+	Type              string  `json:"type"`
+	URL               string  `json:"url"`
+	Username          string  `json:"username"`
+	PasswordFile      string  `json:"password_file"`
+	PasswordEnv       string  `json:"password_env"`
+	AuthSource        string  `json:"auth_source"`
+	CAFile            string  `json:"ca_file"`
+	Insecure          bool    `json:"insecure"`
+	Disabled          bool    `json:"disabled"`
+	Interval          string  `json:"interval"`
+	MaxSessions       int     `json:"max_sessions"`
+	MaxCallsPerSecond float64 `json:"max_calls_per_second"`
+	Fabric            string  `json:"fabric"`
+	Zones             *bool   `json:"zones"`
+	// VSANFabrics: an MDS that carries both fabrics, one per VSAN: "10=A 20=B".
+	// Empty = each VSAN's fabric is detected (docs/vsan-fabrics.md).
+	VSANFabrics   string   `json:"vsan_fabrics"`
+	Arrays        []string `json:"arrays"`
+	DeviceMetrics bool     `json:"device_metrics"` // Unisphere: per-device latency and IOPS every 5 minutes
+	UCSMode       string   `json:"ucs_mode"`
 	// ontap-rest: when Harvest also reports the cluster, whose numbers win (direct or harvest).
 	ONTAPPrefer string `json:"ontap_prefer,omitempty"`
 	// Unisphere: performance numbers from poll, telemetry or auto, and per-array overrides (docs/powermax-telemetry.md).
@@ -89,7 +94,7 @@ func toSetting(s config.Source) SourceSetting {
 	out := SourceSetting{Name: s.Name, Type: s.Type, URL: s.URL, Username: s.Username, PasswordFile: s.PasswordFile,
 		PasswordEnv: s.PasswordEnv, AuthSource: s.AuthSource, CAFile: s.CAFile, Insecure: s.InsecureSkipVerify,
 		Disabled: s.Disabled, MaxSessions: s.Budget.MaxSessions, MaxCallsPerSecond: s.Budget.MaxCallsPerSecond,
-		Fabric: s.MDS.Fabric, Zones: s.MDS.Zones, Arrays: s.Unisphere.Arrays, DeviceMetrics: s.Unisphere.DeviceMetrics, UCSMode: s.UCS.Mode,
+		Fabric: s.MDS.Fabric, Zones: s.MDS.Zones, VSANFabrics: formatVSANFabrics(s.MDS.VSANFabrics), Arrays: s.Unisphere.Arrays, DeviceMetrics: s.Unisphere.DeviceMetrics, UCSMode: s.UCS.Mode,
 		OAuthURL: s.OCP.OAuthURL, OAuthCAFile: s.OCP.OAuthCAFile,
 		TokenFile: s.TokenFile, TokenEnv: s.TokenEnv, TokenHeader: s.Kup.TokenHeader, ESXPath: s.Kup.ESXPath, VMsPath: s.Kup.VMsPath, DSPath: s.Kup.DSPath, Was: s.Name}
 	if s.Interval.Duration > 0 {
@@ -129,6 +134,11 @@ func fromSetting(in SourceSetting, prev *config.Source) (config.Source, error) {
 	switch s.Type {
 	case config.TypeMDS:
 		s.MDS.Fabric, s.MDS.Zones = in.Fabric, in.Zones
+		vf, err := parseVSANFabrics(in.VSANFabrics)
+		if err != nil {
+			return s, fmt.Errorf("source %q: VSAN fabrics: %w", s.Name, err)
+		}
+		s.MDS.VSANFabrics = vf
 	case config.TypeUnisphere:
 		s.Unisphere.Arrays = slices.DeleteFunc(slices.Clone(in.Arrays), func(a string) bool { return strings.TrimSpace(a) == "" })
 		if len(s.Unisphere.Arrays) == 0 {
@@ -849,4 +859,40 @@ func perfSourceIn(in SourceSetting) (string, map[string]string) {
 		over[a] = m
 	}
 	return mode, over
+}
+
+// parseVSANFabrics reads "10=A 20=B" (commas, spaces or semicolons between,
+// ":" also allowed) into VSAN -> fabric. Empty gives nil (detected).
+func parseVSANFabrics(text string) (map[int]string, error) {
+	f := strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '\n' })
+	if len(f) == 0 {
+		return nil, nil
+	}
+	out := map[int]string{}
+	for _, x := range f {
+		v, l, ok := strings.Cut(x, "=")
+		if !ok {
+			v, l, ok = strings.Cut(x, ":")
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(v))
+		l = strings.ToUpper(strings.TrimSpace(l))
+		if !ok || err != nil || n < 1 || n > 4094 || l != "A" && l != "B" {
+			return nil, fmt.Errorf("%q: write VSAN=fabric, like 10=A 20=B", x)
+		}
+		out[n] = l
+	}
+	return out, nil
+}
+
+func formatVSANFabrics(m map[int]string) string {
+	vs := make([]int, 0, len(m))
+	for v := range m {
+		vs = append(vs, v)
+	}
+	sort.Ints(vs)
+	parts := make([]string, len(vs))
+	for i, v := range vs {
+		parts[i] = fmt.Sprintf("%d=%s", v, m[v])
+	}
+	return strings.Join(parts, " ")
 }

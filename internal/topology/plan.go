@@ -74,8 +74,10 @@ func (s *Snapshot) PlanNames(ctx context.Context) (*PlanNames, error) {
 	if err := pairs(`SELECT name, fabric FROM switches`, func(sw, fab string) {
 		n.Switches[strings.ToLower(sw)] = sw
 		n.Fabric[sw] = fab
-		n.Fabrics[strings.ToLower(fab)] = fab
 	}); err != nil {
+		return nil, err
+	}
+	if err := pairs(`SELECT DISTINCT fabric, '' FROM `+s.switchFabricsSQL(ctx), func(fab, _ string) { n.Fabrics[strings.ToLower(fab)] = fab }); err != nil {
 		return nil, err
 	}
 	if err := pairs(`SELECT DISTINCT domain, '' FROM ucs_vhbas`, func(d, _ string) { n.Domains[strings.ToLower(d)] = d }); err != nil {

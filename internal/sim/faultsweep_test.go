@@ -55,7 +55,12 @@ func sweepRead(t *testing.T, e *Estate, last *sweepInputs) *sweepInputs {
 	defer cancel()
 	out := &sweepInputs{ok: map[string]bool{}}
 	// The configured sources: one with no inventory is unknown, not absent.
+	served := 0
 	for i := 0; i < s.Switches; i++ {
+		if !e.SwitchServed(i) { // the B twin of a switch that carries both fabrics
+			continue
+		}
+		served++
 		name, _ := e.SwitchName(i)
 		out.in.MDSExpected = append(out.in.MDSExpected, name)
 	}
@@ -100,11 +105,18 @@ func sweepRead(t *testing.T, e *Estate, last *sweepInputs) *sweepInputs {
 	func() {
 		invDir := t.TempDir()
 		for i := 0; i < s.Switches; i++ {
+			if !e.SwitchServed(i) {
+				continue
+			}
 			srv := httptest.NewServer(e.MDS(i))
 			defer srv.Close()
 			name, fab := e.SwitchName(i)
 			resetMDSLogins(t)
-			cs, err := parse(fmt.Sprintf("{name: %s, type: mds, url: https://x.example, username: ro, password_file: %s, mds: {fabric: %s}}", name, pw, fab), srv.URL)
+			mo := ", mds: {fabric: " + fab + "}"
+			if fab == "" { // both fabrics as VSANs: found per VSAN
+				mo = ""
+			}
+			cs, err := parse(fmt.Sprintf("{name: %s, type: mds, url: https://x.example, username: ro, password_file: %s%s}", name, pw, mo), srv.URL)
 			if err != nil {
 				return
 			}
@@ -119,7 +131,7 @@ func sweepRead(t *testing.T, e *Estate, last *sweepInputs) *sweepInputs {
 				}
 			}
 		}
-		if f, err := mds.LoadDir(invDir); err == nil && len(f) == s.Switches {
+		if f, err := mds.LoadDir(invDir); err == nil && len(f) == served {
 			out.in.Fabric, out.ok["mds"] = f, true
 		}
 	}()

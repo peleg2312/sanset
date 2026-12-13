@@ -88,7 +88,11 @@ var (
 // ErrNoPort when the topology does not have it. A port-channel known only
 // from its members ("show port-channel database") counts as known.
 func (s *Snapshot) SwitchPortInfo(ctx context.Context, sw, port string) (fabric, speed string, err error) {
-	if err := s.db.QueryRowContext(ctx, "SELECT fabric FROM switches WHERE name = ?", sw).Scan(&fabric); err != nil {
+	q := "SELECT fabric FROM switches WHERE name = ?1"
+	if s.hasTable(ctx, "port_fabrics") { // a switch that carries both fabrics: the port's own
+		q = "SELECT COALESCE((SELECT fabric FROM port_fabrics WHERE switch = ?1 AND port = ?2), fabric) FROM switches WHERE name = ?1"
+	}
+	if err := s.db.QueryRowContext(ctx, q, sw, port).Scan(&fabric); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", "", ErrNoSwitch
 		}

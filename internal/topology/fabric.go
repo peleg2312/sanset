@@ -143,12 +143,13 @@ func (s *Snapshot) SwitchPage(ctx context.Context, name string) (*SwitchDetail, 
 		d.PortList = append(d.PortList, p)
 	}
 	rows.Close()
+	sf := s.switchFabricsSQL(ctx)
 	rows, err = s.db.QueryContext(ctx, `
 SELECT l.port, l.wwpn, COALESCE(c.name,''), COALESCE(h.name,''), (SELECT count(DISTINCT z.fabric || '/' || COALESCE(z.vsan,0) || '/' || z.name) FROM zone_members m JOIN zones z ON z.id = m.zone_id WHERE m.wwpn = l.wwpn),
   COALESCE(pp.array, nl.cluster, ''), COALESCE(pp.port, nl.svm || '/' || nl.name, ''),
   COALESCE((SELECT u.domain || '/' || u.fi FROM ucs_uplinks u WHERE u.wwpn = l.wwpn LIMIT 1), ''),
   COALESCE((SELECT v.domain || '/' || v.fi FROM ucs_vhbas v WHERE v.wwpn = l.wwpn), ''),
-  NOT EXISTS (SELECT 1 FROM switches s2 JOIN switches s1 ON s1.name = l.switch WHERE s2.fabric = s1.fabric AND s2.site = s1.site AND s2.zones_read = 1)
+  NOT EXISTS (SELECT 1 FROM `+sf+` f2 JOIN switches s2 ON s2.name = f2.switch WHERE f2.fabric = l.fabric AND f2.site = COALESCE((SELECT s1.site FROM switches s1 WHERE s1.name = l.switch), '') AND s2.zones_read = 1)
 FROM fabric_logins l
 LEFT JOIN pmax_ports pp ON pp.wwpn = l.wwpn AND pp.array = (SELECT min(x.array) FROM pmax_ports x WHERE x.wwpn = l.wwpn)
 LEFT JOIN ontap_lifs nl ON nl.wwpn = l.wwpn
@@ -347,7 +348,11 @@ WHERE rw.ref IN (?`+strings.Repeat(",?", len(refs)-1)+`) GROUP BY rw.ref`, refs.
 	}
 	for w, v := range out {
 		var f string
-		if err := s.db.QueryRowContext(ctx, `SELECT fabric FROM switches WHERE name = ?`, v[0]).Scan(&f); err == nil {
+		q := `SELECT fabric FROM switches WHERE name = ?1`
+		if s.hasTable(ctx, "port_fabrics") { // a switch that carries both fabrics: the port's own
+			q = `SELECT COALESCE((SELECT fabric FROM port_fabrics WHERE switch = ?1 AND port = ?2), fabric) FROM switches WHERE name = ?1`
+		}
+		if err := s.db.QueryRowContext(ctx, q, v[0], v[1]).Scan(&f); err == nil {
 			v[2] = f
 			out[w] = v
 		}
@@ -361,7 +366,7 @@ func (s *Snapshot) FabricPorts(ctx context.Context) ([]FabricPort, error) {
 	// change history, so a flapping HBA or array port still says what it is.
 	rows, err := s.db.QueryContext(ctx, `
 WITH `+lastLoginCTE+`, base AS (
-SELECT p.switch, w.fabric, p.port, COALESCE(p.state,'') AS st, p.logins, COALESCE(p.mode,'') AS mode,
+SELECT p.switch, `+s.portFabricSQL(ctx, "p", "w")+` AS fabric, p.port, COALESCE(p.state,'') AS st, p.logins, COALESCE(p.mode,'') AS mode,
   COALESCE(l.wwpn, la.wwpn, '') AS wwpn, l.wwpn IS NULL AND la.wwpn IS NOT NULL AS lastseen
 FROM switch_ports p JOIN switches w ON w.name = p.switch
 LEFT JOIN fabric_logins l ON l.switch = p.switch AND l.port = p.port AND l.wwpn = (SELECT min(wwpn) FROM fabric_logins x WHERE x.switch = p.switch AND x.port = p.port)

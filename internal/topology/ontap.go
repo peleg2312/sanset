@@ -394,7 +394,7 @@ func searchRows(w *writer) {
 	for _, r := range w.read(`SELECT name, fabric FROM switches ORDER BY name`, 2) {
 		w.searchAt("switch", "/fabric/"+url.PathEscape(r[0]), r[0], "", "Fabric "+r[1])
 	}
-	for _, r := range w.read(`SELECT p.switch, p.port, s.fabric, COALESCE((SELECT group_concat(l.wwpn, ' ') FROM fabric_logins l WHERE l.switch = p.switch AND l.port = p.port), '')
+	for _, r := range w.read(`SELECT p.switch, p.port, COALESCE((SELECT pf.fabric FROM port_fabrics pf WHERE pf.switch = p.switch AND pf.port = p.port), s.fabric), COALESCE((SELECT group_concat(l.wwpn, ' ') FROM fabric_logins l WHERE l.switch = p.switch AND l.port = p.port), '')
 FROM switch_ports p JOIN switches s ON s.name = p.switch ORDER BY p.switch, p.port`, 4) {
 		ws := strings.Fields(r[3])
 		w.searchAt("port", portPage(r[0], r[1]), r[0]+" "+r[1], strings.Join(append(ws, bareWWPNs(ws)...), " "), "Fabric "+r[2])

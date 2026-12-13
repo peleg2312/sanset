@@ -57,6 +57,7 @@ func main() {
 	vm := flag.String("vm", "http://127.0.0.1:8428", "VictoriaMetrics URL")
 	day := flag.String("day", "normal", "normal or bad (docs/simulation.md: bad day)")
 	push := flag.Duration("harvest-push", time.Minute, "copy the fake Harvest exporters into VictoriaMetrics this often (0: off)")
+	mdsDual := flag.String("mds-dual", "", "both fabrics on one MDS as two VSANs (VSAN 10 = A, 20 = B): mixed (every third switch pair merged, mds-ab02, -ab05, ...) or all (docs/vsan-fabrics.md)")
 	mdsRel := flag.String("mds-releases", "", "MDS switches answer like the NX-OS releases differ: mixed (9.4, 8.4, 9.2, 8.2 in turn) or 8.2, 8.4, 9.2, 9.4 for all (docs/simulation.md)")
 	mdsSlow := flag.String("mds-slow", "", "some or all MDS switches answer joined NX-API calls slowly (3 s): with a short -answer wait the collector must split calls")
 	harvestVer := flag.String("harvest-version", "", "fake Harvest exporters serve this Harvest release's metric and label shapes, e.g. 24.05 (no serial_hex, no lun_total_ops) or 22.08; empty: 26.11 (docs/vendor/harvest.md)")
@@ -105,6 +106,7 @@ func main() {
 	e.UniVersion = *uniVer
 	e.PFGen2 = *pfGen2
 	e.MDSReleases = *mdsRel
+	e.MDSDual = *mdsDual
 	e.HarvestVersion = *harvestVer
 	e.ONTAPRestVersion = *ontapRestVer
 	direct := func(i int) bool { // read this ONTAP cluster through its REST fake (-ontap-rest)
@@ -198,8 +200,15 @@ func main() {
 		serve(fmt.Sprintf("unisphere-%d", i+1), "unisphere", e.Unisphere(i), extra)
 	}
 	for i := 0; i < s.Switches; i++ {
+		if !e.SwitchServed(i) { // the B twin of a switch that carries both fabrics (-mds-dual)
+			continue
+		}
 		name, fab := e.SwitchName(i)
-		serve(name, "mds", e.MDS(i), ", mds: {fabric: "+fab+"}")
+		mo := ", mds: {fabric: " + fab + "}"
+		if fab == "" { // both fabrics as VSANs: SANset finds each VSAN's fabric
+			mo = ""
+		}
+		serve(name, "mds", e.MDS(i), mo)
 	}
 	serve("ucsc", "ucs", e.UCSCentral(), "")
 	if e.Fault(sim.FaultUCSSameNames) { // a second Central with a domain named like the first one's ucs-01
@@ -477,6 +486,9 @@ func simSites(e *sim.Estate) string {
 		m[a%2] = append(m[a%2], sim.ArrayID(a))
 	}
 	for i := 0; i < e.Scale.Switches; i++ {
+		if !e.SwitchServed(i) {
+			continue
+		}
 		name, _ := e.SwitchName(i)
 		m[(i%(e.Scale.Switches/2))%2] = append(m[(i%(e.Scale.Switches/2))%2], name)
 	}

@@ -704,6 +704,12 @@ type UnisphereOptions struct {
 // MDSOptions tune the NX-API pull of one MDS switch (one source per switch).
 type MDSOptions struct {
 	Fabric string `yaml:"fabric,omitempty"` // "A" or "B": colours the path and groups switches
+	// VSANFabrics: a switch that carries both fabrics, one per VSAN (e.g.
+	// VSAN 10 = fabric A, VSAN 20 = fabric B on the same MDS). VSAN -> "A"
+	// or "B". Optional: without it each VSAN's fabric is detected (UCS FI
+	// side of its logins, the same VSAN on other switches, the VSAN name;
+	// docs/vsan-fabrics.md). An entry here always wins.
+	VSANFabrics map[int]string `yaml:"vsan_fabrics,omitempty" json:"vsan_fabrics,omitempty"`
 	// CounterCommands run every cycle, joined into one NX-API call.
 	// Default: "show interface" (CRC, frames, bytes, rates, speed) and
 	// "show interface counters detailed" (TxWait, credit loss; assumed, check with probe).
@@ -1199,6 +1205,11 @@ func (c *Config) Validate() error {
 			}
 			if f := s.MDS.Fabric; f != "" && f != "A" && f != "B" {
 				errs = append(errs, fmt.Errorf("%s: mds.fabric must be A or B", at))
+			}
+			for v, f := range s.MDS.VSANFabrics {
+				if v < 1 || v > 4094 || f != "A" && f != "B" {
+					errs = append(errs, fmt.Errorf("%s: mds.vsan_fabrics: VSAN %d must be 1-4094 and its fabric A or B", at, v))
+				}
 			}
 		default:
 			errs = append(errs, fmt.Errorf("%s: unknown type %q", at, s.Type))

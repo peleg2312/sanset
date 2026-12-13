@@ -703,6 +703,9 @@ func sortedKeys[V any](m map[string]V) []string {
 // SwitchName is switch i (fabric A first).
 func (e *Estate) SwitchName(i int) (name, fabric string) {
 	half := e.Scale.Switches / 2
+	if i < half && e.DualSwitch(i) {
+		return fmt.Sprintf("mds-ab%02d", i+1), "" // both fabrics, one VSAN each (mdsdual.go)
+	}
 	if i < half {
 		return fmt.Sprintf("mds-a%02d", i+1), "A"
 	}
@@ -715,6 +718,7 @@ type swPort struct {
 	array      int  // the array behind an FE port, else -1
 	fi         int  // 1 + the UCS domain of an FI uplink (NP port), else 0
 	virt       bool // a UCS vHBA behind an FI uplink: name is the uplink's port (FDISC), no port of its own
+	vsan       int  // its VSAN on a switch that carries both fabrics (mdsdual.go); 0 = the switch's
 }
 
 func portName(i int) string { return fmt.Sprintf("fc%d/%d", i/48+1, i%48+1) }
@@ -794,6 +798,28 @@ func (e *Estate) mdsBase(i int) http.Handler {
 	ports := e.switchPorts(i)
 	zoneset := e.zoneset(fabric, vsan)
 	aliases := e.deviceAliases(fabric)
+	if e.DualSwitch(i) { // both fabrics on this switch: mdsdual.go
+		fabric = "A"
+		ports, zoneset, aliases = e.dualMerge(i, ports)
+	}
+	pv := func(p swPort) int { // the port's VSAN
+		if p.vsan > 0 {
+			return p.vsan
+		}
+		return vsan
+	}
+	pfab := func(p swPort) string {
+		if p.vsan == 20 {
+			return "B"
+		}
+		return fabric
+	}
+	pdom := func(p swPort) int { // FCID domain: one per VSAN
+		if p.vsan == 20 {
+			return i + 1 + e.Scale.Switches/2
+		}
+		return i + 1
+	}
 	zoneset, aliases = e.mdsFaultZoneset(i, zoneset), e.mdsFaultZoneset(i, aliases)
 	zoneset = e.mdsSiteZoneset(fabric, zoneset) // faults_mds_site.go
 	an := e.analytics(i, vsan)
@@ -890,10 +916,10 @@ func (e *Estate) mdsBase(i int) http.Handler {
 						rate = 3.8e9 // ~95% of 32 Gbps
 					}
 					if p.fi > 0 {
-						rate = e.fiRate(p.fi-1, fabric)
+						rate = e.fiRate(p.fi-1, pfab(p))
 					}
 					c := float64(now) * (1 + 10*noise(name+p.name, 0))
-					row := map[string]any{"interface": p.name, "state": st, "port_vsan": vsan, "admin_mode": "auto", "oper_mode": "F",
+					row := map[string]any{"interface": p.name, "state": st, "port_vsan": pv(p), "admin_mode": "auto", "oper_mode": "F",
 						"oper_speed": "32 Gbps", "port_wwn": fmt.Sprintf("20:%02x:00:3a:9c:%02x:00:01", (i*600+len(rows))%256, i),
 						"rx_rate_bytes_ps": int64(rate * noise(p.name, now/300)), "tx_rate_bytes_ps": int64(rate * (0.9 + 0.1*noise(p.name+"t", now/300))),
 						"rx_frames": int64(c), "tx_frames": int64(c * 0.9), "rx_bytes": int64(c * 2048), "tx_bytes": int64(c * 1900),
@@ -958,7 +984,7 @@ func (e *Estate) mdsBase(i int) http.Handler {
 				var rows []any
 				for n, p := range ports {
 					if p.wwpn != "" && p.up && !e.flapping(p.wwpn, now) {
-						rows = append(rows, map[string]any{"interface": p.name, "vsan": vsan, "fcid": fmt.Sprintf("0x%02x%04x", i+1, n),
+						rows = append(rows, map[string]any{"interface": p.name, "vsan": pv(p), "fcid": fmt.Sprintf("0x%02x%04x", pdom(p), n),
 							"port_name": p.wwpn, "node_name": strings.Replace(p.wwpn, "20:00", "20:01", 1)})
 					}
 				}
@@ -1176,6 +1202,9 @@ func (e *Estate) hostSwitchPort(h, f int) (sw int, port string, ok bool) {
 	u := fiUplinkPorts(e.switchPorts(sw), d)
 	if len(u) == 0 {
 		return 0, "", false
+	}
+	if f == 1 && e.DualSwitch(sw-half) { // served by the fabric A switch of the pair, port renamed
+		return sw - half, dualPortName(u[h%len(u)].name), true
 	}
 	return sw, u[h%len(u)].name, true
 }
