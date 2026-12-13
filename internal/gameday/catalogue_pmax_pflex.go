@@ -25,7 +25,7 @@ var pmaxPflexCauses = []Choice{
 	{"pmax-group-load", "PowerMax storage group's own workload grew"},
 	{"pmax-read-miss", "PowerMax reads miss the cache and go to the drives"},
 	{"pmax-write-pending", "PowerMax cache near its write-pending limit"},
-	{"pmax-hot-device", "One PowerMax device far slower than the rest of its group"},
+	{"pmax-hot-device", "One PowerMax device far slower than the rest of its group (its latency, not its load)"},
 	{"pf-pool-load", "PowerFlex pool's workload grew"},
 	{"pf-rebalance", "PowerFlex rebalancing data"},
 	{"pf-sds-network", "PowerFlex SDS-to-SDS (mirror) network slow"},
@@ -175,7 +175,7 @@ var pmaxPflexGames = []Scenario{
 	{
 		ID: "pm-loud-front", Title: "Loud at the front", Level: "hard", Platforms: []string{"pmax"}, Minutes: 25,
 		Story: "\"{{vm}} and the VMs next to it have crawled for about an hour. Someone already opened a ticket to buy more array ports.\"",
-		Cause: "pmax-group-load", AcceptFull: []string{"pmax-fe-director"}, Where: "array", AcceptWhere: []string{"array-port"},
+		Cause: "pmax-group-load", AcceptFull: []string{"pmax-fe-director"}, Accept: []string{"pmax-hot-device"}, Where: "array", AcceptWhere: []string{"array-port"}, // one device drives the load: "hot device" reads close
 		Root: &Root{Kind: "sg-device", Ask: "Which device's workload fills the directors, and which VM sends it?"},
 		Fix:  "Find the job on the busy device (its VM) and stop it, move it off-hours, or move the device to its own group and directors.",
 		Explain: "The front-end directors on {{vm}}'s paths are red, and that is what everyone sees first. But they are busy because the storage group's own I/O grew many times over, " +

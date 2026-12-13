@@ -263,6 +263,8 @@ function NewGame({ home, onStarted }: { home: GameHome; onStarted: (id: string) 
               <button key={s.id} type="button" className="gd-card" aria-pressed={scenario === s.id} onClick={() => setScenario(s.id)}>
                 <span className="gd-chead"><span className="gd-cno">{s.title.replace(/^Case\s*/, "")}</span><Level l={s.level} /></span>
                 <span className="gd-teaser">{storyPreview(s.story)}</span>
+                {(s.techs ?? []).length > 0 && <span className="gd-techs" title="Technologies this case works through">{s.techs!.map((x) => <span key={x} className="chip">{x}</span>)}</span>}
+                {s.teaches && <Teaches text={s.teaches} />}
                 <span className="gd-cfoot">{!(blind && mode === "sim") && s.platforms.map((x) => <span key={x} className="chip">{platText[x] ?? x}</span>)}<span className="muted">~{s.minutes} min</span></span>
               </button>
             ))}
@@ -629,6 +631,7 @@ function Result({ v, home }: { v: GameView; home: GameHome }) {
             {v.reveal.root && <div><span>The root</span><b>{v.reveal.root}</b></div>}
           </div>
           <p>{v.reveal.explain}</p>
+          {v.reveal.teaches && <p className="gd-teach"><b>What this case teaches:</b> {v.reveal.teaches}{(v.reveal.techs ?? []).length > 0 && <> ({v.reveal.techs!.join(", ")})</>}</p>}
           <p className="gd-fixline"><b>Fix:</b> {v.reveal.fix}</p>
           {(v.reveal.herrings ?? []).length > 0 && <p className="muted"><b>Red herring:</b> {v.reveal.herrings!.join(" ")}</p>}
           {(v.reveal.walkthrough ?? []).length > 0 && <>
@@ -763,5 +766,17 @@ function ClueStep({ c, onOpen, note }: { c: GameClue; onOpen?: () => void; note?
       <p><b>Look at:</b> {c.look}</p>
       {c.means && <p className="muted"><b>It tells you:</b> {c.means}</p>}
     </div>
+  );
+}
+
+// Teaches: what a case trains, behind a click on its card. Open, it narrows
+// the field a little, so it stays shut until asked for.
+function Teaches({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="gd-teaches" onClick={(e) => { e.stopPropagation(); setOpen((o) => !o); }} role="button" tabIndex={0}
+      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); setOpen((o) => !o); } }}>
+      {open ? <>What it teaches: {text}</> : "What it teaches (a small hint)"}
+    </span>
   );
 }

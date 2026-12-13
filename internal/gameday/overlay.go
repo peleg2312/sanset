@@ -242,6 +242,9 @@ func (o *Overlay) apply(q string, ser []metrics.Series, start, end time.Time, st
 		if !qOK && len(r.Labels) == 0 {
 			continue
 		}
+		if op == "wavg" && r.Plus && !latencyMetric(r.Metric) {
+			continue // a latency weighted by I/O: load laid on top is the weight, never added to the latency
+		}
 		scale := func(ts float64) float64 {
 			return counterScale(q, r.Metric, time.Unix(int64(ts), 0).Sub(o.begins(r)))
 		}
@@ -516,6 +519,18 @@ func labelsAsked(q string, want map[string]string, metric string) bool {
 		if strings.HasPrefix(metric, "sanset_powerflex_sds_") && k == "sds" {
 			continue // per-SDS reads select by system and pool, and list every SDS
 		}
+		if metric == "sanset_powerflex_sds_state" && k == "state" {
+			continue // the SDS state reads list every state: the state label is what they look up
+		}
+		if (metric == "sanset_powermax_srdf_state" || metric == "sanset_powermax_rdfs_response_time") && (k == "rdf_group" || k == "mode") {
+			continue // replication reads select by array and group: the RDF group and its mode are what they look up
+		}
+		if metric == "sanset_powermax_srdf_state" && k == "state" {
+			continue // the group's replication state is what the read looks up too
+		}
+		if metric == "ems_events" && k != "message" {
+			continue // the EMS read selects by event name only and lists every object's events
+		}
 		if strings.HasPrefix(metric, "disk_") && k == "disk" {
 			continue // per-disk reads select by cluster and aggregate, and list every disk
 		}
@@ -662,4 +677,9 @@ func (e *Events) Templates(ctx context.Context, start, end time.Time, limit int)
 		base = append(base, l)
 	}
 	return base, nil
+}
+
+// latencyMetric: a series of times (response time, latency), not of load.
+func latencyMetric(m string) bool {
+	return strings.Contains(m, "response_time") || strings.Contains(m, "latency") || strings.HasSuffix(m, "_ms")
 }

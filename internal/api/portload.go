@@ -62,6 +62,10 @@ type LoadChange struct {
 	Object, Before, After string   `json:",omitempty"`
 	Usual                 *float64 `json:",omitempty"`
 	IsUsual               bool     `json:",omitempty"`
+	// NoHistory: the state was already there when its history starts (its
+	// series begins inside the window, or SANset keeps none): Since is where
+	// the history starts, not when it changed (vmrises_more.go).
+	NoHistory bool `json:",omitempty"`
 }
 
 // LoadTimeline is the chart under "What changed": the port and the VM

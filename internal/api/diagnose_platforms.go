@@ -122,6 +122,10 @@ type platformData struct {
 	// PowerFlex mapping limits, pool settings, SDS maintenance (diagnose_pflex_risk.go).
 	pfRisk pfRiskData
 
+	t     *topology.Snapshot // for the NetApp culprit's VMs and LIFs (diagnose_ontap_culprit.go)
+	vmKey string             // vc/name of the VM diagnosed
+	cul   naCul              // the LUN, VM, LIF, disk or policy a NetApp cause is laid on (diagnose_ontap_culprit.go)
+
 	deep naDeep // inside the ONTAP node: CPU domains, CPs, disks, FC port errors, SnapMirror, neighbours (diagnose_ontap_deep.go)
 
 	lifState map[string]float64 // cluster/svm/lif\x00state (fc_lif_labels, live; pickLIFStates)
@@ -130,6 +134,9 @@ type platformData struct {
 	// topology, the live state metric and per-SDS rebalance traffic.
 	pfSDS               map[string][]pfSDSRow // system/pool -> its SDSs (topology)
 	sdsStateNow, sdsReb map[string]float64    // system/sds\x00state; system/pool/sds -> bytes/s
+
+	poolWIO, poolWIOn map[string]float64 // system/pool: write IOPS now and normally (poolIO is reads + writes)
+	dell              *dellDiag          // the pool's loudest volume and its VM, when rebuild or rebalance began (diagnose_dell_culprit.go)
 }
 
 // netappSerial is the ONTAP serial (hex) inside a NetApp device id, or "".
@@ -151,6 +158,7 @@ func naKeyStr(parts ...string) string { return strings.Join(parts, "/") }
 // queries for them and for the VM's host.
 func (s *Server) platformQueries(q *queries, t *topology.Snapshot, d *topology.VMDetail) *platformData {
 	p := &platformData{host: d.Host}
+	p.t, p.vmKey = t, d.VC+"/"+d.Name
 	// Every disk: the home datastore, the VM's other datastores (a data disk
 	// on PowerFlex or NetApp while home is on PowerMax), every extent, RDMs.
 	naas := append([]string{d.DatastoreNAA}, d.RDMs...)
@@ -245,8 +253,8 @@ func (s *Server) platformQueries(q *queries, t *topology.Snapshot, d *topology.V
 		q.run(pby+"(avg_over_time(sanset_powerflex_pool_rebuild_bytes_per_second"+ps+"[15m]))", pk, &p.poolRebuild)
 		q.run(pby+"(avg_over_time(sanset_powerflex_pool_rebalance_bytes_per_second"+ps+"[15m]))", pk, &p.poolRebal)
 		q.run(pby+"(avg_over_time(sanset_powerflex_pool_degraded_bytes"+ps+"[15m]))", pk, &p.poolDeg)
-		q.run(pby+"(avg_over_time(sanset_powerflex_pool_write_iops"+ps+"[15m]))", pk, &p.poolIO)
-		q.run(norm28(pby+"(quantile_over_time(0.5, sanset_powerflex_pool_write_iops"+ps+"[28d]))"), pk, &p.poolIOn)
+		// Pool IOPS (reads + writes, as the pool page) and writes, the loudest volume (diagnose_dell_culprit.go).
+		s.pflexDellQueries(q, t, p, uniq(sys), ps)
 		sk := func(l map[string]string) string { return l["system"] + "/" + l["pool"] + "/" + l["sds"] }
 		q.run("max by (system, pool, sds) (avg_over_time(sanset_powerflex_sds_disk_write_latency_ms"+ps+"[15m]))", sk, &p.sdsDisk)
 		q.run("max by (system, pool, sds) (max_over_time(sanset_powerflex_sds_disk_write_latency_ms"+ps+"[24h]))", sk, &p.sdsDiskPk)
@@ -400,6 +408,7 @@ func (s *Server) ontapQueries(q *queries, p *platformData) {
 	}
 	naDeepQueries(sub, p, cl, nodes, aggrs) // inside the node (diagnose_ontap_deep.go)
 	naArrQueries(sub, p, cl, nodes, aggrs)  // HA takeovers, aggregate space (diagnose_arrays.go)
+	s.naCulQueries(sub, p, cl, nodes)       // who loads what the LUNs share (diagnose_ontap_culprit.go)
 	if len(sub.errs) > 0 {
 		q.mu.Lock()
 		q.errs = append(q.errs, sub.errs...)
@@ -459,7 +468,7 @@ func (p *platformData) emsHop(now time.Time) *DiagHop {
 	for _, e := range p.ems {
 		st := "ok"
 		switch {
-		case emsStrong(e.Event, now):
+		case emsStrong(e.Event, now), emsLUNOffline(e.Event):
 			st = "bad"
 		case ontap.SevAtLeast(e.Severity, "error"):
 			st = "warn"
@@ -475,6 +484,13 @@ func (p *platformData) emsHop(now time.Time) *DiagHop {
 			Checks: []Check{{Label: "Event", Unit: "text", State: st, Note: when}}})
 	}
 	return h
+}
+
+// emsLUNOffline: ONTAP took the LUN (or its volume's LUNs) offline and it
+// still is. ONTAP logs LUN.offline at notice severity, yet a LUN that is
+// offline is no I/O at all for the hosts: as strong as any error.
+func emsLUNOffline(e ontap.Event) bool {
+	return e.Category == "lun" && e.Active && strings.Contains(strings.ToLower(e.Name), "offline")
 }
 
 // emsVerdictText explains an ONTAP EMS event as a cause, per category.
@@ -546,6 +562,7 @@ func delayCenter(resource string) (code, name string) {
 func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 	var hops []DiagHop
 	out.naPorts = p.naPortNumbers()
+	out.naCul, out.naDeep = &p.cul, &p.deep
 	out.naLIFState = map[string]string{} // cluster/lif -> live state; a LIF name taken twice in a cluster shows the one not up
 	for k, v := range pickLIFStates(p.lifState) {
 		parts := strings.SplitN(k, "/", 3)
@@ -558,6 +575,12 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 		}
 	}
 	if len(p.pf) > 0 {
+		if p.dell != nil { // the PowerMax reads may have one already
+			if out.dell == nil {
+				out.dell = &dellDiag{}
+			}
+			out.dell.pfLoud, out.dell.pfSince = p.dell.pfLoud, p.dell.pfSince
+		}
 		var vols, pools, disks []DiagItem
 		poolSeen := map[string]bool{}
 		for _, r := range p.pf {
@@ -596,7 +619,7 @@ func (p *platformData) platformHops(out *Diagnosis) []DiagHop {
 					deg.State, deg.Note = "bad", "degraded or failed capacity: a rebuild is due or running"
 				}
 			}
-			pools = append(pools, DiagItem{Name: r.pool, Sub: "pool on " + r.system, Link: objHref("pflex-pool", "system", r.system, "pool", r.pool), Checks: []Check{reb, bal, deg, iopsCheck(ptr(p.poolIO, pk), ptr(p.poolIOn, pk))}})
+			pools = append(pools, DiagItem{Name: r.pool, Sub: "pool on " + r.system, Link: objHref("pflex-pool", "system", r.system, "pool", r.pool), Checks: []Check{reb, bal, deg, pfPoolIOPSCheck(ptr(p.poolIO, pk), ptr(p.poolIOn, pk), ptr(p.poolWIO, pk), ptr(p.poolWIOn, pk))}})
 			if items := p.pfSDSItems(r.system, r.pool, pk); items != nil { // state, disk and rebalance per SDS (diagnose_pflex_sds.go)
 				disks = append(disks, items...)
 				continue
@@ -906,24 +929,27 @@ func platformVerdict(d *Diagnosis, find func(k, label string, states ...string) 
 	// A mapping limit, an unlimited rebuild, an SDS in maintenance (diagnose_pflex_risk.go).
 	fired = pfRiskVerdict(d, find, set) || fired
 	if it, c := find("pf-volume", "Write latency", "bad", "warn"); it != nil {
+		failed := pfFailedSDS(d) // the SDS the rebuild re-protects (diagnose_dell_culprit.go)
 		if p, r := find("pf-pool", "Rebuild traffic", "bad"); p != nil {
-			set("pf-pool", "pf-rebuild", fmt.Sprintf("PowerFlex is rebuilding data in pool %s", p.Name),
-				fmt.Sprintf("The pool is rebuilding at %s after a disk or node failure. Rebuild uses the same disks and network as the VMs, so volume %s answers in %s%s.", valText(r.Now, "MB/s"), it.Name, msText(c.Now), againstNorm(c.Normal)),
-				"In PowerFlex Manager, find which SDS or disk failed and when it will be back.",
-				"If users suffer, set the pool's rebuild I/O priority to favour application I/O (Dell KB 000059280).")
+			title, detail, next := pfRebuildWords(d, p, r, it, c, failed)
+			set("pf-pool", "pf-rebuild", title, detail, next...)
 			fired = true
 		}
 		if p, r := find("pf-pool", "Data not fully protected", "bad"); p != nil {
-			set("pf-pool", "pf-degraded", fmt.Sprintf("PowerFlex pool %s is degraded", p.Name),
+			title, first := fmt.Sprintf("PowerFlex pool %s is degraded", p.Name), "In PowerFlex Manager, find the failed or removed SDS or disk."
+			if failed != nil {
+				title += fmt.Sprintf(": SDS %s is %s", failed.Name, strings.ToLower(sdsStateOf(failed)))
+				first = fmt.Sprintf("Bring SDS %s back (PowerFlex Manager > SDSs: network, power or the SDS service), or replace it; its data is being re-protected on the other SDSs.", failed.Name)
+			}
+			set("pf-pool", "pf-degraded", title,
 				fmt.Sprintf("%s of data in the pool is not fully protected, so PowerFlex is or will be rebuilding it. That work competes with the VMs' I/O.", valText(r.Now, "GB")),
-				"In PowerFlex Manager, find the failed or removed SDS or disk.",
+				first,
 				"Check the pool's rebuild I/O priority and SDS network throttling (Dell KB 000059280).")
 			fired = true
 		}
 		if p, r := find("pf-pool", "Rebalance traffic", "bad"); p != nil {
-			set("pf-pool", "pf-rebalance", fmt.Sprintf("PowerFlex is rebalancing pool %s", p.Name),
-				fmt.Sprintf("The pool is moving data at %s, usually after a node or disk was added or removed. Rebalance competes with the VMs' I/O.", valText(r.Now, "MB/s")),
-				"Let it finish, or lower the pool's rebalance I/O priority until a quiet hour.")
+			title, detail, next := pfRebalanceWords(d, p, r)
+			set("pf-pool", "pf-rebalance", title, detail, next...)
 			fired = true
 		}
 		if s, r := find("pf-disk", "Slowest disk", "bad"); s != nil {
@@ -938,9 +964,8 @@ func platformVerdict(d *Diagnosis, find func(k, label string, states ...string) 
 			goto ontap
 		}
 		if p, r := find("pf-pool", "IOPS", "warn"); p != nil {
-			set("pf-pool", "pf-pool-load", fmt.Sprintf("PowerFlex pool %s is busier than usual", p.Name),
-				fmt.Sprintf("The pool's IOPS is %s. No rebuild or slow disk, so the pool is serving more than usual.", r.Note),
-				"Find which volumes drive the extra IOPS (heatmap, PowerFlex).")
+			title, detail, next := pfPoolLoadWords(d, p, r)
+			set("pf-pool", "pf-pool-load", title, detail, next...)
 			return
 		}
 		if r := findCheck(it, "Read latency"); r != nil && r.State == "ok" {
@@ -966,10 +991,7 @@ ontap:
 		// An EMS event on the LUN, its volume, aggregate or node that is
 		// active (or cleared within the hour) names the cause outright.
 		if ev, ec := find("na-events", "Event", "bad"); ev != nil {
-			cat := strings.TrimPrefix(ev.Link, "#ems-")
-			t := emsVerdictText[cat]
-			set("na-events", "na-ems-"+cat, fmt.Sprintf("ONTAP logged %s on %s", ev.Name, strings.SplitN(ev.Sub, ", ", 2)[0]),
-				fmt.Sprintf("%s The LUN answers in %s%s; the event was %s.", t.detail, msText(c.Now), againstNorm(c.Normal), ec.Note), t.next...)
+			naEMSVerdict(d, it, c, ev, ec, set)
 			fired = true
 		}
 		if n, fc := find("na-node", "FC target port queue full", "bad"); n != nil {
@@ -980,10 +1002,17 @@ ontap:
 			fired = true
 		}
 		if l, mc := find("na-lun", "Misaligned writes", "bad"); l != nil {
-			set("na-lun", "na-misaligned", fmt.Sprintf("NetApp LUN %s gets misaligned writes", l.Name),
-				fmt.Sprintf("%s of its writes do not start on a 4 KB block, so ONTAP reads each block before writing it. That turns one write into a read and a write.", pctText(mc.Now)),
-				"Check the LUN's OS type (lun show -fields ostype) matches the host: vmware for VMFS datastores, the guest OS for RDMs.",
-				"Check the guest's partition starts on a 4 KB boundary (old Windows 2003 or Linux partitions start at sector 63).")
+			who, fix := naMisalignedWho(d, l.Name) // the VM whose new writes are misaligned (diagnose_ontap_culprit.go)
+			title := fmt.Sprintf("NetApp LUN %s gets misaligned writes", l.Name)
+			next := []string{"Check the LUN's OS type (lun show -fields ostype) matches the host: vmware for VMFS datastores, the guest OS for RDMs.",
+				"Check the guest's partition starts on a 4 KB boundary (old Windows 2003 or Linux partitions start at sector 63)."}
+			if who != "" {
+				title = fmt.Sprintf("NetApp LUN %s gets misaligned writes from VM %s", l.Name, d.naCul.misVM.vm)
+				next = append([]string{fix}, next[0])
+			}
+			set("na-lun", "na-misaligned", title,
+				fmt.Sprintf("%s of its writes do not start on a 4 KB block, so ONTAP reads each block before writing it. That turns one write into a read and a write.", pctText(mc.Now))+who,
+				next...)
 			fired = true
 		}
 		// Inside the node (diagnose_ontap_deep.go): port errors, a slow disk, a
@@ -1042,6 +1071,11 @@ ontap:
 			if t.title == "" {
 				t = txt{"NetApp spends the time in " + strings.ToLower(w.Name), "This part of ONTAP takes most of the LUN's latency.", []string{"Look at that part of the node in Harvest."}}
 			}
+			if code == "throttle" { // the policy, where it sits, who shares it and who used it up (diagnose_ontap_culprit.go)
+				if ti, de, nx, ok := naThrottleText(d, it); ok {
+					t = txt{ti, de, nx}
+				}
+			}
 			set("na-where", "na-"+code, t.title, naWhereText(c, wc, w.Name, share, t.detail), t.next...)
 			fired = true
 		}
@@ -1055,17 +1089,26 @@ ontap:
 		}
 		if n, nc := naAggrHead(find); n != nil {
 			a := strings.TrimSuffix(strings.TrimPrefix(nc.Label, "Aggregate "), " headroom used")
+			who, next := "", []string{"See which volumes drive it (the aggregate page lists its volumes and VMs, busiest first) and move a busy one to a quieter aggregate (volume move start).",
+				"Look for a scrub, reconstruction or SnapMirror transfer on the aggregate."}
+			if w := naDiskLoader(d, a); w != nil { // the LUN that loads it (diagnose_ontap_culprit.go)
+				who = " Who loads it: " + w.text() + "."
+				next = []string{fmt.Sprintf("Move LUN %s to a quieter aggregate (its volume: volume move start -vserver %s -volume %s -destination-aggregate <aggr>) or cap it with its own QoS policy.", w.lun, w.svm, w.volume), next[1]}
+			}
 			set("na-node", "na-aggr", fmt.Sprintf("NetApp aggregate %s is past its optimal point (%s of it)", a, pctText(nc.Now)),
 				fmt.Sprintf("Aggregate %s's disks are at %s of their optimal point%s. Past that point ONTAP says latency climbs fast for little more work: its disks are the limit.%s",
-					a, pctText(nc.Now), naHeadLatWords(findCheck(n, "Latency of aggregate "+a)), naHeadTrendWords(nc)),
-				"See which volumes drive it (Harvest volume IOPS on the aggregate) and move a busy one to a quieter aggregate (volume move start).",
-				"Look for a scrub, reconstruction or SnapMirror transfer on the aggregate.")
+					a, pctText(nc.Now), naHeadLatWords(findCheck(n, "Latency of aggregate "+a)), naHeadTrendWords(nc))+who,
+				next...)
 			fired = true
 		}
 		if l, lc := find("na-lun", "I/O through the partner node", "bad"); l != nil {
-			set("na-lun", "na-indirect", "NetApp I/O takes the indirect path through the partner node",
-				fmt.Sprintf("%s of the LUN's I/O arrives on the node that does not own it and crosses the cluster interconnect.", pctText(lc.Now)),
-				"Check the ESXi path policy uses the active-optimised paths (ALUA).")
+			if ti, de, nx, ok := naIndirectText(d, l); ok { // the owning node's LIFs are down (diagnose_ontap_culprit.go)
+				set("na-lun", "na-indirect", ti, fmt.Sprintf("%s of the LUN's I/O arrives on the node that does not own it. ", pctText(lc.Now))+de, nx...)
+			} else {
+				set("na-lun", "na-indirect", "NetApp I/O takes the indirect path through the partner node",
+					fmt.Sprintf("%s of the LUN's I/O arrives on the node that does not own it and crosses the cluster interconnect. The owning node's FC LIFs read up, so the host itself picks the partner's paths.", pctText(lc.Now)),
+					"Check the host's paths to this LUN from vCenter (vSphere Client: host > Configure > Storage Devices > Paths, or PowerCLI Get-ScsiLunPath): the paths to the owning node should be Active (I/O) under VMW_SATP_ALUA; a LUN moved to another node (volume move, takeover) needs a rescan.")
+			}
 			fired = true
 		}
 		if !carries(c) {
@@ -1193,4 +1236,226 @@ func naTportChecks(h *DiagHop, ports []TargetPortHealth, nums map[string]naPortN
 		}
 		it.Status = worst(it.Checks)
 	}
+}
+
+// naEMSPick is the EMS event the verdict names among the bad ones: a full
+// volume first (it explains a LUN that went offline after it), then a LUN
+// state change, then the rest in the step's order. off is an active
+// LUN-offline event when there is one beside it.
+func naEMSPick(d *Diagnosis) (ev *DiagItem, ec *Check, off *DiagItem) {
+	rank := map[string]int{"space": 0, "lun": 1}
+	best := 99
+	for i := range d.Hops {
+		if d.Hops[i].Key != "na-events" {
+			continue
+		}
+		for j := range d.Hops[i].Items {
+			it := &d.Hops[i].Items[j]
+			c := findCheck(it, "Event")
+			if c == nil || c.State != "bad" {
+				continue
+			}
+			cat := strings.TrimPrefix(it.Link, "#ems-")
+			if cat == "lun" && strings.Contains(strings.ToLower(it.Name), "offline") && strings.Contains(c.Note, "still active") && off == nil {
+				off = it
+			}
+			r, ok := rank[cat]
+			if !ok {
+				r = 2
+			}
+			if r < best {
+				best, ev, ec = r, it, c
+			}
+		}
+	}
+	return
+}
+
+// naEMSVerdict names the cause an EMS event gives: for a full volume the
+// volume, whether ONTAP took the LUN offline, and the fix in order (space,
+// LUN online, rescan from vCenter); the dead paths the hosts logged are
+// the effect. first, firstC: the bad event find returned (the fallback).
+func naEMSVerdict(d *Diagnosis, it *DiagItem, c *Check, first *DiagItem, firstC *Check, set setFn) {
+	ev, ec, off := naEMSPick(d)
+	if ev == nil {
+		ev, ec = first, firstC
+	}
+	cat := strings.TrimPrefix(ev.Link, "#ems-")
+	t := emsVerdictText[cat]
+	obj := strings.SplitN(ev.Sub, ", ", 2)[0]
+	title := fmt.Sprintf("ONTAP logged %s on %s", ev.Name, obj)
+	detail := fmt.Sprintf("%s The LUN answers in %s%s; the event was %s.", t.detail, msText(c.Now), againstNorm(c.Normal), ec.Note)
+	next := t.next
+	cl, svm, vol := naItemLoc(it)
+	if vol == "" {
+		_, vol, _ = strings.Cut(obj, ":")
+	}
+	paths := naDeadPathsText(d)
+	lunPath := fmt.Sprintf("/vol/%s/%s", vol, it.Name)
+	rescan := "Then rescan storage on every host of the datastore from the vSphere Client (host > Configure > Storage Adapters > Rescan Storage) or PowerCLI (Get-VMHost | Get-VMHostStorage -RescanAllHba -RescanVmfs), so the device and its paths come back."
+	switch {
+	case cat == "space" && vol != "":
+		title = fmt.Sprintf("NetApp volume %s is full: writes to LUN %s fail", vol, it.Name)
+		gone := "A thin LUN in a full volume cannot take new writes, so ONTAP holds or fails them until space is freed."
+		if off != nil {
+			title = fmt.Sprintf("NetApp volume %s is full, so ONTAP took LUN %s offline", vol, it.Name)
+			gone = fmt.Sprintf("A thin LUN in a full volume cannot take new writes, so ONTAP took LUN %s offline to protect it (%s, %s): the hosts lost the device and its VMs froze.", it.Name, off.Name, noteOf(off))
+		}
+		detail = fmt.Sprintf("ONTAP logged %s on volume %s (%s, cluster %s), %s. %s The free space vSphere shows is inside the datastore (VMFS); what ran out is the NetApp volume under the LUN. The LUN answers in %s%s.",
+			ev.Name, vol, orStr(svm, "its SVM"), orStr(cl, "its cluster"), ec.Note, gone, msText(c.Now), againstNorm(c.Normal))
+		if paths != "" {
+			detail += " " + paths + " the effect: the LUN went away on every path at once, not a fabric fault."
+		}
+		next = []string{
+			fmt.Sprintf("Free space in volume %s: grow it (volume modify -vserver %s -volume %s -size +<N>g) or delete old snapshots (volume snapshot show -volume %s; volume snapshot delete -vserver %s -volume %s -snapshot <name>).", vol, orStr(svm, "<svm>"), vol, vol, orStr(svm, "<svm>"), vol),
+		}
+		if off != nil {
+			next = append(next, fmt.Sprintf("Bring the LUN back: lun online -vserver %s -path %s. %s", orStr(svm, "<svm>"), lunPath, rescan))
+		}
+		next = append(next, fmt.Sprintf("So it cannot fill again: turn on autogrow (volume autosize -vserver %s -volume %s -mode grow -maximum-size <N>g) and snapshot autodelete (volume snapshot autodelete modify -vserver %s -volume %s -enabled true).", orStr(svm, "<svm>"), vol, orStr(svm, "<svm>"), vol))
+	case cat == "lun" && off != nil:
+		title = fmt.Sprintf("ONTAP took LUN %s offline (%s on %s)", it.Name, ev.Name, obj)
+		detail = fmt.Sprintf("LUN %s in volume %s is offline since %s: the hosts lost the device. The LUN answers in %s%s.", it.Name, orStr(vol, "its volume"), strings.TrimPrefix(ec.Note, "raised "), msText(c.Now), againstNorm(c.Normal))
+		if paths != "" {
+			detail += " " + paths + " the effect: the LUN went away on every path at once, not a fabric fault."
+		}
+		next = []string{
+			fmt.Sprintf("Find what took it offline (event log show -message-name LUN.*; a full volume, an admin, a volume move) and fix that first: volume show -vserver %s -volume %s -fields percent-used,autosize-mode.", orStr(svm, "<svm>"), orStr(vol, "<volume>")),
+			fmt.Sprintf("Bring it back: lun online -vserver %s -path %s. %s", orStr(svm, "<svm>"), lunPath, rescan),
+		}
+	}
+	set("na-events", "na-ems-"+cat, title, detail, next...)
+}
+
+// noteOf is the first check's note of it.
+func noteOf(it *DiagItem) string {
+	if it == nil || len(it.Checks) == 0 {
+		return ""
+	}
+	return it.Checks[0].Note
+}
+
+// naDeadPathsText counts the paths the ESXi log saw die and the devices it
+// saw lost, with its verb ("The 2 dead paths in the ESXi log are"), "" when none.
+func naDeadPathsText(d *Diagnosis) string {
+	paths, devs := 0, 0
+	for _, h := range d.Hops {
+		if h.Key != "log" {
+			continue
+		}
+		for _, it := range h.Items {
+			for _, ck := range it.Checks {
+				if ck.State != "bad" || ck.Now == nil || *ck.Now <= 0 {
+					continue
+				}
+				switch {
+				case strings.HasPrefix(ck.Label, "Paths dead"):
+					paths++
+				case strings.HasPrefix(ck.Label, "All paths down"):
+					devs++
+				}
+			}
+		}
+	}
+	var parts []string
+	switch {
+	case paths == 1:
+		parts = append(parts, "the dead path")
+	case paths > 1:
+		parts = append(parts, fmt.Sprintf("the %d dead paths", paths))
+	}
+	switch {
+	case devs == 1:
+		parts = append(parts, "the lost device")
+	case devs > 1:
+		parts = append(parts, fmt.Sprintf("the %d lost devices", devs))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	verb := " is"
+	if paths+devs > 1 {
+		verb = " are"
+	}
+	return upperFirst(strings.Join(parts, " and ")) + " in the ESXi log" + verb
+}
+
+// naAfterExplain marks, on a NetApp verdict, what is not the cause: the
+// dead paths in the ESXi log when the array took the LUN or its node away
+// (their effect), and findings under their limit (a warning only) beside a
+// cause that has its own over-limit numbers: they leave Evidence and are
+// tagged in Also, so a reader does not take them for a second fault.
+func naAfterExplain(d *Diagnosis, v *Verdict) {
+	if v.State != "cause" || !strings.HasPrefix(v.Case, "na-") {
+		return
+	}
+	effect := map[string]string{
+		"na-ems-space": "the LUN went away on every path when ONTAP took it offline: the effect of the full volume, not the cause",
+		"na-ems-lun":   "the LUN went away on every path when ONTAP took it offline: the effect, not the cause",
+		"na-takeover":  "the taken-over node's LIFs went down with it: the effect of the takeover, not the cause",
+	}[v.Case]
+	tags := map[string]string{}
+	for _, h := range d.Hops {
+		if h.Key == v.Layer || h.Key == "vm" {
+			continue
+		}
+		line := h.Layer + ": " + h.Why
+		if h.Key == "log" && effect != "" {
+			tags[line] = line + " (" + effect + ")"
+			continue
+		}
+		worst := ""
+		for _, it := range h.Items {
+			for _, c := range it.Checks {
+				switch {
+				case c.State == "bad", c.State == "warn" && (c.Bad <= 0 || c.Unit == "text"):
+					worst = "bad" // over its limit, or a state with no limit: not for this tag
+				case c.State == "warn" && (c.Now == nil || *c.Now >= c.Bad):
+					worst = "bad" // a warning past its own limit (a spike rule): not under it
+				case c.State == "warn" && worst == "":
+					worst = "warn"
+				}
+			}
+		}
+		if worst == "warn" {
+			tags[line] = line + " (under its limit: not the cause)"
+		}
+	}
+	for i, a := range v.Also {
+		if t, ok := tags[a]; ok {
+			v.Also[i] = t
+		}
+	}
+	// Evidence: the cause step's warning-only lines go when it has over-limit ones.
+	var warn []string
+	hasBad := false
+	for _, h := range d.Hops {
+		if h.Key != v.Layer {
+			continue
+		}
+		for _, it := range h.Items {
+			for _, c := range it.Checks {
+				switch c.State {
+				case "bad":
+					hasBad = true
+				case "warn":
+					if c.Bad > 0 && c.Unit != "text" && c.Now != nil && *c.Now < c.Bad {
+						warn = append(warn, evidenceLine(it, c))
+					}
+				}
+			}
+		}
+	}
+	if !hasBad || len(warn) == 0 {
+		return
+	}
+	out := v.Evidence[:0:0]
+	for _, e := range v.Evidence {
+		if slices.Contains(warn, e) {
+			v.Also = append(v.Also, e+" (under its limit: not the cause)")
+			continue
+		}
+		out = append(out, e)
+	}
+	v.Evidence = out
 }

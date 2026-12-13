@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -42,6 +43,9 @@ type arrState struct {
 	haStatus            map[string]float64 // cluster/node -> Harvest node_new_status (1 up)
 	aggrUsed, aggrTotal map[string]float64 // cluster/aggr -> bytes
 	sdcs                []pfSDCRow         // the VM's host's SDCs on its PowerFlex systems
+	// recon: disks reconstructing, cluster \x00 aggr \x00 disk -> 1 (the
+	// NetApp box's read, netapp_box.go; filtered to the VM's aggregates).
+	recon map[string]float64
 }
 
 // pfSDCRow is the VM's host's PowerFlex client on one system.
@@ -67,6 +71,12 @@ func naArrQueries(sub *queries, p *platformData, cl string, nodes, aggrs []strin
 		ak := func(l map[string]string) string { return naKeyStr(l["cluster"], l["aggr"]) }
 		sub.run("max by (cluster, aggr) (last_over_time(aggr_space_used"+as+"[2h]))", ak, &x.aggrUsed)
 		sub.run("max by (cluster, aggr) (last_over_time(aggr_space_total"+as+"[2h]))", ak, &x.aggrTotal)
+		sub.run(qNABadDisks, func(l map[string]string) string {
+			if l["state"] != "reconstructing" || l["aggr"] == "" {
+				return ""
+			}
+			return strings.Join([]string{l["cluster"], l["aggr"], l["disk"]}, "\x00")
+		}, &x.recon)
 	}
 	sub.wg.Wait()
 	// The partners: their own state, and Harvest's status of every node.
@@ -216,7 +226,13 @@ func (p *platformData) naArrHop() *DiagHop {
 			if c.State == "bad" || c.State == "warn" {
 				c.Note = "little free space: WAFL hunts for free blocks, consistency points run long"
 			}
-			items = append(items, DiagItem{Name: a, Sub: "aggregate of volume " + l.volume + ", cluster " + l.cluster, Checks: []Check{c}})
+			cs := []Check{c}
+			if ds := x.reconOf(l.cluster, a); len(ds) > 0 {
+				// A fact, not a finding by itself: what the rebuild costs the VM shows in the
+				// aggregate's disk busy (na-inside), and the disk verdicts name it (naReconText).
+				cs = append(cs, Check{Label: "RAID reconstruction", Unit: "text", State: "ok", Note: "rebuilding onto disk " + strings.Join(ds, ", ")})
+			}
+			items = append(items, DiagItem{Name: a, Sub: "aggregate of volume " + l.volume + ", cluster " + l.cluster, Checks: cs})
 		}
 	}
 	if len(items) == 0 {
@@ -241,6 +257,9 @@ func naArrVerdict(d *Diagnosis, it *DiagItem, c *Check, find findFn, set setFn) 
 		own := ""
 		if strings.HasPrefix(n.Sub, "serves ") {
 			own = " The LUN's own node is the one taken over, so its I/O now arrives on the partner's ports and paths."
+		}
+		if paths := naDeadPathsText(d); paths != "" {
+			own += fmt.Sprintf(" %s on %s's LIFs, which went down with it: an effect of the takeover, not a switch or cable fault.", paths, down)
 		}
 		set("na-ha", "na-takeover", title,
 			lun+"After a takeover one node serves both nodes' LUNs: its CPU, NVRAM and FC ports carry the work of two, so every LUN of the pair slows down. A busy CPU, consistency points or ports in the steps below are the effect, not the cause."+own,
@@ -270,8 +289,8 @@ func naArrVerdict(d *Diagnosis, it *DiagItem, c *Check, find findFn, set setFn) 
 		}
 		if why != "" && (top == "" || in(top, "suspend", "disk", "data", "nvlog")) {
 			set("na-ha", "na-aggr-full", fmt.Sprintf("NetApp aggregate %s is %s full: writes wait for free space", a.Name, pctText(f.Now)),
-				lun+fmt.Sprintf("Aggregate %s is %s used, and %s. Past about 90%% WAFL finds few free stripes: each consistency point reads before it writes and runs long, so writes wait for it. Busy disks or long consistency points are the effect of the missing free space.", a.Name, pctText(f.Now), why),
-				fmt.Sprintf("Free space until it is under 85%% (90%% on an AFF): move a volume to another aggregate (volume move start), delete old snapshots, or add disks. See it with storage aggregate show-space -aggregate-name %s.", a.Name),
+				lun+fmt.Sprintf("Aggregate %s is %s used, and %s. Past about 90%% (SANset's limit; it warns from 85%%) WAFL finds few free stripes: each consistency point reads before it writes and runs long, so writes wait for it. Busy disks or long consistency points are the effect of the missing free space.", a.Name, pctText(f.Now), why),
+				fmt.Sprintf("Free space until it is under 85%%, the warning level: move a volume to another aggregate (volume move start), delete old snapshots, or add disks. See it with storage aggregate show-space -aggregate-name %s.", a.Name),
 				"Keep volume autosize and snapshot autodelete from filling it again (volume autosize, volume snapshot autodelete).")
 			hit = true
 		}
@@ -311,6 +330,7 @@ func (p *pmaxDeep) srpSpaceChecks(a string) []Check {
 	if pct == nil {
 		return nil
 	}
+	*pct = math.Min(math.Round(*pct*10)/10, 100) // used over total can pass 100 between two polls: a pool is never more than full
 	c := limitCheck("SRP space used", "%", pct, nil, srpFullWarn, srpFullBad)
 	c.Note = name
 	if n > 1 {
@@ -345,8 +365,8 @@ func pmaxSRPFullVerdict(d *Diagnosis, resp string, arraySlow *Check, find findFn
 	}
 	set("pool", "pmax-srp-full", fmt.Sprintf("PowerMax pool %s on %s is %s full: writes wait for new space", srp, it.Sub, pctText(c.Now)),
 		fmt.Sprintf("%s writes in %s%s. Past 95%% used PowerMax stops allocating space ahead of the writes: a write to a track not yet allocated waits while the array finds space for it (Dell KB 000190439). Past the reserved capacity, SnapVX snapshots and Storage vMotion (XCOPY) inside the array can fail too. SANset compares used to usable capacity; Dell's alert uses effective used capacity.",
-			group, msText(arraySlow.Now), againstNorm(arraySlow.Normal)),
-		"Free space: expire old SnapVX snapshots, delete devices no host uses (Reclaim page), run UNMAP on the VMFS datastores (esxcli storage vmfs unmap).",
+			group, msText(arraySlow.Now), againstNorm(arraySlow.Normal))+srpTrendWords(d, it.Sub, srp),
+		"Free space: expire old SnapVX snapshots, delete devices no host uses (Reclaim page), run space reclamation (UNMAP) on the VMFS datastores (vSphere Client: datastore > Configure > Space reclamation, or PowerCLI).",
 		"Stop new migrations and clones until the pool is under 90%, and plan capacity (Unisphere: Storage > Storage Resource Pools).")
 }
 
@@ -420,7 +440,86 @@ func pfSDCVerdict(d *Diagnosis, find findFn, set setFn) bool {
 	sys := s.Sub[strings.LastIndex(s.Sub, "PowerFlex ")+len("PowerFlex "):]
 	set("pf-sdc", "pf-sdc-disconnected", fmt.Sprintf("This host's PowerFlex client (SDC %s) is cut off from the MDM", s.Name),
 		"The SDC on the VM's host lost its connection to PowerFlex's metadata manager (MDM) on "+sys+". It keeps sending I/O by its last map of where the data lives; after any change in the system (an SDS rebuild, rebalance or maintenance) parts of that map are wrong, so those I/Os fail and are retried, and the next change can drop the datastore."+vol,
-		"Check the SDC's MDM address list and the data network from this host to the MDMs (esxcli system module parameters list -m scini: IoctlMdmIPStr; Dell KB 000193693).",
-		"Reconnect it before any PowerFlex maintenance; until then move the VMs to a host whose SDC is connected (vMotion).")
+		fmt.Sprintf("See why SDC %s is cut off: PowerFlex Manager (or scli --query_all_sdc on the MDM) shows its state and the MDM addresses it knows; in vCenter check the host's VMkernel ports for the PowerFlex data networks reach the MDM addresses (Host > Configure > Networking).", s.Name),
+		"Fix its MDM address list if it is wrong (the scini module's IoctlMdmIPStr, Dell KB 000193693: set it with PowerCLI Get-VMHostModule scini | Set-VMHostModule, then reboot the host in maintenance mode), or the network to the MDMs. Until it is connected again, vMotion the VMs to hosts whose SDC is connected and hold any PowerFlex maintenance.")
 	return true
+}
+
+// srpTrendWords: when the SRP crossed 95 % and how fast it grows
+// (diagnose_dell_culprit.go read it), or "".
+func srpTrendWords(d *Diagnosis, arrName, srp string) string {
+	if d.dell == nil {
+		return ""
+	}
+	for k, tr := range d.dell.srp {
+		a, name, _ := strings.Cut(k, "/")
+		if name != srp || arrayName(a) != arrName {
+			continue
+		}
+		out := ""
+		if tr.Crossed > 0 {
+			out = fmt.Sprintf(" It went past 95%% used at %s (last 7 days).", clockDay(tr.Crossed))
+		}
+		left := tr.Capacity - tr.Used
+		if tr.JumpSince > 0 { // a fast fill: the 7-day pace says nothing about what filled it
+			now := 100 * tr.Used / tr.Capacity
+			out += fmt.Sprintf(" It filled fast: from %.0f%% to %.0f%% used within %s after %s (about %s)", tr.JumpFrom, now, fmtDur(tr.JumpSecs), clockAt(tr.JumpSince), objBytes((now-tr.JumpFrom)/100*tr.Capacity))
+			if tr.PerDay > 0 {
+				out += fmt.Sprintf(", where it usually grows about %s a day", objBytes(tr.PerDay))
+			}
+			out += ": something wrote or copied that much into it (a restore, clones or Storage vMotions, a snapshot that grows)."
+			switch {
+			case tr.JumpHeld:
+				out += fmt.Sprintf(" It has held at that level since; %s is left.", objBytes(math.Max(0, left)))
+			case left > 0:
+				out += fmt.Sprintf(" It is still growing; %s is left.", objBytes(left))
+			}
+			return out
+		}
+		if tr.PerDay > 0 {
+			out += fmt.Sprintf(" It grew about %s a day over the last 7 days", objBytes(tr.PerDay))
+			if left > 0 {
+				out += fmt.Sprintf("; %s is left, about %s at that rate", objBytes(left), fmtDur(left/tr.PerDay*86400))
+			}
+			out += "."
+		}
+		return out
+	}
+	return ""
+}
+
+// reconOf: the disks of aggregate aggr (cluster cl) that reconstruct now, sorted.
+func (x *arrState) reconOf(cl, aggr string) []string {
+	var out []string
+	for k := range x.recon {
+		if f := strings.Split(k, "\x00"); len(f) == 3 && f[0] == cl && f[1] == aggr && f[2] != "" {
+			out = append(out, f[2])
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// naReconText: what a RAID reconstruction on aggregate aggr adds to a verdict
+// about its disks. With a culprit that rose with the latency it is steady
+// work beside the cause, not what changed; without one it is the likely
+// reason the disks are busy. "" when the aggregate does not reconstruct.
+func naReconText(d *Diagnosis, aggr string, culprit bool) string {
+	for _, h := range d.Hops {
+		if h.Key != "na-ha" {
+			continue
+		}
+		for i := range h.Items {
+			if h.Items[i].Name != aggr {
+				continue
+			}
+			if c := findCheck(&h.Items[i], "RAID reconstruction"); c != nil {
+				if culprit {
+					return fmt.Sprintf(" Aggregate %s is also %s (RAID reconstruction): that adds disk work for every volume on it, but it does not explain the rise, which came with the load above; let it finish (storage aggregate show-status -aggregate %s).", aggr, c.Note, aggr)
+				}
+				return fmt.Sprintf(" Aggregate %s is %s (RAID reconstruction): the rebuild reads every disk of the RAID group, the likely reason its disks are busy; it ends by itself (storage aggregate show-status -aggregate %s shows its progress).", aggr, c.Note, aggr)
+			}
+		}
+	}
+	return ""
 }

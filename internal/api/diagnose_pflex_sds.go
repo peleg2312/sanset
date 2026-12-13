@@ -105,7 +105,7 @@ func pfSDSItemsOf(system, pool string, sdss []pfSDSRow, live map[string]string, 
 		}
 		if v, ok := reb[pk+"/"+x.Name]; ok {
 			mb := v / (1 << 20)
-			c := Check{Label: "Rebalance traffic on this SDS", Unit: "MB/s", Now: &mb, State: "ok"}
+			c := Check{Label: "Rebalance traffic on this SDS", Unit: "MB/s", Now: &mb, State: "ok", Warn: rebalanceMBs / 2}
 			if rebSum > 0 && v >= 0.4*rebSum && mb >= rebalanceMBs/2 {
 				c.State, c.Note = "warn", fmt.Sprintf("%.0f%% of the pool's rebalance moves data to or from this SDS", v/rebSum*100)
 			}

@@ -29,6 +29,8 @@ func (s *Server) linkRiseSeries(ctx context.Context, psel, win string, start, en
 			"max(increase(sanset_mds_port_link_resets_total" + psel + win + usualOff + "))", 1},
 		{"port-fec", "FEC corrected blocks per 5 min", fmt.Sprintf("max by (instance, port) (increase(sanset_mds_port_fec_corrected_total%s%s) <= %g)", psel, win, counterPerSec["sanset_mds_port_fec_corrected_total"]*2*step.Seconds()),
 			"max(increase(sanset_mds_port_fec_corrected_total" + psel + win + usualOff + "))", 500},
+		{"port-discards", "timeout discards per 5 min", fmt.Sprintf("max by (instance, port) (increase(sanset_mds_port_timeout_discards_total%s%s) <= %g)", psel, win, counterPerSec["sanset_mds_port_timeout_discards_total"]*2*step.Seconds()),
+			"max(increase(sanset_mds_port_timeout_discards_total" + psel + win + usualOff + "))", 5},
 		{"port-dirl", "DIRL limit (% of rate held back)", "100 - min by (instance, port) (min_over_time(sanset_mds_port_dirl_rate_percent" + psel + win + "))",
 			"max(100 - min_over_time(sanset_mds_port_dirl_rate_percent" + psel + win + usualOff + "))", 10},
 	} {

@@ -114,6 +114,7 @@ type Candidate struct {
 	Kind   string // sg | pf-volume | na-volume | vm
 	Shared string // the element they share ("director FA-1D", "pool SRP_1", "aggregate aggr1")
 	Load   Load
+	Unit   string // what Load measures when only MB/s is given ("MB/s"); copied to its Suspect
 }
 
 // Suspect is a candidate whose load rose with the victim's latency.
@@ -125,6 +126,7 @@ type Suspect struct {
 	First              bool    // its load changed before (or with) the victim's latency
 	LeadSteps          int     // how many steps before the victim's latency it changed (negative: after)
 	Before, After      float64 // its mean IOPS before and after its change
+	Unit               string  // "MB/s" when the candidate gave only MB/s, else IOPS
 }
 
 // Attribution is the answer for one victim.
@@ -268,8 +270,16 @@ func Attribute(lat Series, self Load, cands []Candidate, o AttribOpts) Attributi
 		if added := meanRange(load, split, len(load)) - meanRange(load, 0, split); !(added >= minAdd) {
 			continue
 		}
+		// A load that stepped up after the victim's latency did (more than one
+		// step later) is not its cause: a second change or a side effect of
+		// it. Seen live: a LUN that rose 10 min after a QoS throttle began was
+		// named "the likely cause".
+		if cp.At >= 0 && cp.At > sh.At+1 {
+			continue
+		}
 		s := Suspect{Name: c.Name, Kind: c.Kind, Shared: c.Shared, Corr: corr, Rise: rise, ChangedAt: cp.At,
 			Before: cp.Before, After: cp.After}
+		s.Unit = c.Unit
 		if cp.At >= 0 {
 			s.LeadSteps = sh.At - cp.At
 			s.First = cp.At <= sh.At

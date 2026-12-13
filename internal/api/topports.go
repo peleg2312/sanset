@@ -56,7 +56,12 @@ type PortHistory struct {
 	// step), Util in % of line rate, TxWait in % of the step, CRC errors
 	// counted in the step.
 	Rx, Tx, Util, TxWait, CRC [][2]float64
-	Errors                    []string `json:",omitempty"`
+	// Discards (timeout discards), LinkResets (resets + link failures) and
+	// FEC (corrected blocks) counted in the step; DIRL the lowest rate (% of
+	// line rate) DIRL let the port run at in the step. Left out when the
+	// switch never counted any (DIRL: never limited the port).
+	Discards, LinkResets, FEC, DIRL [][2]float64 `json:",omitempty"`
+	Errors                          []string     `json:",omitempty"`
 }
 
 func (s *Server) portHistory(w http.ResponseWriter, r *http.Request, t *topology.Snapshot) (any, error) {
@@ -90,7 +95,11 @@ func (s *Server) portHistory(w http.ResponseWriter, r *http.Request, t *topology
 	v, err := s.portHistCache.get(sha+"|"+sw+"|"+port+"|"+rngName+"|"+strconv.FormatInt(end.Unix(), 10), func() (*PortHistory, error) {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Second)
 		defer cancel()
-		return s.loadPortHistory(ctx, sw, port, rng, end)
+		h, err := s.loadPortHistory(ctx, sw, port, rng, end)
+		if err == nil {
+			s.portLinkLines(ctx, h, rng, end)
+		}
+		return h, err
 	})
 	if err != nil {
 		return nil, httpErr{http.StatusBadGateway, err}
@@ -466,3 +475,50 @@ func topView(set *topSet, by, kind, win, fabric, q, site string, swSite map[stri
 
 // isPortChannel: a logical port-channel interface, not a physical port.
 func isPortChannel(port string) bool { return strings.HasPrefix(strings.ToLower(port), "port-channel") }
+
+// everCounted: a line that ever counted something, else nil (left out).
+func everCounted(pts [][2]float64) [][2]float64 {
+	for _, p := range pts {
+		if p[1] != 0 {
+			return pts
+		}
+	}
+	return nil
+}
+
+// dirlLimited: the DIRL line when DIRL held the port under 100 % at some point.
+func dirlLimited(pts [][2]float64) [][2]float64 {
+	for _, p := range pts {
+		if p[1] < 100 {
+			return pts
+		}
+	}
+	return nil
+}
+
+// portLinkLines adds the link counters to a port's history for its chart:
+// timeout discards, link resets, FEC corrected blocks and DIRL. Optional
+// lines (most ports never count them); "what changed" reads them on its own
+// (vmrises_link.go), so loadPortHistory stays five queries.
+func (s *Server) portLinkLines(ctx context.Context, h *PortHistory, rng time.Duration, end time.Time) {
+	step := portHistStep(rng)
+	start := end.Add(-rng)
+	sel := fmt.Sprintf(`{instance=%s,port=%s}`, strconv.Quote(h.Switch), strconv.Quote(h.Port))
+	win := fmt.Sprintf("[%ds]", int(step.Seconds()))
+	inc := func(m string) string {
+		return fmt.Sprintf("max by (instance, port) (increase(%s%s%s) <= %g)", m, sel, win, counterPerSec[m]*2*step.Seconds())
+	}
+	qs := []string{inc("sanset_mds_port_timeout_discards_total"), inc("sanset_mds_port_link_resets_total"), inc("sanset_mds_port_fec_corrected_total"),
+		"min by (instance, port) (min_over_time(sanset_mds_port_dirl_rate_percent" + sel + win + "))"}
+	res := make([][][2]float64, len(qs))
+	fns := make([]func(), len(qs))
+	for i, q := range qs {
+		fns[i] = func() {
+			if ser, err := s.Metrics.QueryRange(ctx, q, start, end, step); err == nil && len(ser) > 0 {
+				res[i] = ser[0].Points
+			}
+		}
+	}
+	parallel(fns...)
+	h.Discards, h.LinkResets, h.FEC, h.DIRL = everCounted(res[0]), everCounted(res[1]), everCounted(res[2]), dirlLimited(res[3])
+}

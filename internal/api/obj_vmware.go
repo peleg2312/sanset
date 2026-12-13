@@ -232,10 +232,15 @@ func objDatastore(ctx context.Context, s *Server, t *topology.Snapshot, q url.Va
 		kind = "not on a SAN device (NFS, vSAN or vVols)"
 	}
 	p.Facts = append(p.Facts, ObjFact{Label: "Type", Value: kind}, ObjFact{Label: "vCenter", Value: vc, Href: objHref("vcenter", "name", vc)})
-	if sz := rowFloat(r, "size"); sz > 0 {
-		p.Facts = append(p.Facts, ObjFact{Label: "Size", Value: objBytes(sz)})
+	size := rowFloat(r, "size")
+	live := s.dsSpaceLive(ctx, vc, name) // vCenter's free space now, the series the VM's diagnosis reads
+	if live != nil && live.capacity > 0 {
+		size = live.capacity
 	}
-	dsSpaceFacts(ctx, t, p, id, rowFloat(r, "size"), rowStr(r, "naa"))
+	if size > 0 {
+		p.Facts = append(p.Facts, ObjFact{Label: "Size", Value: objBytes(size)})
+	}
+	dsSpaceFacts(ctx, t, p, id, size, rowStr(r, "naa"), live)
 	var head *topology.LUNDetail
 	for i, naa := range naas {
 		d, err := t.LUN(ctx, naa)

@@ -49,6 +49,20 @@ type hostFabDiag struct {
 	isl bool // a path of the VM crosses from one switch to another (ISL)
 	// neighbour: the host that drives most of the I/O on an array port of this VM, per flow item name.
 	neighbour map[string]string
+	// What the verdicts name (diagnose_hostfab_more.go): port-channel members,
+	// the load of the host's VMs, zone changes, hosts sharing a reserved LUN.
+	vm      *topology.VMDetail
+	members map[[2]string][]memberStat
+	loads   []vmLoad
+	zones   []zoneRow
+	resv    *resvInfo
+	fiPort  map[string]string // "switch port" of an MDS member -> "FI-A dom uplink 1/30"
+	// drain: the port-load page's slow-drainer answer (fidrain.go) for a
+	// host-side FI port that drops frames or is rate-limited, by item name.
+	drain map[string]*FIDrain
+	// qf: the VM whose bursts fill the array ports a QUEUE FULL log names
+	// (the port page's "Who drives the load through it, by peak").
+	qf *qfTalker
 }
 
 // esxMemo keeps the host's Aria numbers for one request: the ESXi latency
@@ -94,7 +108,10 @@ func pathISL(paths []topology.PathRow) bool {
 // hostFabHops adds the HBA step, and checks on the ESXi latency, FI,
 // switch-port and flows steps, to all. Called after every other step is built.
 func (s *Server) hostFabHops(ctx context.Context, t *topology.Snapshot, d *topology.VMDetail, out *Diagnosis, all *[]DiagHop) {
-	hf := &hostFabDiag{isl: pathISL(d.Paths), neighbour: map[string]string{}}
+	hf := &hostFabDiag{isl: pathISL(d.Paths), neighbour: map[string]string{}, vm: d}
+	if out.fi != nil {
+		hf.fiPort = out.fi.mdsFI
+	}
 	out.hf = hf
 	out.ipOnly = ipOnlyPaths(d.Paths)
 	if s.Metrics == nil {
@@ -139,32 +156,67 @@ func (s *Server) hostFabHops(ctx context.Context, t *topology.Snapshot, d *topol
 	members := s.pcMembersOf(ctx, t, d, out)
 	if len(members) > 0 {
 		util := s.portUtil(ctx, members)
-		for pc, ms := range members {
-			c, ok := pcMemberCheck(pc, ms, util)
-			if !ok {
-				continue
+		if out.VM.Slow {
+			hf.members = s.pcMemberStats(ctx, members, util)
+		}
+		// place adds checks to the FI item the port-channel lands on, else
+		// to its own host-side port item (hostSide: the port item first).
+		place := func(pc [2]string, hostSide bool, cs ...Check) {
+			if len(cs) == 0 {
+				return
 			}
-			placed := false
+			add := func(it *DiagItem) {
+				it.Checks = append(it.Checks, cs...)
+				it.Status = worst(it.Checks)
+			}
+			onPort := func() bool {
+				if hp == nil {
+					return false
+				}
+				for i := range hp.Items {
+					if hp.Items[i].Name == pc[0]+" "+pc[1] {
+						add(&hp.Items[i])
+						return true
+					}
+				}
+				return false
+			}
+			if hostSide && onPort() {
+				return
+			}
 			if fh := hop("fi"); fh != nil && out.fi != nil {
 				for i := range fh.Items {
 					it := &fh.Items[i]
 					for _, k := range out.fi.land[fiID(it)] {
 						if k == pc {
-							it.Checks = append(it.Checks, c)
-							it.Status = worst(it.Checks)
-							placed = true
+							add(it)
+							return
 						}
 					}
 				}
 			}
-			if !placed && hp != nil {
-				for i := range hp.Items {
-					if hp.Items[i].Name == pc[0]+" "+pc[1] {
-						hp.Items[i].Checks = append(hp.Items[i].Checks, c)
-						hp.Items[i].Status = worst(hp.Items[i].Checks)
+			if !hostSide {
+				onPort()
+			}
+		}
+		for pc, ms := range members {
+			// a member that is down carries nothing: it is no "other member at 0%"
+			up := util
+			if st := hf.members[pc]; len(st) > 0 {
+				up = map[string]float64{}
+				for k, v := range util {
+					up[k] = v
+				}
+				for _, m := range st {
+					if m.down {
+						delete(up, pc[0]+"/"+m.port)
 					}
 				}
 			}
+			if c, ok := pcMemberCheck(pc, ms, up); ok {
+				place(pc, false, c)
+			}
+			place(pc, true, pcErrMemberChecks(pc, hf.members[pc])...)
 		}
 	}
 	if fh := hop("flows"); fh != nil {
@@ -173,9 +225,11 @@ func (s *Server) hostFabHops(ctx context.Context, t *topology.Snapshot, d *topol
 	s.timeoutDropChecks(ctx, d, hop("host-port"), hop("array-port")) // last hour's timeout discards (diagnose_fabpath.go)
 	// Link resets, FEC, DIRL on the same ports and their members (diagnose_linkfab.go).
 	s.linkChecks(ctx, d, members, hop("host-port"), hop("array-port"))
+	hf.drain = s.portDrains(ctx, t, hop("host-port"))
 	if fh := hop("flows"); fh != nil {
 		s.pathErrorChecks(ctx, t, d, fh) // aborts per path, write data delay split (diagnose_fabpath.go)
 	}
+	s.hostFabMore(ctx, t, d, out, *all) // the host's VMs' load, zone changes, hosts sharing a reserved LUN
 }
 
 // fiID is the domain/side of an FI item ("FI-A ucs-dc3").
@@ -706,8 +760,8 @@ func hostFabHostVerdict(vmNow *float64, find func(k, label string, states ...str
 		dv := findCheck(it, "DAVG")
 		set("host-esx", "host-lun-qdepth", fmt.Sprintf("I/O waits in ESXi's queue for LUN %s: queue depth %s, QAVG %s", tail(it.Name, 10), num(c.Now), msText(qa.Now)),
 			fmt.Sprintf("The time waits in ESXi's device queue, before the HBA: the host lets only %s commands at once go to this LUN (%s), the VMs on it send more, so the rest queue in the host. The device itself answers in %s (DAVG). The VM sees %s.", num(c.Now), strings.TrimSuffix(it.Sub, ", on this host"), msText(dv.Now), msText(vmNow)),
-			"Raise the LUN queue depth of the HBA driver (qlnativefc ql2xmaxqdepth, lpfc lun_queue_depth) and the device's outstanding-I/O limit (esxcli storage core device set -O), within the array vendor's guidance.",
-			"Or spread the busiest VMs over more LUNs.")
+			qdepthFix(c, ""),
+			"Check the host profile so the setting stays, and that no other host of the cluster drifted (ESXi latency step, DQLEN against its peers).")
 	}
 	if it, c := find("host-esx", "Against the VM's other LUNs", "bad"); it != nil {
 		set("host-esx", "host-lun-one", fmt.Sprintf("One of the VM's LUNs is slow: %s …%s at %s", strings.TrimSuffix(it.Sub, ", on this host"), tail(it.Name, 8), c.Note),
@@ -719,7 +773,7 @@ func hostFabHostVerdict(vmNow *float64, find func(k, label string, states ...str
 		set("host-hba", "host-hba-one", fmt.Sprintf("One HBA is slow: %s at %s", it.Name, msText(c.Now)),
 			fmt.Sprintf("Aria measures each HBA of the host: %s is %s. Every I/O ESXi sends down this HBA waits on its %s; the other HBA's path answers normally. With Round Robin, about half the VM's I/O takes the slow path.", it.Name, c.Note, strings.TrimPrefix(it.Sub, "path: ")),
 			"Check that HBA's link and its switch port (Fabric page): errors, TxWait, speed; and the HBA's driver and firmware.",
-			"On the host: esxcli storage core path list | grep "+strings.SplitN(it.Name, " ", 2)[0]+"; mark its paths off while fixing it if the other HBA has room.")
+			"In vCenter (host > Configure > Storage Adapters > "+strings.SplitN(it.Name, " ", 2)[0]+" > Paths) see which paths use it; while fixing it, set them to standby if the other HBA has room.")
 	}
 }
 
@@ -848,4 +902,57 @@ func dqPeerChecks(h *DiagHop, peers map[string]float64) {
 		}
 		it.Status = worst(it.Checks)
 	}
+}
+
+// qdepthFix: set the driver's LUN queue depth back to what the cluster's
+// other hosts run, through vCenter (PowerCLI), then reboot in a window.
+// driver names the HBA driver when known (nfnic on a UCS VIC).
+func qdepthFix(c *Check, driver string) string {
+	want, n := "the array vendor's value (64 for most)", 64.0
+	if c != nil && c.Normal != nil && c.Now != nil && *c.Normal > *c.Now {
+		want, n = fmt.Sprintf("%.0f, the value the cluster's other hosts run", *c.Normal), *c.Normal
+	}
+	param := "nfnic lun_queue_depth_per_path on a UCS VIC, qlnativefc ql2xmaxqdepth, lpfc lpfc_lun_queue_depth"
+	opt := fmt.Sprintf("'<parameter>=%.0f' (lun_queue_depth_per_path for nfnic, ql2xmaxqdepth for qlnativefc, lpfc_lun_queue_depth for lpfc)", n)
+	switch driver {
+	case "nfnic":
+		param = "nfnic lun_queue_depth_per_path (UCS VIC)"
+		opt = fmt.Sprintf("'lun_queue_depth_per_path=%.0f'", n)
+	case "qlnativefc":
+		param, opt = "qlnativefc ql2xmaxqdepth", fmt.Sprintf("'ql2xmaxqdepth=%.0f'", n)
+	case "lpfc":
+		param, opt = "lpfc lpfc_lun_queue_depth", fmt.Sprintf("'lpfc_lun_queue_depth=%.0f'", n)
+	}
+	return fmt.Sprintf("Set the HBA driver's LUN queue depth on this host back to %s (%s): PowerCLI Get-VMHostModule -VMHost <host> -Name <driver> | Set-VMHostModule -Options %s (the options string replaces the module's others: keep them in it), or the host profile; then reboot the host in a maintenance window.", want, param, opt)
+}
+
+// portDrains reads the port-load page's slow-drainer ranking (fiDrain) for
+// the host-side ports that drop frames past the timeout or that DIRL holds
+// back, so the verdict names the same vHBA the port's page does (or says it
+// finds none). At most two ports; FI ports only.
+func (s *Server) portDrains(ctx context.Context, t *topology.Snapshot, hp *DiagHop) map[string]*FIDrain {
+	if hp == nil || s.Metrics == nil {
+		return nil
+	}
+	out := map[string]*FIDrain{}
+	for _, it := range hp.Items {
+		if len(out) >= 2 {
+			break
+		}
+		if !slices.ContainsFunc(it.Checks, func(c Check) bool {
+			return (strings.HasPrefix(c.Label, "Timeout discards") || strings.HasPrefix(c.Label, "DIRL rate limit")) && (c.State == "bad" || c.State == "warn")
+		}) {
+			continue
+		}
+		sw, port, ok := strings.Cut(it.Name, " ")
+		if !ok {
+			continue
+		}
+		pl, _, err := portHostsOf(ctx, t, sw, port)
+		if err != nil || pl.FI == "" {
+			continue
+		}
+		out[it.Name] = s.fiDrain(ctx, t, sw, pl.Hosts)
+	}
+	return out
 }

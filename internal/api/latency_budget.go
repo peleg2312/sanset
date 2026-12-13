@@ -73,6 +73,8 @@ type LayerSplit struct {
 	// Text: "Layer at fault: array (4.1 of 5.3 ms)".
 	Text string
 	ip   bool // the path is the IP network (layerIn.IP)
+	// measured: Text before the verdict named the layer (verdictLayerText); a detective game shows it.
+	measured string
 }
 
 // ipPathTitle is the path layer of a VM whose disks all go over IP.

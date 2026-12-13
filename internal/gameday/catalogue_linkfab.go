@@ -40,7 +40,7 @@ var linkFabGames = []Scenario{
 		},
 		Herrings: []string{herringCRC},
 		Sim: append(vmSlow(9, 7), davg(8),
-			port("sanset_mds_port_link_resets_total", "{{switch}}", "{{port}}", 2),
+			portNew("sanset_mds_port_link_resets_total", "{{switch}}", "{{port}}", 3),
 			port("sanset_mds_port_crc_errors_total", "{{other_switch}}", "{{other_port}}", 4),
 		),
 		Logs: []LogLine{{App: "vmkernel", Msg: "NMP: nmp_ThrottleLogForDevice:3893: Cmd 0x2a (0x45d8c, 20998#N) to dev \"{{naa}}\" on path \"vmhba2:C0:T0:L3\" Failed: H:0x5 D:0x0 P:0x0 Invalid sense data: 0x0 0x0 0x0. Act:EVAL",
@@ -70,8 +70,8 @@ var linkFabGames = []Scenario{
 		},
 		Herrings: []string{herringCRC},
 		Sim: append(vmSlow(8.5, 7), davg(7.5),
-			port("sanset_mds_port_fec_corrected_total", "{{switch}}", "{{port}}", 10000),
-			port("sanset_mds_port_fec_uncorrected_total", "{{switch}}", "{{port}}", 1),
+			portNew("sanset_mds_port_fec_corrected_total", "{{switch}}", "{{port}}", 10000),
+			portNew("sanset_mds_port_fec_uncorrected_total", "{{switch}}", "{{port}}", 1),
 			port("sanset_mds_port_crc_errors_total", "{{other_switch}}", "{{other_port}}", 4),
 		),
 		Clues: []Clue{
@@ -100,6 +100,8 @@ var linkFabGames = []Scenario{
 		Herrings: []string{herringCRC},
 		Sim: append(vmSlow(9.5, 8), davg(8.5),
 			Rule{Metric: "sanset_mds_port_dirl_rate_percent", Labels: map[string]string{"instance": "{{switch}}", "port": "{{port}}"}, Value: 40, Add: true},
+			// "what changed" reads how much of the rate DIRL holds back (100 - rate)
+			Rule{Metric: "sanset_mds_port_dirl_rate_percent", Query: []string{"100 - "}, Labels: map[string]string{"instance": "{{switch}}", "port": "{{port}}"}, Value: 60, Add: true},
 			port("sanset_mds_port_crc_errors_total", "{{other_switch}}", "{{other_port}}", 4),
 		),
 		Clues: []Clue{
@@ -111,4 +113,13 @@ var linkFabGames = []Scenario{
 				Means: "Answer: DIRL rate-limits the FI's port. Fix: find and fix the congested device behind it; exclude shared FI uplinks from DIRL if it hurts more than it helps."},
 		},
 	},
+}
+
+// portNew is a port counter the estate may not store for the port yet (the
+// link counters are listed only for ports that ever counted one): the game
+// adds the series when the read finds none.
+func portNew(metric, sw, p string, v float64) Rule {
+	r := port(metric, sw, p, v)
+	r.Add = true
+	return r
 }

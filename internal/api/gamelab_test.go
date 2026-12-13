@@ -174,7 +174,7 @@ func TestGameLab(t *testing.T) {
 	if c := postH(t, h, "/api/gameday/runs/g5/lab/apply", map[string]any{"step": v.Steps[0].Step, "confirm": "lab-vc-01"}, &v); c != 200 || v.Run.Changes[0].Before["policy"] == "" {
 		t.Fatalf("vc apply: %d %+v", c, v.Run)
 	}
-	if c := postH(t, h, "/api/gameday/runs/g5/answer", map[string]string{"cause": "host-psp-not-rr", "where": "host", "fix": "x"}, nil); c != 200 {
+	if c := postH(t, h, "/api/gameday/runs/g5/answer", map[string]string{"cause": "host-psp-not-rr", "where": "host", "fix": "0"}, nil); c != 200 {
 		t.Fatalf("answer: %d", c)
 	}
 	getH(t, h, "/api/gameday/runs/g5/lab", nil, &v)

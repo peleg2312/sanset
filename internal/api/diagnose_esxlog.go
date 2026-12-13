@@ -94,6 +94,8 @@ func (x *esxLogHost) abortWhere() string {
 	switch {
 	case n <= 1 && len(hbas) == 1:
 		return "only this device on the host, through " + hbas[0]
+	case n <= 1 && len(hbas) > 1:
+		return "only this device on the host, through " + strings.Join(hbas, " and ")
 	case n <= 1:
 		return "only this device on the host"
 	case len(hbas) == 1:
@@ -232,40 +234,64 @@ func (s *Server) rdmShared(d *topology.VMDetail, naa string) int {
 	return m[strings.ToLower(naa)]
 }
 
-// esxLogVerdict is the host-side log causes, after QUEUE FULL and dead paths (logVerdict).
+// esxLogVerdict is the host-side log causes, after QUEUE FULL and dead paths
+// (logVerdict). The device is named in full, with its datastore and array,
+// by refineLog (diagnose_hostfab_refine.go), which knows the VM's paths.
 func esxLogVerdict(find func(k, label string, states ...string) (*DiagItem, *Check), slow bool, set func(key, code, title, detail string, next ...string)) {
 	if !slow {
 		return
 	}
 	on := func(it *DiagItem) string { return strings.TrimPrefix(it.Sub, "on ") }
 	if it, c := find("log", "Array thin pool", "bad"); it != nil {
-		set("log", "host-thinprov-space", fmt.Sprintf("The array's thin pool behind %s is out of space", it.Name),
+		set("log", "host-thinprov-space", fmt.Sprintf("The array's thin pool behind %s is out of space%s", it.Name, firstAt(c)),
 			fmt.Sprintf("ESXi logged %s writes to it refused for lack of space (sense 0x7 0x27 0x7, space allocation failed) in 24 hours (%s). Writes that need new space fail and are retried, so the VM freezes on writes; every VM on that pool is at risk.", num(c.Now), on(it)),
-			"Free or add space in the array's pool (PowerMax SRP, ONTAP aggregate or volume, PowerFlex pool): expire old snapshots, run UNMAP, or grow the pool.",
+			"Free or add space in the array's pool behind this LUN: expire old snapshots, reclaim with UNMAP, or grow the pool.",
 			"Do not delete files on the datastore without a backup; retry snapshot consolidations once there is space.")
 	}
 	if it, c := find("log", "Reservation conflicts", "bad"); it != nil {
-		set("log", "host-reservation-conflict", fmt.Sprintf("%s answers reservation conflicts: %s in the last hour", upperFirst(it.Name), num(c.Now)),
+		set("log", "host-reservation-conflict", fmt.Sprintf("%s answers reservation conflicts: %s in the last hour%s", upperFirst(it.Name), num(c.Now), firstAt(c)),
 			fmt.Sprintf("The array refused %s commands with RESERVATION CONFLICT (D:0x18) %s, %s in 24 hours: another host holds a SCSI reservation on the device, so this host retries until it is released and the VM hangs meanwhile.", num(c.Now), it.Sub, num(c.Peak)),
-			"Find the host that holds the reservation: the other hosts that see this device (LUN page) and the array's reservation view for it.",
-			"Check the multipath plugin and that the array supports ATS (VAAI) for VMFS locking: a host without ATS falls back to SCSI reservations.")
+			"Find the host that holds the reservation: among the other hosts that see this device (LUN page), the holder is the one that logs no conflicts; a host added lately, or one without ATS, is the usual one.",
+			"On that host, check in vCenter that hardware-accelerated locking is on (host > Configure > Advanced System Settings: VMFS3.HardwareAcceleratedLocking = 1) and its multipathing matches the cluster; a host without ATS falls back to SCSI reservations.")
 	}
 	if it, c := find("log", "VMFS heartbeat", "bad"); it != nil {
-		set("log", "host-vmfs-heartbeat", fmt.Sprintf("The host keeps losing the VMFS heartbeat on %s: %s times in 24 hours", it.Name, num(c.Now)),
+		set("log", "host-vmfs-heartbeat", fmt.Sprintf("The host keeps losing the VMFS heartbeat on %s: %s times in 24 hours%s", it.Name, num(c.Now), firstAt(c)),
 			fmt.Sprintf("ESXi's heartbeat I/O to the datastore timed out or miscompared (ATS) %s times %s (%s), while no path died: the host drops the datastore and gets it back, and the VM freezes for seconds each time.", num(c.Now), it.Sub, c.Note),
-			"Check the array's latency for this LUN at those times (Events page) and ask the array vendor about ATS heartbeat miscompares.",
-			"Where the vendor approves, set VMFS3.UseATSForHBOnVMFS5 to 0 on every host that shares the datastore (vCenter, host advanced settings; no reboot).")
+			"Open a case with the array vendor for this LUN (array serial and device) about ATS heartbeat miscompares: array code level and its VAAI ATS support.",
+			"VMFS5 only, and only where the vendor approves: VMFS3.UseATSForHBOnVMFS5 = 0 on every host that shares the datastore (vCenter, host advanced settings). On VMFS6 the ATS heartbeat cannot be turned off: if it goes on, Storage vMotion the VMs to another datastore.")
 	}
 	if it, c := find("log", "Commands aborted", "bad"); it != nil {
-		next := []string{
-			"Open a case with the array team for this device (naa and array serial): one LUN timing out is the LUN or the array behind it.",
-			"Check the HBA's driver and firmware against the compatibility guide (nfnic, lpfc, qlnativefc) and its switch port for errors.",
+		var next []string
+		switch {
+		case strings.HasPrefix(c.Note, "only this device on the host, through ") && !strings.Contains(c.Note, " and "):
+			// one LUN, one HBA: that lane of the path
+			next = []string{
+				"Only this LUN and only one HBA time out: check that HBA's path to it, its switch port and the array port on that path (errors, TxWait, light).",
+				"If that path is clean, open a case with the array team for this LUN, with its naa and array serial.",
+			}
+		case strings.HasPrefix(c.Note, "only this device on the host, through "):
+			next = []string{
+				"Open a case with the array team for this LUN (its naa and array serial): only it times out, through every HBA, so it is the LUN or the array behind it, not the host.",
+				"Read its latency on the array at those times (LUN page) and the array's events for the device.",
+			}
+		case strings.HasPrefix(c.Note, "only"):
+			next = []string{
+				"Open a case with the array team for this LUN (its naa and array serial): no other LUN of the host times out, so it is most likely the LUN or the array behind it (the log lines name no HBA, so check its paths too).",
+				"Read its latency on the array at those times (LUN page) and the array's events for the device.",
+			}
+		case strings.Contains(c.Note, "all through"):
+			next = []string{
+				"Every device times out through one HBA: check that HBA's driver and firmware against the compatibility guide and its switch port for errors.",
+				"Until fixed, set its paths to standby in vCenter if the other fabric has room.",
+			}
+		default:
+			next = []string{
+				"Every HBA of the host aborts on several devices: look at the host itself (driver, firmware) and at what its LUNs share on the array.",
+				"Compare with another host of the cluster on the same LUNs.",
+			}
 		}
-		if !strings.HasPrefix(c.Note, "only") {
-			next[0], next[1] = next[1], "If every HBA of the host aborts, look at the host itself: driver, firmware and its paths to the array."
-		}
-		set("log", "host-scsi-aborts", fmt.Sprintf("ESXi aborts commands to %s: %s in the last hour", it.Name, num(c.Now)),
-			fmt.Sprintf("The host aborted or reset %s commands to it in the last hour (H:0x5, H:0x8, state in doubt), %s in 24 hours, on %s. Each one waited for its timeout, so the guest freezes for seconds while 5-minute averages look moderate.", num(c.Now), num(c.Peak), c.Note),
+		set("log", "host-scsi-aborts", fmt.Sprintf("ESXi aborts commands to %s: %s in the last hour%s", it.Name, num(c.Now), firstAt(c)),
+			fmt.Sprintf("The host gave up on %s commands to it in the last hour after their timeout and aborted or reset them (H:0x5 abort, H:0x8 reset), %s in 24 hours, on %s. Each one waited for its timeout, so the guest freezes for seconds while 5-minute averages look moderate.", num(c.Now), num(c.Peak), strings.SplitN(c.Note, "; first at", 2)[0]),
 			next...)
 	}
 }
