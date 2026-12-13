@@ -871,18 +871,32 @@ func (d *Datastore) set(c types.PropertyChange) {
 		d.URL = str(c.Val)
 	case "info":
 		d.Extents, d.NAS = nil, ""
+		// A real vCenter's answer decodes to the struct itself
+		// (types.VmfsDatastoreInfo), not a pointer: v1.1.2 read only the
+		// pointer, so every VMFS datastore had no extents and its
+		// ds:///vmfs/volumes/ URL went out as the device.
+		var vmfs *types.VmfsDatastoreInfo
+		var nas *types.NasDatastoreInfo
 		switch x := c.Val.(type) {
+		case types.VmfsDatastoreInfo:
+			vmfs = &x
 		case *types.VmfsDatastoreInfo:
-			d.vmfsFacts(x)
-			if x.Vmfs != nil {
-				for _, e := range x.Vmfs.Extent {
+			vmfs = x
+		case types.NasDatastoreInfo:
+			nas = &x
+		case *types.NasDatastoreInfo:
+			nas = x
+		}
+		if vmfs != nil {
+			d.vmfsFacts(vmfs)
+			if vmfs.Vmfs != nil {
+				for _, e := range vmfs.Vmfs.Extent {
 					d.Extents = append(d.Extents, e.DiskName)
 				}
 			}
-		case *types.NasDatastoreInfo:
-			if x.Nas != nil {
-				d.NAS = x.Nas.RemoteHost + ":" + x.Nas.RemotePath
-			}
+		}
+		if nas != nil && nas.Nas != nil {
+			d.NAS = nas.Nas.RemoteHost + ":" + nas.Nas.RemotePath
 		}
 	}
 }

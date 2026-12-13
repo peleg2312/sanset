@@ -165,7 +165,7 @@ const systemFault = `<?xml version="1.0" encoding="UTF-8"?><soapenv:Envelope xml
 func TestBigQueryFailureSplits(t *testing.T) {
 	e := sim.New(sim.Small, 1)
 	fake := e.VCenter(0)
-	const most = 400 // metric ids this vCenter takes in one QueryPerf
+	const most = 600 // metric ids this vCenter takes in one QueryPerf (a host with its datastore devices asks a few hundred)
 	failed, perf := 0, 0
 	always := false
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
