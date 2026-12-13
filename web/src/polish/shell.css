@@ -162,3 +162,26 @@ html { scrollbar-color: #d3c6b5 transparent; }
 .top .meta .fresh-dot.late > i { background: #f0b45a; box-shadow: 0 0 0 3px rgba(240, 180, 90, .22); }
 .top .meta .fresh-dot:focus-visible { outline: 2px solid #f0b45a; }
 @media (forced-colors: active) { .top .meta .fresh-dot > i { background: CanvasText; } .top .meta .fresh-dot.late > i { background: Highlight; } }
+
+/* Narrow windows (761-1100 px, e.g. a half-screen window or a small laptop): the menu stays on the left as a slim icon
+   rail instead of turning into a cut-off sideways strip under the header (Gilad 2026-12-13: "the app bar ... not working
+   properly and doesn't look like the demo"). Names show on hover/focus (title) and stay readable to screen readers;
+   counts become a small marker on the icon. Only phones (760 px and less) keep the sideways strip. */
+@media (min-width: 761px) and (max-width: 1100px) {
+  .shell { flex-direction: row; background: linear-gradient(to right, var(--sand-2) 63px, var(--line) 63px 64px, transparent 64px); }
+  .nav { flex: 0 0 64px; width: 64px; flex-direction: column; gap: 0; padding: 10px 8px 12px; border-right: 1px solid var(--line); border-bottom: 0;
+    position: sticky; top: 0; align-self: flex-start; max-height: calc(100vh - var(--nav-off, 0px)); overflow: hidden auto; scrollbar-width: none; }
+  .nav .sec { flex-direction: column; gap: 2px; }
+  .nav .sec + .sec { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line-2); }
+  .nav .grp, .nav .sep, .nav .chev { display: none !important; }
+  .nav .sec.shut { display: flex; }
+  .nav a { position: relative; justify-content: center; width: 46px; min-height: 38px; padding: 0; margin: 0 auto; border-radius: 10px; }
+  .nav a .ic { width: 20px; height: 20px; }
+  .nav a span.l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .nav a .bdg { position: absolute; top: 3px; right: 2px; min-width: 16px; padding: 0 4px; font-size: 10px; line-height: 15px; }
+  .nav a.active { box-shadow: inset 3px 0 0 var(--sun-2), 0 1px 3px #1e1b2e14; background: #fff; }
+  main { padding: 20px 20px 32px; }
+}
+@media (min-width: 761px) and (max-width: 1100px) and (forced-colors: active) { .nav a.active { outline: 2px solid Highlight; } }
+/* Signed in on a narrower window: the name folds to its initials disc (full name on hover), so Sign out always fits. */
+@media (min-width: 1000px) and (max-width: 1279px) { .top .user .who-n { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; } }

@@ -158,7 +158,7 @@ function useShortScreen(): boolean {
 // Badges are neutral counts; tone "crit" is kept for things that are broken (failing sources).
 function Item({ to, icon, label, purpose, badge, hint = "to look at", end, tone, plus, on }: { to: string; icon: string; label: string; purpose: string; badge?: number; hint?: string; end?: boolean; tone?: "crit" | "warn"; plus?: boolean; on?: boolean }) {
   return (
-    <NavLink to={to} end={end} title={purpose} className={({ isActive }) => (isActive || on ? "active" : "")} aria-current={on ? "page" : undefined}>
+    <NavLink to={to} end={end} title={`${label}: ${purpose}`} className={({ isActive }) => (isActive || on ? "active" : "")} aria-current={on ? "page" : undefined}>
       <Icon name={icon} />
       <span className="l">{label}</span>
       {badge ? <span className={`bdg${tone ? ` ${tone}` : ""}`} aria-label={`${plus ? "at least " : ""}${badge} ${hint}`} title={`${plus ? "At least " : ""}${num(badge)} ${hint}`}>{num(badge)}{plus ? "+" : ""}</span> : null}
