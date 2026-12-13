@@ -3,7 +3,7 @@ import { ErrText } from "../components/ErrText";
 import "uplot/dist/uPlot.min.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import uPlot from "uplot";
-import { UPlot24 } from "../uplot24";
+import { UPlot24, gridStroke } from "../uplot24";
 import { hoverTip } from "../components/hoverTip";
 import { DefMarkNote, defMarkPlugin } from "../components/DefMarks";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
@@ -56,7 +56,7 @@ const fc: [string, string, number, number[] | undefined][] = [
   ["Trend", "#4b3a9c", 1.5, [6, 4]],
   ["Pool size", "#6a6175", 1, undefined],
 ];
-const GRID = { stroke: "#efe5d9", width: 1 };
+const GRID = { stroke: gridStroke, width: 1 };
 const AXIS_FONT = "11px Inter, sans-serif";
 const monYear = (t: number) => fmtDate(t * 1000);
 
@@ -171,7 +171,7 @@ function GroupBreakdown({ p, groups }: { p: Pool; groups: ArrayGroup[] }) {
   return (
     <div className="pb">
       <div className="treemap st-treemap" style={{ padding: 0, marginBottom: 6 }}>
-        <div className="tm" style={{ flex: `${p.Used} 1 0`, background: "var(--ink)", color: "#fff" }}><b>{bytes(p.Used)} used</b>{Math.round((p.Used / (p.Total || 1)) * 100)}% of {bytes(p.Total)}</div>
+        <div className="tm" style={{ flex: `${p.Used} 1 0`, background: "var(--ink-fill, var(--ink))", color: "#fff" }}><b>{bytes(p.Used)} used</b>{Math.round((p.Used / (p.Total || 1)) * 100)}% of {bytes(p.Total)}</div>
         <div className="tm rest" style={{ flex: `${Math.max(free, p.Total * 0.08)} 1 0` }}>{bytes(free)} free</div>
       </div>
       <ul className="st-grow" style={{ padding: 0 }}>
@@ -179,7 +179,7 @@ function GroupBreakdown({ p, groups }: { p: Pool; groups: ArrayGroup[] }) {
           ...(rest.length ? [{ k: "rest", label: `${rest.length} other storage groups`, n: restB, d: rest.reduce((x, g) => x + g.OwnDevices, 0), to: `/luns?array=${enc(p.Array)}` }] : [])].map((r) => (
           <li key={r.k}>
             <span><Link to={r.to}>{r.label}</Link></span>
-            <span className="dbar"><span className="dfill" style={{ width: `${Math.min(100, (r.n / (top[0]?.Bytes || 1)) * 100)}%`, background: "#463c55" }} /></span>
+            <span className="dbar"><span className="dfill" style={{ width: `${Math.min(100, (r.n / (top[0]?.Bytes || 1)) * 100)}%`, background: "var(--grow-bar, #463c55)" }} /></span>
             <span>{bytes(r.n)} <span className="muted">{num(r.d)} LUN{r.d === 1 ? "" : "s"}</span></span>
           </li>
         ))}

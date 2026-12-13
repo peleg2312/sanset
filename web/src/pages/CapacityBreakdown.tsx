@@ -15,7 +15,8 @@ import { objectHref, unitHref } from "../links";
 // Capacity by owner and by storage group. Given = provisioned (device sizes),
 // written = allocated (Unisphere), both summed on the server.
 
-const shades = ["#4b3a9c", "#6a5bb5", "#8a7fc8", "#a69ed6", "#463c55", "#6d6478", "#958da0", "#bbb5c4"];
+// Dark mode sets --cap-sh0..7 (polish/dark-perf.css): deeper shades, so the white names keep 4.5:1 on a dark page.
+const shades = ["#4b3a9c", "#6a5bb5", "#8a7fc8", "#a69ed6", "#463c55", "#6d6478", "#958da0", "#bbb5c4"].map((c, i) => `var(--cap-sh${i}, ${c})`);
 
 function Written({ used, of }: { used: number | null; of: number }) {
   if (used === null || !of) return <span className="muted">–</span>;
@@ -174,7 +175,7 @@ export function OwnersView() {
               </Link>
             ))}
             {rest > 0 && <div className="tm rest" style={{ flex: `${Math.max(rest, d.Bytes * 0.06)} 1 0`, minWidth: 90 }}><b>{num(d.Owners - top.length - (d.NotInUse.Bytes ? 1 : 0))} others</b>{bytes(rest)}</div>}
-            {d.NotInUse.Bytes > 0 && <Link className="tm" to={`/capacity${qs({ view: "groups", owner: d.NotInUse.Owner })}`} title="Provisioned space in storage groups no host uses" style={{ flex: `${Math.max(d.NotInUse.Bytes, d.Bytes * 0.06)} 1 0`, minWidth: 90, background: "#f5dfb7" }}><b>Used by no host</b>{bytes(d.NotInUse.Bytes)}</Link>}
+            {d.NotInUse.Bytes > 0 && <Link className="tm warn" to={`/capacity${qs({ view: "groups", owner: d.NotInUse.Owner })}`} title="Provisioned space in storage groups no host uses" style={{ flex: `${Math.max(d.NotInUse.Bytes, d.Bytes * 0.06)} 1 0`, minWidth: 90 }}><b>Used by no host</b>{bytes(d.NotInUse.Bytes)}</Link>}
           </div>
         </section>
       )}
@@ -185,7 +186,7 @@ export function OwnersView() {
             {(d.Growers ?? []).map((g) => (
               <li key={g.Array + g.Group}>
                 <span><Link to={objectHref("sg", { array: g.Array, sg: g.Group })}><b>{g.Group}</b></Link> <span className="muted"><ArrayLink className="cap-arr" name={g.Array} tab="capacity" />, {ownersText(g)}</span></span>
-                <span className="dbar"><span className="dfill" style={{ width: `${Math.min(100, ((g.Growth ?? 0) / (d.Growers?.[0].Growth || 1)) * 100)}%`, background: "#463c55" }} /></span>
+                <span className="dbar"><span className="dfill" style={{ width: `${Math.min(100, ((g.Growth ?? 0) / (d.Growers?.[0].Growth || 1)) * 100)}%`, background: "var(--grow-bar, #463c55)" }} /></span>
                 <span>+{bytes(g.Growth ?? 0)} <span className="muted">{g.Used !== null ? `${Math.round((g.Used / g.Bytes) * 100)}% written` : ""}</span></span>
               </li>
             ))}

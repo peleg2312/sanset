@@ -262,7 +262,7 @@ function ConnDiagram({ sw, fabric, groups, isl, grp, pick }: {
   const H = Math.max(120, groups.length * (rowH + gap) + 12);
   const sx = 390, sw0 = 180, sy = H / 2 - 30;
   const key = (g: Group) => (e: KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(g); } };
-  const stroke = (t: Tone) => (t === "crit" ? "var(--critical)" : t === "warn" ? "var(--warning)" : "#cfc6b8");
+  const stroke = (t: Tone) => (t === "crit" ? "var(--critical)" : t === "warn" ? "var(--warning)" : "var(--fz-dline, #cfc6b8)");
   const short = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
   const box = (g: { id: Group; title: string; n: number; tone: Tone }, x: number, y: number, w: number, lines: [string, string]) => (
     <g key={g.id} className={`fz-dbox${grp === g.id ? " on" : ""}${g.n ? "" : " none"}`} role="button" tabIndex={g.n ? 0 : -1} aria-pressed={grp === g.id}

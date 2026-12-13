@@ -225,7 +225,7 @@ function Overview({ win, warn, platform, array, vc, onStatus }: { win: string; w
                 {growers.map((r) => (
                   <li key={r.Kind + r.Platform + r.Array + r.Name}>
                     <span title={`${r.Name}, ${where(r)}`}><Link to={capLink(r)}><b>{r.Name}</b></Link> <span className="muted">{r.Kind === "group" ? "group" : poolWord[r.Platform] ?? "pool"}, {where(r)}</span></span>
-                    <span className="dbar"><span className="dfill" style={{ width: `${Math.min(100, ((r.Growth ?? 0) / topGrow) * 100)}%`, background: "#463c55" }} /></span>
+                    <span className="dbar"><span className="dfill" style={{ width: `${Math.min(100, ((r.Growth ?? 0) / topGrow) * 100)}%`, background: "var(--grow-bar, #463c55)" }} /></span>
                     <span>+{bytes(r.Growth ?? 0)}{r.DaysLeft !== null && <span className="muted"> full in {Math.round(r.DaysLeft)} d</span>}</span>
                   </li>
                 ))}

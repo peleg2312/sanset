@@ -209,15 +209,15 @@ export function RunbookDrafts() {
   if (!q.isSuccess) return null;
   const d = q.data;
   return (
-    <section className={`pn mem-rb${d.Runbooks.length === 0 ? " mem-none" : ""}`} aria-label="Runbook drafts">
+    <section className={`pn mem-rb${(d.Runbooks ?? []).length === 0 ? " mem-none" : ""}`} aria-label="Runbook drafts">
       <div className="ph">
-        <h2>Runbook drafts{d.Runbooks.length ? <span className="count">{d.Runbooks.length}</span> : null}</h2>
-        {d.Runbooks.length === 0 && <span className="note">none yet: one appears when two closed-out incidents share a cause and a fix</span>}
+        <h2>Runbook drafts{(d.Runbooks ?? []).length ? <span className="count">{(d.Runbooks ?? []).length}</span> : null}</h2>
+        {(d.Runbooks ?? []).length === 0 && <span className="note">none yet: one appears when two closed-out incidents share a cause and a fix</span>}
         <span className="note" title={`Kept in ${d.Where}`}>{d.Records ? `${num(d.Closed)} of ${num(d.Records)} past incidents closed out` : "no past incidents yet"}</span>
       </div>
-      {d.Runbooks.length === 0 ? null : (
+      {(d.Runbooks ?? []).length === 0 ? null : (
         <ul className="mem-list">
-          {d.Runbooks.map((rb) => (
+          {(d.Runbooks ?? []).map((rb) => (
             <li key={rb.Key} className="mem-rbi">
               <button type="button" className="tn-sum" aria-expanded={open === rb.Key} onClick={() => setOpen(open === rb.Key ? "" : rb.Key)}>
                 <span className="tag info">{rb.Records.length} incidents</span><b>{rb.Title}</b><span className="tn-chev" aria-hidden="true">{open === rb.Key ? "▾" : "▸"}</span>

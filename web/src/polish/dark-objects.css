@@ -1,0 +1,28 @@
+/* Dark mode fixes for the objects pages (Dec 13 dark sweep). Hand-set dark values the build cannot guess.
+   Rules start with :root[data-theme="dark"] so the build adds no twin of their own. */
+
+/* Object pages' verdict icons: white mark on a fill dark enough for 4.5:1 (the twin of #fff became light grey on red). */
+:root[data-theme="dark"] .ob-ico { color: #fff; }
+:root[data-theme="dark"] .ob-ico.crit { background: #b4350f; }
+:root[data-theme="dark"] .ob-ico.warn { background: #8a5a00; }
+:root[data-theme="dark"] .ob-ico.ok { background: #2f6b3a; }
+:root[data-theme="dark"] .ob-ico.unknown, :root[data-theme="dark"] .ob-ico.info { background: #6a6175; }
+
+/* VM page "why slow" steps: white marks; the red fill darker for 4.5:1 (amber is in dark-shared.css). */
+:root[data-theme="dark"] .diag .smk { color: #fff; }
+:root[data-theme="dark"] .diag .step.crit .smk { background: #b4350f; }
+
+/* Migration chart axis: fill is text here, not a shape (the twin made it the dark muted fill). */
+:root[data-theme="dark"] .mg-chart .mg-ax { fill: var(--muted); }
+/* Migration progress: "still on old" bars and key stay 3:1 against the panel (the twin made them panel-dark). */
+:root[data-theme="dark"] .mg-old { fill: #736a8a; background: #736a8a; }
+
+/* % busy heatmap (object pages, array Front end tab): a dark ramp, each step apart from the next and from
+   "no data" (the panel itself). The light sand steps were glaring on dark. */
+:root[data-theme="dark"] .ob-hs.h0 { background: #3a3448; }
+:root[data-theme="dark"] .ob-hs.h1 { background: #5f4a2c; }
+:root[data-theme="dark"] .ob-hs.h2 { background: #9a6a1c; }
+:root[data-theme="dark"] .ob-hs.h3 { background: #e8902a; }
+:root[data-theme="dark"] .ob-hs.h4 { background: #e0532c; }
+:root[data-theme="dark"] .ob-hs.nd { background: transparent; }
+:root[data-theme="dark"] .ob-heat-key i { border-color: #4a4458; }

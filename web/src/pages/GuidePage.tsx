@@ -3,7 +3,6 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { FilterInput } from "../components/FilterInput";
 import { useUrlState } from "../components/urlState";
 import { GUIDE, GUIDE_INTRO, GUIDE_PATH, guideFor, type GuideSection } from "../guide/content";
-import { forceTheme } from "../theme";
 import "../guide/guide.css";
 
 // The SANset guide (/guide): its own page and look, outside the app's menu and top bar (Gilad 2026-12-12: he
@@ -25,11 +24,10 @@ export function GuidePage() {
   const shown = useMemo(() => new Set(index.filter((x) => !q || matches(x.text, q)).map((x) => x.s.id)), [q]);
   const target = hash ? decodeURIComponent(hash.slice(1)) : from ? guideFor(from) : undefined;
 
-  // The guide keeps its own light look, whatever theme the app uses. The tab title stays "SANset" (as on every page).
+  // The guide follows the app's theme (dark sweep, Dec 13: a forced light page was a bright island for dark users;
+  // its dark look is in polish/dark-start.css). The tab title stays "SANset" (as on every page).
   useEffect(() => {
-    forceTheme("light");
     document.title = "SANset";
-    return () => forceTheme(null);
   }, []);
 
   // The contents mark the card being read while you scroll (not only the one opened by a link or the ? button).

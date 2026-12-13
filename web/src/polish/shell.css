@@ -1,54 +1,6 @@
 /* UI polish pass (Dec 12): shell. Motion = transform/opacity only; prefers-reduced-motion turns it off (styles.css top).
    Header rules start with .top so the dark build plugin leaves them alone (the header is dark in both themes). */
 
-/* ---- Header: one row from 1000 px up. Controls 32 px tall; the time line gives way first, then wraps under 1000. ---- */
-.top { flex-wrap: nowrap; gap: 14px; padding: 10px 20px 13px; }
-.top .brand { flex: none; }
-.top .search { flex: 1 1 260px; min-width: 180px; max-width: 620px; }
-.top .meta { flex: 0 0 auto; flex-wrap: nowrap; gap: 8px; }
-.top .site-pick { flex: none; margin-left: 0; }
-.top .site-pick .sel { height: 32px; min-width: 0; padding-right: 28px; border-radius: 8px; border-color: rgba(255,255,255,.18); background-color: rgba(255,255,255,.07); transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out); }
-.top .site-pick .sel:hover { border-color: rgba(255,255,255,.32); background-color: rgba(255,255,255,.11); }
-/* Read-only and the two times are in the tooltip at laptop widths; a warning (old data, offline) always shows. */
-@media (max-width: 1439px) { .top .meta .upd { display: none; } }
-@media (max-width: 1319px) { .top .meta .asof-t { display: none; } }
-.top .meta .asof { cursor: default; }
-.top .meta .asof .down { margin-left: 0; }
-
-/* Search: a quiet glass field with a lens; the sunset ring on focus. */
-.top .search .search-ic { position: absolute; left: 11px; top: 50%; width: 16px; height: 16px; margin-top: -8px; color: #b9b1c8; pointer-events: none; transition: color var(--dur-1) var(--ease-out); }
-.top .search input { height: 36px; padding-left: 34px; border-radius: 9px; font-size: 14.5px; }
-.top .search input:focus { background: rgba(255,255,255,.12); }
-.top .search:focus-within .search-ic { color: #ffd59a; }
-.top .search kbd { top: 50%; margin-top: -11px; line-height: 16px; transition: opacity var(--dur-1) var(--ease-out); }
-.top .search input:focus ~ kbd { opacity: 0; }
-
-/* Signals: same height and corner as the pickers. */
-.top .alerts, .top .stale-badge { min-height: 32px; padding: 0 11px; white-space: nowrap; }
-.top .alerts { transition: transform var(--dur-1) var(--ease-out); }
-.top .alerts:not(.calm):hover { filter: none; transform: translateY(-1px); background: linear-gradient(90deg, #d24d25, #cb4258); box-shadow: 0 2px 10px rgba(228,87,46,.3); }
-.top .alerts.calm:hover { transform: none; }
-/* Open problems: only the dot breathes, slowly (it is live); the pill stays still. */
-.top .alerts:not(.calm)::before { animation: ss-live 3.2s ease-in-out infinite; }
-.top .stale-badge { transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out); }
-
-/* Theme: an icon button; the real <select> lies over it, invisible (ThemeMenu.tsx). */
-.top .theme-pick { position: relative; flex: none; width: 32px; height: 32px; justify-content: center; border-radius: 8px; border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.07); color: #e9e2f2; transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out); }
-.top .theme-pick:hover { border-color: rgba(255,255,255,.32); background: rgba(255,255,255,.11); }
-.top .theme-pick .ic { width: 17px; height: 17px; }
-.top .theme-pick .sel { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: 0; padding: 0; }
-.top .theme-pick:focus-within { outline: 2px solid #f6dcb4; outline-offset: 2px; }
-.top .theme-pick .sel:focus-visible { outline: none; }
-.top .user { white-space: nowrap; font-size: 13px; }
-
-/* Narrow windows: the search takes its own row under the logo and the signals. */
-@media (max-width: 999px) {
-  .top { flex-wrap: wrap; row-gap: 10px; padding: 10px 16px 13px; }
-  .top .search { order: 5; flex: 1 1 100%; max-width: none; }
-  .top .meta { margin-left: auto; }
-}
-@media (max-width: 560px) { .top .site-pick { display: none; } .top .meta { flex-wrap: wrap; justify-content: flex-end; } }
-
 /* Logo: the sun rises once from behind the horizon on first load (it is clipped at the horizon line). */
 .logo-sun { animation: ss-sunrise var(--dur-3) var(--ease-out) 80ms both; }
 @keyframes ss-sunrise { from { opacity: .2; transform: translateY(7px); } to { opacity: 1; transform: none; } }
@@ -156,13 +108,6 @@ html { scrollbar-color: #d3c6b5 transparent; }
 .top .help-pick { text-decoration: none; }
 .top .help-pick .ic { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 
-/* Header freshness: one calm dot instead of the "Read-only · inventory · updated" line (times on hover/focus). */
-.top .meta .fresh-dot { display: inline-flex; align-items: center; gap: 8px; padding: 6px; border-radius: 999px; outline-offset: 2px; }
-.top .meta .fresh-dot > i { display: block; width: 8px; height: 8px; border-radius: 50%; background: #b9b0c9; box-shadow: 0 0 0 3px rgba(185, 176, 201, .18); }
-.top .meta .fresh-dot.late > i { background: #f0b45a; box-shadow: 0 0 0 3px rgba(240, 180, 90, .22); }
-.top .meta .fresh-dot:focus-visible { outline: 2px solid #f0b45a; }
-@media (forced-colors: active) { .top .meta .fresh-dot > i { background: CanvasText; } .top .meta .fresh-dot.late > i { background: Highlight; } }
-
 /* Narrow windows (761-1100 px, e.g. a half-screen window or a small laptop): the menu stays on the left as a slim icon
    rail instead of turning into a cut-off sideways strip under the header (Gilad 2026-12-13: "the app bar ... not working
    properly and doesn't look like the demo"). Names show on hover/focus (title) and stay readable to screen readers;
@@ -183,5 +128,3 @@ html { scrollbar-color: #d3c6b5 transparent; }
   main { padding: 20px 20px 32px; }
 }
 @media (min-width: 761px) and (max-width: 1100px) and (forced-colors: active) { .nav a.active { outline: 2px solid Highlight; } }
-/* Signed in on a narrower window: the name folds to its initials disc (full name on hover), so Sign out always fits. */
-@media (min-width: 1000px) and (max-width: 1279px) { .top .user .who-n { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; } }

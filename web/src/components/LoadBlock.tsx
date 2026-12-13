@@ -2,7 +2,7 @@ import { RangePicker, rangeWords, useChartRange } from "../components/RangePicke
 import "uplot/dist/uPlot.min.css";
 import { useEffect, useRef, type ReactNode } from "react";
 import uPlot from "uplot";
-import { UPlot24 } from "../uplot24";
+import { UPlot24, gridStroke } from "../uplot24";
 import { hoverTip } from "./hoverTip";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -13,7 +13,7 @@ import { useStat } from "./Stats";
 import { fitAxis } from "../axis";
 
 const HEIGHT = 150;
-const GRID = { stroke: "#efe5d9", width: 1 };
+const GRID = () => ({ stroke: gridStroke(), width: 1 });
 const AXIS_FONT = "11px Inter, sans-serif";
 const pad = (n: number) => String(n).padStart(2, "0");
 const hhmm = (t: number) => { const d = new Date(t * 1000); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
@@ -34,9 +34,9 @@ function LoadChart({ d, lines, fmt, label }: { d: LunLoad; lines: Line[]; fmt: (
       scales: { y: { range: (_u, _min, max) => [0, Math.max(max, 1) * 1.1] } },
       series: [{}, ...lines.map(([, l, stroke, dash]) => ({ label: l, stroke, width: dash ? 1 : 1.5, dash, spanGaps: false, points: { show: false } }))],
       axes: [
-        { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: 30,
+        { stroke: "#6a6175", font: AXIS_FONT, grid: GRID(), ticks: { show: false }, size: 30,
           values: (_u, sp) => sp.map((t) => (multiDay && new Date(t * 1000).getHours() === 0 ? new Date(t * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" }) : hhmm(t))) },
-        { stroke: "#6a6175", font: AXIS_FONT, grid: GRID, ticks: { show: false }, size: fitAxis(62), values: (_u, sp) => sp.map((v) => fmt(v)) },
+        { stroke: "#6a6175", font: AXIS_FONT, grid: GRID(), ticks: { show: false }, size: fitAxis(62), values: (_u, sp) => sp.map((v) => fmt(v)) },
       ],
     }, [x, ...ys] as uPlot.AlignedData, el.current);
     const ro = new ResizeObserver(() => el.current && plot.setSize({ width: el.current.clientWidth, height: HEIGHT }));

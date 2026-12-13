@@ -1,0 +1,38 @@
+/* Dark mode fixes for the change pages (Dec 13 dark sweep). Hand-set dark values the build cannot guess.
+   Rules start with :root[data-theme="dark"] so the build adds no twin of their own. */
+
+/* Alerts: the draft box had no ground of its own, so Chrome painted its grey dark field (#3b3b3b). */
+:root[data-theme="dark"] .al-form input { background: #211e2d; border-color: #4a4358; color: var(--ink); }
+:root[data-theme="dark"] .al-form input::placeholder { color: #8f86a0; }
+:root[data-theme="dark"] .al-form input:hover { border-color: #6a6175; }
+:root[data-theme="dark"] .al-form input:focus-visible { border-color: #cfc8dc; box-shadow: 0 0 0 3px rgba(236,232,243,.22); }
+
+/* Rollouts: the "done" part of the progress bar was --ink (near-white in dark): a quiet lavender instead. */
+:root[data-theme="dark"] .ro-bar { --ro-fill: #8f86b0; background: #2c2839; }
+
+/* What if: the "Fits" verdict had a bright 2px green frame on a green fill. Calm it like Impact's verdict:
+   a quiet frame and a green left edge. */
+:root[data-theme="dark"] .wi-out .verdict.ok { border: 1px solid #3a3448; border-left: 5px solid var(--ok); background: #18251b; }
+
+/* Game days: "+20" was sun orange on the panel (4.4:1); a lighter sun keeps the hue at 6:1. */
+:root[data-theme="dark"] .gd-sw em { color: #f59a72; }
+/* The switch's off track (#d9cdbf twin) and the knob stay readable against the panel. */
+:root[data-theme="dark"] .gd-knob { background: #4a4358; }
+:root[data-theme="dark"] .gd-knob::after { background: #ece8f3; }
+:root[data-theme="dark"] .gd-sw input:checked + .gd-knob { background: #c8461f; }
+
+/* Settings switches: on was a dark purple track with a light frame and a dark knob, close to off.
+   Now on = light track and dark knob (as the light primary buttons in dark); off = dark track, grey knob. */
+:root[data-theme="dark"] .set-sw { background: #cfc8dc; border-color: #cfc8dc; }
+:root[data-theme="dark"] .set-sw i { background: #1e1b2e; box-shadow: none; }
+:root[data-theme="dark"] .set-sw:hover:not(:disabled) { background: #ece8f3; border-color: #ece8f3; }
+:root[data-theme="dark"] .set-sw[aria-checked="false"] { background: #2a2637; border-color: #6a6175; }
+:root[data-theme="dark"] .set-sw[aria-checked="false"] i { background: #8f86a0; }
+:root[data-theme="dark"] .set-sw[aria-checked="false"]:hover:not(:disabled) { background: #2a2637; border-color: #aaa1b8; }
+:root[data-theme="dark"] .br-ask .set-sw[aria-checked="true"] { background: #cfc8dc; border-color: #cfc8dc; }
+:root[data-theme="dark"] .mdb-insecure .set-sw[aria-checked="true"] { background: #cf3f1c; border-color: #cf3f1c; }
+:root[data-theme="dark"] .mdb-insecure .set-sw[aria-checked="true"] i { background: #fff; }
+:root[data-theme="dark"] .set-sw:focus-visible { outline-color: #f59a72; }
+
+/* What if: the busy limit tick was critical red at 55% opacity, about 2:1 on the dark track. */
+:root[data-theme="dark"] .wi-lim { background: #ff7a5a; opacity: .9; }

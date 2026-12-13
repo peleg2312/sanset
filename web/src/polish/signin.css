@@ -178,11 +178,6 @@
   .signin { padding-bottom: 32px; }
 }
 
-/* Name and sign-out in the header: initials in a small sun-ringed disc. */
-.user-ini { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: rgba(255, 255, 255, .1); box-shadow: inset 0 0 0 1.5px var(--sun-1); color: #fff; font: 600 10.5px Inter, sans-serif; letter-spacing: .02em; flex: none; }
-.top .user { gap: 8px; }
-.top .user .who { display: inline-flex; align-items: center; gap: 8px; }
-
 /* Page not found (pages/NotFound.tsx) and the page error (components/PageBoundary.tsx): the same small sunset. */
 .nf { animation: ss-rise var(--dur-3, 320ms) var(--ease-out, ease-out) both; }
 .nf-head { display: flex; align-items: center; gap: 16px; }
@@ -252,10 +247,10 @@
 
 /* The app after the bar has landed: the header's own items come in left to right (the brand is already there),
    then the menu slides in and the page rises. */
-body.ss-enter .top > :not(.brand) { animation: ss-enter-item 380ms cubic-bezier(.2, .8, .2, 1) both; }
-body.ss-enter .top > :nth-child(3) { animation-delay: 40ms; }
-body.ss-enter .top > :nth-child(4) { animation-delay: 80ms; }
-body.ss-enter .top > :nth-child(5) { animation-delay: 120ms; }
+body.ss-enter .top > .search, body.ss-enter .top .meta > * { animation: ss-enter-item 380ms cubic-bezier(.2, .8, .2, 1) both; }
+body.ss-enter .top .meta > :nth-child(2) { animation-delay: 40ms; }
+body.ss-enter .top .meta > :nth-child(3) { animation-delay: 70ms; }
+body.ss-enter .top .meta > :nth-child(n+4) { animation-delay: 100ms; }
 body.ss-enter .nav { animation: ss-enter-nav 520ms cubic-bezier(.2, .8, .2, 1) 80ms both; }
 body.ss-enter main { animation: ss-enter-main 560ms cubic-bezier(.2, .8, .2, 1) 160ms both; }
 @keyframes ss-enter-item { from { opacity: 0; transform: translateY(-6px); } }

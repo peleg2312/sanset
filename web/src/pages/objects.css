@@ -20,7 +20,8 @@
 .ob-ico.ok { background: var(--ok); }
 .ob-ico.warn { background: var(--warning); }
 .ob-ico.crit { background: var(--critical); }
-.ob-ico.unknown, .ob-ico.info { background: #8a8197; }
+.ob-ico.unknown, .ob-ico.info { background: #6a6175; }
+.ob-verdict .ob-ico, .ob-probs .ob-ico { color: #fff; }
 .ob-tiles { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); padding: 12px 16px 4px; }
 .ob-tile { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; background: #fff; color: var(--ink); }
 .ob-tile.crit { border-color: #f2c9bb; box-shadow: inset 3px 0 0 var(--critical); }
@@ -99,6 +100,12 @@
 .ob-heat-n { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 8px; display: flex; gap: 6px; align-items: center; }
 .ob-heat-n a { overflow: hidden; text-overflow: ellipsis; }
 .ob-heat-c { height: 18px; border-radius: 2px; }
+.ob-hs.h0 { background: #efe6da; }
+.ob-hs.h1 { background: #f6dcae; }
+.ob-hs.h2 { background: #f2b766; }
+.ob-hs.h3 { background: #e8902a; }
+.ob-hs.h4 { background: #cf3f1c; }
+.ob-hs.nd { background: transparent; }
 .ob-heat-p { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
 .ob-heat-p.crit { color: var(--ink); }
 .ob-heat-p.warn { color: var(--ink); }

@@ -2,7 +2,7 @@ import { CHART_RANGES } from "./RangePicker";
 import "uplot/dist/uPlot.min.css";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import uPlot from "uplot";
-import { UPlot24 } from "../uplot24";
+import { UPlot24, gridStroke } from "../uplot24";
 import { useQuery } from "@tanstack/react-query";
 import { ApiError, fmtDateTime, fmtDayMonth, iopsShort, ms, type Change, type Latency } from "../api";
 import { latencyQ } from "../queries";
@@ -91,7 +91,7 @@ function seasonal(d: Latency): [[number, number][], [number, number][]] | null {
   const hi = d.Series.band_high?.[0]?.Points;
   return n?.length && hi?.length ? [n, hi] : null;
 }
-const GRID = { stroke: "#efe5d9", width: 1 };
+const GRID = { stroke: gridStroke, width: 1 };
 const AXIS_FONT = "11px Inter, sans-serif";
 const pad = (n: number) => String(n).padStart(2, "0");
 const hhmm = (t: number) => { const d = new Date(t * 1000); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };

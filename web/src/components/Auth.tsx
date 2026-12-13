@@ -11,7 +11,10 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, fetchMe, signIn, signOut, type Me } from "../api";
 import { authKey, endSession, tellTabs } from "../session";
+import { Link, useLocation } from "react-router-dom";
 import { Logo } from "./Layout";
+import { HeaderPop } from "./HeaderPop";
+import { ThemeRows } from "./ThemeMenu";
 
 const MeCtx = createContext<Me | null>(null);
 
@@ -373,33 +376,65 @@ function SignIn({ onDone, welcome }: { onDone: (user: string) => void | Promise<
 }
 
 /** Name and sign-out in the header; nothing when sign-in is off. */
+/** True when sign-in is on and someone is signed in (the header folds guide and theme into the user menu). */
+export function useSignedIn(): boolean {
+  const me = useContext(MeCtx);
+  return !!(me?.auth && me.user);
+}
+
 export function UserMenu() {
   const me = useContext(MeCtx);
   const qc = useQueryClient();
+  const { pathname } = useLocation();
   if (!me?.auth || !me.user) return null;
+  const name = me.name || me.user;
   return (
-    <span className="user">
-      <span className="who" title={me.user}>
-        <span className="user-ini" aria-hidden="true">{initials(me.name || me.user)}</span>
-        <span className="who-n">{me.name || me.user}</span>
-      </span>
-      <button
-        type="button"
-        className="linkish"
-        onClick={async () => {
-          await signOut();
-          endSession(qc);
-          tellTabs("out");
-        }}
-      >
-        Sign out
-      </button>
-    </span>
+    <HeaderPop id="user" className="user" label={`Signed in as ${name}`} title={name}
+      button={<span className="user-ini" dir="auto">{initials(name)}</span>}>
+      {(close) => <>
+        <div className="hpop-who">
+          <span className="user-ini big" dir="auto" aria-hidden="true">{initials(name)}</span>
+          <span className="hpop-l">
+            {/* A name like "Dana Levi (Storage team)" shows the part in brackets on its own line; dir=auto keeps a
+                Hebrew name's words and brackets in the right order and alignment. */}
+            <b dir="auto">{name.replace(/\s*\([^)]*\)\s*/g, " ").trim() || name}</b>
+            {(name.match(/\(([^)]*)\)/g) ?? []).map((g) => <small key={g} dir="auto">{g.slice(1, -1)}</small>)}
+            {me.name && me.name !== me.user && <small dir="auto">{me.user}</small>}
+          </span>
+        </div>
+        {/* On narrow windows the guide and theme buttons leave the bar and live here (polish/topbar.css). */}
+        <div className="hpop-narrow">
+          <div className="hpop-sep" />
+          <Link className="hpop-row" role="menuitem" data-item="Guide" to={pathname === "/guide" ? "/guide" : `/guide?for=${encodeURIComponent(pathname)}`} onClick={() => close(false)}>
+            <svg className="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5v.7 M12 17h.01" /></svg>
+            <span className="hpop-l"><b>Guide</b></span>
+          </Link>
+          <div className="hpop-h" aria-hidden="true">Theme</div>
+          <ThemeRows onPick={() => close()} />
+        </div>
+        <div className="hpop-sep" />
+        <button
+          type="button"
+          role="menuitem"
+          data-item="Sign out"
+          className="hpop-row"
+          onClick={async () => {
+            close(false);
+            await signOut();
+            endSession(qc);
+            tellTabs("out");
+          }}
+        >
+          <svg className="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h4v16h-4 M10 8l-4 4 4 4 M6 12h10" /></svg>
+          <span className="hpop-l"><b>Sign out</b></span>
+        </button>
+      </>}
+    </HeaderPop>
   );
 }
 
 /** Two letters at most for the header disc: "Jane Doe" -> "JD", "jdoe@corp" and "CORP\\jdoe" -> "J". */
 function initials(n: string): string {
-  const words = n.replace(/^.*\\/, "").replace(/@.*$/, "").split(/[\s._-]+/).filter(Boolean);
+  const words = n.replace(/\([^)]*\)/g, " ").replace(/^.*\\/, "").replace(/@.*$/, "").split(/[\s._-]+/).filter(Boolean);
   return words.slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?";
 }

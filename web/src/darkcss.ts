@@ -46,6 +46,8 @@ export const darkTokens: Record<string, string> = {
   "--fabric-b-ink-fill": "#a35a0c",
   // The surface most panels and tables sit on (light: #fff).
   "--panel": "#211e2d",
+  // A hover / pressed ground: a step lighter than the panel (light hovers use --sand-2, darker than white).
+  "--lift": "#2a2633",
   "--on-fill": "#f8f3ec",
 };
 
@@ -80,6 +82,8 @@ const varRename: Partial<Record<Role, Record<string, string>>> = {
   },
 };
 varRename.shape = varRename.bg;
+// In a hover / pressed rule the sand grounds (darker than the panel in dark) become the lifted ground.
+const liftRename: Record<string, string> = { "--sand": "--lift", "--sand-2": "--lift" };
 
 export function parseColor(c: string): RGBA | null {
   c = c.trim().toLowerCase();
@@ -158,12 +162,17 @@ function darken(c: RGBA, top: number): RGBA {
   return fromHsl(h, s, top + (1 - l) * 0.45, c[3]);
 }
 
-/** The dark-theme twin of one literal colour, by what it paints. */
-export function mapColor(c: RGBA, role: Role): RGBA {
+/**
+ * The dark-theme twin of one literal colour, by what it paints. `lift`: the rule is a hover / pressed state.
+ * In light a hover darkens white a little; mapped like a ground it went darker than the dark panel and did
+ * not show. Its twin is lighter than the panel instead (hue kept), so hover lifts in dark.
+ */
+export function mapColor(c: RGBA, role: Role, lift = false): RGBA {
   const hex = toHex([c[0], c[1], c[2], 1]);
+  const L = lum(c);
+  if (lift && role === "bg" && c[3] >= 1 && L > 0.6 && hex !== "#ffffff") return darken(c, 0.16);
   const f = c[3] >= 1 ? fixed[hex]?.[role] : undefined;
   if (f) return parseColor(f)!;
-  const L = lum(c);
   if (c[3] < 1) {
     // Overlays and shadows: a dark veil (ink at 4%) becomes a light one; a light veil stays.
     if (role === "shadow") return c;
@@ -188,14 +197,14 @@ const colorRe = /#[0-9a-fA-F]{3,8}\b|rgba?\([^()]*\)|\b(?:white|black)\b/g;
 const varRe = /var\(\s*(--[\w-]+)/g;
 
 /** The value with every colour mapped for the role; tokens renamed where their fill differs. */
-export function mapValue(v: string, role: Role, literals = true): string {
+export function mapValue(v: string, role: Role, literals = true, lift = false): string {
   const out = !literals ? v : v.replace(colorRe, (m) => {
     const c = parseColor(m);
     if (!c) return m;
-    const d = toHex(mapColor(c, role));
+    const d = toHex(mapColor(c, role, lift));
     return d === toHex(c) ? m : d;
   });
-  const ren = varRename[role];
+  const ren = lift && role === "bg" ? { ...varRename.bg, ...liftRename } : varRename[role];
   return ren ? out.replace(varRe, (m, name: string) => (ren[name] ? m.replace(name, ren[name]) : m)) : out;
 }
 
@@ -247,6 +256,8 @@ export function darkRule(selector: string, body: string): string {
   if (selector.includes("data-theme")) return "";
   // Header rules keep their literal colours; a token fill is still renamed (--ink is light text in dark).
   const keep = splitTop(selector, ",").every((p) => alwaysDark.test(p.trim()));
+  // Hover / pressed states (every part of the selector): their light tints lift above the panel in dark.
+  const lift = splitTop(selector, ",").every((p) => /:hover|:active/.test(p));
   const decls: string[] = [];
   for (const d of splitTop(body, ";")) {
     const i = d.indexOf(":");
@@ -255,7 +266,7 @@ export function darkRule(selector: string, body: string): string {
     const val = d.slice(i + 1).trim();
     const role = roleOf(prop, selector);
     if (!role || !val) continue;
-    const dv = mapValue(val, role, !keep);
+    const dv = mapValue(val, role, !keep, lift);
     if (dv !== val) decls.push(`${prop}: ${dv}`);
   }
   return decls.length ? `\n${darkSelector(selector)} { ${decls.join("; ")}; }` : "";

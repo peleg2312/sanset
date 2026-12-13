@@ -1,0 +1,53 @@
+/* Dark mode fixes for the perf pages (Dec 13 dark sweep). Hand-set dark values the build cannot guess.
+   Rules start with :root[data-theme="dark"] so the build adds no twin of their own. */
+
+/* Latency heatmap steps (HeatmapPage.tsx sets background: var(--hm-N, <light colour>)). On a dark ground the hot
+   steps get LIGHTER, so "10 ms and up" is the loudest cell (in light it is the darkest). "under 1 ms" is a quiet
+   solid cell, "no data" a hatch: the two read apart at a glance. */
+:root[data-theme="dark"] { --hm-0: #34304a; --hm-1: #5e4a2c; --hm-2: #9a6a2c; --hm-3: #cc5626; --hm-4: #ff6a4c; }
+:root[data-theme="dark"] .hc.none,
+:root[data-theme="dark"] .legend i.none { background: repeating-linear-gradient(45deg, #1b1926, #1b1926 3px, #4a4358 3px, #4a4358 4.5px); border: 0; box-shadow: inset 0 0 0 1px #3a3448; }
+:root[data-theme="dark"] .legend i { box-shadow: inset 0 0 0 1px rgba(255,255,255,.06); }
+:root[data-theme="dark"] .hc:focus-visible { box-shadow: 0 0 0 4px #16141f; }
+
+/* Bars of growth (Capacity Overview, Graphs, Owners, Find: inline var(--grow-bar, #463c55)): visible on the dark track. */
+:root[data-theme="dark"] { --grow-bar: #9188a6; }
+
+/* Capacity Owners treemap (CapacityBreakdown.tsx, var(--cap-shN, ...)): deeper shades, white names keep 4.5:1. */
+:root[data-theme="dark"] {
+  --cap-sh0: #4b3a9c; --cap-sh1: #55479e; --cap-sh2: #5c5093; --cap-sh3: #615889;
+  --cap-sh4: #4a4159; --cap-sh5: #504860; --cap-sh6: #564f66; --cap-sh7: #5c566b;
+}
+
+/* Legend and hover swatches of canvas charts: their colour comes from the same code as the line, and the canvas is
+   shown through invert(.9) hue-rotate(180deg) (theme.css). The same filter on the swatch makes it match the line on
+   screen (an ink line is light in dark, so its swatch must be too; before, it was dark on dark). Only swatches with
+   an inline colour: CSS-coloured ones (.vr-band, .qs-legend .ring) already get a dark twin. */
+:root[data-theme="dark"] main .lat-sw[style], :root[data-theme="dark"] main .ob-tleg i,
+:root[data-theme="dark"] main .cg-sw[style],
+:root[data-theme="dark"] main .vdc-sw[style],
+:root[data-theme="dark"] main .u-tip .u-sw,
+:root[data-theme="dark"] main .qs-legend i[style],
+:root[data-theme="dark"] main .u-legend .u-marker { filter: invert(.9) hue-rotate(180deg); }
+@media (forced-colors: active) {
+  :root[data-theme="dark"] main .lat-sw[style], :root[data-theme="dark"] main .ob-tleg i, :root[data-theme="dark"] main .cg-sw[style], :root[data-theme="dark"] main .vdc-sw[style],
+  :root[data-theme="dark"] main .u-tip .u-sw, :root[data-theme="dark"] main .qs-legend i[style], :root[data-theme="dark"] main .u-legend .u-marker { filter: none; }
+}
+/* QoS editor legend: "too big" dots are ink on the (inverted) canvas, so light on screen; the swatch follows. */
+:root[data-theme="dark"] main .qs-legend i.big { background: #d0cde0; }
+
+/* Sparklines (components/Stats.tsx Spark: stroke attribute, no build twin): amber #8a5a00 was 2.6:1 and the plain
+   #463c55 line almost vanished on the dark card. Marks need 3:1: the dark warning amber, a lighter red, muted ink. */
+:root[data-theme="dark"] svg.spark path[stroke="#8a5a00"] { stroke: #e8b04e; }
+:root[data-theme="dark"] svg.spark path[stroke="#cf3f1c"] { stroke: #f0603a; }
+:root[data-theme="dark"] svg.spark path[stroke="#463c55"] { stroke: #aaa1b8; }
+/* Capacity > Performance headroom, the daily spark's limit rule: the thin dashed red was about 2:1 on the dark row. */
+:root[data-theme="dark"] svg.hr-spark line[stroke="#cf3f1c"] { stroke: #f0603a; }
+/* QoS "When peaks happen": cells are the fabric-A colour at an opacity by count. The dark fill purple only reached a
+   dim violet at full opacity, so busy and quiet hours looked alike; the light dark-theme lavender spans a real ramp. */
+:root[data-theme="dark"] main .qs-hc { background: #9284dc; }
+:root[data-theme="dark"] main .qs-hc[data-n="0"] { background: #3a3448; }
+/* QoS "Use" bars (limits): the build darkens the amber "near" fill to brown on the dark track; keep it amber. */
+:root[data-theme="dark"] main .qs-ub i { background: #8f86a3; }
+:root[data-theme="dark"] main .qs-ub i.mid { background: #e8b04e; }
+:root[data-theme="dark"] main .qs-ub i.hi { background: #e5532f; }
