@@ -58,6 +58,10 @@ func noise(key string, t int64) float64 {
 
 const step = 5 * time.Minute
 
+// sgHotRT is a hot storage group's response time (ms) for the interval
+// ending at unix second t: its devices (the Volume rows) spread around it.
+func sgHotRT(sg string, t int64) float64 { return (0.3 + 0.5*noise(sg, t)) * 15 }
+
 // ---------------------------------------------------------------- Aria
 
 // Aria serves VMs of the vCenters assigned to instance idx. Resources carry
@@ -382,15 +386,22 @@ func (e *Estate) unisphereBase(idx int) http.Handler {
 		}
 		res := []any{}
 		for _, dev := range devs {
-			hot := false
+			hotSG := ""
 			for _, sg := range dev.SGs {
-				hot = hot || e.HotSGs[a][sg]
+				if hotSG == "" && e.HotSGs[a][sg] {
+					hotSG = sg
+				}
 			}
 			for t := q.StartDate - q.StartDate%300000 + 300000; t <= q.EndDate; t += 300000 {
 				k := dev.NAA
 				rt := 0.4 + 0.8*noise(k, t/300000)
-				if hot {
-					rt = 7 + 12*noise(k, t/300000)
+				if hotSG != "" {
+					// A slow group's devices are slow around the group's own
+					// response time (the group's is their I/O-weighted mean),
+					// within ±25 %: before, 7-19 ms drawn apart from the group's
+					// 4.5-12 ms put a few devices at 2x their group in every
+					// hot group, a "hot device" nothing planted.
+					rt = sgHotRT(hotSG, t/1000) * (0.75 + 0.5*noise(k, t/300000))
 				}
 				row := map[string]any{"timestamp": t, "ResponseTime": rt, "ReadResponseTime": rt * 0.7, "WriteResponseTime": rt * 1.3,
 					"IoRate": 50 + 400*noise(k+"io", t/300000), "HostMBs": 2 + 30*noise(k+"mb", t/300000)}
@@ -573,7 +584,9 @@ func (e *Estate) unisphereBase(idx int) http.Handler {
 			for i := n - 1; i >= 0; i-- {
 				t := last.Add(-time.Duration(i) * step)
 				rt := 0.3 + 0.5*noise(id, t.Unix())
-				if e.HotSGs[a][id] || (cat == "SRP" && e.busyArray(a)) {
+				if cat == "StorageGroup" && e.HotSGs[a][id] {
+					rt = sgHotRT(id, t.Unix())
+				} else if cat == "SRP" && e.busyArray(a) {
 					rt *= 15
 				}
 				ios := math.Round(5000 * noise(id+"io", t.Unix()))

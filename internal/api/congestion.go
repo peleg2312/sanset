@@ -211,9 +211,17 @@ var counterPerSec = map[string]float64{
 
 // counterStep is the 15-minute increase of an MDS counter, left out where
 // it is implausible. sel is a label selector ("{...}" or "").
+//
+// Left out too where the series has no sample before the step: a series
+// that just appeared (a new install, a new port) has no earlier value, and
+// VictoriaMetrics' increase() then counts a small first value from 0. MDS
+// counters count since the switch came up, so a port's 4 link resets of
+// last month would read as 4 resets in the last 15 minutes for the first
+// hour after SANset starts (fab-link-reset blamed on every path).
 func counterStep(metric, sel string) string {
 	// Twice the window: the increase also spans the sample before it.
-	return fmt.Sprintf("(increase(%s%s[15m]) <= %g)", metric, sel, counterPerSec[metric]*1800)
+	return fmt.Sprintf("(increase(%s%s[15m]) <= %g and tfirst_over_time(%s%s[1h]) <= time() - 900)",
+		metric, sel, counterPerSec[metric]*1800, metric, sel)
 }
 
 // counterInc is a counter's increase over win ("15m", "1h", "24h"): the sum

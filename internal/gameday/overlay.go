@@ -405,13 +405,20 @@ func sumSubquery(head, tail string) time.Duration {
 	if f < 3 || head[f-3:f] != "sum" {
 		return 0
 	}
-	o, c := strings.Index(tail, "["), strings.Index(tail, "]")
-	if o < 0 || c < o {
-		return 0
-	}
-	win, _, ok := strings.Cut(tail[o+1:c], ":")
-	if !ok {
-		return 0
+	// The first subquery range after it: a plain range in between ([1h])
+	// belongs to a guard read beside the step (api counterStep).
+	var win string
+	for {
+		o, c := strings.Index(tail, "["), strings.Index(tail, "]")
+		if o < 0 || c < o {
+			return 0
+		}
+		w, _, ok := strings.Cut(tail[o+1:c], ":")
+		if ok {
+			win = w
+			break
+		}
+		tail = tail[c+1:]
 	}
 	d, err := parseWindow(win)
 	if err != nil {
