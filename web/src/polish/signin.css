@@ -268,4 +268,4 @@ body.signin-on .demo-tag, body.signin-on .demo-boot { display: none; }
 .dusk-sun-corona { animation: dusk-turn 160s linear infinite; }
 @keyframes dusk-breathe { from { transform: scale(.94); opacity: .75; } to { transform: scale(1.06); opacity: 1; } }
 @keyframes dusk-turn { to { transform: rotate(360deg); } }
-.dusk-calm canvas { animation: none; }
+

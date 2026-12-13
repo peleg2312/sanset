@@ -1,7 +1,7 @@
 // The sign-in scene's living layer (components/Auth.tsx DuskFlow): after the one-time sunrise, light keeps flowing.
 // Fabric A (left) and B (right) carry a steady stream of comets along the scene's six paths and a fan of fainter
 // threads into the sun; each arrival lights its port with a ripple. The sun breathes and a slow corona turns, the
-// water glints, the dark sky twinkles with a shooting star now and then, warm dust drifts up in the light sky.
+// water glints, soft aurora curtains wave high in the sky, the dark sky twinkles with a shooting star now and then, warm dust drifts up in the light sky.
 // Typing sends a packet, a wrong password flashes the ports red, a correct one warps every stream into the sun.
 //
 // Cost (GitHub globe's lessons): one 2D canvas with pre-drawn glow sprites, the static threads on a second canvas
@@ -10,21 +10,6 @@
 // 1440x900, xMidYMax slice), so the comets sit exactly on the drawn paths.
 
 export type DuskEvent = "key" | "ok" | "err";
-/** Background versions to choose from (localStorage "sanset.dusk" or ?dusk= on the URL): streams (fan of light
- *  threads), aurora (curtains of light in the sky), mesh (a drifting network of hosts passing packets), pulse (the
- *  sun sends slow waves and sparks rise). All keep the six fabric streams into the sun. */
-export type DuskVariant = "streams" | "aurora" | "mesh" | "pulse";
-export const duskVariants: DuskVariant[] = ["streams", "aurora", "mesh", "pulse"];
-
-export function duskVariant(): DuskVariant {
-  let v: string | null = null;
-  try {
-    v = new URLSearchParams(location.search).get("dusk") || localStorage.getItem("sanset.dusk");
-  } catch {
-    /* private mode */
-  }
-  return (duskVariants as string[]).includes(v ?? "") ? (v as DuskVariant) : "streams";
-}
 
 /** Tell the living scene something happened on the card (typing, a wrong password, a correct one). */
 export function duskSignal(e: DuskEvent) {
@@ -36,7 +21,7 @@ type Path = { pts: Pt[]; fab: 0 | 1; main: boolean; end: number };
 type Comet = { p: Path; t: number; dur: number; hot: boolean };
 type Ripple = { x: number; y: number; t: number; fab: 0 | 1 | 2 };
 
-const VW = 1440, VH = 900, HZ = 770, SUN: Pt = [720, 770], LINK = 150;
+const VW = 1440, VH = 900, HZ = 770, SUN: Pt = [720, 770];
 const ENDS: Pt[] = [[572, 758], [604, 764], [630, 768], [868, 758], [836, 764], [810, 768]];
 // The scene's six drawn paths (same numbers as Dusk in Auth.tsx).
 const MAIN: [Pt, Pt, Pt, Pt][] = [
@@ -49,8 +34,8 @@ const MAIN: [Pt, Pt, Pt, Pt][] = [
 ];
 
 const PAL = {
-  light: { a: "#5b47c8", b: "#ee8a1c", hot: "#e4572e", red: "#cf3f1c", thread: [0.14, 0.2], sun: "#f7a640", glint: "#e4572e", sky: "#f2a35e", aur: ["#8f7cff", "#e4572e", "#c44a8f"], aurA: 0.16 },
-  dark: { a: "#b9adff", b: "#ffae4a", hot: "#ffd27a", red: "#ff6a45", thread: [0.2, 0.26], sun: "#f08a3c", glint: "#ffd9a3", sky: "#f3eefc", aur: ["#7d6bff", "#ff7a45", "#d0479a"], aurA: 0.2 },
+  light: { a: "#5b47c8", b: "#ee8a1c", hot: "#e4572e", red: "#cf3f1c", thread: [0.1, 0.14], sun: "#f7a640", glint: "#e4572e", sky: "#f2a35e", aur: ["#8f7cff", "#e4572e", "#c44a8f"], aurA: 0.085 },
+  dark: { a: "#b9adff", b: "#ffae4a", hot: "#ffd27a", red: "#ff6a45", thread: [0.14, 0.18], sun: "#f08a3c", glint: "#ffd9a3", sky: "#f3eefc", aur: ["#7d6bff", "#ff7a45", "#d0479a"], aurA: 0.11 },
 };
 
 // A seeded random, so the fan and the stars are the same on every visit.
@@ -88,12 +73,12 @@ function at(pts: Pt[], t: number): Pt {
 function buildPaths(): Path[] {
   const r = rng(7);
   const paths: Path[] = MAIN.map((c, i) => ({ pts: bez(c), fab: i < 3 ? 0 : 1, main: true, end: i }));
-  // The fan: 11 fainter threads a side, from every height of the edge, each joining one of its fabric's ports.
+  // The fan: 7 fainter threads a side, from every height of the edge, each joining one of its fabric's ports.
   for (const fab of [0, 1] as const) {
-    for (let i = 0; i < 11; i++) {
+    for (let i = 0; i < 7; i++) {
       const end = fab * 3 + (i % 3);
       const [ex, ey] = ENDS[end];
-      const sy = 300 + (i / 10) * 470 + (r() - 0.5) * 30;
+      const sy = 340 + (i / 6) * 420 + (r() - 0.5) * 30;
       const mx = (x: number) => (fab ? VW - x : x);
       const ex0 = fab ? VW - ex : ex;
       const c: [Pt, Pt, Pt, Pt] = [[mx(-10), sy], [mx(150 + r() * 160), sy + (r() - 0.5) * 40], [mx(ex0 - 150 - r() * 90), ey - 30 - r() * 70], [ex, ey]];
@@ -125,23 +110,22 @@ function sprite(color: string, dark: boolean): HTMLCanvasElement {
 
 /** Runs the living layer on two canvases (back: static threads, front: everything that moves). Returns a stop. */
 export function startDuskFlow(back: HTMLCanvasElement, front: HTMLCanvasElement, sun: HTMLDivElement): () => void {
-  const bg = back.getContext("2d"), fg = front.getContext("2d");
-  if (!bg || !fg) return () => {};
-  const variant = duskVariant();
-  const paths = buildPaths().filter((p) => p.main || variant === "streams");
+  const aur = document.createElement("canvas");
+  aur.className = "dusk-flow dusk-aurora";
+  back.parentElement?.insertBefore(aur, back);
+  const bg = back.getContext("2d"), fg = front.getContext("2d"), ag = aur.getContext("2d");
+  if (!bg || !fg || !ag) {
+    aur.remove();
+    return () => {};
+  }
+  const paths = buildPaths();
   const r = rng(42);
-  // Aurora: three curtains; mesh: drifting hosts; pulse: waves from the sun and rising sparks.
+  // Aurora: three soft curtains of light high in the sky, behind the streams.
   const curtains = [
     { y: 250, h: 170, k1: 0.0042, w1: 0.13, a1: 46, k2: 0.011, w2: 0.21, a2: 18, ph: 0, c: 0 },
     { y: 330, h: 130, k1: 0.0033, w1: -0.1, a1: 60, k2: 0.0089, w2: 0.17, a2: 22, ph: 2, c: 1 },
     { y: 190, h: 110, k1: 0.0051, w1: 0.08, a1: 34, k2: 0.013, w2: -0.19, a2: 14, ph: 4, c: 2 },
   ];
-  const hosts = Array.from({ length: 84 }, () => ({ x: r() * VW, y: 50 + r() * 620, vx: (r() - 0.5) * 9, vy: (r() - 0.5) * 6, s: 1.4 + r() * 1.6 }));
-  const hops: { a: number; b: number; t: number }[] = [];
-  let hopNext = 0;
-  const waves: number[] = [-5.2, -2.6];
-  let waveNext = 0.01;
-  const sparks = Array.from({ length: 70 }, () => ({ x: (r() - 0.5) * 300, y: r() * 600, v: 14 + r() * 30, ph: r() * 6.28, s: 0.8 + r() * 1.6, c: r() }));
   const stars = Array.from({ length: 110 }, () => ({ x: r() * VW, y: r() * 560, s: 0.5 + r() * 1.2, ph: r() * 6.28, sp: 0.6 + r() * 1.6 }));
   const motes = Array.from({ length: 46 }, () => ({ x: r() * VW, y: 200 + r() * 570, s: 0.8 + r() * 1.8, ph: r() * 6.28, v: 6 + r() * 12 }));
   const glints = Array.from({ length: 26 }, (_, i) => ({ d: 4 + (i / 25) * 62, w: 0, x: 0, ph: r() * 6.28, sp: 0.8 + r() * 2 })).map((g) => ({ ...g, w: 14 + r() * 40, x: (r() - 0.5) * 2 }));
@@ -150,7 +134,7 @@ export function startDuskFlow(back: HTMLCanvasElement, front: HTMLCanvasElement,
   let pal = dark ? PAL.dark : PAL.light;
   let spr = { a: sprite(pal.a, dark), b: sprite(pal.b, dark), hot: sprite(pal.hot, dark), red: sprite(pal.red, dark), sun: sprite(pal.sun, dark), sky: sprite(pal.sky, dark) };
   let W = 0, H = 0, dpr = Math.min(window.devicePixelRatio || 1, 1.5), s = 1, ox = 0, oy = 0;
-  let tail = 12, res = 1, level = 0, cap = false;
+  let tail = 12, res = 1, level = 0, cap = false, started = performance.now(), prev = performance.now(), auroraTick = false, merged = false;
 
   const comets: Comet[] = [];
   const ripples: Ripple[] = [];
@@ -169,6 +153,8 @@ export function startDuskFlow(back: HTMLCanvasElement, front: HTMLCanvasElement,
       c.width = Math.round(w * dpr * res);
       c.height = Math.round(h * dpr * res);
     }
+    aur.width = Math.round(w * 0.5);
+    aur.height = Math.round(h * 0.5);
     s = Math.max(W / VW, H / VH);
     ox = (W - VW * s) / 2;
     oy = H - VH * s;
@@ -260,7 +246,7 @@ export function startDuskFlow(back: HTMLCanvasElement, front: HTMLCanvasElement,
       next[i] -= dt * (1 + warp * 6);
       if (next[i] <= 0) {
         spawn(p);
-        next[i] = p.main ? 0.9 + r() * 1.4 : 2.6 + r() * 4.5;
+        next[i] = p.main ? 1.1 + r() * 1.5 : 3.5 + r() * 5;
       }
     });
     for (let i = comets.length - 1; i >= 0; i--) {
@@ -282,42 +268,27 @@ export function startDuskFlow(back: HTMLCanvasElement, front: HTMLCanvasElement,
       if (shoot && (shoot.t += dt) > 1.1) shoot = null;
     }
     if (errT >= 0 && (errT += dt) > 1.2) errT = -1;
-    if (variant === "mesh") {
-      for (const h of hosts) {
-        h.x += h.vx * dt;
-        h.y += h.vy * dt;
-        if (h.x < -20 || h.x > VW + 20) h.vx = -h.vx;
-        if (h.y < 30 || h.y > 690) h.vy = -h.vy;
-      }
-      hopNext -= dt * (1 + warp * 5);
-      if (hopNext <= 0) {
-        hopNext = 0.12 + r() * 0.2;
-        const a = Math.floor(r() * hosts.length);
-        let best = -1, bd = 1e9;
-        for (let j = 0; j < hosts.length; j++) {
-          if (j === a) continue;
-          // Hops lean towards the sun: the nearest neighbour below or beside.
-          const d = Math.hypot(hosts[j].x - hosts[a].x, hosts[j].y - hosts[a].y);
-          if (d < LINK && hosts[j].y >= hosts[a].y - 20 && d < bd) (bd = d), (best = j);
-        }
-        if (best >= 0) hops.push({ a, b: best, t: 0 });
-      }
-      for (let i = hops.length - 1; i >= 0; i--) if ((hops[i].t += dt * (1 + warp * 3) / 0.7) >= 1) hops.splice(i, 1);
-    }
-    if (variant === "pulse") {
-      waveNext -= dt * (1 + warp * 4);
-      if (waveNext <= 0) {
-        waves.push(now);
-        waveNext = 2.1;
-      }
-      while (waves.length && now - waves[0] > 6.5) waves.shift();
-    }
   }
 
   function draw() {
     const g = fg!;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, front.width, front.height);
+    if (merged) {
+      // Software drawing (no GPU): every full-screen layer costs a whole-screen blend per frame, so the aurora, the
+      // threads and a still halo are copied into this one canvas instead.
+      g.drawImage(aur, 0, 0, front.width, front.height);
+      g.drawImage(back, 0, 0, front.width, front.height);
+    }
     g.setTransform(dpr * res, 0, 0, dpr * res, 0, 0);
-    g.clearRect(0, 0, W, H);
+    if (merged) {
+      g.save();
+      g.beginPath();
+      g.rect(0, 0, W, Y(HZ));
+      g.clip();
+      glow(spr.sun, X(SUN[0]), Y(SUN[1]), 360 * s, dark ? 0.3 : 0.28);
+      g.restore();
+    }
     g.globalCompositeOperation = dark ? "lighter" : "source-over";
 
     // Sky: twinkling stars (dark) or warm dust rising in the light (light).
@@ -339,71 +310,6 @@ export function startDuskFlow(back: HTMLCanvasElement, front: HTMLCanvasElement,
         const x = m.x + Math.sin(now * 0.4 + m.ph) * 14;
         const fade = Math.min(1, (770 - y) / 80) * Math.min(1, (y - 200) / 120);
         glow(spr.sun, X(x), Y(y), m.s * 4 * s, 0.32 * fade);
-      }
-    }
-
-    if (variant === "aurora") {
-      // Curtains of light: thin columns whose height and baseline wave slowly; each shimmers on its own beat.
-      for (const c of curtains) {
-        const col = pal.aur[c.c];
-        const top = Y(c.y - c.h - c.a1 - c.a2), bot = Y(c.y + c.a1 + c.a2);
-        const gr = g.createLinearGradient(0, top, 0, bot);
-        gr.addColorStop(0, col + "00");
-        gr.addColorStop(0.55, col);
-        gr.addColorStop(0.8, col + "88");
-        gr.addColorStop(1, col + "00");
-        g.fillStyle = gr;
-        for (let x = -20; x < VW + 20; x += 7) {
-          const base = c.y + c.a1 * Math.sin(x * c.k1 + now * c.w1 + c.ph) + c.a2 * Math.sin(x * c.k2 - now * c.w2);
-          const h = c.h * (0.55 + 0.45 * Math.sin(x * 0.0061 + now * 0.23 + c.ph));
-          g.globalAlpha = pal.aurA * (0.45 + 0.55 * Math.max(0, Math.sin(x * 0.017 + now * 0.9 + c.ph))) * (1 + warp);
-          g.fillRect(X(x), Y(base - h), 7.6 * s, h * s);
-        }
-      }
-    } else if (variant === "mesh") {
-      // A network of hosts drifting in the sky: links between near ones, packets hopping down towards the sun.
-      g.lineWidth = Math.max(0.6, 0.8 * s);
-      for (let i = 0; i < hosts.length; i++) {
-        const a = hosts[i];
-        for (let j = i + 1; j < hosts.length; j++) {
-          const b = hosts[j], d = Math.hypot(a.x - b.x, a.y - b.y);
-          if (d > LINK) continue;
-          g.globalAlpha = (1 - d / LINK) * (dark ? 0.32 : 0.28);
-          g.strokeStyle = (a.x + b.x) / 2 < VW / 2 ? pal.a : pal.b;
-          g.beginPath();
-          g.moveTo(X(a.x), Y(a.y));
-          g.lineTo(X(b.x), Y(b.y));
-          g.stroke();
-        }
-      }
-      for (const h of hosts) glow(h.x < VW / 2 ? spr.a : spr.b, X(h.x), Y(h.y), h.s * 3.2 * s, dark ? 0.75 : 0.6);
-      for (const hp of hops) {
-        const a = hosts[hp.a], b = hosts[hp.b];
-        glow(spr.hot, X(a.x + (b.x - a.x) * hp.t), Y(a.y + (b.y - a.y) * hp.t), 7 * s, Math.sin(hp.t * Math.PI));
-      }
-    } else if (variant === "pulse") {
-      // The sun's heartbeat: slow waves roll out across the sky with a flattened echo on the water; sparks rise.
-      g.save();
-      g.lineWidth = Math.max(1.2, 2.2 * s);
-      for (const w0 of waves) {
-        const k = (now - w0) / 6.5, rad = 175 + k * 900;
-        const a = (1 - k) * (1 - k) * (dark ? 0.7 : 0.8);
-        g.strokeStyle = pal.sun;
-        g.globalAlpha = a;
-        g.beginPath();
-        g.arc(X(SUN[0]), Y(SUN[1]), rad * s, Math.PI, 2 * Math.PI);
-        g.stroke();
-        g.globalAlpha = a * 0.6;
-        g.beginPath();
-        g.ellipse(X(SUN[0]), Y(HZ), rad * s, rad * 0.12 * s, 0, 0, Math.PI);
-        g.stroke();
-      }
-      g.restore();
-      for (const sp of sparks) {
-        const y = 760 - ((sp.y + now * sp.v) % 600);
-        const x = SUN[0] + sp.x * (1 + (760 - y) / 300) + Math.sin(now * 0.8 + sp.ph) * 10;
-        const fade = Math.min(1, (760 - y) / 60) * Math.max(0, 1 - (760 - y) / 600);
-        glow(sp.c < 0.4 ? spr.a : sp.c < 0.8 ? spr.b : spr.hot, X(x), Y(y), sp.s * 4 * s, fade * 0.85);
       }
     }
 
@@ -468,34 +374,67 @@ export function startDuskFlow(back: HTMLCanvasElement, front: HTMLCanvasElement,
     g.globalCompositeOperation = "source-over";
   }
 
+  // Curtains of light: thin columns whose height and baseline wave slowly, each shimmering on its own beat. They are
+  // soft and slow, so they live on their own half-resolution canvas redrawn every other frame: a fraction of the cost.
+  function drawAurora() {
+    const g = ag!, k = 0.5;
+    g.setTransform(k, 0, 0, k, 0, 0);
+    g.clearRect(0, 0, W, H);
+    if (dark) g.globalCompositeOperation = "lighter";
+    else g.globalCompositeOperation = "source-over";
+    for (const c of curtains) {
+      const col = pal.aur[c.c];
+      const top = Y(c.y - c.h - c.a1 - c.a2), bot = Y(c.y + c.a1 + c.a2);
+      const gr = g.createLinearGradient(0, top, 0, bot);
+      gr.addColorStop(0, col + "00");
+      gr.addColorStop(0.55, col);
+      gr.addColorStop(0.8, col + "88");
+      gr.addColorStop(1, col + "00");
+      g.fillStyle = gr;
+      for (let x = -20; x < VW + 20; x += 8) {
+        const base = c.y + c.a1 * Math.sin(x * c.k1 + now * c.w1 + c.ph) + c.a2 * Math.sin(x * c.k2 - now * c.w2);
+        const h = c.h * (0.55 + 0.45 * Math.sin(x * 0.0061 + now * 0.23 + c.ph));
+        g.globalAlpha = pal.aurA * (0.6 + 0.4 * Math.max(0, Math.sin(x * 0.012 + now * 0.5 + c.ph))) * (1 + warp);
+        g.fillRect(X(x), Y(base - h), 8.6 * s, h * s);
+      }
+    }
+    g.globalAlpha = 1;
+  }
+
   function frame(t: number) {
     raf = requestAnimationFrame(frame);
-    // Idle three minutes, or a slow machine: every other frame (30 fps); input brings full rate back.
+    // Idle three minutes, or a machine far too slow for full rate: every other frame; input brings full rate back.
     if ((cap || t - idleSince > 180_000) && (skip = !skip)) return;
-    const dt = Math.min((t - last) / 1000, 0.1);
+    // A hitch (a GC, the tab waking) must not make the comets jump: at most two frames' worth of motion per frame.
+    const dt = Math.min((t - last) / 1000, 1 / 30);
     last = t;
-    // A slow machine (GitHub globe's trick: watch the frame rate, step quality down): fewer device pixels, then a
-    // smaller canvas and a still sun, then 30 fps and shorter tails. A VDI desktop without a GPU ends at the last step.
-    frames.push(dt);
-    if (frames.length >= 90) {
+    // A slow machine (GitHub globe's trick: watch the frame rate, step quality down): fewer device pixels, then one
+    // smaller canvas holding everything with a still sun, and only below ~20 fps, half rate with short tails. The first 1.5 seconds are
+    // not judged (the sunrise and the page load are still settling).
+    if (t - started > 1500) frames.push((t - prev) / 1000);
+    prev = t;
+    if (frames.length >= 45) {
       const avg = frames.reduce((a, b) => a + b, 0) / frames.length;
       frames.length = 0;
-      if (avg > (cap ? 0.045 : 0.024) && level < 3) {
-        level++;
+      if (level < 2 && avg > 0.021) {
+        // Far too slow (under 30 fps): straight to the one-canvas step.
+        level = avg > 0.033 ? 2 : level + 1;
         if (level === 1 && dpr > 1) dpr = 1;
-        else if (level <= 2) {
+        else {
           level = 2;
           res = 0.6;
-          sun.classList.add("dusk-calm");
-        } else {
-          cap = true;
-          tail = 5;
+          merged = true;
+          for (const el of [aur, back, sun]) el.style.visibility = "hidden";
         }
         size();
+      } else if (level === 2 && avg > 0.05 && !cap) {
+        cap = true;
+        tail = 6;
       }
     }
     step(dt);
     draw();
+    if ((auroraTick = !auroraTick)) drawAurora();
   }
 
   const onEvent = (e: Event) => {
@@ -530,6 +469,8 @@ export function startDuskFlow(back: HTMLCanvasElement, front: HTMLCanvasElement,
   for (const p of paths) if (p.main || r() < 0.4) comets.push({ p, t: r() * 0.8, dur: p.main ? 2.6 : 3.4, hot: false });
   vis();
   return () => {
+    aur.remove();
+    for (const el of [back, sun]) el.style.visibility = "";
     cancelAnimationFrame(raf);
     ro.disconnect();
     mo.disconnect();
