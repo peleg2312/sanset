@@ -95,7 +95,11 @@ func (h *helm) values(ctx context.Context) ([]byte, error) {
 func (h *helm) upgrade(ctx context.Context, chart, tag string, timeout time.Duration) error {
 	_, err := h.run.Run(ctx, nil, h.bin, "upgrade", h.release, chart, "-n", h.ns,
 		"--reset-then-reuse-values", "--set-string", "images.sanset.tag="+tag,
-		"--rollback-on-failure", "--wait", "--timeout", timeout.String())
+		// --force-conflicts: a hand edit on a SANset object (kubectl set env,
+		// kubectl patch while debugging on site) made every upgrade fail
+		// "apply failed with 2 conflicts" (v1.1.3 at a site). The chart is the
+		// truth for its fields; Helm takes them back.
+		"--force-conflicts", "--rollback-on-failure", "--wait", "--timeout", timeout.String())
 	return err
 }
 
