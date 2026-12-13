@@ -222,7 +222,7 @@ func TestSerialOnly(t *testing.T) {
 	if !strings.Contains(strings.Join(vm.asked, " "), "serial,") {
 		t.Errorf("the LUN read does not keep the serial label: %v", vm.asked)
 	}
-	if serialHex("", "short") != "" || serialHex("ABC", "80Ks00150000") != "abc" {
+	if serialHex("", "short") != "" || serialHex("ABC", "80Ks00150000") != "38304b733030313530303030" {
 		t.Error("serialHex")
 	}
 }
@@ -337,6 +337,8 @@ func TestSerialHexForms(t *testing.T) {
 		{"text serial in serial_number", "", []string{"", hx}, want},
 		{"hex in serial_hex", want, nil, want},
 		{"upper hex in serial_hex", strings.ToUpper(want), []string{hx}, want},
+		{"0x prefixed serial_hex", "0x" + want, nil, want},
+		{"short serial_hex falls back to serial", "3830", []string{hx}, want},
 		{"hex under serial name", "", []string{want}, want},
 		{"upper hex under serial name", "", []string{strings.ToUpper(want)}, want},
 		{"24 non-hex chars", "", []string{"zzzzzzzzzzzzzzzzzzzzzzzz"}, ""},

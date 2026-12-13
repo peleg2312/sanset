@@ -41,6 +41,7 @@ type expHost struct {
 	URL     string               `json:"url,omitempty"`
 	VC      string               `json:"vc"`
 	Build   string               `json:"build,omitempty"`
+	Down    string               `json:"down,omitempty"` // "maintenance", "disconnected" or "notResponding"; "" = in service
 	HBAs    []expHBA             `json:"hbas,omitempty"`
 	FCPaths []kuparashit.ITNexus `json:"fc_paths,omitempty"`
 	MP      []expMP              `json:"multipath,omitempty"`
@@ -128,6 +129,12 @@ func Export(inv *Inventory, vc, base, uuid string) ([]byte, error) {
 				x.Build += "-" + h.Build
 			}
 		}
+		switch {
+		case h.Conn == "disconnected" || h.Conn == "notResponding":
+			x.Down = h.Conn
+		case h.Maintenance:
+			x.Down = "maintenance"
+		}
 		byKey := map[string]LUN{}
 		for _, l := range h.LUNs {
 			byKey[l.Key] = l
@@ -202,11 +209,24 @@ func Export(inv *Inventory, vc, base, uuid string) ([]byte, error) {
 		doc.ESX[h.Name] = x
 	}
 	dsName := map[string]string{}
-	for _, d := range inv.DS {
+	// A datastore name is unique per datacenter, not per vCenter: visit in
+	// moid order and keep a repeated name as "name (moid)" (as for VMs), so
+	// neither overwrites the other and each VM names its own.
+	dsIDs := make([]string, 0, len(inv.DS))
+	for id := range inv.DS {
+		dsIDs = append(dsIDs, id)
+	}
+	sort.Strings(dsIDs)
+	for _, id := range dsIDs {
+		d := inv.DS[id]
 		if d.Name == "" {
 			continue
 		}
-		dsName[d.MOID] = d.Name
+		name := d.Name
+		if _, dup := doc.DS[name]; dup {
+			name += " (" + d.MOID + ")"
+		}
+		dsName[d.MOID] = name
 		x := expDS{Cluster: inv.Pods[d.Parent], Size: d.Capacity, URL: link("Datastore", d.MOID, "datastore;nav=s")}
 		x.facts(d)
 		switch {
@@ -221,7 +241,7 @@ func Export(inv *Inventory, vc, base, uuid string) ([]byte, error) {
 		default:
 			x.NAA = ""
 		}
-		doc.DS[d.Name] = x
+		doc.DS[name] = x
 	}
 	// vCenter allows one VM name in several folders: the export is keyed by
 	// name, so a repeat would overwrite the other VM (and which one survived

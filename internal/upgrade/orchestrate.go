@@ -34,9 +34,16 @@ func (s skipped) Error() string { return string(s) }
 type httpError struct {
 	code int
 	msg  string
+	keep bool // the file was fine; only this moment or this path refused it
 }
 
 func (e *httpError) Error() string { return e.msg }
+
+func refuseKeep(code int, format string, a ...any) error {
+	e := refuse(code, format, a...).(*httpError)
+	e.keep = true
+	return e
+}
 
 func refuse(code int, format string, a ...any) error {
 	return &httpError{code: code, msg: fmt.Sprintf(format, a...)}
@@ -124,7 +131,7 @@ func (a *Agent) handleUpload(w http.ResponseWriter, r *http.Request) {
 	a.startFrom(w, r, f.Name(), opt)
 }
 
-func (a *Agent) startFrom(w http.ResponseWriter, r *http.Request, file string, opt UploadOptions) {
+func (a *Agent) startFrom(w http.ResponseWriter, r *http.Request, file string, opt UploadOptions) (kept bool) {
 	st, err := a.StartUpgrade(r.Context(), file, opt)
 	if err != nil {
 		code := http.StatusBadRequest
@@ -133,9 +140,10 @@ func (a *Agent) startFrom(w http.ResponseWriter, r *http.Request, file string, o
 			code = he.code
 		}
 		writeErr(w, code, err.Error())
-		return
+		return he != nil && he.keep
 	}
 	writeJSON(w, http.StatusAccepted, st)
+	return false
 }
 
 // --- upload in parts -------------------------------------------------------
@@ -245,8 +253,18 @@ func (a *Agent) handlePartsFinish(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	defer os.Remove(done)
-	a.startFrom(w, r, done, UploadOptions{By: q.Get("by"), AllowDowngrade: boolParam(q.Get("allow_downgrade")), Force: boolParam(q.Get("force"))})
+	kept := a.startFrom(w, r, done, UploadOptions{By: q.Get("by"), AllowDowngrade: boolParam(q.Get("allow_downgrade")), Force: boolParam(q.Get("force"))})
+	if kept {
+		// Refused for a reason that can pass (busy, lock, downgrade not yet
+		// allowed): put the assembled file back so finish can be asked again
+		// without sending 400 MB again.
+		a.partsMu.Lock()
+		if fileSize(p) == 0 {
+			os.Rename(done, p)
+		}
+		a.partsMu.Unlock()
+	}
+	os.Remove(done)
 }
 
 // handleUploadCheck answers, before a file is sent, whether an upload of
@@ -310,7 +328,7 @@ func (a *Agent) StartUpgrade(ctx context.Context, file string, opt UploadOptions
 	_, signer, _ := VerifyManifest(tmp, keys)
 
 	if !a.tryBusy() {
-		return Status{}, refuse(http.StatusConflict, "an upgrade is already running")
+		return Status{}, refuseKeep(http.StatusConflict, "an upgrade is already running")
 	}
 	started := false
 	defer func() {
@@ -323,14 +341,14 @@ func (a *Agent) StartUpgrade(ctx context.Context, file string, opt UploadOptions
 	installed, previous := a.st.Installed, a.st.Previous
 	a.mu.Unlock()
 	if err := CheckPath(installed, rel, opt.AllowDowngrade, opt.Force); err != nil {
-		return Status{}, refuse(http.StatusBadRequest, "refused: %v", err)
+		return Status{}, refuseKeep(http.StatusBadRequest, "refused: %v", err)
 	}
 	holder := holderID(a.Cfg.NodeName)
 	if err := a.kube.lock(ctx, a.Cfg.LockName(), holder, a.Cfg.LeaseDuration); err != nil {
 		if errors.Is(err, ErrLocked) {
-			return Status{}, refuse(http.StatusConflict, "%v", err)
+			return Status{}, refuseKeep(http.StatusConflict, "%v", err)
 		}
-		return Status{}, refuse(http.StatusServiceUnavailable, "cannot take the upgrade lock: %v", err)
+		return Status{}, refuseKeep(http.StatusServiceUnavailable, "cannot take the upgrade lock: %v", err)
 	}
 
 	dir := a.releaseDir(rel.Version)

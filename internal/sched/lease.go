@@ -36,6 +36,7 @@ type Elector struct {
 	// releases the lease, so a rolling upgrade still hands over in seconds.
 	LeaseDuration time.Duration
 	RenewEvery    time.Duration // default 5s
+	StopGrace     time.Duration // how long a cancelled term may take to end; default LeaseDuration/3
 	now           func() time.Time
 
 	holder atomic.Value // string: identity of the current valid holder, "" if none
@@ -121,11 +122,22 @@ func (e *Elector) Run(ctx context.Context, lead func(ctx context.Context)) {
 		e.now = time.Now
 	}
 	var cur *term // non-nil while leading
+	// A term whose lead() did not return in StopGrace after its context was
+	// cancelled (a job stuck in a call that ignores ctx). It is given up on
+	// so this replica can report not leading, shut down and release; but no
+	// new term starts, and the lease is not taken, until it has ended.
+	var stuck *term
 	stopReason := ReasonLeaseLost
 	stop := func() {
 		if cur != nil {
 			cur.cancel()
-			<-cur.done
+			select {
+			case <-cur.done:
+			case <-time.After(e.stopGrace()):
+				slog.Error("leader term did not end after its context was cancelled; a job ignores its deadline. Not leading; no new term until it ends",
+					"lease", e.Name, "identity", e.Identity, "waited", e.stopGrace())
+				stuck = cur
+			}
 			cur = nil
 			e.leading.Store(false)
 			if ctx.Err() != nil {
@@ -150,8 +162,11 @@ func (e *Elector) Run(ctx context.Context, lead func(ctx context.Context)) {
 		stop()
 		// Shutting down while leading (pod deleted, rolling upgrade): hand
 		// the lease back so the standby takes it at its next check instead
-		// of after a whole lease.
-		e.release()
+		// of after a whole lease. Not while a stuck job may still poll: the
+		// lease then runs out by itself (one poller per source).
+		if stuck == nil {
+			e.release()
+		}
 	}()
 	tick := time.NewTicker(e.RenewEvery)
 	defer tick.Stop()
@@ -159,7 +174,17 @@ func (e *Elector) Run(ctx context.Context, lead func(ctx context.Context)) {
 		// The time is taken before the calls: the lease runs from when we
 		// asked, not from when the answer came back.
 		start := e.now()
-		ok, err := e.tryAcquireOrRenew(ctx, cur != nil)
+		if stuck != nil {
+			select {
+			case <-stuck.done:
+				stuck = nil
+			default:
+			}
+		}
+		ok, err := false, error(nil)
+		if stuck == nil {
+			ok, err = e.tryAcquireOrRenew(ctx, cur != nil)
+		}
 		if err != nil {
 			slog.Warn("lease call failed", "err", err)
 			e.lastErr = err
@@ -197,7 +222,9 @@ func (e *Elector) Run(ctx context.Context, lead func(ctx context.Context)) {
 		case <-ctx.Done():
 			if cur != nil {
 				stop() // every job has ended: only now may another replica start
-				e.release()
+				if stuck == nil {
+					e.release()
+				}
 			}
 			return
 		case <-wait:
@@ -207,6 +234,15 @@ func (e *Elector) Run(ctx context.Context, lead func(ctx context.Context)) {
 
 // DefaultLeaseDuration is the lease when LeaseDuration is not set.
 const DefaultLeaseDuration = 30 * time.Second
+
+// stopGrace is how long a cancelled term may take to end before the
+// elector gives up waiting for it.
+func (e *Elector) stopGrace() time.Duration {
+	if e.StopGrace > 0 {
+		return e.StopGrace
+	}
+	return e.LeaseDuration / 3
+}
 
 func (e *Elector) stepDown() time.Duration { return e.LeaseDuration * 2 / 3 }
 

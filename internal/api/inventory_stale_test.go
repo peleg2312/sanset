@@ -1,6 +1,8 @@
 package api
 
 import (
+	"github.com/peleg2312/sanset/internal/config"
+
 	"strings"
 	"testing"
 )
@@ -72,5 +74,14 @@ func TestInventoryAgeShort(t *testing.T) {
 	if strings.Count(got, "OpenShift") != 1 || !strings.Contains(got, "ocp-1, 5 h old") || !strings.Contains(got, "and 2 more") ||
 		strings.Contains(got, "ocp-4") || strings.Contains(got, "ocp-never") || strings.Contains(got, "long error") || len(got) > 200 {
 		t.Errorf("hold %q (%d chars)", got, len(got))
+	}
+}
+
+// A paused vcenter source's VMs are not in the topology: removal says check first.
+func TestInventoryAgePausedVCenter(t *testing.T) {
+	a := (&freshnessResp{}).inventoryAge()
+	a.addPaused([]config.Source{{Name: "vc-a", Type: config.TypeVCenter, Disabled: true}, {Name: "vc-b", Type: config.TypeVCenter}})
+	if got := a.text("x"); !strings.Contains(got, "vc-a, paused") || strings.Contains(got, "vc-b") {
+		t.Fatalf("text = %q, want vc-a paused only", got)
 	}
 }

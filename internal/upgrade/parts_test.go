@@ -67,3 +67,40 @@ func TestUploadInParts(t *testing.T) {
 		t.Fatalf("bad id: %d", c)
 	}
 }
+
+// A finish that is refused for a reason that can pass (a downgrade not yet
+// allowed) keeps the assembled file: the second finish needs no re-upload.
+func TestPartsFinishRefusedKeepsFile(t *testing.T) {
+	h := newHarness(t)
+	file, err := os.ReadFile(h.bundle("v0.9.0", bundleOpts{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := h.client("node-1").BaseURL + "/v1/upload/parts/0123456789abcdef"
+	call := func(method, path string, body []byte) (int, map[string]any) {
+		t.Helper()
+		req, _ := http.NewRequest(method, base+path, bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+testToken)
+		resp, err := h.hc.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var m map[string]any
+		json.NewDecoder(resp.Body).Decode(&m)
+		return resp.StatusCode, m
+	}
+	if c, m := call("PUT", "?offset=0", file); c != 200 {
+		t.Fatalf("part: %d %v", c, m)
+	}
+	sz := strconv.Itoa(len(file))
+	if c, m := call("POST", "/finish?size="+sz, nil); c != 400 {
+		t.Fatalf("downgrade should be refused: %d %v", c, m)
+	}
+	if c, m := call("GET", "", nil); c != 200 || int(m["size"].(float64)) != len(file) {
+		t.Fatalf("file was thrown away after a refusal: %d %v", c, m)
+	}
+	if c, m := call("POST", "/finish?allow_downgrade=true&size="+sz, nil); c != 202 {
+		t.Fatalf("second finish: %d %v", c, m)
+	}
+}

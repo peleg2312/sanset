@@ -43,7 +43,20 @@ func (s *Server) inventoryAge() *invAge {
 	if err != nil || f == nil || f.Error != "" {
 		return &invAge{unsure: "SANset could not read how old its source data is (metrics store not answering)."}
 	}
-	return f.inventoryAge()
+	out := f.inventoryAge()
+	out.addPaused(s.sourceList())
+	return out
+}
+
+// addPaused: a paused vcenter source's VMs leave the topology (its direct
+// inventory file is pruned), so a LUN only they used would look unused:
+// removal answers say "check first" while one is paused.
+func (a *invAge) addPaused(srcs []config.Source) {
+	for _, src := range srcs {
+		if src.Disabled && src.Type == config.TypeVCenter {
+			a.all = append(a.all, invItem{"vCenter", src.Name + ", paused"})
+		}
+	}
 }
 
 func ageOf(a SourceAge) string {

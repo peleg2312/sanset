@@ -41,6 +41,7 @@ var Checks = []Check{
   'host:' || c.name || '/' || h.name
 FROM hbas b JOIN wwpn_hop w ON w.wwpn = b.wwpn JOIN hosts h ON h.id = b.host_id JOIN vcenters c ON c.id = h.vc_id
 WHERE NOT EXISTS (SELECT 1 FROM hba_login_unknown u JOIN hbas x ON x.wwpn = u.wwpn WHERE x.host_id = h.id)
+  AND h.id NOT IN (SELECT host_id FROM host_down)
   AND b.wwpn NOT IN (SELECT wwpn FROM hba_targets_down)
 GROUP BY h.id HAVING count(DISTINCT w.fabric) = 1`},
 	{ID: "host_fabrics_one_switch", Area: "hosts", Severity: "warn", needs: "two",
@@ -66,7 +67,11 @@ GROUP BY h.id HAVING count(DISTINCT w.fabric) >= 2 AND count(DISTINCT w.switch) 
 		sql: `SELECT c.name || '/' || h.name, CASE count(b.wwpn) WHEN 0 THEN 'no HBA in the vCenter export' ELSE 'one HBA: ' || min(b.wwpn) END,
   'host:' || c.name || '/' || h.name
 FROM hosts h JOIN vcenters c ON c.id = h.vc_id LEFT JOIN hbas b ON b.host_id = h.id
-WHERE h.lun_count > 0 GROUP BY h.id HAVING count(b.wwpn) < 2`},
+WHERE h.lun_count > 0
+  -- a host that takes only PowerFlex volumes (SDC over IP) has no FC path to count
+  AND EXISTS (SELECT 1 FROM host_luns x WHERE x.host_id = h.id AND NOT (
+    EXISTS (SELECT 1 FROM pflex_volumes f WHERE f.lun_id = x.lun_id) AND NOT EXISTS (SELECT 1 FROM pmax_volumes m WHERE m.lun_id = x.lun_id)))
+GROUP BY h.id HAVING count(b.wwpn) < 2`},
 	{ID: "hba_two_hosts", Area: "hosts", Severity: "warn",
 		Title: "One HBA listed by two hosts",
 		Why: "Two ESXi hosts report the same WWPN: a host moved to another vCenter and still left in the old one, or a cloned or reused WWPN. " +

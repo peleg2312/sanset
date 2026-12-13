@@ -3,7 +3,9 @@ package topology
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sort"
+	"strings"
 
 	"github.com/peleg2312/sanset/internal/sources/powerflex"
 	"github.com/peleg2312/sanset/internal/sources/ucs"
@@ -26,6 +28,7 @@ const MetaPFShared = "pflex_shared"
 // qualified (copies; the inputs are not changed) and source -> {system,
 // qualified} for the renamed ones.
 func qualifyPFSystems(in Inputs) (Inputs, map[string][2]string) {
+	in.PowerFlex = mergePFSameSystemID(in.PowerFlex)
 	byName := map[string][]*powerflex.Inventory{}
 	for _, inv := range in.PowerFlex {
 		if inv != nil {
@@ -181,4 +184,63 @@ func (s *Snapshot) UCSShared(ctx context.Context) [][3]string {
 		return nil
 	}
 	return m
+}
+
+// mergePFSameSystemID joins inventories that carry one PowerFlex system id
+// (one system read through two gateways): the first source by name is the
+// main one, a later one only adds volumes and SDCs the main one lacks. The
+// result is not renamed name@site, since it is one system. Copies; the
+// inputs are not changed. Inventories without a system id are left alone.
+func mergePFSameSystemID(in []*powerflex.Inventory) []*powerflex.Inventory {
+	n := map[string]int{}
+	for _, inv := range in {
+		if inv != nil && inv.SystemID != "" {
+			n[strings.ToLower(inv.SystemID)]++
+		}
+	}
+	dup := false
+	for _, c := range n {
+		dup = dup || c > 1
+	}
+	if !dup {
+		return in
+	}
+	srt := slices.Clone(in)
+	sort.SliceStable(srt, func(i, j int) bool { return srt[i] != nil && (srt[j] == nil || srt[i].Name < srt[j].Name) })
+	main := map[string]*powerflex.Inventory{}
+	var out []*powerflex.Inventory
+	for _, inv := range srt {
+		if inv == nil || inv.SystemID == "" || n[strings.ToLower(inv.SystemID)] < 2 {
+			out = append(out, inv)
+			continue
+		}
+		k := strings.ToLower(inv.SystemID)
+		m := main[k]
+		if m == nil {
+			cp := *inv
+			cp.Volumes, cp.SDCs = slices.Clone(inv.Volumes), slices.Clone(inv.SDCs)
+			main[k] = &cp
+			out = append(out, &cp)
+			continue
+		}
+		have := map[string]bool{}
+		for _, v := range m.Volumes {
+			have[v.ID] = true
+		}
+		for _, v := range inv.Volumes {
+			if !have[v.ID] {
+				m.Volumes = append(m.Volumes, v)
+			}
+		}
+		have = map[string]bool{}
+		for _, v := range m.SDCs {
+			have[v.ID] = true
+		}
+		for _, v := range inv.SDCs {
+			if !have[v.ID] {
+				m.SDCs = append(m.SDCs, v)
+			}
+		}
+	}
+	return out
 }

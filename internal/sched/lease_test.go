@@ -311,3 +311,67 @@ func TestDefaultLeaseRidesOutEtcdStall(t *testing.T) {
 		t.Fatalf("leader steps down after %v without a renew; an etcd stall of 10-15 s must not end the term", e.stepDown())
 	}
 }
+
+// A lead() that ignores its context (a job stuck in a call with no deadline)
+// must not wedge the elector: shutdown still returns, the replica reports it
+// is not leading, and no second term starts while the stuck one lives.
+func TestStuckTermDoesNotWedgeElector(t *testing.T) {
+	api := &fakeLeaseAPI{}
+	srv := httptest.NewServer(api)
+	defer srv.Close()
+	e := &Elector{APIServer: srv.URL, Namespace: "ns", Name: "l", Identity: "a", Client: srv.Client(),
+		LeaseDuration: 3 * time.Second, RenewEvery: 50 * time.Millisecond, StopGrace: 200 * time.Millisecond}
+	block := make(chan struct{})
+	defer close(block)
+	var started atomic.Int64
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		e.Run(ctx, func(ctx context.Context) { started.Add(1); <-block })
+	}()
+	for i := 0; started.Load() == 0 && i < 100; i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if started.Load() == 0 {
+		t.Fatal("never led")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run did not return after shutdown: it waits forever for a lead() that ignores ctx")
+	}
+	if e.leading.Load() {
+		t.Fatal("still reports leading after the term was given up")
+	}
+}
+
+// A stuck term at shutdown: the lease is not handed back, so no standby
+// starts polling while the stuck job may still run.
+func TestStuckTermKeepsLeaseOnShutdown(t *testing.T) {
+	api := &fakeLeaseAPI{}
+	srv := httptest.NewServer(api)
+	defer srv.Close()
+	e := &Elector{APIServer: srv.URL, Namespace: "ns", Name: "l", Identity: "a", Client: srv.Client(),
+		LeaseDuration: 3 * time.Second, RenewEvery: 50 * time.Millisecond, StopGrace: 100 * time.Millisecond}
+	block := make(chan struct{})
+	defer close(block)
+	var started atomic.Int64
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		e.Run(ctx, func(ctx context.Context) { started.Add(1); <-block })
+	}()
+	for i := 0; started.Load() == 0 && i < 100; i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	if api.l == nil || api.l.Spec.HolderIdentity != "a" {
+		t.Fatalf("lease handed back while a stuck job may still poll: %+v", api.l)
+	}
+}

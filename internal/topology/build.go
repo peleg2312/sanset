@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -54,6 +55,7 @@ CREATE TABLE hosts (
   UNIQUE (vc_id, name));
 CREATE INDEX hosts_name ON hosts(name);
 CREATE INDEX hosts_cluster ON hosts(cluster, name);
+CREATE TABLE host_down (host_id INTEGER PRIMARY KEY, why TEXT NOT NULL); -- hosts in maintenance mode, disconnected or not responding
 CREATE TABLE hbas (wwpn TEXT NOT NULL, host_id INTEGER NOT NULL REFERENCES hosts(id), PRIMARY KEY (wwpn, host_id)) WITHOUT ROWID;
 CREATE INDEX hbas_host ON hbas(host_id);
 CREATE TABLE datastores (
@@ -775,6 +777,9 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 			for _, p := range h.PWWNs {
 				w.exec("INSERT INTO hbas(wwpn,host_id) VALUES(?,?)", p, id)
 				st.HBAs++
+			}
+			if h.Down != "" {
+				w.exec("INSERT INTO host_down(host_id,why) VALUES(?,?)", id, h.Down)
 			}
 			hostWWPNs[id] = h.PWWNs
 			hostName[id] = Ref{e.VC, name}
@@ -1685,10 +1690,20 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, fm *fabricMap, h
 		ids = append(ids, id)
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	// A host in maintenance mode, disconnected or not responding has its HBAs logged out on purpose.
+	down := map[int64]bool{}
+	for _, r := range w.read("SELECT host_id FROM host_down", 1) {
+		if n, err := strconv.ParseInt(r[0], 10, 64); err == nil {
+			down[n] = true
+		}
+	}
 	for _, id := range ids {
 		h := hostName[id]
 		for _, p := range hostWWPNs[id] {
 			f, in := loggedIn[p]
+			if !in && down[id] {
+				continue
+			}
 			switch {
 			case !in && why != "":
 				w.issue("hba_login_unknown", h.VC, h.Name, fmt.Sprintf("HBA %s is not logged in to any switch SANset read; %s", p, why))
@@ -1973,6 +1988,7 @@ func buildPowerMax(w *writer, st *Stats, invs []*unisphere.Inventory, lunID map[
 	seen := map[string]int64{} // array/device -> row id: an array two Unisphere servers report is stored once
 	var nvIx pmaxNVMeIndex     // NVMe namespaces by device id (nvme.go), built when first needed
 	nvForms := map[string]int{}
+	linkedVol := map[int64]bool{} // row ids linked to a LUN
 	// Devices with their own identity first, then those that borrow another
 	// device's (SRDF/Metro R2, migration target): where two devices share an
 	// NAA, readers take the lowest row id, so the LUN's device is the one the
@@ -1991,6 +2007,14 @@ func buildPowerMax(w *writer, st *Stats, invs []*unisphere.Inventory, lunID map[
 						// The extra server only fills what the first one lacks.
 						w.exec("UPDATE pmax_volumes SET name=COALESCE(name,?), alloc_bytes=COALESCE(alloc_bytes,?), size_bytes=CASE WHEN size_bytes=0 THEN ? ELSE size_bytes END WHERE id=?",
 							nullable(v.Name), v.AllocBytes, v.SizeBytes, first)
+						// The NAA, and the LUN it names, the same way.
+						if l, ok := lunID[v.NAA]; ok && v.NAA != "" && !linkedVol[first] {
+							linkedVol[first] = true
+							if !arrayOnly[v.NAA] {
+								st.PowerMaxLinked++
+							}
+							w.exec("UPDATE pmax_volumes SET naa=COALESCE(naa,?), lun_id=COALESCE(lun_id,?) WHERE id=?", v.NAA, l, first)
+						}
 						continue
 					}
 					id++
@@ -2012,6 +2036,7 @@ func buildPowerMax(w *writer, st *Stats, invs []*unisphere.Inventory, lunID map[
 							nvForms[form]++
 						}
 					}
+					linkedVol[id] = lun != nil
 					w.exec("INSERT OR IGNORE INTO pmax_volumes(id,source,array,dev_id,name,naa,size_bytes,lun_id,alloc_bytes,sgs_sig) VALUES(?,?,?,?,?,?,?,?,?,?)",
 						id, inv.Source, a.Array, v.ID, nullable(v.Name), nullable(v.NAA), v.SizeBytes, lun, v.AllocBytes, sig(v.SGs))
 					for _, sg := range v.SGs {
@@ -2952,6 +2977,7 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, next, r.Kind, nullable(r.Cluster), nullabl
 // buildUCS stores each domain's vHBAs (WWPN -> FI side) and FC uplinks.
 func buildUCS(w *writer, st *Stats, domains []*ucs.Inventory) {
 	sort.Slice(domains, func(i, j int) bool { return domains[i].Domain < domains[j].Domain })
+	seenVHBA := map[string]bool{} // INSERT OR IGNORE keeps one row per WWPN: count that
 	for _, d := range domains {
 		if d.Stale {
 			w.exec("INSERT OR REPLACE INTO ucs_domain_state(domain,reason,since) VALUES(?,?,?)", d.Domain, d.StaleReason, d.StaleSince.Unix())
@@ -2960,8 +2986,18 @@ func buildUCS(w *writer, st *Stats, domains []*ucs.Inventory) {
 			if v.WWPN == "" {
 				continue // no readable WWPN (ucs.VHBA doc): not a ucs_vhbas row
 			}
-			w.exec("INSERT OR IGNORE INTO ucs_vhbas(wwpn,domain,fi,vhba,profile,server) VALUES(?,?,?,?,?,?)", v.WWPN, d.Domain, v.FI, v.Name, v.Profile, v.Server)
-			st.VHBAs++
+			if !seenVHBA[v.WWPN] {
+				w.exec("INSERT OR IGNORE INTO ucs_vhbas(wwpn,domain,fi,vhba,profile,server) VALUES(?,?,?,?,?,?)", v.WWPN, d.Domain, v.FI, v.Name, v.Profile, v.Server)
+			} else {
+				// Another source lists it too: it only fills what the first lacks. The FI moves with its domain.
+				w.exec("UPDATE ucs_vhbas SET domain=?, fi=? WHERE wwpn=? AND fi='' AND ?<>''", d.Domain, v.FI, v.WWPN, v.FI)
+				w.exec("UPDATE ucs_vhbas SET vhba=CASE WHEN COALESCE(vhba,'')='' THEN ? ELSE vhba END, profile=CASE WHEN COALESCE(profile,'')='' THEN ? ELSE profile END, server=CASE WHEN COALESCE(server,'')='' THEN ? ELSE server END WHERE wwpn=?",
+					v.Name, v.Profile, v.Server, v.WWPN)
+			}
+			if !seenVHBA[v.WWPN] {
+				seenVHBA[v.WWPN] = true
+				st.VHBAs++
+			}
 		}
 		for _, u := range d.Uplinks {
 			w.exec("INSERT OR IGNORE INTO ucs_uplinks(domain,fi,port,state,wwpn,pc) VALUES(?,?,?,?,?,?)", d.Domain, u.FI, u.Port, u.State, nullable(u.WWPN), u.PortChannel)

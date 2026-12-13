@@ -58,6 +58,9 @@ type Host struct {
 	// Rollouts page. Field names are a guess: docs/rollouts.md.
 	Build     string `json:"build,omitempty"`
 	HBADriver string `json:"hba_driver,omitempty"`
+	// Down is why the host is out of service ("maintenance", "disconnected", "notResponding"): its
+	// HBAs are expected to be logged out, so the HBA and fabric checks skip it. Empty = in service.
+	Down string `json:"down,omitempty"`
 	// NVMe: the NVMe-oF controllers the host is connected to and their
 	// namespaces (nvme.go); nil when the export has none.
 	NVMe []NVMeCtrl `json:"-"`
