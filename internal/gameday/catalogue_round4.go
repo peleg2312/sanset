@@ -27,10 +27,10 @@ var round4Causes = []Choice{
 
 // round4Teaches: what each game teaches (teaches.go), kept here so teaches.go only grows by its own lines.
 var round4Teaches = map[string]teach{
-	"pf-out-of-touch":         {[]string{"PowerFlex", "ESXi", "VM"}, "Checking PowerFlex client state per host when only one host's VMs suffer, not just pool health."},
+	"pf-out-of-touch":         {[]string{"PowerFlex", "ESXi", "VM"}, "Comparing PowerFlex state host by host when only one host's VMs suffer."},
 	"pm-moving-house":         {[]string{"PowerMax", "ESXi", "VM"}, "Seeing that an array can be busy with work that no VM's own I/O graph shows."},
 	"na-gone-dark":            {[]string{"NetApp", "ESXi", "VM"}, "Reading what a lost device in the host log says, and where to look next."},
-	"na-carrying-two":         {[]string{"NetApp", "ESXi"}, "Reading NetApp HA pair state and knowing which host-side symptoms follow from it."},
+	"na-carrying-two":         {[]string{"NetApp", "ESXi"}, "Reading NetApp node pair state and which host-side symptoms follow from it."},
 	"pm-two-arrays-one-write": {[]string{"PowerMax"}, "Following a write past the local array when only writes are slow."},
 	"ucs-half-upgraded":       {[]string{"UCS", "MDS", "ESXi"}, "Checking path redundancy before the second half of a rolling change."},
 }

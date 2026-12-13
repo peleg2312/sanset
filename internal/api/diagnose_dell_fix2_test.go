@@ -115,9 +115,9 @@ func TestDellAfterCulpritRebuild(t *testing.T) {
 	at := time.Date(2026, 12, 12, 22, 30, 0, 0, time.Local).Unix()
 	d := &Diagnosis{}
 	d.Verdict = Verdict{State: "cause", Case: "pf-rebuild",
-		Title:  "PowerFlex is rebuilding data in pool SP_ESX: SDS sds-05 is disconnected; SDS sds-05 is disconnected",
-		Detail: "The pool is rebuilding at 401 MB/s since 22:26 because SDS sds-05 is disconnected.",
-		Next:   []string{"Bring SDS sds-05 back (PowerFlex Manager: its node) or replace it.", "Bring SDS sds-05 back (PowerFlex Manager > SDSs) or replace it.", "If users suffer ..."},
+		Title:   "PowerFlex is rebuilding data in pool SP_ESX: SDS sds-05 is disconnected; SDS sds-05 is disconnected",
+		Detail:  "The pool is rebuilding at 401 MB/s since 22:26 because SDS sds-05 is disconnected.",
+		Next:    []string{"Bring SDS sds-05 back (PowerFlex Manager: its node) or replace it.", "Bring SDS sds-05 back (PowerFlex Manager > SDSs) or replace it.", "If users suffer ..."},
 		Culprit: &Culprit{Kind: "sds", Name: "sds-05", Detail: "Disconnected", Since: at}}
 	dellAfterCulprit(d)
 	v := d.Verdict
