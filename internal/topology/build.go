@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -54,6 +55,7 @@ CREATE TABLE hosts (
   UNIQUE (vc_id, name));
 CREATE INDEX hosts_name ON hosts(name);
 CREATE INDEX hosts_cluster ON hosts(cluster, name);
+CREATE TABLE host_down (host_id INTEGER PRIMARY KEY, why TEXT NOT NULL); -- hosts in maintenance mode, disconnected or not responding
 CREATE TABLE hbas (wwpn TEXT NOT NULL, host_id INTEGER NOT NULL REFERENCES hosts(id), PRIMARY KEY (wwpn, host_id)) WITHOUT ROWID;
 CREATE INDEX hbas_host ON hbas(host_id);
 CREATE TABLE datastores (
@@ -764,6 +766,9 @@ func build(ctx context.Context, file string, exports []*kuparashit.Export, in In
 			for _, p := range h.PWWNs {
 				w.exec("INSERT INTO hbas(wwpn,host_id) VALUES(?,?)", p, id)
 				st.HBAs++
+			}
+			if h.Down != "" {
+				w.exec("INSERT INTO host_down(host_id,why) VALUES(?,?)", id, h.Down)
 			}
 			hostWWPNs[id] = h.PWWNs
 			hostName[id] = Ref{e.VC, name}
@@ -1656,10 +1661,20 @@ func buildFabric(w *writer, st *Stats, fabric []*mds.Inventory, hostWWPNs map[in
 		ids = append(ids, id)
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	// A host in maintenance mode, disconnected or not responding has its HBAs logged out on purpose.
+	down := map[int64]bool{}
+	for _, r := range w.read("SELECT host_id FROM host_down", 1) {
+		if n, err := strconv.ParseInt(r[0], 10, 64); err == nil {
+			down[n] = true
+		}
+	}
 	for _, id := range ids {
 		h := hostName[id]
 		for _, p := range hostWWPNs[id] {
 			f, in := loggedIn[p]
+			if !in && down[id] {
+				continue
+			}
 			switch {
 			case !in && why != "":
 				w.issue("hba_login_unknown", h.VC, h.Name, fmt.Sprintf("HBA %s is not logged in to any switch SANset read; %s", p, why))

@@ -41,6 +41,7 @@ type expHost struct {
 	URL     string               `json:"url,omitempty"`
 	VC      string               `json:"vc"`
 	Build   string               `json:"build,omitempty"`
+	Down    string               `json:"down,omitempty"` // "maintenance", "disconnected" or "notResponding"; "" = in service
 	HBAs    []expHBA             `json:"hbas,omitempty"`
 	FCPaths []kuparashit.ITNexus `json:"fc_paths,omitempty"`
 	MP      []expMP              `json:"multipath,omitempty"`
@@ -127,6 +128,12 @@ func Export(inv *Inventory, vc, base, uuid string) ([]byte, error) {
 			if h.Build != "" {
 				x.Build += "-" + h.Build
 			}
+		}
+		switch {
+		case h.Conn == "disconnected" || h.Conn == "notResponding":
+			x.Down = h.Conn
+		case h.Maintenance:
+			x.Down = "maintenance"
 		}
 		byKey := map[string]LUN{}
 		for _, l := range h.LUNs {

@@ -41,6 +41,7 @@ var Checks = []Check{
   'host:' || c.name || '/' || h.name
 FROM hbas b JOIN wwpn_hop w ON w.wwpn = b.wwpn JOIN hosts h ON h.id = b.host_id JOIN vcenters c ON c.id = h.vc_id
 WHERE NOT EXISTS (SELECT 1 FROM hba_login_unknown u JOIN hbas x ON x.wwpn = u.wwpn WHERE x.host_id = h.id)
+  AND h.id NOT IN (SELECT host_id FROM host_down)
   AND b.wwpn NOT IN (SELECT wwpn FROM hba_targets_down)
 GROUP BY h.id HAVING count(DISTINCT w.fabric) = 1`},
 	{ID: "host_single_hba", Area: "hosts", Severity: "crit",
