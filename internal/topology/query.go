@@ -423,7 +423,7 @@ type HostListRow struct {
 // (about 4 per host) with their wwpn_hop row; the switch counts are read once.
 // hba_login_unknown: an HBA that logs in nowhere SANset read because a switch is unread is not down:
 // a host with one is "unknown", not "one fabric" or "degraded" (the host_one_fabric check does the same).
-const hostPathsCTE = `WITH env AS (SELECT (SELECT count(*) FROM switches) sw, (SELECT count(DISTINCT fabric) FROM switches) fab,
+const hostPathsCTE = `WITH env AS (SELECT (SELECT count(*) FROM switches) sw, (SELECT count(DISTINCT fabric) FROM @SF@) fab,
     (SELECT count(*) FROM switches WHERE zones_read = 1) zr),
   hb AS (SELECT b.host_id, b.wwpn, w.fabric, w.wwpn IS NOT NULL li,
     w.wwpn IS NOT NULL AND ((SELECT zr FROM env) = 0 OR EXISTS (SELECT 1 FROM zone_members z WHERE z.wwpn = b.wwpn)) AND @TD@ up,
@@ -449,7 +449,7 @@ func (s *Snapshot) pathsCTE(ctx context.Context) string {
 	if s.hasTable(ctx, "hba_targets_down") {
 		td = "NOT EXISTS (SELECT 1 FROM hba_targets_down d WHERE d.wwpn = b.wwpn)"
 	}
-	return strings.Replace(strings.Replace(hostPathsCTE, "@UNK@", unk, 1), "@TD@", td, 1)
+	return strings.Replace(strings.Replace(strings.Replace(hostPathsCTE, "@UNK@", unk, 1), "@TD@", td, 1), "@SF@", s.switchFabricsSQL(ctx), 1)
 }
 
 // pathRank orders path states worst first.

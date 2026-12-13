@@ -221,7 +221,7 @@ func (s *Snapshot) islPorts(ctx context.Context, switches []string) ([]WIISL, er
 		for j, n := range part {
 			args[j] = n
 		}
-		err := s.each(ctx, `SELECT sp.switch, sp.port, COALESCE(sw.fabric,''), COALESCE(sp.speed,''), COALESCE(sp.state,''), COALESCE(sp.mode,''), sp.logins
+		err := s.each(ctx, `SELECT sp.switch, sp.port, COALESCE(`+s.portFabricSQL(ctx, "sp", "sw")+`,''), COALESCE(sp.speed,''), COALESCE(sp.state,''), COALESCE(sp.mode,''), sp.logins
 FROM switch_ports sp JOIN switches sw ON sw.name = sp.switch
 WHERE sp.switch IN (`+inList(len(part))+`) ORDER BY sp.switch, sp.port`, func(rs *sql.Rows) error {
 			var r row

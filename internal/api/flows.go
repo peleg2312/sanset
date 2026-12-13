@@ -251,6 +251,7 @@ func (s *Server) loadFlows(ctx context.Context, t *topology.Snapshot) (*flowSet,
 	// The same flow seen on the host's switch and the array's switch: keep
 	// the initiator side's row.
 	seen := map[string]int{}
+	fabOf := t.VSANFabricOf(ctx) // a switch that carries both fabrics: the VSAN's
 	for k := range now["read_ios_total"] {
 		p := strings.Split(k, "|")
 		if len(p) != 7 || len(set.rows) >= flowMax {
@@ -262,7 +263,7 @@ func (s *Server) loadFlows(ctx context.Context, t *topology.Snapshot) (*flowSet,
 		// absent, not zero: a zero DAL would read "the time is outside the
 		// array" and blame the fabric.
 		has := func(m string) bool { _, ok := now[m][k]; return ok }
-		row := FlowRow{Switch: p[0], Side: p[1], Port: p[2], VSAN: vsan, Fabric: p[6], IOPS: ri + wi}
+		row := FlowRow{Switch: p[0], Side: p[1], Port: p[2], VSAN: vsan, Fabric: fabOf(p[0], vsan, p[6]), IOPS: ri + wi}
 		if has("read_time_us_total") || has("write_time_us_total") {
 			row.ECTMs = div(now["read_time_us_total"][k]+now["write_time_us_total"][k], ri+wi)
 		}

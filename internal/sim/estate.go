@@ -153,6 +153,11 @@ type Estate struct {
 	// assume (9.2-like), "mixed" (switch 0, 4, ... 9.4; 1, 5, ... 8.4; 2, 6, ... 9.2; 3, 7, ... 8.2),
 	// or one of "8.2", "8.4", "9.2", "9.4" for every switch.
 	MDSReleases string
+	// MDSDual runs both fabrics on one switch, one VSAN each (mdsdual.go):
+	// "" none, "mixed" every third pair (mds-ab02, -ab05, ... carry fabric A
+	// in VSAN 10 and fabric B in VSAN 20; the other switches stay one fabric
+	// each), "all" every pair. The B switch of a merged pair is not served.
+	MDSDual string
 	// HarvestVersion makes the fake Harvest exporters serve that Harvest
 	// release's metric and label shapes ("24.05"; "" = 26.11): faults_harvest3.go.
 	HarvestVersion string

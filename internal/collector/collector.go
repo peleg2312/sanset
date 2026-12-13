@@ -1828,6 +1828,12 @@ func expectSources(in *topology.Inputs, all []config.Source) {
 			in.PowerFlexExpected = append(in.PowerFlexExpected, s.Name)
 		case config.TypeMDS: // an unread switch leaves its HBAs' logins unknown
 			in.MDSExpected = append(in.MDSExpected, s.Name)
+			if len(s.MDS.VSANFabrics) > 0 {
+				if in.VSANFabrics == nil {
+					in.VSANFabrics = map[string]map[int]string{}
+				}
+				in.VSANFabrics[s.Name] = s.MDS.VSANFabrics
+			}
 		}
 	}
 }

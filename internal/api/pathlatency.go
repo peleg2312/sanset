@@ -498,6 +498,7 @@ func (s *Server) loadPaths(ctx context.Context, t *topology.Snapshot, w string) 
 		v := a / b * scale
 		return &v
 	}
+	fabOf := t.VSANFabricOf(ctx) // a switch that carries both fabrics: the VSAN's
 	ids := make([]string, 0, len(paths))
 	for id := range paths {
 		ids = append(ids, id)
@@ -509,7 +510,7 @@ func (s *Server) loadPaths(ctx context.Context, t *topology.Snapshot, w string) 
 		l := a.labels // instance fabric proto side vsan initiator target
 		vsan, _ := strconv.Atoi(l[4])
 		timed := a.timedR + a.timedW
-		p := PathLat{Switch: l[0], Fabric: l[1], Proto: l[2], Side: l[3], VSAN: vsan, IOPS: a.ios, Source: set.source,
+		p := PathLat{Switch: l[0], Fabric: fabOf(l[0], vsan, l[1]), Proto: l[2], Side: l[3], VSAN: vsan, IOPS: a.ios, Source: set.source,
 			ECTMs: ratio(a.ectR+a.ectW, timed, 1e-3), ReadMs: ratio(a.ectR, a.timedR, 1e-3), WriteMs: ratio(a.ectW, a.timedW, 1e-3),
 			DALMs: ratio(a.dal, timed, 1e-3)}
 		if p.ECTMs != nil && p.DALMs != nil {
@@ -575,6 +576,7 @@ func (s *Server) loadPaths(ctx context.Context, t *topology.Snapshot, w string) 
 	for id, v := range itlAt {
 		p := strings.Split(id, "|")
 		vsan, _ := strconv.Atoi(p[4])
+		p[1] = fabOf(p[0], vsan, p[1])
 		ie, te := endpoint(p[1], vsan, p[5]), endpoint(p[1], vsan, p[6])
 		host := ie.Host
 		if ie.VC != "" {

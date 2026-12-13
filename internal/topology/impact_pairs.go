@@ -272,6 +272,11 @@ func (s *Snapshot) FailurePairs(ctx context.Context) (*PairSweep, error) {
 		return p.elem("fabric", v, label, "")
 	}
 	switchOf := func(sw, letter string) int32 {
+		if strings.Contains(sws[sw].fabric, "+") {
+			// A switch that carries both fabrics (one per VSAN): losing one
+			// fabric does not cut all it cuts, so no fabric is its parent.
+			return p.elem("switch", sw, sw, "")
+		}
 		return p.elem("switch", sw, sw, "", fabricOf(sw, letter))
 	}
 
@@ -357,15 +362,25 @@ func (s *Snapshot) FailurePairs(ctx context.Context) (*PairSweep, error) {
 		var hs []int32
 		if f, ok := vhbaFI[hba]; ok {
 			fi = p.elem("fi", f, strings.Replace(f, "/", " FI-", 1), "")
+			side := strings.ToUpper(f[strings.LastIndex(f, "/")+1:]) // the FI's side is its fabric on a switch that carries both
+			if side != "A" && side != "B" {
+				side = ""
+			}
+			sideOn := func(sw string) string { // only where the switch carries both fabrics
+				if strings.Contains(sws[sw].fabric, "+") {
+					return side
+				}
+				return ""
+			}
 			if ports := fiPorts[f]; len(ports) == 1 {
 				for k := range ports {
 					sw, port, _ := strings.Cut(k, "/")
-					pc := p.elem("port", k, fmt.Sprintf("%s %s (FI %s uplink)", sw, port, f), "", switchOf(sw, ""))
+					pc := p.elem("port", k, fmt.Sprintf("%s %s (FI %s uplink)", sw, port, f), "", switchOf(sw, sideOn(sw)))
 					// The FI and its one uplink port-channel cut the same
 					// vHBAs: the pair rows keep the FI (see parents).
 					p.addParent(fi, pc)
 					p.elems[fi].Label = fmt.Sprintf("%s FI-%s (uplink %s %s)", strings.Split(f, "/")[0], f[strings.LastIndex(f, "/")+1:], sw, port)
-					hs = append(hs, pc, switchOf(sw, ""), fabricOf(sw, ""))
+					hs = append(hs, pc, switchOf(sw, sideOn(sw)), fabricOf(sw, sideOn(sw)))
 				}
 			} else if len(ports) > 1 {
 				one := ""
@@ -378,7 +393,7 @@ func (s *Snapshot) FailurePairs(ctx context.Context) (*PairSweep, error) {
 					one = sw
 				}
 				if one != "-" && one != "" {
-					hs = append(hs, switchOf(one, ""), fabricOf(one, ""))
+					hs = append(hs, switchOf(one, sideOn(one)), fabricOf(one, sideOn(one)))
 				}
 			}
 		}

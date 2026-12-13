@@ -620,6 +620,31 @@ func (s *Snapshot) addFabric(ctx context.Context, rows []PathRow) error {
 		zonesRead[fd] = zonesRead[fd] || r
 	}
 	zr.Close()
+	// A switch that carries both fabrics (one per VSAN, "A+B") read its
+	// zones for both; its rows take their fabric from their login.
+	if s.hasTable(ctx, "switch_fabrics") {
+		if err := s.each(ctx, "SELECT f.site, f.fabric FROM switch_fabrics f JOIN switches w ON w.name = f.switch WHERE w.zones_read = 1", func(rs *sql.Rows) error {
+			var site, f string
+			if err := rs.Scan(&site, &f); err != nil {
+				return err
+			}
+			zonesRead[fabricDom(site, f)] = true
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	tgtFab := func(t Target) string {
+		f := swPlain[t.Switch]
+		if !strings.Contains(f, "+") {
+			return f
+		}
+		var lf string
+		if err := s.db.QueryRowContext(ctx, "SELECT fabric FROM fabric_logins WHERE wwpn = ? AND switch = ? LIMIT 1", t.WWPN, t.Switch).Scan(&lf); err == nil {
+			return lf
+		}
+		return ""
+	}
 	done := map[string]*hop{}
 	var wwpns []string
 	for _, r := range rows {
@@ -689,9 +714,9 @@ WHERE l.wwpn IN (%s) ORDER BY l.wwpn, h.wwpn IS NULL, l.switch, l.port`, wwpns, 
 		r.FabricSite = swSite[h.sw]
 		for j := range r.Targets {
 			// The target's own fabric (its switch's), also when this HBA is not logged in.
-			r.Targets[j].Fabric = swPlain[r.Targets[j].Switch]
+			r.Targets[j].Fabric = tgtFab(r.Targets[j])
 		}
-		r.ZonesRead = h.sw != "" && zonesRead[swFab[h.sw]]
+		r.ZonesRead = h.sw != "" && (zonesRead[swFab[h.sw]] || zonesRead[fabricDom(swSite[h.sw], h.fabric)])
 		r.FabricPolled = len(zonesRead) > 0
 		if why := unknown[r.WWPN]; why != "" && h.sw == "" {
 			r.FabricPolled, r.LoginUnknown = false, why

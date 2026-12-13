@@ -67,7 +67,7 @@ func zoneMask(w *writer) {
 	}
 	read := map[string]bool{} // fabrics whose zones were read
 	allRead := true
-	for _, r := range w.read("SELECT fabric, max(zones_read) FROM switches GROUP BY fabric", 2) {
+	for _, r := range w.read("SELECT f.fabric, max(w.zones_read) FROM switch_fabrics f JOIN switches w ON w.name = f.switch GROUP BY f.fabric", 2) {
 		read[r[0]] = r[1] == "1"
 		allRead = allRead && r[1] == "1"
 	}

@@ -156,6 +156,15 @@ func (e *Estate) mdsHardware(i int, cmd string, vsan int, now int64) (any, bool)
 			map[string]any{"feature_name": "DMM_FOR_SSM_PKG", "ins": "No", "lic_count": "-", "status": "Unused", "expiry_date": "-"},
 		}}}, true
 	case "show vsan":
+		if e.DualSwitch(i) { // both fabrics; names that do not say which (mdsdual.go)
+			return map[string]any{"TABLE_vsan": map[string]any{"ROW_vsan": []any{
+				map[string]any{"vsan_id": "1", "vsan_name": "VSAN0001", "state": "active", "interop_mode": "default", "loadbalancing": "src-id/dst-id/oxid", "operational_state": "down"},
+				map[string]any{"vsan_id": "10", "vsan_name": "PROD_10", "state": "active", "interop_mode": "default", "loadbalancing": "src-id/dst-id/oxid", "operational_state": "up"},
+				map[string]any{"vsan_id": "20", "vsan_name": "PROD_20", "state": "active", "interop_mode": "default", "loadbalancing": "src-id/dst-id/oxid", "operational_state": "up"},
+				map[string]any{"vsan_id": "4079", "vsan_name": "evfp_isolated_vsan", "state": "active"},
+				map[string]any{"vsan_id": "4094", "vsan_name": "isolated_vsan", "state": "active"},
+			}}}, true
+		}
 		return map[string]any{"TABLE_vsan": map[string]any{"ROW_vsan": []any{
 			map[string]any{"vsan_id": "1", "vsan_name": "VSAN0001", "state": "active", "interop_mode": "default", "loadbalancing": "src-id/dst-id/oxid", "operational_state": "down"},
 			map[string]any{"vsan_id": fmt.Sprint(vsan), "vsan_name": "PROD_" + fabric, "state": "active", "interop_mode": "default", "loadbalancing": "src-id/dst-id/oxid", "operational_state": "up"},

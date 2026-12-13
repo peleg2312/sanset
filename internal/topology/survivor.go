@@ -62,20 +62,43 @@ func (s *Snapshot) SurvivorGroups(ctx context.Context, kind, value string) ([]Su
 	case "switch":
 		downS[value] = true
 	case "fabric":
-		q, args := "SELECT name FROM switches WHERE fabric = ?", []any{value}
-		if site, f, ok := strings.Cut(value, "/"); ok {
-			q, args = "SELECT name FROM switches WHERE site = ? AND fabric = ?", []any{site, f}
+		// A switch that carries both fabrics (one per VSAN) loses only this
+		// fabric's ports (port_fabrics), not the whole switch.
+		sf := s.switchFabricsSQL(ctx)
+		f := value
+		q, args := "SELECT f.switch, (SELECT count(*) FROM "+sf+" g WHERE g.switch = f.switch) FROM "+sf+" f WHERE f.fabric = ?", []any{value}
+		if site, l, ok := strings.Cut(value, "/"); ok {
+			f = l
+			q, args = "SELECT f.switch, (SELECT count(*) FROM "+sf+" g WHERE g.switch = f.switch) FROM "+sf+" f WHERE f.site = ? AND f.fabric = ?", []any{site, l}
 		}
+		var split []string
 		err := s.each(ctx, q, func(rs *sql.Rows) error {
 			var n string
-			if err := rs.Scan(&n); err != nil {
+			var k int
+			if err := rs.Scan(&n, &k); err != nil {
 				return err
 			}
-			downS[n] = true
+			if k > 1 {
+				split = append(split, n)
+			} else {
+				downS[n] = true
+			}
 			return nil
 		}, args...)
 		if err != nil {
 			return nil, err
+		}
+		for _, sw := range split {
+			if err := s.each(ctx, "SELECT port FROM port_fabrics WHERE switch = ? AND fabric = ?", func(rs *sql.Rows) error {
+				var port string
+				if err := rs.Scan(&port); err != nil {
+					return err
+				}
+				downP[[2]string{sw, port}] = true
+				return nil
+			}, sw, f); err != nil {
+				return nil, err
+			}
 		}
 	case "port":
 		sw, port, ok := strings.Cut(value, "/")
