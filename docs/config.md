@@ -432,7 +432,7 @@ One entry per system read. Common keys first, then the per-type blocks.
 | `sources[].kuparashit.ds_path` | `/ds` | |
 | `sources[].ontap` | | `ontap-rest` only: one NetApp ONTAP cluster read over REST ([docs/vendor/ontap-rest.md](vendor/ontap-rest.md)). Budget default 1 session, 4 calls/s. |
 | `sources[].ontap.kind` | `auto` | What the address is: found on its own (`auto`): `ontap` (a cluster), `aiqum` (Active IQ Unified Manager / OCUM: every cluster it manages, through its API gateway), `console` (NetApp Console agent: volumes and space only) or `harvest` (a Harvest exporter's `/metrics`). Set only to skip the detection. `type: netapp` is the same type as `ontap-rest`. |
-| `sources[].ontap.prefer` | `direct` | When Harvest also reports this cluster: `direct` reads this source's series, `harvest` reads Harvest's. The other copy is left out of every read. |
+| `sources[].ontap.prefer` | `direct` | Kept for old configs; since 1.1.5 Harvest always wins what it has. When Harvest also reports this cluster, the direct source only fills the kinds Harvest lacks (numbers, events, inventory, paths) and, in the topology, the LUN serials, LUN maps and FC LIFs Harvest has none of. It does not even read numbers or events Harvest already has. |
 | `sources[].ontap.inventory_every` | `1h` | Full inventory read (at least `5m`); a count check every 15 min reads it early when LUNs, volumes or maps came or went. |
 | `sources[].ontap.max_records` | `1000` | Records per page. |
 | `sources[].ontap.qos_detail` | `true` | Read where ONTAP spends the time per volume (delay centers). |

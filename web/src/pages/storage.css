@@ -405,6 +405,11 @@ a.vml-kpi.crit:hover, a.vml-kpi.warn:hover, a.vml-kpi[aria-current="true"] { col
 .ar-hosts > div:first-child { border-right: 1px solid var(--line-2); }
 .ar-sub { display: flex; align-items: baseline; gap: 10px; padding: 10px 12px 4px; }
 .ar-sub h3 { margin: 0; font-size: 14px; }
+.ar-na { padding: 10px 12px 4px; }
+.ar-na h3 { margin: 14px 0 6px; font-size: 14px; }
+.ar-na h3:first-of-type { margin-top: 0; }
+.ar-na .note { margin: 6px 0; }
+.ar-na .st-1l td:last-child, .ar-na .st-1l td:last-child .sub { white-space: normal; }
 @media (max-width: 900px) { .ar-hosts { grid-template-columns: 1fr; } .ar-hosts > div:first-child { border-right: 0; } }
 
 /* ux-sweep b-lists */

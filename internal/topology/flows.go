@@ -21,6 +21,14 @@ func EndpointKey(vsan int, fcid string) string { return strconv.Itoa(vsan) + "/"
 // Endpoints maps every login of a fabric by VSAN and FCID (as flogi reports
 // them: 0xNNNNNN). FCIDs are unique inside a fabric and VSAN.
 func (s *Snapshot) Endpoints(ctx context.Context, fabric string) (map[string]Endpoint, error) {
+	return s.EndpointsAt(ctx, fabric, "")
+}
+
+// EndpointsAt is Endpoints for the logins of the site of one switch. Each site
+// has its own fabric A and B, and two separate fabrics hand out the same FCIDs
+// (domain ids repeat), so a flow seen on a switch is resolved among its own
+// site's logins only. sw "" (or a switch with no site) takes the whole fabric.
+func (s *Snapshot) EndpointsAt(ctx context.Context, fabric, sw string) (map[string]Endpoint, error) {
 	rows, err := s.db.QueryContext(ctx, `
 SELECT l.vsan, lower(l.fcid), l.wwpn, l.switch, l.port, COALESCE(c.name,''), COALESCE(h.name,''), COALESCE(h.cluster,''),
  COALESCE((SELECT count(*) FROM vms v WHERE v.host_id = h.id), 0),
@@ -30,7 +38,8 @@ LEFT JOIN hbas b ON b.wwpn = l.wwpn
 LEFT JOIN hosts h ON h.id = b.host_id
 LEFT JOIN vcenters c ON c.id = h.vc_id
 LEFT JOIN pmax_ports pp ON pp.wwpn = l.wwpn AND pp.array = (SELECT min(p2.array) FROM pmax_ports p2 WHERE p2.wwpn = l.wwpn)
-WHERE l.fabric = ? AND COALESCE(l.fcid,'') != ''`, fabric)
+WHERE l.fabric = ?1 AND COALESCE(l.fcid,'') != ''
+  AND (?2 = '' OR COALESCE((SELECT x.site FROM switches x WHERE x.name = l.switch),'') = COALESCE((SELECT y.site FROM switches y WHERE y.name = ?2),''))`, fabric, sw)
 	if err != nil {
 		return nil, err
 	}

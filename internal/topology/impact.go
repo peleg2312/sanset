@@ -699,6 +699,9 @@ func (s *Snapshot) ImpactMany(ctx context.Context, elems []Element) (*Impact, er
 		}
 		kinds[e.Kind] = true
 	}
+	if err := s.downChannels(ctx, d); err != nil {
+		return nil, err
+	}
 	pf, pfLost, pfWeak, err := s.pfImpact(ctx, elems)
 	if err != nil {
 		return nil, err
@@ -716,6 +719,59 @@ func (s *Snapshot) ImpactMany(ctx context.Context, elems []Element) (*Impact, er
 		return nil, err
 	}
 	return im, s.addPFVMs(ctx, im, pfLost, pfWeak)
+}
+
+// downChannels takes a port-channel down when the window takes down all its
+// member ports (or the rest are down already). Logins on an NPV uplink name
+// the port-channel, never a member, so without this a window on every member
+// (or on the one member of a one-member channel) would break "nothing".
+func (s *Snapshot) downChannels(ctx context.Context, d *down) error {
+	if len(d.ports) == 0 {
+		return nil
+	}
+	pcs, err := s.PortChannels(ctx)
+	if err != nil || !pcs.Known {
+		return err
+	}
+	var logins map[string][]string // switch -> login ports, read when a channel goes down
+	for _, pc := range pcs.List {
+		if d.switches[pc.Switch] || len(pc.Members) == 0 {
+			continue
+		}
+		hit, all := 0, true
+		for _, m := range pc.Members {
+			switch {
+			case d.ports[pc.Switch+"/"+m.Port]:
+				hit++
+			case portUp(m.State):
+				all = false
+			}
+		}
+		if hit == 0 || !all {
+			continue
+		}
+		d.ports[pc.Switch+"/"+pc.Name] = true
+		if logins == nil {
+			logins = map[string][]string{}
+			err := s.each(ctx, "SELECT DISTINCT switch, port FROM fabric_logins", func(rs *sql.Rows) error {
+				var sw, p string
+				if err := rs.Scan(&sw, &p); err != nil {
+					return err
+				}
+				logins[sw] = append(logins[sw], p)
+				return nil
+			})
+			if err != nil {
+				return err
+			}
+		}
+		for _, p := range logins[pc.Switch] { // the login may spell the channel another way
+			if portNameKey(p) == portNameKey(pc.Name) {
+				d.ports[pc.Switch+"/"+p] = true
+			}
+		}
+	}
+	return nil
 }
 
 // impactFC is the FC part of ImpactMany.

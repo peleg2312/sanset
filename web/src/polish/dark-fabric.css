@@ -1,0 +1,47 @@
+/* Dark mode fixes for the fabric pages (Dec 13 dark sweep). Hand-set dark values the build cannot guess.
+   Rules start with :root[data-theme="dark"] so the build adds no twin of their own. */
+
+/* Port maps (Fabric page "Port maps", switch page Ports tab) and their legend. The build's twins put a healthy
+   port at #241b28 on the #211e2d panel (invisible) and a down port at the same grey as a healthy one would need.
+   Healthy: a quiet grey cell that still shows the grid. Busy and slow drain: two clearly different ambers.
+   Down: light grey (light mode paints it ink, the strongest neutral), so it stands apart from healthy. */
+:root[data-theme="dark"] .fz .pc.ok { background: #3b3652; color: #cfc8dc; }
+:root[data-theme="dark"] .fz .pc.busy { background: #73581f; color: #ece8f3; }
+:root[data-theme="dark"] .fz .pc.drain { background: #c88a3a; color: #16141f; }
+:root[data-theme="dark"] .fz .pc.down { background: #b9b1cf; color: #16141f; }
+:root[data-theme="dark"] .fz .pc.flap { background: repeating-linear-gradient(90deg, #b9b1cf, #b9b1cf 3px, #cf3f1c 3px, #cf3f1c 6px); color: #16141f; }
+:root[data-theme="dark"] .fz .pc.look, :root[data-theme="dark"] .fz .pc.nozone, :root[data-theme="dark"] .fz .pc.log { background: #211e2d; }
+:root[data-theme="dark"] .fz .pc.unused { background: repeating-linear-gradient(45deg, #1e1b28, #1e1b28 3px, #2e2a3d 3px, #2e2a3d 6px); }
+:root[data-theme="dark"] .fz button.pc.ok, :root[data-theme="dark"] .fz button.pc.unused { color: transparent; }
+:root[data-theme="dark"] .fz button.pc.ok:hover, :root[data-theme="dark"] .fz button.pc.ok:focus-visible,
+:root[data-theme="dark"] .fz button.pc.unused:hover, :root[data-theme="dark"] .fz button.pc.unused:focus-visible,
+:root[data-theme="dark"] .fz button.pc.sel { color: #ece8f3; }
+
+/* Fabric map: a fine ISL was #514460 / #785128 on the panel (under 2.5:1). Fine stays calmer than "look at",
+   but visible; "look at" amber is made clearly brighter than a fine fabric-B (orange) line. */
+:root[data-theme="dark"] main .fm-a .fm-link.lv-ok .fm-line { stroke: #7366b0; }
+:root[data-theme="dark"] main .fm-b .fm-link.lv-ok .fm-line { stroke: #946638; }
+:root[data-theme="dark"] main .fm-link.lv-warn .fm-line { stroke: #e0aa45; }
+:root[data-theme="dark"] .fm-legend i.lv-ok { background: linear-gradient(90deg, #7366b0 50%, #946638 50%); }
+:root[data-theme="dark"] .fm-legend i.lv-warn { border-color: #e0aa45; }
+:root[data-theme="dark"] .fm-legend i.lv-bad, :root[data-theme="dark"] .fm-legend i.lv-down { border-color: #cf3f1c; }
+
+/* Switch inventory port bars: up, ISL and down were three near-equal dark purples, down equal to the track. */
+:root[data-theme="dark"] .hw-bar { background: #2c2839; }
+:root[data-theme="dark"] .hw-bar i.up { background: #6b6480; }
+:root[data-theme="dark"] .hw-bar i.isl { background: #ada0f2; }
+:root[data-theme="dark"] .hw-bar i.dn { background: #4f4862; }
+
+/* Chart legends of the fabric, switch and FI traffic charts: the swatch is the series colour as an inline style,
+   but the canvas is inverted in dark (theme.css), so a dark purple swatch stood next to a lavender line.
+   The same filter as the canvas makes each swatch match its line. */
+:root[data-theme="dark"] .fz .ob-tleg i { filter: invert(.9) hue-rotate(180deg); }
+
+/* Disabled pager buttons and empty filter chips on the fabric pages: .45 opacity of light text on the dark
+   panel fell to 2.4-3.8:1. Still visibly off, but readable. */
+:root[data-theme="dark"] .fz .fz-pager .btn:disabled, :root[data-theme="dark"] .fz .ss-chip:disabled { opacity: .62; }
+@media (forced-colors: active) { :root[data-theme="dark"] .fz .ob-tleg i { filter: none; } }
+
+/* Switch page, Connected tab diagram: the quiet line and box edge were a literal light sand (#cfc6b8) set inline,
+   which has no dark twin and glared on the dark panel. SwitchConnected.tsx now reads it from --fz-dline. */
+:root[data-theme="dark"] .fz-diag { --fz-dline: #6f6788; }

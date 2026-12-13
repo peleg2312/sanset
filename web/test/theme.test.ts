@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { addDarkRules, contrast, darkGrounds, darkRule, darkSelector, darkTokens, hexesIn, mapColor, mapValue, parseColor, svgAttrRules, toHex } from "../src/darkcss.ts";
+import { addDarkRules, contrast, darkGrounds, darkRule, darkSelector, darkTokens, hexesIn, lum, mapColor, mapValue, parseColor, svgAttrRules, toHex } from "../src/darkcss.ts";
 import { resolveTheme, parseChoice } from "../src/theme.ts";
 
 const src = join(import.meta.dirname, "..", "src");
@@ -57,6 +57,12 @@ test("dark twin: tokens renamed by what they paint", () => {
   assert.equal(mapValue("0 1px 2px rgba(30,27,46,.18)", "shadow"), "0 1px 2px rgba(30,27,46,.18)", "a shadow stays a shadow");
   assert.equal(mapValue("#1e1b2e0a", "bg"), "rgba(255,255,255,0.055)", "an ink veil becomes a light veil");
   assert.equal(mapValue("rgba(228,87,46,.42)", "bg"), "rgba(228,87,46,.42)", "a coloured veil keeps its colour");
+  // A hover / pressed tint lifts above the dark panel (it went darker than the panel and did not show).
+  const hov = /background: (#[0-9a-f]{6})/.exec(darkRule("tbody tr:hover", "background: #fbf7f2"))![1];
+  assert.ok(lum(parseColor(hov)!) > lum(parseColor(darkTokens["--panel"])!), `hover tint ${hov} lighter than the panel`);
+  assert.ok(contrast(darkTokens["--muted"], hov) >= 4.5, `muted text on the hover tint ${hov}`);
+  assert.equal(darkRule(".a:hover, .a.on", "background: #fbf7f2"), '\n:where([data-theme="dark"]) .a:hover, :where([data-theme="dark"]) .a.on { background: #1b1926; }', "only pure hover rules lift");
+  assert.equal(darkRule(".r:hover", "background: var(--sand-2)"), '\n:where([data-theme="dark"]) .r:hover { background: var(--lift); }', "a sand hover uses the lifted ground");
 });
 
 test("no color-mix and no CSS the browser floor lacks in the twins", () => {

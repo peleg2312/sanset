@@ -313,3 +313,50 @@ func TestONTAPRestEMS(t *testing.T) {
 		t.Fatal("no events compared")
 	}
 }
+
+// TestONTAPRestSkipsWhatHarvestHas: Harvest is the main NetApp source. A
+// cluster whose numbers and events Harvest already has is not asked for them
+// directly (only the inventory, which fills what Harvest lacks), and the
+// marker claims neither.
+func TestONTAPRestSkipsWhatHarvestHas(t *testing.T) {
+	e := New(Small, 1)
+	t0 := time.Date(2026, 12, 10, 10, 5, 30, 0, time.UTC)
+	_, full, _ := directCycles(t, e, 0, t0)
+	cluster := ""
+	for _, s := range full.State {
+		if s.Name == "sanset_ontap_direct_info" {
+			for _, l := range s.Labels {
+				if l.Name == "cluster" {
+					cluster = l.Value
+				}
+			}
+		}
+	}
+	if cluster == "" || len(full.Samples) == 0 {
+		t.Fatalf("baseline: cluster %q, %d samples", cluster, len(full.Samples))
+	}
+	metrics.SetNetAppHarvestHas(map[string]map[string]bool{strings.ToUpper(cluster): {"perf": true, "events": true}})
+	t.Cleanup(func() { metrics.SetNetAppHarvestHas(nil) })
+	_, r, _ := directCycles(t, e, 0, t0)
+	if len(r.Samples) != 0 {
+		t.Errorf("%d perf samples read although Harvest has them", len(r.Samples))
+	}
+	for _, s := range r.State {
+		if s.Name == "sanset_ontap_direct_info" {
+			for _, l := range s.Labels {
+				if l.Name == "kinds" && (strings.Contains(l.Value, "perf") || strings.Contains(l.Value, "events")) {
+					t.Errorf("marker kinds %q claim what Harvest has", l.Value)
+				}
+			}
+		}
+		if strings.HasPrefix(s.Name, "ems_") {
+			t.Errorf("EMS read although Harvest has events: %s", s.Name)
+		}
+	}
+	if r.Pull.Objects == 0 {
+		t.Errorf("0 objects: the Sources page would call the source late")
+	}
+	if r.Pull.Calls >= full.Pull.Calls {
+		t.Errorf("calls %d, want fewer than a full read's %d", r.Pull.Calls, full.Pull.Calls)
+	}
+}

@@ -56,8 +56,8 @@ type naDirectState struct {
 }
 
 var (
-	naDirect   atomic.Pointer[naDirectState]
-	naDirectMu sync.Mutex // one refresh at a time
+	naDirect    atomic.Pointer[naDirectState]
+	naDirectSem = make(chan struct{}, 1) // one refresh at a time (RefreshNetAppDirect)
 	// naDirectBusy: a refresh behind a query is running.
 	naDirectBusy atomic.Bool
 )
@@ -147,7 +147,9 @@ var NetAppKinds = []string{"inventory", "paths", "perf", "events"}
 // netAppRank orders the readers: a cluster's own REST API, then Unified
 // Manager (the same calls through its gateway), then Harvest, then Console
 // (volumes only). A reader set to prefer: harvest goes after Harvest.
-var netAppRank = map[string]int{DirectSourceValue: 0, "aiqum": 10, "": 20, "console": 30}
+// Harvest first (Gilad 2026-12-13): a direct reader only fills the kinds
+// Harvest has not got for a cluster, never replaces what Harvest has.
+var netAppRank = map[string]int{"": 0, DirectSourceValue: 10, "aiqum": 20, "console": 30}
 
 var netAppFeedName = map[string]string{DirectSourceValue: "ONTAP direct", "aiqum": "Unified Manager", "": "Harvest", "console": "NetApp Console"}
 
@@ -188,8 +190,20 @@ func RefreshNetAppDirect(ctx context.Context, q *VMClient, now time.Time) error 
 	if !netAppDirectOn() {
 		return nil
 	}
-	naDirectMu.Lock()
-	defer naDirectMu.Unlock()
+	// One refresh at a time, but never wait past ctx: a refresh that could
+	// not get the lock leaves the last split in place.
+	select {
+	case naDirectSem <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-naDirectSem }()
+	// Its own queries never go through the split it is building: Harvest's
+	// route (a separate database, Settings > Metrics) came back through
+	// queryNetAppSplit, which called RefreshNetAppDirect again and waited on
+	// the lock this call holds, for ever (v1.1.4 at a site: estate, sources,
+	// freshness and capacity hung behind it).
+	ctx = context.WithValue(ctx, naNoSplitKey{}, true)
 	main := q.mainFor()
 	marks, err := main.queryRangeSplit(ctx, `max by (cluster, prefer, sanset_source, kinds) (last_over_time(sanset_ontap_direct_info[15m]))`, now, now, time.Minute)
 	if err != nil {
@@ -308,6 +322,10 @@ func (c *VMClient) mainFor() *VMClient {
 	}
 	return c
 }
+
+// naNoSplitKey marks a query RefreshNetAppDirect makes: read as it is,
+// never split by the state it is building.
+type naNoSplitKey struct{}
 
 // noCluster matches no cluster (a kind this half has none of).
 const noCluster = `cluster="__sanset_none__"`
@@ -688,4 +706,49 @@ func AddHarvestMatchersFunc(q string, mf func(name string) string) string {
 	}
 	b.WriteString(q[last:])
 	return b.String()
+}
+
+// HarvestHas says whether Harvest delivers this kind of data for a cluster
+// now (as the last refresh read it). A direct reader skips what Harvest has
+// (Gilad 2026-12-13: take from NetApp directly only what Harvest lacks). Not
+// known yet, or Harvest unreadable: false, so the direct reader pulls it.
+func HarvestHas(cluster, kind string) bool {
+	st := naDirect.Load()
+	if st == nil || !st.read || st.harvestErr || cluster == "" {
+		return false
+	}
+	for c, ks := range st.harvestHas {
+		if ks[kind] && strings.EqualFold(c, cluster) {
+			return true
+		}
+	}
+	return false
+}
+
+// SetNetAppHarvestHas sets what Harvest has per cluster and kind, as a
+// refresh would (tests of the direct readers; nil clears it).
+func SetNetAppHarvestHas(has map[string]map[string]bool) {
+	if has == nil {
+		naDirect.Store(nil)
+		return
+	}
+	naDirect.Store(&naDirectState{on: true, read: true, harvest: true, harvestHas: has, at: time.Now()})
+}
+
+// QueryNetAppDirect runs a Harvest-shaped query on the direct readers'
+// series only (sanset_source not empty), in SANset's own store, never split
+// or routed to Harvest's database: the cross-fill of what Harvest lacks
+// (serials, LUN maps, LIFs) reads it (ontap.FromHarvest).
+func (c *VMClient) QueryNetAppDirect(ctx context.Context, q string, start, end time.Time, step time.Duration) ([]Series, error) {
+	if !netAppDirectOn() {
+		return nil, nil
+	}
+	mq := AddHarvestMatchersFunc(q, func(string) string { return DirectSourceLabel + `!=""` })
+	ctx = context.WithValue(ctx, naNoSplitKey{}, true)
+	ser, err := c.mainFor().queryRangeSplit(ctx, mq, start, end, step)
+	qualifyNetAppSeries(ser)
+	if naEx.Load() != nil {
+		ser = dropNetAppExcluded(ctx, ser)
+	}
+	return ser, err
 }

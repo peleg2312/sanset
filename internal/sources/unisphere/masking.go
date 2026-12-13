@@ -379,7 +379,7 @@ func parseView(it map[string]any) (MaskingView, bool) {
 
 func parsePortGroup(it map[string]any) (PortGroup, bool) {
 	pg := PortGroup{ID: refID(pick(it, "id", "portGroupId", "port_group_id"))}
-	list, _ := pick(it, "ports", "port_ids", "symmetrix_port_keys", "symmetrixPortKey", "port").([]any)
+	list := asList(pick(it, "ports", "port_ids", "symmetrix_port_keys", "symmetrixPortKey", "port"))
 	for _, x := range list {
 		if p := portKey(x); p != "" {
 			pg.Ports = append(pg.Ports, p)
@@ -464,7 +464,7 @@ func parseHostGroup(it map[string]any, byHost map[string][]string) (InitiatorGro
 			ig.WWPNs = append(ig.WWPNs, w)
 		}
 	}
-	list, _ := pick(it, "hosts", "host", "host_ids").([]any)
+	list := asList(pick(it, "hosts", "host", "host_ids"))
 	for _, x := range list {
 		if o, ok := x.(map[string]any); ok {
 			if h, ok := parseHost(o); ok {

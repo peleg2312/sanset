@@ -58,7 +58,7 @@ function Spark({ r }: { r: HeadroomRow }) {
   const top = Math.max(r.Limit, ...d) * 1.05, w = 72, h = 22;
   const x = (i: number) => (i / (d.length - 1)) * w, y = (v: number) => h - (v / top) * h;
   return (
-    <svg width={w} height={h} role="img" aria-label={`Daily busy, ${d.length} days`} style={{ verticalAlign: "middle" }}>
+    <svg className="hr-spark" width={w} height={h} role="img" aria-label={`Daily busy, ${d.length} days`} style={{ verticalAlign: "middle" }}>
       <line x1={0} x2={w} y1={y(r.Limit)} y2={y(r.Limit)} stroke="#cf3f1c" strokeDasharray="3 3" strokeWidth={1} />
       <polyline fill="none" stroke="#4b3a9c" strokeWidth={1.5} points={d.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ")} />
     </svg>

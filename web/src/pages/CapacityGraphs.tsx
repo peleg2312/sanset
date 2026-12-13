@@ -3,7 +3,7 @@ import "./capgraphs.css";
 import "uplot/dist/uPlot.min.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import uPlot from "uplot";
-import { UPlot24 } from "../uplot24";
+import { UPlot24, gridStroke } from "../uplot24";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api, arrayLabel, bytes, fmtDateTime, fmtDayMonth, num, qs } from "../api";
@@ -44,7 +44,7 @@ const LINES: { m: CapMeasure; label: (p: string) => string; color: string; width
 // Compare: one hue per pool, in a fixed order (never cycled). Past 7 pools the rest are left out and said so.
 const HUES = ["#257de0", "#f47230", "#00a888", "#d28e05", "#e24d8b", "#008a17", "#6a4ce2"];
 
-const AXIS = { stroke: "#6a6175", font: "11px Inter, sans-serif", grid: { stroke: "#efe5d9", width: 1 }, ticks: { show: false } };
+const AXIS = { stroke: "#6a6175", font: "11px Inter, sans-serif", grid: { stroke: gridStroke, width: 1 }, ticks: { show: false } };
 
 /** Tick times on whole hours, days or months (local), as many as fit at ~80 px apart. */
 export function timeTicks(min: number, max: number, width: number): number[] {
@@ -428,7 +428,7 @@ function Growers({ ents, anyKnown, picked, onPick }: { ents: CapEntity[]; anyKno
       {top.map((e) => (
         <li key={e.key}>
           <span><button type="button" className="linkish" onClick={() => onPick(e)}>{picked ? e.Name : sysName(e.Platform, e.Array)}</button></span>
-          <span className="dbar"><span className="dfill" style={{ width: `${(e.Grew / top[0].Grew) * 100}%`, background: "#463c55" }} /></span>
+          <span className="dbar"><span className="dfill" style={{ width: `${(e.Grew / top[0].Grew) * 100}%`, background: "var(--grow-bar, #463c55)" }} /></span>
           <span>{signed(e.Grew)}</span>
         </li>
       ))}

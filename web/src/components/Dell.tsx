@@ -129,7 +129,7 @@ export function SloList({ array }: { array?: string }) {
       <div className="pad">
         <Chips label="Status" multi value={status} onChange={(v) => { setStatus(v); setOffset(0); }}
           options={(["over", "no_level", "within", "no_target", "no_latency"] as const).map((k) => ({ value: k, label: sloStatus[k], count: d?.Counts[k] ?? 0 }))} />
-        <FilterInput value={text} onCommit={(v) => { setText(v); setOffset(0); }} placeholder="Storage group or owner" aria-label="Filter storage groups" />
+        <FilterInput className="inp st-q" type="search" value={text} onCommit={(v) => { setText(v); setOffset(0); }} placeholder="Storage group or owner" aria-label="Filter storage groups" />
       </div>
       {d && !d.Read && <p className="note warn pad">Service levels not read for any storage group.</p>}
       {d && d.Rows.length > 0 && (

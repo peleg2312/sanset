@@ -21,3 +21,8 @@ export class UPlot24 extends uPlot {
     super({ fmtDate: fmtDate24, ...opts }, data, target);
   }
 }
+
+// Grid lines: the canvas is shown through invert(.9) hue-rotate(180deg) in dark (theme.css), which turns the warm
+// light grid #efe5d9 into a brown line on the purple-dark ground. In dark the grid is drawn #e5dff8, which the filter
+// turns into #332e42 (the dark --line family). Read at each draw, so a theme switch takes effect on the next redraw.
+export const gridStroke = (): string => (document.documentElement.getAttribute("data-theme") === "dark" ? "#e5dff8" : "#efe5d9");

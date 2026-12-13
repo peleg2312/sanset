@@ -1988,6 +1988,9 @@ func buildPowerMax(w *writer, st *Stats, invs []*unisphere.Inventory, lunID map[
 						for _, sg := range v.SGs {
 							w.exec("INSERT OR IGNORE INTO pmax_vol_sgs(volume,sg) VALUES(?,?)", first, sg)
 						}
+						// The extra server only fills what the first one lacks.
+						w.exec("UPDATE pmax_volumes SET name=COALESCE(name,?), alloc_bytes=COALESCE(alloc_bytes,?), size_bytes=CASE WHEN size_bytes=0 THEN ? ELSE size_bytes END WHERE id=?",
+							nullable(v.Name), v.AllocBytes, v.SizeBytes, first)
 						continue
 					}
 					id++
@@ -2023,11 +2026,20 @@ func buildPowerMax(w *writer, st *Stats, invs []*unisphere.Inventory, lunID map[
 		w.issue("nvme_powermax", "", "", fmt.Sprintf("%d PowerMax devices linked to an ESXi NVMe namespace (by nguid %d, by device id and serial %d)",
 			st.PowerMaxNVMe, nvForms["nguid"], nvForms["device id and serial"]))
 	}
+	// An array two servers report: the port list of any of them resolves the
+	// port groups of all (the extra server may have read none).
+	allPorts := map[string][]unisphere.Port{}
+	for _, inv := range invs {
+		for _, a := range inv.Arrays {
+			allPorts[a.Array] = append(allPorts[a.Array], a.Ports...)
+		}
+	}
 	for _, inv := range invs {
 		for _, a := range inv.Arrays {
 			for _, p := range a.Ports {
 				w.exec("INSERT OR IGNORE INTO pmax_ports(wwpn,array,port) VALUES(?,?,?)", kuparashit.NormWWPN(p.WWPN), a.Array, p.ID)
 			}
+			a.Ports = allPorts[a.Array]
 			buildMasking(w, a)
 		}
 	}
@@ -2062,7 +2074,7 @@ func buildMasking(w *writer, a unisphere.ArrayInventory) {
 				}
 			}
 			ethernet = ethernet && !ok && ethernetPort(p, len(a.Ports) > 0)
-			w.exec("INSERT OR IGNORE INTO pmax_pg_ports(array,pg,port,wwpn) VALUES(?,?,?,?)", a.Array, pg.ID, port, nullable(map[bool]string{true: wv}[ok]))
+			w.exec("INSERT INTO pmax_pg_ports(array,pg,port,wwpn) VALUES(?,?,?,?) ON CONFLICT(array,pg,port) DO UPDATE SET wwpn=COALESCE(wwpn,excluded.wwpn)", a.Array, pg.ID, port, nullable(map[bool]string{true: wv}[ok]))
 		}
 		if ethernet {
 			w.exec("INSERT OR IGNORE INTO pmax_pg_ip(array,pg) VALUES(?,?)", a.Array, pg.ID)
@@ -2292,6 +2304,32 @@ func canonPFDevices(exports []*kuparashit.Export, pf []*powerflex.Inventory) []*
 		for _, v := range inv.Volumes {
 			for _, id := range inv.DeviceIDs(v.ID) {
 				to["naa."+id[4:]] = id
+			}
+		}
+	}
+	// With no PowerFlex source loaded (or a volume it does not list) the eui.
+	// form still shows in a direct vCenter read: bare 32 hex from kuparashit
+	// is the same device, so it takes the eui. spelling too.
+	euiHex := func(n string) {
+		if h, ok := strings.CutPrefix(n, "eui."); ok && len(h) == 32 && isHex(h) {
+			to["naa."+h] = n
+		}
+	}
+	for _, e := range exports {
+		for _, h := range e.ESX {
+			for _, n := range h.LUNs {
+				euiHex(n)
+			}
+		}
+		for _, v := range e.VMs {
+			for _, n := range v.NAAs {
+				euiHex(n)
+			}
+		}
+		for _, d := range e.DS {
+			euiHex(d.NAA)
+			for _, n := range d.Extents {
+				euiHex(n)
 			}
 		}
 	}

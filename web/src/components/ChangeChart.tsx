@@ -3,12 +3,12 @@
 import "uplot/dist/uPlot.min.css";
 import { useEffect, useRef } from "react";
 import uPlot from "uplot";
-import { UPlot24 } from "../uplot24";
+import { UPlot24, gridStroke } from "../uplot24";
 import { fitAxis } from "../axis";
 import { hoverTip } from "./hoverTip";
 
 const HEIGHT = 140;
-const GRID = { stroke: "#efe5d9", width: 1 };
+const GRID = { stroke: gridStroke, width: 1 };
 const AXIS_FONT = "11px Inter, sans-serif";
 const VMC = "#4b3a9c";
 const UTIL = "rgba(30,27,46,.55)";

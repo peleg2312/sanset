@@ -4,7 +4,7 @@
 import "uplot/dist/uPlot.min.css";
 import { useEffect, useRef } from "react";
 import uPlot from "uplot";
-import { UPlot24 } from "../uplot24";
+import { UPlot24, gridStroke } from "../uplot24";
 import { hoverTip } from "./hoverTip";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -62,8 +62,8 @@ function Chart({ t, win }: { t: NonNullable<Resp["Timeline"]>; win: string }) {
         { label: "usual load lo", stroke: "rgba(75,58,156,.35)", width: 0.5, dash: [2, 3], scale: "load", points: { show: false } }],
       bands: [{ series: [3, 4], fill: "rgba(207,63,28,.10)" }, { series: [5, 6], fill: "rgba(75,58,156,.12)" }],
       axes: [
-        { stroke: "#6a6175", font: "11px Inter, sans-serif", grid: { stroke: "#efe5d9", width: 1 }, ticks: { show: false }, size: 26, values: (_u: uPlot, s: number[]) => s.map(hhmm) },
-        { stroke: "#6a6175", font: "11px Inter, sans-serif", grid: { stroke: "#efe5d9", width: 1 }, ticks: { show: false }, size: fitAxis(46), values: (_u: uPlot, s: number[]) => s.map((v) => `${v} ms`) },
+        { stroke: "#6a6175", font: "11px Inter, sans-serif", grid: { stroke: gridStroke(), width: 1 }, ticks: { show: false }, size: 26, values: (_u: uPlot, s: number[]) => s.map(hhmm) },
+        { stroke: "#6a6175", font: "11px Inter, sans-serif", grid: { stroke: gridStroke(), width: 1 }, ticks: { show: false }, size: fitAxis(46), values: (_u: uPlot, s: number[]) => s.map((v) => `${v} ms`) },
         ...(t.Load?.length ? [{ scale: "load", side: 1 as const, stroke: "#6a6175", font: "11px Inter, sans-serif", grid: { show: false }, ticks: { show: false }, size: fitAxis(52), values: (_u: uPlot, s: number[]) => s.map((v) => (v >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${Math.round(v)}`)) }] : []),
       ],
       hooks: since ? { draw: [(u: uPlot) => {

@@ -3,7 +3,7 @@ import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { onlineManager } from "@tanstack/react-query";
 import { ApiError, fmtDateTime, fmtTime, num, srcName } from "../api";
 import { useOpenProblems } from "./openProblems";
-import { UserMenu } from "./Auth";
+import { UserMenu, useSignedIn } from "./Auth";
 import { ThemeMenu } from "./ThemeMenu";
 import { SearchBox } from "./SearchBox";
 import { SiteEmptyNote, SitePicker } from "./SitePicker";
@@ -250,6 +250,7 @@ export function Layout() {
   const unknown = sum.isError || counts.isError || (!open && (counts.isPending || cn.open_problems?.Known === false));
   const noSnap = sum.error instanceof ApiError && sum.error.status === 503;
   const updated = useLastUpdate();
+  const signedIn = useSignedIn();
   // The tab title is just "SANset" on every page (Gilad 2026-12-10); open problems show as a red dot on the icon.
   useEffect(() => {
     document.title = "SANset";
@@ -264,33 +265,38 @@ export function Layout() {
           <span className="wm">SAN<b>set</b></span>
         </Link>
         <SearchBox />
-        <SitePicker />
-        <div className="meta">
-          {/* One calm dot, no text (Gilad 2026-12-12: the "Read-only · inventory · updated" line was too much). Neutral while
-              fresh, amber when the inventory is over 2 h old or a source is stale; times and read-only on hover or focus. */}
+        {/* The right side: status (problems, and a late-source chip only when something is late), the site, then
+            quiet icon buttons and the user. Popovers: components/HeaderPop.tsx; look: polish/topbar.css. */}
+        <div className={`meta${signedIn ? " has-user" : ""}`}>
           {(() => {
             const late = (built && ageH > 2) || stale.length > 0;
-            const tip = [
+            const freshTip = [
               "Read-only: SANset never changes a source system.",
               built ? `Inventory built ${fmtDateTime(built)}${ageH > 2 ? ` (${Math.floor(ageH)} h old)` : ""}.` : "No inventory built yet.",
               updated > 0 ? `Pages updated ${fmtTime(updated)}; they update on their own about once a minute.` : "",
-              stale.length > 0 ? `${stale.length === 1 ? "1 source is" : `${stale.length} sources are`} late.` : "",
             ].filter(Boolean).join("\n");
-            return (
-              <span className={`asof fresh-dot${late ? " late" : ""}`} tabIndex={0} role="img" aria-label={tip} title={tip}>
-                <i aria-hidden="true" />
-                {!online ? <span className="down" role="status" title="This computer has no network. Pages update when it is back.">Offline</span>
-                  : sum.isError && <span className="down" role="status" title={String(sum.error)}>{noSnap ? "No topology yet" : "API not answering"}</span>}
-              </span>
-            );
+            const down = !online ? "Offline" : sum.isError ? (noSnap ? "No topology yet" : "API not answering") : "";
+            const downTip = !online ? "This computer has no network. Pages update when it is back." : sum.isError ? String(sum.error) : "";
+            const problemsTip = unknown && !open ? "The problem counts could not be read" : cn.open_problems ? [cn.open_problems.Label, ...(cn.open_problems.Parts ?? []).map((x) => x.Label)].join("\n") : "";
+            const pill = nothing(present) ? <Link className="alerts calm unk" to="/sources">No sources configured</Link>
+              : !has(present, ["VMware", ...storage, "MDS", "UCS", "OpenShift"]) ? <Link className="alerts calm unk" to="/sources">Nothing to map yet</Link>
+              : <Link className={`alerts${open ? "" : unknown ? " calm unk" : " calm"}`} to="/#problems" title={[problemsTip, late ? "" : freshTip].filter(Boolean).join("\n\n")}>
+                <span>{open ? <><b>{num(open)}</b><span className="al-w"> open</span> problem{open > 1 ? "s" : ""}</> : unknown ? (counts.isPending && !sum.isError ? "Checking…" : "Problems not known") : "No open problems"}</span>
+              </Link>;
+            return <>
+              {down ? <span className="late-chip down" role="status" title={downTip}><span>{down}</span></span>
+                : late ? (
+                  <Link className="late-chip" to={stale.length ? "/sources?status=stale" : "/sources"}
+                    title={[...(stale.length ? staleLines(fresh.data, { types: stale.map((s) => s.Type) }).map((l) => `${l.text}. ${l.detail}`) : []), freshTip].join("\n")}>
+                    <span>{stale.length === 1 ? `${srcName(stale[0].Name)} late` : stale.length > 1 ? `${stale.length} sources late` : `Inventory ${Math.floor(ageH)} h old`}</span>
+                  </Link>
+                ) : null}
+              {pill}
+            </>;
           })()}
-          {stale.length > 0 && (
-            <Link className="stale-badge" to="/sources?status=stale" title={staleLines(fresh.data, { types: stale.map((s) => s.Type) }).map((l) => `${l.text}. ${l.detail}`).join("\n")}>
-              {stale.length === 1 ? `${srcName(stale[0].Name)} stale` : `${stale.length} sources stale`}
-            </Link>
-          )}
-          {nothing(present) ? <Link className="alerts calm unk" to="/sources">No sources configured</Link> : !has(present, ["VMware", ...storage, "MDS", "UCS", "OpenShift"]) ? <Link className="alerts calm unk" to="/sources">Nothing to map yet</Link> : <Link className={`alerts${open ? "" : unknown ? " calm unk" : " calm"}`} to="/#problems" title={unknown && !open ? "The problem counts could not be read" : cn.open_problems ? [cn.open_problems.Label, ...(cn.open_problems.Parts ?? []).map((x) => x.Label)].join("\n") : undefined}>{open ? `${num(open)} open problem${open > 1 ? "s" : ""}` : unknown ? (counts.isPending && !sum.isError ? "Checking…" : "Problems not known") : "No open problems"}</Link>}
-          <Link className="theme-pick help-pick" to={pathname === "/guide" ? "/guide" : `/guide?for=${encodeURIComponent(pathname)}`} title="Guide: how this page works" aria-label="Guide: how this page works"><svg className="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5v.7 M12 17h.01" /></svg></Link>
+          <SitePicker />
+          <span className="hsep" aria-hidden="true" />
+          <Link className="hb-icon help-pick" to={pathname === "/guide" ? "/guide" : `/guide?for=${encodeURIComponent(pathname)}`} title="Guide: how this page works" aria-label="Guide: how this page works"><svg className="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5v.7 M12 17h.01" /></svg></Link>
           <ThemeMenu />
           <UserMenu />
         </div>

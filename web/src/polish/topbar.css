@@ -1,0 +1,131 @@
+/* Top bar (Dec 13 redesign; Layout.tsx, HeaderPop.tsx, SitePicker.tsx, ThemeMenu.tsx, Auth.tsx UserMenu).
+   One row: brand | search | status, site, divider, guide, theme, user. Every control is 32 px tall with an 8 px corner
+   and the same quiet glass look. Rules that start with .top keep their colours in dark (the bar is dark in both
+   themes); the popover panels (.hpop-panel) follow the theme through the tokens. */
+
+.top { flex-wrap: nowrap; gap: 16px; padding: 10px 20px 13px; min-height: 59px; }
+.top .brand { flex: none; }
+.top .search { flex: 1 1 240px; min-width: 170px; max-width: 560px; }
+.top .meta { flex: 0 1 auto; flex-wrap: nowrap; gap: 8px; min-width: 0; margin-left: auto; font-size: 13px; color: #e9e2f2; }
+
+/* Search: a quiet glass field with a lens; the sunset ring on focus. */
+.top .search .search-ic { position: absolute; left: 11px; top: 50%; width: 16px; height: 16px; margin-top: -8px; color: #b9b1c8; pointer-events: none; transition: color var(--dur-1) var(--ease-out); }
+.top .search input { height: 34px; padding-left: 34px; border-radius: 8px; font-size: 14px; }
+.top .search input:focus { background: rgba(255,255,255,.12); }
+.top .search:focus-within .search-ic { color: #ffd59a; }
+.top .search kbd { top: 50%; margin-top: -11px; line-height: 16px; color: #cfc8dc; transition: opacity var(--dur-1) var(--ease-out); }
+.top .search input:focus ~ kbd { opacity: 0; }
+.top .search input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+
+/* ---- The shared glass control: pill links, picker buttons, icon buttons. ---- */
+.top .hb, .top .hb-icon, .top .alerts, .top .late-chip {
+  display: inline-flex; align-items: center; gap: 7px; height: 32px; min-height: 32px; padding: 0 11px; border-radius: 8px;
+  border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.06); color: #ece6f4;
+  font: 500 13px/1 Inter, sans-serif; white-space: nowrap; text-decoration: none; cursor: pointer; flex: none;
+  transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out);
+}
+.top .hb:hover, .top .hb-icon:hover, .top .alerts.calm:hover, .top .late-chip:hover { border-color: rgba(255,255,255,.32); background: rgba(255,255,255,.11); color: #fff; transform: none; box-shadow: none; filter: none; }
+.top .hpop.open > .hb { border-color: rgba(255,255,255,.4); background: rgba(255,255,255,.14); color: #fff; }
+.top .hb:focus-visible, .top .hb-icon:focus-visible, .top .alerts:focus-visible, .top .late-chip:focus-visible { outline: 2px solid #f6dcb4; outline-offset: 2px; }
+.top .hb > .ic, .top .hb-icon > .ic { width: 17px; height: 17px; color: #d9d1e6; }
+.top .hb:hover > .ic, .top .hb-icon:hover > .ic, .top .hpop.open > .hb > .ic { color: #fff; }
+.top .hb-icon, .top .theme-pick > .hb { width: 32px; padding: 0; justify-content: center; }
+.top .theme-pick { display: inline-flex; flex: none; }
+
+/* Status: the problems pill (red when open problems, calm otherwise). The dot breathes only when live. */
+.top .alerts { font-weight: 600; gap: 8px; }
+.top .alerts b { font-weight: 700; font-variant-numeric: tabular-nums; }
+.top .alerts:not(.calm) { border: 0; color: #fff; background: linear-gradient(90deg, #c8461f, #c23a4f); box-shadow: 0 2px 10px rgba(228,87,46,.28); }
+.top .alerts:not(.calm):hover { transform: translateY(-1px); background: linear-gradient(90deg, #c8461f, #c23a4f); box-shadow: 0 4px 14px rgba(228,87,46,.4); }
+.top .alerts:not(.calm)::before { animation: ss-live 3.2s ease-in-out infinite; }
+.top .alerts.calm { font-weight: 500; color: #e2dbec; }
+.top .alerts.calm::before { width: 7px; height: 7px; }
+/* Late: one amber-edged chip, only when a source is late, the inventory is old, the API or network is down. */
+.top .late-chip { position: relative; padding-left: 21px; color: #f6e6cc; border-color: rgba(240,180,90,.45); background: rgba(240,180,90,.08); }
+.top .late-chip::before { content: ""; position: absolute; left: 10px; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%; background: #f0b45a; }
+.top .late-chip:hover { border-color: rgba(240,180,90,.75); background: rgba(240,180,90,.14); color: #fff; }
+.top .late-chip.down { cursor: default; }
+
+/* Site picker button: pin, name, chevron. */
+.top .site-pick { display: inline-flex; flex: none; margin: 0; }
+.top .site-pick .hb { padding: 0 9px 0 10px; gap: 6px; max-width: 180px; }
+.top .site-pick .hb-t { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.top .hb .chev { width: 12px; height: 12px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; opacity: .7; transition: transform var(--dur-1) var(--ease-out); }
+.top .hpop.open > .hb .chev { transform: rotate(180deg); }
+
+/* A hairline between the status/site group and the icon buttons. */
+.top .hsep { flex: none; width: 1px; height: 20px; margin: 0 2px; background: rgba(255,255,255,.16); }
+
+/* User: just the initials disc; name and sign-out are in its menu. */
+.top .user { display: inline-flex; flex: none; }
+.top .user > .hb { width: 32px; height: 32px; padding: 0; justify-content: center; border-radius: 50%; border-color: transparent; background: none; }
+.top .user > .hb:hover, .top .hpop.user.open > .hb { background: rgba(255,255,255,.1); border-color: transparent; }
+.user-ini { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; flex: none;
+  background: rgba(255,255,255,.1); box-shadow: inset 0 0 0 1.5px var(--sun-1); color: #fff; font: 600 11.5px/1 Inter, sans-serif; letter-spacing: .02em; unicode-bidi: isolate; }
+
+/* ---- Popover panel (HeaderPop): follows the theme. ---- */
+.hpop { position: relative; }
+.hpop-panel {
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 60; min-width: 220px; max-width: min(320px, calc(100vw - 24px));
+  max-height: calc(100vh - 80px); overflow: auto; padding: 6px; border-radius: 12px;
+  background: var(--panel, #fff); color: var(--ink); border: 1px solid var(--line);
+  box-shadow: 0 14px 36px rgba(30,27,46,.22), 0 2px 6px rgba(30,27,46,.08);
+  font: 400 13.5px/1.35 Inter, sans-serif; text-align: start; white-space: normal;
+  animation: ss-drop var(--dur-1) var(--ease-out) both; transform-origin: 100% 0;
+}
+.site-pick .hpop-panel { min-width: 250px; }
+.site-pick .hpop-l small { white-space: nowrap; }
+.hpop-h { padding: 6px 10px 4px; font: 600 10.5px/14px Inter, sans-serif; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
+.hpop-row {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 6px 10px 6px 8px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--ink); font: inherit; text-align: start; cursor: pointer; text-decoration: none;
+  transition: background-color var(--dur-1) var(--ease-out);
+}
+.hpop-row:hover, .hpop-row:focus-visible { background: var(--sand-2); color: var(--ink); outline: none; }
+.hpop-row:focus-visible { box-shadow: inset 0 0 0 2px var(--line); }
+.hpop-row[aria-selected="true"], .hpop-row[aria-checked="true"] { background: var(--sand); box-shadow: inset 3px 0 0 var(--sun-2); font-weight: 600; }
+.hpop-row .ic { width: 16px; height: 16px; color: var(--muted); }
+.hpop-l { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
+.hpop-l b { font-weight: 600; overflow-wrap: anywhere; }
+.hpop-l small { font-size: 12px; color: var(--muted); }
+.hpop-check { flex: none; width: 16px; height: 16px; fill: none; stroke: var(--sun-2); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; visibility: hidden; }
+.hpop-check.on { visibility: visible; }
+span.hpop-check { display: inline-block; }
+.hpop-sep { height: 1px; margin: 5px 4px; background: var(--line-2); }
+.hpop-who { display: flex; align-items: center; gap: 11px; padding: 8px 10px 9px; }
+.hpop-who .user-ini.big { width: 36px; height: 36px; font-size: 13px; background: var(--ink-fill, #1e1b2e); color: #fff; }
+.hpop-who .hpop-l { flex: 1 1 auto; }
+.hpop-who .hpop-l b { font-size: 14px; line-height: 1.3; }
+/* The user menu repeats the guide and theme only on narrow windows (they leave the bar there). */
+.hpop-narrow { display: none; }
+
+@media (forced-colors: active) {
+  .hpop-panel { border: 1px solid CanvasText; }
+  .hpop-row[aria-selected="true"], .hpop-row[aria-checked="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+  .hpop-check { stroke: CanvasText; }
+}
+
+/* ---- Widths ---- */
+/* Laptop: "109 open problems" says "109 problems"; one late source says just "late". */
+@media (max-width: 1279px) {
+  .top { gap: 12px; }
+  .top .alerts .al-w { display: none; }
+  .top .late-chip { max-width: 150px; }
+  .top .late-chip > span { overflow: hidden; text-overflow: ellipsis; }
+  .top .site-pick .hb { max-width: 130px; }
+}
+/* Signed in on a narrow window: guide and theme move into the user menu. */
+@media (max-width: 1099px) {
+  .top .meta.has-user .help-pick, .top .meta.has-user .theme-pick, .top .meta.has-user .hsep { display: none; }
+  .top .meta.has-user .hpop-narrow { display: block; }
+}
+/* Under 1000 px the search takes its own row under the logo and the status. */
+@media (max-width: 999px) {
+  .top { flex-wrap: wrap; row-gap: 10px; padding: 10px 16px 13px; }
+  .top .search { order: 5; flex: 1 1 100%; max-width: none; }
+}
+/* Phones: the site name folds to its pin. */
+@media (max-width: 560px) {
+  .top .site-pick .hb-t, .top .site-pick .chev, .top .hsep { display: none; }
+  .top .meta { gap: 6px; }
+}
