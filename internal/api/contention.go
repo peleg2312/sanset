@@ -307,7 +307,9 @@ func (s *Server) loadContention(ctx context.Context, t *topology.Snapshot, c con
 		if pool != "" {
 			ps := fmt.Sprintf("{system=%q,pool=%q}", c.system, pool)
 			byVol := func(l map[string]string) string { return l["volume"] }
+			rio := g.run("max by (volume) ("+avg("sanset_powerflex_volume_read_iops", ps)+")", byVol) // reads + writes, as the volume page and the verdict count them
 			for v, io := range g.run("max by (volume) ("+avg("sanset_powerflex_volume_write_iops", ps)+")", byVol) {
+				io = sumSeries(io, rio[v])
 				if v != c.volume {
 					cands = append(cands, analysis.Candidate{Name: v, Kind: "pf-volume", Shared: "PowerFlex pool " + pool, Load: analysis.Load{IOPS: io}})
 				}

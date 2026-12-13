@@ -819,6 +819,7 @@ func (s *Server) loadDiagnosisIn(ctx context.Context, t *topology.Snapshot, d *t
 	}
 	s.diagContention(ctx, t, out, groups, gNow, pd)
 	s.diagCulprit(ctx, t, out, d) // who drives a load-driven cause, and when it began (diagnose_culprit.go)
+	dellAfterCulprit(out)         // PowerFlex: one SDS line, the SDC's trigger (diagnose_dell_culprit.go)
 	return out
 }
 

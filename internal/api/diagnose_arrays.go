@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -420,8 +421,8 @@ func pfSDCVerdict(d *Diagnosis, find findFn, set setFn) bool {
 	sys := s.Sub[strings.LastIndex(s.Sub, "PowerFlex ")+len("PowerFlex "):]
 	set("pf-sdc", "pf-sdc-disconnected", fmt.Sprintf("This host's PowerFlex client (SDC %s) is cut off from the MDM", s.Name),
 		"The SDC on the VM's host lost its connection to PowerFlex's metadata manager (MDM) on "+sys+". It keeps sending I/O by its last map of where the data lives; after any change in the system (an SDS rebuild, rebalance or maintenance) parts of that map are wrong, so those I/Os fail and are retried, and the next change can drop the datastore."+vol,
-		"Check the SDC's MDM address list and the data network from this host to the MDMs (esxcli system module parameters list -m scini: IoctlMdmIPStr; Dell KB 000193693).",
-		"Reconnect it before any PowerFlex maintenance; until then move the VMs to a host whose SDC is connected (vMotion).")
+		fmt.Sprintf("See why SDC %s is cut off: PowerFlex Manager (or scli --query_all_sdc on the MDM) shows its state and the MDM addresses it knows; in vCenter check the host's VMkernel ports for the PowerFlex data networks reach the MDM addresses (Host > Configure > Networking).", s.Name),
+		"Fix its MDM address list if it is wrong (the scini module's IoctlMdmIPStr, Dell KB 000193693: set it with PowerCLI Get-VMHostModule scini | Set-VMHostModule, then reboot the host in maintenance mode), or the network to the MDMs. Until it is connected again, vMotion the VMs to hosts whose SDC is connected and hold any PowerFlex maintenance.")
 	return true
 }
 
@@ -440,9 +441,25 @@ func srpTrendWords(d *Diagnosis, arrName, srp string) string {
 		if tr.Crossed > 0 {
 			out = fmt.Sprintf(" It went past 95%% used at %s (last 7 days).", clockDay(tr.Crossed))
 		}
+		left := tr.Capacity - tr.Used
+		if tr.JumpSince > 0 { // a fast fill: the 7-day pace says nothing about what filled it
+			now := 100 * tr.Used / tr.Capacity
+			out += fmt.Sprintf(" It filled fast: from %.0f%% to %.0f%% used within %s after %s (about %s)", tr.JumpFrom, now, fmtDur(tr.JumpSecs), clockAt(tr.JumpSince), objBytes((now-tr.JumpFrom)/100*tr.Capacity))
+			if tr.PerDay > 0 {
+				out += fmt.Sprintf(", where it usually grows about %s a day", objBytes(tr.PerDay))
+			}
+			out += ": something wrote or copied that much into it (a restore, clones or Storage vMotions, a snapshot that grows)."
+			switch {
+			case tr.JumpHeld:
+				out += fmt.Sprintf(" It has held at that level since; %s is left.", objBytes(math.Max(0, left)))
+			case left > 0:
+				out += fmt.Sprintf(" It is still growing; %s is left.", objBytes(left))
+			}
+			return out
+		}
 		if tr.PerDay > 0 {
 			out += fmt.Sprintf(" It grew about %s a day over the last 7 days", objBytes(tr.PerDay))
-			if left := tr.Capacity - tr.Used; left > 0 {
+			if left > 0 {
 				out += fmt.Sprintf("; %s is left, about %s at that rate", objBytes(left), fmtDur(left/tr.PerDay*86400))
 			}
 			out += "."
