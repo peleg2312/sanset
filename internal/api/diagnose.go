@@ -1233,7 +1233,8 @@ func diagVerdict(d *Diagnosis) Verdict {
 	explainVerdict(d, &v)
 	// The Dell culprit's evidence line, the SDS network's place (diagnose_dell_culprit.go).
 	dellAfterExplain(d, &v)
-	finishRigor(d, &v) // where each hypothesis sits, what was ruled out, what is missing
+	naAfterExplain(d, &v) // NetApp: effects and below-limit findings marked (diagnose_platforms.go)
+	finishRigor(d, &v)    // where each hypothesis sits, what was ruled out, what is missing
 	return v
 }
 

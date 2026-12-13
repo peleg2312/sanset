@@ -42,6 +42,9 @@ type arrState struct {
 	haStatus            map[string]float64 // cluster/node -> Harvest node_new_status (1 up)
 	aggrUsed, aggrTotal map[string]float64 // cluster/aggr -> bytes
 	sdcs                []pfSDCRow         // the VM's host's SDCs on its PowerFlex systems
+	// recon: disks reconstructing, cluster \x00 aggr \x00 disk -> 1 (the
+	// NetApp box's read, netapp_box.go; filtered to the VM's aggregates).
+	recon map[string]float64
 }
 
 // pfSDCRow is the VM's host's PowerFlex client on one system.
@@ -67,6 +70,12 @@ func naArrQueries(sub *queries, p *platformData, cl string, nodes, aggrs []strin
 		ak := func(l map[string]string) string { return naKeyStr(l["cluster"], l["aggr"]) }
 		sub.run("max by (cluster, aggr) (last_over_time(aggr_space_used"+as+"[2h]))", ak, &x.aggrUsed)
 		sub.run("max by (cluster, aggr) (last_over_time(aggr_space_total"+as+"[2h]))", ak, &x.aggrTotal)
+		sub.run(qNABadDisks, func(l map[string]string) string {
+			if l["state"] != "reconstructing" || l["aggr"] == "" {
+				return ""
+			}
+			return strings.Join([]string{l["cluster"], l["aggr"], l["disk"]}, "\x00")
+		}, &x.recon)
 	}
 	sub.wg.Wait()
 	// The partners: their own state, and Harvest's status of every node.
@@ -216,7 +225,13 @@ func (p *platformData) naArrHop() *DiagHop {
 			if c.State == "bad" || c.State == "warn" {
 				c.Note = "little free space: WAFL hunts for free blocks, consistency points run long"
 			}
-			items = append(items, DiagItem{Name: a, Sub: "aggregate of volume " + l.volume + ", cluster " + l.cluster, Checks: []Check{c}})
+			cs := []Check{c}
+			if ds := x.reconOf(l.cluster, a); len(ds) > 0 {
+				// A fact, not a finding by itself: what the rebuild costs the VM shows in the
+				// aggregate's disk busy (na-inside), and the disk verdicts name it (naReconText).
+				cs = append(cs, Check{Label: "RAID reconstruction", Unit: "text", State: "ok", Note: "rebuilding onto disk " + strings.Join(ds, ", ")})
+			}
+			items = append(items, DiagItem{Name: a, Sub: "aggregate of volume " + l.volume + ", cluster " + l.cluster, Checks: cs})
 		}
 	}
 	if len(items) == 0 {
@@ -241,6 +256,9 @@ func naArrVerdict(d *Diagnosis, it *DiagItem, c *Check, find findFn, set setFn) 
 		own := ""
 		if strings.HasPrefix(n.Sub, "serves ") {
 			own = " The LUN's own node is the one taken over, so its I/O now arrives on the partner's ports and paths."
+		}
+		if paths := naDeadPathsText(d); paths != "" {
+			own += fmt.Sprintf(" %s on %s's LIFs, which went down with it: an effect of the takeover, not a switch or cable fault.", paths, down)
 		}
 		set("na-ha", "na-takeover", title,
 			lun+"After a takeover one node serves both nodes' LUNs: its CPU, NVRAM and FC ports carry the work of two, so every LUN of the pair slows down. A busy CPU, consistency points or ports in the steps below are the effect, not the cause."+own,
@@ -448,6 +466,42 @@ func srpTrendWords(d *Diagnosis, arrName, srp string) string {
 			out += "."
 		}
 		return out
+	}
+	return ""
+}
+
+// reconOf: the disks of aggregate aggr (cluster cl) that reconstruct now, sorted.
+func (x *arrState) reconOf(cl, aggr string) []string {
+	var out []string
+	for k := range x.recon {
+		if f := strings.Split(k, "\x00"); len(f) == 3 && f[0] == cl && f[1] == aggr && f[2] != "" {
+			out = append(out, f[2])
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// naReconText: what a RAID reconstruction on aggregate aggr adds to a verdict
+// about its disks. With a culprit that rose with the latency it is steady
+// work beside the cause, not what changed; without one it is the likely
+// reason the disks are busy. "" when the aggregate does not reconstruct.
+func naReconText(d *Diagnosis, aggr string, culprit bool) string {
+	for _, h := range d.Hops {
+		if h.Key != "na-ha" {
+			continue
+		}
+		for i := range h.Items {
+			if h.Items[i].Name != aggr {
+				continue
+			}
+			if c := findCheck(&h.Items[i], "RAID reconstruction"); c != nil {
+				if culprit {
+					return fmt.Sprintf(" Aggregate %s is also %s (RAID reconstruction): that adds disk work for every volume on it, but it does not explain the rise, which came with the load above; let it finish (storage aggregate show-status -aggregate %s).", aggr, c.Note, aggr)
+				}
+				return fmt.Sprintf(" Aggregate %s is %s (RAID reconstruction): the rebuild reads every disk of the RAID group, the likely reason its disks are busy; it ends by itself (storage aggregate show-status -aggregate %s shows its progress).", aggr, c.Note, aggr)
+			}
+		}
 	}
 	return ""
 }

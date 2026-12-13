@@ -468,7 +468,7 @@ func (p *platformData) emsHop(now time.Time) *DiagHop {
 	for _, e := range p.ems {
 		st := "ok"
 		switch {
-		case emsStrong(e.Event, now):
+		case emsStrong(e.Event, now), emsLUNOffline(e.Event):
 			st = "bad"
 		case ontap.SevAtLeast(e.Severity, "error"):
 			st = "warn"
@@ -484,6 +484,13 @@ func (p *platformData) emsHop(now time.Time) *DiagHop {
 			Checks: []Check{{Label: "Event", Unit: "text", State: st, Note: when}}})
 	}
 	return h
+}
+
+// emsLUNOffline: ONTAP took the LUN (or its volume's LUNs) offline and it
+// still is. ONTAP logs LUN.offline at notice severity, yet a LUN that is
+// offline is no I/O at all for the hosts: as strong as any error.
+func emsLUNOffline(e ontap.Event) bool {
+	return e.Category == "lun" && e.Active && strings.Contains(strings.ToLower(e.Name), "offline")
 }
 
 // emsVerdictText explains an ONTAP EMS event as a cause, per category.
@@ -984,10 +991,7 @@ ontap:
 		// An EMS event on the LUN, its volume, aggregate or node that is
 		// active (or cleared within the hour) names the cause outright.
 		if ev, ec := find("na-events", "Event", "bad"); ev != nil {
-			cat := strings.TrimPrefix(ev.Link, "#ems-")
-			t := emsVerdictText[cat]
-			set("na-events", "na-ems-"+cat, fmt.Sprintf("ONTAP logged %s on %s", ev.Name, strings.SplitN(ev.Sub, ", ", 2)[0]),
-				fmt.Sprintf("%s The LUN answers in %s%s; the event was %s.", t.detail, msText(c.Now), againstNorm(c.Normal), ec.Note), t.next...)
+			naEMSVerdict(d, it, c, ev, ec, set)
 			fired = true
 		}
 		if n, fc := find("na-node", "FC target port queue full", "bad"); n != nil {
@@ -1232,4 +1236,226 @@ func naTportChecks(h *DiagHop, ports []TargetPortHealth, nums map[string]naPortN
 		}
 		it.Status = worst(it.Checks)
 	}
+}
+
+// naEMSPick is the EMS event the verdict names among the bad ones: a full
+// volume first (it explains a LUN that went offline after it), then a LUN
+// state change, then the rest in the step's order. off is an active
+// LUN-offline event when there is one beside it.
+func naEMSPick(d *Diagnosis) (ev *DiagItem, ec *Check, off *DiagItem) {
+	rank := map[string]int{"space": 0, "lun": 1}
+	best := 99
+	for i := range d.Hops {
+		if d.Hops[i].Key != "na-events" {
+			continue
+		}
+		for j := range d.Hops[i].Items {
+			it := &d.Hops[i].Items[j]
+			c := findCheck(it, "Event")
+			if c == nil || c.State != "bad" {
+				continue
+			}
+			cat := strings.TrimPrefix(it.Link, "#ems-")
+			if cat == "lun" && strings.Contains(strings.ToLower(it.Name), "offline") && strings.Contains(c.Note, "still active") && off == nil {
+				off = it
+			}
+			r, ok := rank[cat]
+			if !ok {
+				r = 2
+			}
+			if r < best {
+				best, ev, ec = r, it, c
+			}
+		}
+	}
+	return
+}
+
+// naEMSVerdict names the cause an EMS event gives: for a full volume the
+// volume, whether ONTAP took the LUN offline, and the fix in order (space,
+// LUN online, rescan from vCenter); the dead paths the hosts logged are
+// the effect. first, firstC: the bad event find returned (the fallback).
+func naEMSVerdict(d *Diagnosis, it *DiagItem, c *Check, first *DiagItem, firstC *Check, set setFn) {
+	ev, ec, off := naEMSPick(d)
+	if ev == nil {
+		ev, ec = first, firstC
+	}
+	cat := strings.TrimPrefix(ev.Link, "#ems-")
+	t := emsVerdictText[cat]
+	obj := strings.SplitN(ev.Sub, ", ", 2)[0]
+	title := fmt.Sprintf("ONTAP logged %s on %s", ev.Name, obj)
+	detail := fmt.Sprintf("%s The LUN answers in %s%s; the event was %s.", t.detail, msText(c.Now), againstNorm(c.Normal), ec.Note)
+	next := t.next
+	cl, svm, vol := naItemLoc(it)
+	if vol == "" {
+		_, vol, _ = strings.Cut(obj, ":")
+	}
+	paths := naDeadPathsText(d)
+	lunPath := fmt.Sprintf("/vol/%s/%s", vol, it.Name)
+	rescan := "Then rescan storage on every host of the datastore from the vSphere Client (host > Configure > Storage Adapters > Rescan Storage) or PowerCLI (Get-VMHost | Get-VMHostStorage -RescanAllHba -RescanVmfs), so the device and its paths come back."
+	switch {
+	case cat == "space" && vol != "":
+		title = fmt.Sprintf("NetApp volume %s is full: writes to LUN %s fail", vol, it.Name)
+		gone := "A thin LUN in a full volume cannot take new writes, so ONTAP holds or fails them until space is freed."
+		if off != nil {
+			title = fmt.Sprintf("NetApp volume %s is full, so ONTAP took LUN %s offline", vol, it.Name)
+			gone = fmt.Sprintf("A thin LUN in a full volume cannot take new writes, so ONTAP took LUN %s offline to protect it (%s, %s): the hosts lost the device and its VMs froze.", it.Name, off.Name, noteOf(off))
+		}
+		detail = fmt.Sprintf("ONTAP logged %s on volume %s (%s, cluster %s), %s. %s The free space vSphere shows is inside the datastore (VMFS); what ran out is the NetApp volume under the LUN. The LUN answers in %s%s.",
+			ev.Name, vol, orStr(svm, "its SVM"), orStr(cl, "its cluster"), ec.Note, gone, msText(c.Now), againstNorm(c.Normal))
+		if paths != "" {
+			detail += " " + paths + " the effect: the LUN went away on every path at once, not a fabric fault."
+		}
+		next = []string{
+			fmt.Sprintf("Free space in volume %s: grow it (volume modify -vserver %s -volume %s -size +<N>g) or delete old snapshots (volume snapshot show -volume %s; volume snapshot delete -vserver %s -volume %s -snapshot <name>).", vol, orStr(svm, "<svm>"), vol, vol, orStr(svm, "<svm>"), vol),
+		}
+		if off != nil {
+			next = append(next, fmt.Sprintf("Bring the LUN back: lun online -vserver %s -path %s. %s", orStr(svm, "<svm>"), lunPath, rescan))
+		}
+		next = append(next, fmt.Sprintf("So it cannot fill again: turn on autogrow (volume autosize -vserver %s -volume %s -mode grow -maximum-size <N>g) and snapshot autodelete (volume snapshot autodelete modify -vserver %s -volume %s -enabled true).", orStr(svm, "<svm>"), vol, orStr(svm, "<svm>"), vol))
+	case cat == "lun" && off != nil:
+		title = fmt.Sprintf("ONTAP took LUN %s offline (%s on %s)", it.Name, ev.Name, obj)
+		detail = fmt.Sprintf("LUN %s in volume %s is offline since %s: the hosts lost the device. The LUN answers in %s%s.", it.Name, orStr(vol, "its volume"), strings.TrimPrefix(ec.Note, "raised "), msText(c.Now), againstNorm(c.Normal))
+		if paths != "" {
+			detail += " " + paths + " the effect: the LUN went away on every path at once, not a fabric fault."
+		}
+		next = []string{
+			fmt.Sprintf("Find what took it offline (event log show -message-name LUN.*; a full volume, an admin, a volume move) and fix that first: volume show -vserver %s -volume %s -fields percent-used,autosize-mode.", orStr(svm, "<svm>"), orStr(vol, "<volume>")),
+			fmt.Sprintf("Bring it back: lun online -vserver %s -path %s. %s", orStr(svm, "<svm>"), lunPath, rescan),
+		}
+	}
+	set("na-events", "na-ems-"+cat, title, detail, next...)
+}
+
+// noteOf is the first check's note of it.
+func noteOf(it *DiagItem) string {
+	if it == nil || len(it.Checks) == 0 {
+		return ""
+	}
+	return it.Checks[0].Note
+}
+
+// naDeadPathsText counts the paths the ESXi log saw die and the devices it
+// saw lost, with its verb ("The 2 dead paths in the ESXi log are"), "" when none.
+func naDeadPathsText(d *Diagnosis) string {
+	paths, devs := 0, 0
+	for _, h := range d.Hops {
+		if h.Key != "log" {
+			continue
+		}
+		for _, it := range h.Items {
+			for _, ck := range it.Checks {
+				if ck.State != "bad" || ck.Now == nil || *ck.Now <= 0 {
+					continue
+				}
+				switch {
+				case strings.HasPrefix(ck.Label, "Paths dead"):
+					paths++
+				case strings.HasPrefix(ck.Label, "All paths down"):
+					devs++
+				}
+			}
+		}
+	}
+	var parts []string
+	switch {
+	case paths == 1:
+		parts = append(parts, "the dead path")
+	case paths > 1:
+		parts = append(parts, fmt.Sprintf("the %d dead paths", paths))
+	}
+	switch {
+	case devs == 1:
+		parts = append(parts, "the lost device")
+	case devs > 1:
+		parts = append(parts, fmt.Sprintf("the %d lost devices", devs))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	verb := " is"
+	if paths+devs > 1 {
+		verb = " are"
+	}
+	return upperFirst(strings.Join(parts, " and ")) + " in the ESXi log" + verb
+}
+
+// naAfterExplain marks, on a NetApp verdict, what is not the cause: the
+// dead paths in the ESXi log when the array took the LUN or its node away
+// (their effect), and findings under their limit (a warning only) beside a
+// cause that has its own over-limit numbers: they leave Evidence and are
+// tagged in Also, so a reader does not take them for a second fault.
+func naAfterExplain(d *Diagnosis, v *Verdict) {
+	if v.State != "cause" || !strings.HasPrefix(v.Case, "na-") {
+		return
+	}
+	effect := map[string]string{
+		"na-ems-space": "the LUN went away on every path when ONTAP took it offline: the effect of the full volume, not the cause",
+		"na-ems-lun":   "the LUN went away on every path when ONTAP took it offline: the effect, not the cause",
+		"na-takeover":  "the taken-over node's LIFs went down with it: the effect of the takeover, not the cause",
+	}[v.Case]
+	tags := map[string]string{}
+	for _, h := range d.Hops {
+		if h.Key == v.Layer || h.Key == "vm" {
+			continue
+		}
+		line := h.Layer + ": " + h.Why
+		if h.Key == "log" && effect != "" {
+			tags[line] = line + " (" + effect + ")"
+			continue
+		}
+		worst := ""
+		for _, it := range h.Items {
+			for _, c := range it.Checks {
+				switch {
+				case c.State == "bad", c.State == "warn" && (c.Bad <= 0 || c.Unit == "text"):
+					worst = "bad" // over its limit, or a state with no limit: not for this tag
+				case c.State == "warn" && (c.Now == nil || *c.Now >= c.Bad):
+					worst = "bad" // a warning past its own limit (a spike rule): not under it
+				case c.State == "warn" && worst == "":
+					worst = "warn"
+				}
+			}
+		}
+		if worst == "warn" {
+			tags[line] = line + " (under its limit: not the cause)"
+		}
+	}
+	for i, a := range v.Also {
+		if t, ok := tags[a]; ok {
+			v.Also[i] = t
+		}
+	}
+	// Evidence: the cause step's warning-only lines go when it has over-limit ones.
+	var warn []string
+	hasBad := false
+	for _, h := range d.Hops {
+		if h.Key != v.Layer {
+			continue
+		}
+		for _, it := range h.Items {
+			for _, c := range it.Checks {
+				switch c.State {
+				case "bad":
+					hasBad = true
+				case "warn":
+					if c.Bad > 0 && c.Unit != "text" && c.Now != nil && *c.Now < c.Bad {
+						warn = append(warn, evidenceLine(it, c))
+					}
+				}
+			}
+		}
+	}
+	if !hasBad || len(warn) == 0 {
+		return
+	}
+	out := v.Evidence[:0:0]
+	for _, e := range v.Evidence {
+		if slices.Contains(warn, e) {
+			v.Also = append(v.Also, e+" (under its limit: not the cause)")
+			continue
+		}
+		out = append(out, e)
+	}
+	v.Evidence = out
 }

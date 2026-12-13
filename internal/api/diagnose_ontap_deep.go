@@ -541,7 +541,7 @@ func naDeepVerdict(d *Diagnosis, it *DiagItem, c *Check, find func(k, label stri
 			}
 		}
 		done("na-inside", "na-disks-busy", title,
-			naLunText(d, it, c)+"Inside the array the time goes to the disks: every disk of the aggregate is working most of the time, so I/O queues at them. The aggregate is asked for more than its disks can do."+who,
+			naLunText(d, it, c)+"Inside the array the time goes to the disks: every disk of the aggregate is working most of the time, so I/O queues at them. The aggregate is asked for more than its disks can do."+who+naReconText(d, a.Name, who != ""),
 			next...)
 	}
 	return hit
