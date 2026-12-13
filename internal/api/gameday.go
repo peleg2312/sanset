@@ -512,6 +512,7 @@ type gamePlan struct {
 	Scenario gameday.Scenario `json:"scenario"`
 	Story    string           `json:"story"`
 	Fits     bool             `json:"fits"`
+	VM       string           `json:"vm"` // vc/name: the VM SANset picked, or the one asked for
 	Why      string           `json:"why,omitempty"`
 	Vars     []GameVar        `json:"vars"`
 	Lab      *gameday.Lab     `json:"lab,omitempty"`

@@ -21,6 +21,7 @@ export type PracticeNote = { player: string; objects: string[]; start: string };
 export type GameHome = { scenarios: GameScenario[]; layers: GameChoice[]; causes: GameChoice[]; runs: GameView[]; practice: PracticeNote[]; user: string };
 export type GameVar = { key: string; label: string; value: string; from: "sanset" | "you"; hint?: string };
 export type GamePlan = {
+  vm?: string;
   scenario: GameScenario; story: string; fits: boolean; why?: string; vars: GameVar[]; lab?: GameLab; missing?: string[]; warnings?: string[]; releases?: string[];
   devices: { naa: string; platform: string; label: string }[]; naa: string; fabric: string; fabrics: string[]; objects: string[];
 };
