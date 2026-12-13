@@ -26,10 +26,10 @@ import (
 // for commands that change real systems.
 
 // pickBudget: how long one pick may look, and how many VMs it may try.
-const (
-	pickBudget = 8 * time.Second // under the API's 10 s answer limit
-	pickTries  = 400
-)
+const pickTries = 400
+
+// pickBudget: under the API's 10 s answer limit (a var: tests under -race run slower).
+var pickBudget = 8 * time.Second
 
 var errNoPick = errors.New("no VM fits this case right now")
 
