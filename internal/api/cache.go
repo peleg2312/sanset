@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"runtime/debug"
@@ -37,10 +38,52 @@ type cache[T any] struct {
 }
 
 type call[T any] struct {
-	done chan struct{}
-	val  T
-	err  error
-	gen  uint64 // the cache's gen when the load started
+	done    chan struct{}
+	val     T
+	err     error
+	gen     uint64    // the cache's gen when the load started
+	started time.Time // when the load started (stuck loads, cacheLoadStuck)
+}
+
+// newCall is a load starting now.
+func newCall[T any](gen uint64) *call[T] {
+	return &call[T]{done: make(chan struct{}), gen: gen, started: time.Now()}
+}
+
+// A request never waits on another request's load for ever: after
+// cacheWaitMax it gets the last answer if there is one, else an error, and a
+// load running longer than cacheLoadStuck no longer counts as in flight (the
+// next request starts a new one). Before (v1.1.2 at a site), a load that
+// never returned, or two loads waiting on each other through two caches
+// (health waits on freshness, ...), held every page that reads those
+// answers until the browser gave up (HTTP 504), with the api idle.
+var (
+	cacheWaitMax   = 60 * time.Second
+	cacheLoadStuck = 3 * time.Minute
+)
+
+// errLoadSlow: the shared load did not finish within cacheWaitMax.
+var errLoadSlow = errors.New("this answer is still being built (the load is slow or stuck); try again in a minute")
+
+// stuck says whether cl has run so long it no longer counts as in flight.
+func (cl *call[T]) stuck(key string) bool {
+	if cl == nil || time.Since(cl.started) < cacheLoadStuck {
+		return false
+	}
+	slog.Warn("cache: a load is taking too long, starting a new one", "key", key, "running", time.Since(cl.started).Round(time.Second).String())
+	return true
+}
+
+// waitCall waits for cl, at most cacheWaitMax.
+func waitCall[T any](cl *call[T]) bool {
+	t := time.NewTimer(cacheWaitMax)
+	defer t.Stop()
+	select {
+	case <-cl.done:
+		return true
+	case <-t.C:
+		return false
+	}
 }
 
 const cacheMax = 64 // default entry bound of a cache
@@ -103,8 +146,8 @@ func (c *cache[T]) lookup(key string, ttl time.Duration, wait bool, load func() 
 		// expiry would wait on the whole load (0.4-1.8 s at full scale). Reload
 		// them in the background shortly before expiry: one load per key
 		// (inflight), and the old answer stands until the new one lands.
-		if _, running := c.inflight[key]; wait && !running && age >= ttl-min(cacheLead, ttl/2) {
-			cl := &call[T]{done: make(chan struct{}), gen: c.gen}
+		if cur, running := c.inflight[key]; wait && (!running || cur.stuck(key)) && age >= ttl-min(cacheLead, ttl/2) {
+			cl := newCall[T](c.gen)
 			c.inflight[key] = cl
 			done := refreshes.start()
 			go func() {
@@ -120,13 +163,16 @@ func (c *cache[T]) lookup(key string, ttl time.Duration, wait bool, load func() 
 		c.keep = d
 	}
 	cl, running := c.inflight[key]
+	if running && cl.stuck(key) {
+		running = false
+	}
 	servable := ok && age < cacheStale+max(ttl, cacheTTL)-cacheTTL
 	if wait && !c.isThin[key] && age >= cacheFreshStaleMax+ttl-cacheTTL {
 		servable = false
 	}
 	if servable && !wait {
 		if !running {
-			cl = &call[T]{done: make(chan struct{}), gen: c.gen}
+			cl = newCall[T](c.gen)
 			c.inflight[key] = cl
 			done := refreshes.start() // before returning, so a warm pass sees it
 			go func() {
@@ -139,13 +185,19 @@ func (c *cache[T]) lookup(key string, ttl time.Duration, wait bool, load func() 
 		return v, nil
 	}
 	if !running {
-		cl = &call[T]{done: make(chan struct{}), gen: c.gen}
+		cl = newCall[T](c.gen)
 		c.inflight[key] = cl
 		c.mu.Unlock()
 		c.run(key, cl, load)
 	} else {
 		c.mu.Unlock()
-		<-cl.done
+		if !waitCall(cl) {
+			if ok {
+				return v, nil // the last answer, however old, beats no page
+			}
+			var zero T
+			return zero, errLoadSlow
+		}
 	}
 	if cl.err != nil && servable {
 		return v, nil // getFresh: the reload failed, the last answer still stands
@@ -316,19 +368,24 @@ func (c *snapCache[T]) get(t *topology.Snapshot, key string, load func() (T, err
 		c.mu.Unlock()
 		return v, nil
 	}
-	if cl, ok := c.inflight[key]; ok {
+	if cl, ok := c.inflight[key]; ok && !cl.stuck(key) {
 		c.mu.Unlock()
-		<-cl.done
+		if !waitCall(cl) {
+			var zero T
+			return zero, errLoadSlow
+		}
 		return cl.val, cl.err
 	}
-	cl := &call[T]{done: make(chan struct{})}
+	cl := newCall[T](0)
 	c.inflight[key] = cl
 	inflight := c.inflight
 	c.mu.Unlock()
 
 	cl.val, cl.err = safeLoad(key, load) // not on a request's context (see cache.get)
 	c.mu.Lock()
-	delete(inflight, key)
+	if inflight[key] == cl { // a stuck load replaced by a newer one leaves the newer in place
+		delete(inflight, key)
+	}
 	if cl.err == nil && c.snap == t {
 		c.val[key] = cl.val
 		c.order = append(c.order, key)
