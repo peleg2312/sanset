@@ -3,6 +3,7 @@ package vcenter
 import (
 	"encoding/json"
 	"testing"
+	"time"
 )
 
 // Two VMs of one vCenter may share a name (different folders). Both must be
@@ -59,5 +60,46 @@ func TestExportSameDatastoreNameTwice(t *testing.T) {
 		if a == bb || doc.DS[a].NAA == doc.DS[bb].NAA {
 			t.Fatalf("both VMs on one datastore: %s", b)
 		}
+	}
+}
+
+// A renamed duplicate ("app (vm-2)") must carry that name in its metrics and
+// be found by it; the plain name stays the first VM's.
+func TestDuplicateNamesInMetricsAndFind(t *testing.T) {
+	inv := &Inventory{Hosts: map[string]*Host{}, DS: map[string]*Datastore{
+		"datastore-1": {MOID: "datastore-1", Name: "ds", Capacity: 10},
+		"datastore-2": {MOID: "datastore-2", Name: "ds", Capacity: 10},
+	}, VMs: map[string]*VM{
+		"vm-1": {MOID: "vm-1", Name: "app", devicesSeen: true, Disks: []Disk{{SnapDepth: 1}}},
+		"vm-2": {MOID: "vm-2", Name: "app", devicesSeen: true, Disks: []Disk{{SnapDepth: 2}}},
+	}}
+	got := map[string]string{}
+	for _, s := range vmConfSamples(inv, "vc01", "i", time.Now()) {
+		var vm, moid, ds string
+		for _, l := range s.Labels {
+			switch l.Name {
+			case "vm":
+				vm = l.Value
+			case "moid":
+				moid = l.Value
+			case "datastore":
+				ds = l.Value
+			}
+		}
+		if s.Name == "sanset_vm_snapshot_depth" {
+			got[moid] = vm
+		} else if s.Name == "sanset_datastore_capacity_bytes" {
+			got[moid] = ds
+		}
+	}
+	want := map[string]string{"vm-1": "app", "vm-2": "app (vm-2)", "datastore-1": "ds", "datastore-2": "ds (datastore-2)"}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s labelled %q, want %q", k, got[k], v)
+		}
+	}
+	col := &Collector{inv: inv}
+	if v := col.FindVM("app (vm-2)"); v == nil || v.MOID != "vm-2" {
+		t.Errorf("FindVM(app (vm-2)) = %+v", v)
 	}
 }

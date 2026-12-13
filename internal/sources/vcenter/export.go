@@ -208,10 +208,7 @@ func Export(inv *Inventory, vc, base, uuid string) ([]byte, error) {
 		sort.Strings(x.LUNs)
 		doc.ESX[h.Name] = x
 	}
-	dsName := map[string]string{}
-	// A datastore name is unique per datacenter, not per vCenter: visit in
-	// moid order and keep a repeated name as "name (moid)" (as for VMs), so
-	// neither overwrites the other and each VM names its own.
+	vmNames, dsName := inv.exportNames()
 	dsIDs := make([]string, 0, len(inv.DS))
 	for id := range inv.DS {
 		dsIDs = append(dsIDs, id)
@@ -222,11 +219,7 @@ func Export(inv *Inventory, vc, base, uuid string) ([]byte, error) {
 		if d.Name == "" {
 			continue
 		}
-		name := d.Name
-		if _, dup := doc.DS[name]; dup {
-			name += " (" + d.MOID + ")"
-		}
-		dsName[d.MOID] = name
+		name := dsName[d.MOID]
 		x := expDS{Cluster: inv.Pods[d.Parent], Size: d.Capacity, URL: link("Datastore", d.MOID, "datastore;nav=s")}
 		x.facts(d)
 		switch {
@@ -257,10 +250,7 @@ func Export(inv *Inventory, vc, base, uuid string) ([]byte, error) {
 		if v.Name == "" {
 			continue
 		}
-		name := v.Name
-		if _, dup := doc.VMs[name]; dup {
-			name += " (" + v.MOID + ")"
-		}
+		name := vmNames[v.MOID]
 		x := expVM{Hostname: hostName[v.Host], Datastores: []string{}, NAAs: []string{}, URL: link("VirtualMachine", v.MOID, "vm;nav=v")}
 		add := func(n string) {
 			if n != "" && !contains(x.Datastores, n) {
@@ -388,4 +378,46 @@ func firstStr(s ...string) string {
 		}
 	}
 	return ""
+}
+
+// exportNames are the names the export (so the topology) gives each VM and
+// datastore, by moid: the vCenter name, or "name (moid)" for the later of
+// two with one name (visited in moid order). Metric labels must use the
+// same names, or a renamed VM's numbers land on its namesake.
+func (inv *Inventory) exportNames() (vm, ds map[string]string) {
+	vm, ds = map[string]string{}, map[string]string{}
+	pick := func(ids []string, name func(string) (string, string), out map[string]string) {
+		sort.Strings(ids)
+		seen := map[string]bool{}
+		for _, id := range ids {
+			n, moid := name(id)
+			if n == "" {
+				continue
+			}
+			if seen[n] {
+				n += " (" + moid + ")"
+			}
+			seen[n] = true
+			out[moid] = n
+		}
+	}
+	ids := make([]string, 0, len(inv.DS))
+	for id := range inv.DS {
+		ids = append(ids, id)
+	}
+	pick(ids, func(id string) (string, string) { d := inv.DS[id]; return d.Name, d.MOID }, ds)
+	ids = make([]string, 0, len(inv.VMs))
+	for id := range inv.VMs {
+		ids = append(ids, id)
+	}
+	pick(ids, func(id string) (string, string) { v := inv.VMs[id]; return v.Name, v.MOID }, vm)
+	return vm, ds
+}
+
+// pick is the export name of a moid, else the plain name.
+func pick(m map[string]string, moid, name string) string {
+	if n := m[moid]; n != "" && moid != "" {
+		return n
+	}
+	return name
 }

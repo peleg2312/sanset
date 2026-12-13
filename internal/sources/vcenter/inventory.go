@@ -79,6 +79,7 @@ type Disk struct {
 // VM is one virtual machine.
 type VM struct {
 	MOID, Name, Host, Power   string
+	label                     string // the name the export and metrics give it ("name (moid)" for a repeated name); set by the cycle
 	UUID, InstanceUUID        string
 	Template                  bool
 	NumCPU                    int32

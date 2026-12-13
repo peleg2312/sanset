@@ -300,6 +300,10 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		metrics.L("source", config.TypeVCenter), metrics.L("instance", src.Name)))
 	if !newEnd.IsZero() {
 		perDisk := src.VCenter.PerDisk != nil && *src.VCenter.PerDisk // off: the live view shows per disk
+		vmNames, _ := inv.exportNames()
+		for _, vm := range vmOf {
+			vm.label = pick(vmNames, vm.MOID, vm.Name)
+		}
 		for id, d := range data {
 			if vm := vmOf[id]; vm != nil {
 				r.Samples = append(r.Samples, vmSamples(d, ps, vm, vc, src.Name, start, newEnd, perDisk)...)
@@ -803,7 +807,7 @@ func vmSamples(d entityData, ps *perfSetup, vm *VM, vc, inst string, start, end 
 			if strings.Contains(k.name, "_peak") {
 				v = a.peak
 			}
-			l := []metrics.Label{metrics.L("vm", vm.Name), metrics.L("vc", vc), metrics.L("moid", vm.MOID), metrics.L("instance", inst)}
+			l := []metrics.Label{metrics.L("vm", vm.metricName()), metrics.L("vc", vc), metrics.L("moid", vm.MOID), metrics.L("instance", inst)}
 			if k.disk != "" {
 				l = append(l, metrics.L("disk", k.disk))
 			}
@@ -924,12 +928,13 @@ func hostSamples(d entityData, ps *perfSetup, h *Host, vc, inst string, start, e
 // inventory, sent every cycle (no-gap rule 1).
 func vmLimitSamples(inv *Inventory, vc, inst string, now time.Time) []metrics.Sample {
 	var out []metrics.Sample
+	vmNames, dsNames := inv.exportNames()
 	n := 0 // disks with a limit: sent even when 0, so the QoS page tells none from not read
 	for _, v := range inv.VMs {
 		if v.Template || v.Name == "" {
 			continue
 		}
-		l := []metrics.Label{metrics.L("vc", vc), metrics.L("vm", v.Name), metrics.L("instance", inst)}
+		l := []metrics.Label{metrics.L("vc", vc), metrics.L("vm", pick(vmNames, v.MOID, v.Name)), metrics.L("instance", inst)}
 		for _, d := range v.Disks {
 			if d.IOPSLimit > 0 {
 				disk := d.Instance
@@ -939,7 +944,7 @@ func vmLimitSamples(inv *Inventory, vc, inst string, now time.Time) []metrics.Sa
 				n++
 				ds := ""
 				if x := inv.DS[d.Datastore]; x != nil {
-					ds = x.Name
+					ds = pick(dsNames, x.MOID, x.Name)
 				}
 				// datastore, naa (RDM) and moid let the QoS page place the limit.
 				out = append(out, metrics.NewSample("sanset_vm_disk_iops_limit", float64(d.IOPSLimit), now, append(append([]metrics.Label{}, l...),

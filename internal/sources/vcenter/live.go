@@ -64,6 +64,12 @@ func (col *Collector) FindVM(vm string) *VM {
 	if v := inv.VMs[vm]; v != nil {
 		return v
 	}
+	names, _ := inv.exportNames() // the topology's "name (moid)" of a repeated name
+	for id, n := range names {
+		if n == vm {
+			return inv.VMs[id]
+		}
+	}
 	for _, v := range inv.VMs {
 		if strings.EqualFold(v.Name, vm) {
 			return v
@@ -90,7 +96,8 @@ func (col *Collector) LiveFor(ctx context.Context, vm string, now time.Time, win
 		return nil, err
 	}
 	inv := col.Inventory()
-	out := &LiveVM{VC: col.VC(), VM: v.Name, MOID: v.MOID, Source: col.c.src.Name}
+	vmNames, _ := inv.exportNames()
+	out := &LiveVM{VC: col.VC(), VM: pick(vmNames, v.MOID, v.Name), MOID: v.MOID, Source: col.c.src.Name}
 	if h := inv.Hosts[v.Host]; h != nil {
 		out.Host = h.Name
 	}
@@ -124,9 +131,10 @@ func liveFill(out *LiveVM, d entityData, ps *perfSetup, v *VM, inv *Inventory) {
 		}
 	}
 	times := sortedTimes(d)
+	_, dsNames := inv.exportNames()
 	dsName := func(moid string) string {
-		if ds := inv.DS[moid]; ds != nil {
-			return ds.Name
+		if n := dsNames[moid]; n != "" && moid != "" {
+			return n
 		}
 		return moid
 	}
@@ -165,4 +173,13 @@ func num(v float64) *float64 {
 	}
 	r := round2(v)
 	return &r
+}
+
+// metricName is the VM's name in metric labels: the export's name when the
+// cycle set it, else its own.
+func (v *VM) metricName() string {
+	if v.label != "" {
+		return v.label
+	}
+	return v.Name
 }
