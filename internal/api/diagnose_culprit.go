@@ -176,6 +176,7 @@ func (s *Server) diagCulprit(ctx context.Context, t *topology.Snapshot, d *Diagn
 			<-d.culpritRises // the snapshot stays held until it is done
 		}
 		s.contentionLine(d, nil)
+		agreeContention(d, nil)
 		return
 	}
 	rz := <-d.culpritRises
@@ -211,7 +212,12 @@ func (s *Server) diagCulprit(ctx context.Context, t *topology.Snapshot, d *Diagn
 	if v.Culprit == nil {
 		sdsCulprit(v, rz)
 	}
+	if v.Culprit == nil && scope == "" {
+		stateCulprit(v, rz)
+	}
 	s.contentionLine(d, drivers)
+	agreeContention(d, drivers)
+	oneOnset(v)
 	when := whenText(rz, v)
 	if when != "" {
 		v.When = when
@@ -331,13 +337,14 @@ func hostRisers(rz *VMRises, victim string, began int64) []Culprit {
 }
 
 // nearBegan: a rise counts for the latency that began at began when it
-// started at most 45 minutes before it or 10 minutes after it. A herring
-// that began hours earlier does not.
+// started at most 45 minutes before it or one 5-minute sample after it. A
+// herring that began hours earlier does not, nor one that rose 10 minutes
+// after the latency (a second change or a side effect, never its cause).
 func nearBegan(since, began int64) bool {
 	if began == 0 || since == 0 {
 		return true
 	}
-	return since >= began-45*60 && since <= began+10*60
+	return since >= began-45*60 && since <= began+5*60
 }
 
 // contentionCulprits: the neighbours "Who is hurting it" found, with the VM
@@ -356,7 +363,7 @@ func (s *Server) contentionCulprits(ctx context.Context, t *topology.Snapshot, d
 		if x.ChangedAt != nil {
 			since = x.ChangedAt.Unix()
 		}
-		if !nearBegan(since, began) {
+		if !nearBegan(since, began) || !onCauseScope(d.Verdict.Case, x.Shared) {
 			continue
 		}
 		c := Culprit{Kind: x.Kind, Name: x.Name, Link: x.Link, Shared: x.Shared, Metric: cmpOr(x.Unit, "IOPS"), Now: x.After, Normal: x.Before, Since: since}
@@ -381,6 +388,101 @@ func (s *Server) contentionCulprits(ctx context.Context, t *topology.Snapshot, d
 		}
 	}
 	return out
+}
+
+// onCauseScope: whether a neighbour sharing shared ("volume vol_x",
+// "aggregate aggr1_01", "node ntap-01-02", "PowerFlex pool SP_1", a
+// director) can drive the cause. A QoS throttle is driven only by what
+// shares its policy (the LUNs of the same volume); a busy aggregate or its
+// disks only by the volumes on that aggregate; a node's CPU, NVRAM or
+// consistency points by anything on the node. Other causes keep every
+// neighbour the contention check compared.
+func onCauseScope(cs, shared string) bool {
+	switch cs {
+	case "na-throttle", "na-lun", "na-lun-load", "na-misaligned":
+		return strings.HasPrefix(shared, "volume ")
+	case "na-aggr", "na-disks-busy", "na-neighbour":
+		return strings.HasPrefix(shared, "volume ") || strings.HasPrefix(shared, "aggregate ")
+	}
+	return true
+}
+
+// agreeContention: the diagnosis's copy of "Who is hurting it" (shown on
+// the VM page under the verdict) says what the verdict says. The shared
+// answer from /api/contention is cached and served as is elsewhere: this
+// edits a copy. When the verdict's cause is not load, a neighbour that rose
+// is "a second change, not the cause" and "nobody rose" is "fits the cause
+// above", never "look at the array itself or the fabric"; when its own LUN's
+// load rose because of another VM, that VM is named instead of "look at what
+// it runs".
+func agreeContention(d *Diagnosis, drivers []Culprit) {
+	r := d.Contention
+	v := &d.Verdict
+	if r == nil || v.State != "cause" || r.Verdict == "steady" || r.Verdict == "nodata" {
+		return
+	}
+	cp := *r
+	cp.Suspects = slices.Clone(r.Suspects)
+	load := culpritScope[v.Case] != ""
+	cause := strings.TrimSuffix(v.Title, ".")
+	if i := strings.Index(cause, "; driven by"); i > 0 {
+		cause = cause[:i]
+	}
+	rose := strings.SplitN(r.Detail, ";", 2)[0]
+	rose = strings.SplitN(rose, ". ", 2)[0]
+	rose = strings.TrimSuffix(strings.TrimSpace(rose), ".")
+	if rose != "" {
+		rose += ". "
+	}
+	other := func() *Culprit {
+		for i := range drivers {
+			if drivers[i].Name != d.Name {
+				return &drivers[i]
+			}
+		}
+		if c := v.Culprit; c != nil && (c.Kind == "vm" && c.Name != d.Name || c.VM != "" && c.VM != d.Name) {
+			return c
+		}
+		return nil
+	}
+	switch r.Verdict {
+	case "self":
+		if c := other(); c != nil {
+			name, on := c.Name, c.Object
+			if c.Kind != "vm" {
+				name, on = c.VM, kindWord(c.Kind)+c.Name
+			}
+			if on != "" {
+				on = " (" + on + ")"
+			}
+			num := culpritText(*c)
+			num = num[strings.Index(num, ": ")+2:]
+			cp.Title = "Not its own VM: VM " + name + " drives the load it shares"
+			cp.Detail = rose + "The load on its LUN, group or volume rose with its latency, and VM " + name + on + " drives the rise: " + num + ". Look at " + name + ", not at what " + d.Name + " runs."
+		} else if !load {
+			cp.Title = "Its own load rose too, but the cause is above"
+			cp.Detail = rose + "Its own load rose with it, which makes the cause above hurt more; it is not the cause: " + cause + "."
+		}
+	case "contention":
+		if !load || v.Culprit == nil || !strings.Contains(cp.Suspects[0].Name, strings.SplitN(v.Culprit.Name, ",", 2)[0]) && !onCauseScope(v.Case, cp.Suspects[0].Shared) {
+			top := cp.Suspects[0]
+			cp.Verdict = "unclear"
+			cp.Title = "Not a neighbour: " + top.Name + " also rose, but it is not the cause"
+			cp.Detail = rose + top.Name + " (shares " + top.Shared + ") rose " + riseText(top.Rise) + unitOfRise(top) +
+				"; the cause above is " + cause + ", so this is a second change to check, not the cause."
+		}
+	case "unclear":
+		if strings.HasPrefix(r.Title, "Not a neighbour") {
+			return
+		}
+		cp.Title = "No neighbour: its own host I/O and its neighbours' stayed flat"
+		cp.Detail = rose + "Its own host I/O is flat and nothing sharing its front end, pool or node rose with it before it slowed. That fits the cause above: " + cause + "."
+		if load && v.Culprit != nil {
+			cp.Title = "Its neighbours stayed flat: the culprit is named above"
+			cp.Detail = rose + "No object sharing its front end, pool or node rose with it in this check; the verdict names who drives the cause: " + v.Culprit.Text + "."
+		}
+	}
+	d.Contention = &cp
 }
 
 // suspectDevices: the devices (NAAs) behind a suspect volume, LUN or group.
@@ -638,6 +740,10 @@ func (s *Server) contentionLine(d *Diagnosis, drivers []Culprit) {
 				return
 			}
 		}
+		if !load {
+			v.Also = append(v.Also, head+"its own load rose with its latency, which makes the cause above hurt more; it is not the cause. "+strings.SplitN(r.Detail, ";", 2)[0]+".")
+			return
+		}
 		v.Also = append(v.Also, head+r.Title+". "+r.Detail)
 	case "contention":
 		top := r.Suspects[0]
@@ -647,7 +753,7 @@ func (s *Server) contentionLine(d *Diagnosis, drivers []Culprit) {
 		} else if top.TopVM != "" {
 			line += " The busiest VM on it: " + top.TopVM + "."
 		}
-		if !load {
+		if !load || !onCauseScope(v.Case, top.Shared) {
 			line = head + top.Name + " (shares " + top.Shared + ") also rose " + riseText(top.Rise) + unitOfRise(top) +
 				"; the cause above is not load, so this is a second change to check, not the cause."
 		}
@@ -683,6 +789,9 @@ func whenText(rz *VMRises, v *Verdict) string {
 	if what == "" {
 		return out + "."
 	}
+	if at == 0 { // a state with no history: no lead to tell
+		return out + "; " + what + "."
+	}
 	return out + "; " + what + " " + leadText(at, rz.Began) + "."
 }
 
@@ -696,10 +805,37 @@ func causeRow(rz *VMRises, v *Verdict) (string, int64) {
 		}
 		return "the culprit rose at " + hhmm(c.Since), c.Since
 	}
+	// A state the verdict names that was already there when its history
+	// starts (a snapshot for days, a full datastore, an SDC with no state
+	// history): say so, never a change at the minute history begins.
+	for _, c := range rz.Changes {
+		if !c.NoHistory {
+			continue
+		}
+		key := strings.Fields(strings.SplitN(c.Object, " (", 2)[0])
+		if len(key) == 0 || !strings.Contains(v.Title+" "+v.Detail, key[min(1, len(key)-1)]) {
+			continue
+		}
+		name := c.What
+		if i := strings.Index(name, " (already"); i > 0 {
+			name = name[:i]
+		}
+		obj := strings.SplitN(c.Object, " (", 2)[0]
+		what := c.Object + " " + name
+		if strings.HasPrefix(name, obj) {
+			what = name
+		}
+		if c.After != "" {
+			what += ": " + c.After
+		} else {
+			what += fmt.Sprintf(" %s (already so when its history starts at %s, so when it began is not known)", cfgNum(c.Now), hhmm(c.Since))
+		}
+		return "what is wrong: " + what, 0
+	}
 	var best *LoadChange
 	for i := range rz.Changes {
 		c := &rz.Changes[i]
-		if c.Kind != "config" || !nearBegan(c.Since, rz.Began) {
+		if c.Kind != "config" || c.NoHistory || !nearBegan(c.Since, rz.Began) {
 			continue
 		}
 		if best == nil || c.Since > best.Since && c.Since <= rz.Began+5*60 {
@@ -721,7 +857,7 @@ func causeRow(rz *VMRises, v *Verdict) (string, int64) {
 	}
 	for i := range rz.Changes {
 		c := &rz.Changes[i]
-		if c.Kind == "latency" || c.Kind == "load" || c.Kind == "neighbour" || c.IsUsual || c.Since > rz.Began+5*60 || !nearBegan(c.Since, rz.Began) ||
+		if c.Kind == "latency" || c.Kind == "load" || c.Kind == "neighbour" || c.IsUsual || c.NoHistory || c.Since > rz.Began+5*60 || !nearBegan(c.Since, rz.Began) ||
 			strings.Contains(c.What, "latency") || c.Kind == "host" && strings.HasPrefix(c.What, "outstanding") { // symptoms, not causes
 			continue
 		}
@@ -796,9 +932,14 @@ func sdsCulprit(v *Verdict, rz *VMRises) {
 		name, _, _ := strings.Cut(strings.TrimPrefix(ch.Object, "SDS "), " (")
 		setCulprit(v, Culprit{Kind: "sds", Name: name, Metric: "state", Detail: ch.After, Since: ch.Since})
 		c := v.Culprit
-		v.Title = strings.TrimSuffix(v.Title, ".") + "; SDS " + name + " is " + strings.ToLower(ch.After)
+		if !strings.Contains(v.Title, "SDS "+name) { // a verdict that names it already keeps one mention
+			v.Title = strings.TrimSuffix(v.Title, ".") + "; SDS " + name + " is " + strings.ToLower(ch.After)
+		}
 		v.Detail = strings.TrimSpace(v.Detail + " SDS " + name + " turned " + ch.After + " at " + hhmm(ch.Since) + ".")
 		v.Evidence = append([]string{"Culprit: " + c.Text}, v.Evidence...)
+		if len(v.Next) > 0 && strings.Contains(v.Next[0], "SDS "+name) {
+			return // its own first step already says what to do with that SDS
+		}
 		v.Next = append([]string{fmt.Sprintf("Bring SDS %s back (PowerFlex Manager: its node, its network links to the MDM and the other SDSs) or replace it; "+
 			"it has been %s since %s and the pool rebuilds its copies on the other SDSs until it is back.", name, strings.ToLower(ch.After), hhmm(ch.Since))}, v.Next...)
 		return
@@ -826,4 +967,115 @@ func usualHere(rz *VMRises, c Culprit) bool {
 		}
 	}
 	return usual && !fresh
+}
+
+// stateCulprit: a cause that is not load (a snapshot, a memory limit, a full
+// datastore, a disconnected SDC, an SDS added) names its object in the
+// verdict's text; the Culprit field carries it too, from the What changed
+// row about that object: a state already there when its history starts (no
+// time), else a setting or event that changed near the start. Nothing when
+// no row names an object of the verdict.
+func stateCulprit(v *Verdict, rz *VMRises) {
+	if rz == nil || v.State != "cause" {
+		return
+	}
+	text := v.Title + " " + v.Detail
+	pick := func(c LoadChange) bool {
+		obj := strings.SplitN(c.Object, " (", 2)[0]
+		f := strings.Fields(obj)
+		return len(f) > 0 && strings.Contains(text, f[min(1, len(f)-1)])
+	}
+	named := func(c LoadChange) bool { // its event or state is the one the title names
+		w := strings.Fields(c.After)
+		return len(w) > 0 && strings.Contains(v.Title, w[0])
+	}
+	var row *LoadChange
+	for i := range rz.Changes {
+		c := &rz.Changes[i]
+		if c.NoHistory && pick(*c) {
+			row = c
+			break
+		}
+	}
+	for i := range rz.Changes {
+		c := &rz.Changes[i]
+		if c.Kind == "config" && !c.NoHistory && c.Object != "" && nearBegan(c.Since, rz.Began) && c.Since <= rz.Began+5*60 && pick(*c) &&
+			(row == nil || !row.NoHistory && (c.Since < row.Since || c.Since == row.Since && named(*c) && !named(*row))) { // the first one: what came after it may be its effect
+			row = c
+		}
+	}
+	if row == nil {
+		return
+	}
+	obj := strings.SplitN(row.Object, " (", 2)[0]
+	kind, name, _ := strings.Cut(obj, " ")
+	if obj == rz.VM {
+		kind, name = "vm", obj
+	} else if name == "" || !slices.Contains([]string{"VM", "volume", "datastore", "node", "SDC", "SDS", "LIF", "port", "LUN", "zone", "pool", "Storage", "storage", "device", "host", "protection"}, kind) {
+		kind, name = "object", obj
+	}
+	what := strings.SplitN(row.What, " (", 2)[0]
+	detail := strings.TrimSpace(row.After)
+	switch {
+	case row.Before != "" && row.After != "":
+		detail = what + " " + row.Before + " -> " + row.After
+	case row.Kind != "config":
+		detail = fmt.Sprintf("%s %s", what, cfgNum(row.Now))
+		if strings.HasSuffix(what, "%") {
+			detail = fmt.Sprintf("%s %s%%", strings.TrimSpace(strings.TrimSuffix(what, "%")), cfgNum(row.Now))
+		}
+	case detail == "":
+		detail = what
+	}
+	c := Culprit{Kind: strings.ToLower(kind), Name: name, Metric: what, Now: row.Now, Detail: detail}
+	if !row.NoHistory {
+		c.Since = row.Since
+	} else if !strings.Contains(detail, "already") && !strings.Contains(detail, "not known") {
+		c.Detail += " (already so when its history starts; when it began is not known)"
+	}
+	c.Text = strings.TrimSpace(obj) + ": " + c.Detail
+	if c.Since > 0 {
+		c.Text += " since " + hhmm(c.Since)
+	}
+	v.Culprit = &c
+}
+
+// oneOnset: the verdict's builders read their own series at 1-minute
+// resolution ("since 22:26") while What changed reads 5-minute samples
+// ("Began at 22:30"): one onset told two ways. A "since" or "from" time
+// less than one sample from Began is Began.
+func oneOnset(v *Verdict) {
+	if v.Began == 0 {
+		return
+	}
+	b := hhmm(v.Began)
+	fix := func(s string) string {
+		for _, w := range []string{"since ", "from ", "Since ", "From "} {
+			out, rest := "", s
+			for {
+				i := strings.Index(rest, w)
+				if i < 0 || i+len(w)+5 > len(rest) {
+					out += rest
+					break
+				}
+				j := i + len(w)
+				hm := rest[j : j+5]
+				if t, err := time.ParseInLocation("15:04", hm, time.Local); err == nil && hm != b {
+					day := time.Unix(v.Began, 0)
+					at := time.Date(day.Year(), day.Month(), day.Day(), t.Hour(), t.Minute(), 0, 0, day.Location()).Unix()
+					if d := at - v.Began; d > -5*60 && d < 5*60 {
+						hm = b
+					}
+				}
+				out += rest[:j] + hm
+				rest = rest[j+5:]
+			}
+			s = out
+		}
+		return s
+	}
+	v.Title, v.Detail = fix(v.Title), fix(v.Detail)
+	for i := range v.Evidence {
+		v.Evidence[i] = fix(v.Evidence[i])
+	}
 }

@@ -270,6 +270,13 @@ func Attribute(lat Series, self Load, cands []Candidate, o AttribOpts) Attributi
 		if added := meanRange(load, split, len(load)) - meanRange(load, 0, split); !(added >= minAdd) {
 			continue
 		}
+		// A load that stepped up after the victim's latency did (more than one
+		// step later) is not its cause: a second change or a side effect of
+		// it. Seen live: a LUN that rose 10 min after a QoS throttle began was
+		// named "the likely cause".
+		if cp.At >= 0 && cp.At > sh.At+1 {
+			continue
+		}
 		s := Suspect{Name: c.Name, Kind: c.Kind, Shared: c.Shared, Corr: corr, Rise: rise, ChangedAt: cp.At,
 			Before: cp.Before, After: cp.After}
 		s.Unit = c.Unit

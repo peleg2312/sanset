@@ -36,7 +36,7 @@ type scopeRise struct {
 	floor float64
 }
 
-func (s *Server) scopeRises(ctx context.Context, t *topology.Snapshot, vm *topology.VMDetail, start, end time.Time, step time.Duration) []scopeRise {
+func (s *Server) scopeRises(ctx context.Context, t *topology.Snapshot, vm *topology.VMDetail, start, end time.Time, step time.Duration, began int64) []scopeRise {
 	var out []scopeRise
 	win := fmt.Sprintf("[%ds]", int(step.Seconds()))
 	off := func(metric, sel string) string { return "max(avg_over_time(" + metric + sel + win + usualOff + "))" }
@@ -124,6 +124,10 @@ func (s *Server) scopeRises(ctx context.Context, t *topology.Snapshot, vm *topol
 			}
 			if since, normal, now, ok := crossUp(pct, 3); ok {
 				row(LoadChange{Kind: "array", Host: vm.VC, What: "datastore " + ds.Name + " space used %", Object: "datastore " + ds.Name, Now: math.Round(now), Normal: math.Round(normal), Since: since}, 1, 0)
+			} else if now := pct[len(pct)-1][1]; startsLate(pct, start, step) && now >= 85 {
+				// Full already when its history starts: no fill time to invent.
+				row(LoadChange{Kind: "array", Host: vm.VC, What: "datastore " + ds.Name + " space used % (already this full when its history starts)", Object: "datastore " + ds.Name,
+					Now: math.Round(now), Normal: math.Round(now), Since: start.Unix(), NoHistory: true}, 1, 0)
 			}
 		}
 	}
@@ -300,7 +304,7 @@ func (s *Server) scopeRises(ctx context.Context, t *topology.Snapshot, vm *topol
 			}
 		}
 	}
-	return out
+	return append(out, s.moreScopeRises(ctx, t, vm, start, end, step, began)...)
 }
 
 // crossUp: a level (space used %) that stepped up by at least delta points
@@ -366,6 +370,14 @@ func blindScopeRow(c LoadChange, own []string) LoadChange {
 		c.What, c.Object = "a volume in the same pool "+lastWord(c.What), ""
 	case strings.Contains(c.What, "(same array)"):
 		c.What, c.Object = "a storage group on the same array "+lastWord(c.What), ""
+	case strings.Contains(c.What, " CPU domain "): // the domain names the kind of work
+		c.What = strings.SplitN(c.What, " CPU domain ", 2)[0] + " a CPU domain %"
+	case strings.Contains(c.What, " XCOPY "):
+		c.What = strings.SplitN(c.What, " XCOPY ", 2)[0] + " a background counter MB/s"
+	case strings.HasPrefix(c.What, "FC port ") && strings.Contains(c.What, " link errors"):
+		c.What = strings.SplitN(c.What, " link errors", 2)[0] + " a port counter"
+	case strings.Contains(c.What, "(already this full"):
+		c.What = strings.SplitN(c.What, " (already", 2)[0]
 	case strings.HasPrefix(c.What, "device "):
 		c.What, c.Object = "a device of the same group "+lastWord(c.What), ""
 	}

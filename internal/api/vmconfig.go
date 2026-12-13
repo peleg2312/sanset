@@ -111,6 +111,7 @@ func (s *Server) vmConfigChanges(ctx context.Context, t *topology.Snapshot, vm *
 	// The VM's own settings in vCenter: a CPU limit set or changed, a snapshot
 	// taken or grown (delta disks deep). The series appear when set.
 	vsel := "{vc=" + pql(vm.VC) + ",vm=" + pql(vm.Name) + "}"
+	var vmConfFrom int64 // when the vcenter source's settings read starts in the window (0: not read yet)
 	for _, m := range []struct{ metric, what, unit string }{
 		{"sanset_vm_cpu_limit_mhz", "CPU limit", "MHz"},
 		{"sanset_vm_snapshot_depth", "Snapshot depth (delta disks)", ""},
@@ -131,14 +132,26 @@ func (s *Server) vmConfigChanges(ctx context.Context, t *topology.Snapshot, vm *
 		} else if appeared {
 			b = "0"
 		}
-		out = append(out, LoadChange{Kind: "config", What: m.what, Object: "VM " + vm.Name, Since: at, Now: after, Normal: before, Before: b, After: a})
+		c := LoadChange{Kind: "config", What: m.what, Object: "VM " + vm.Name, Since: at, Now: after, Normal: before, Before: b, After: a}
+		if appeared && vmConfFrom == 0 {
+			vmConfFrom = -1
+			if mk := rng("max(last_over_time(sanset_vcenter_vmconf_vms{vc=" + pql(vm.VC) + "}[30m]))"); len(mk) > 0 {
+				vmConfFrom = int64(mk[0][0])
+			}
+		}
+		if appeared && vmConfFrom > 0 && at <= vmConfFrom+int64(step.Seconds()) {
+			// SANset began reading the VM's settings then: it was already
+			// set, since an unknown time (a snapshot "for days").
+			c.Before, c.After, c.Since, c.NoHistory = "", a+" (already so when SANset's history of it starts)", start.Unix(), true
+		}
+		out = append(out, c)
 	}
 	// Inventory changes on its path (zones, paths, mappings).
 	if refs, err := t.RelatedRefs(ctx, "vm", vm.VC+"/"+vm.Name); err == nil && len(refs) > 0 {
 		if p, err := t.Changes(ctx, topology.ChangeQuery{Refs: refs, From: start.UTC().Format(time.RFC3339), PathOnly: true}, topology.Page{Limit: 10}); err == nil {
 			for _, r := range p.Rows {
 				at, _ := time.Parse(time.RFC3339, r.At)
-				out = append(out, LoadChange{Kind: "config", What: strings.TrimSpace(r.Kind + " " + r.Action), Object: r.Object, After: r.Detail, Since: at.Unix()})
+				out = append(out, LoadChange{Kind: "config", What: changeWords(r.Kind, r.Action), Object: r.Object, After: r.Detail, Since: at.Unix()})
 			}
 		}
 	}

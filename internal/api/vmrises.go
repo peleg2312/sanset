@@ -73,7 +73,26 @@ func (s *Server) vmRises(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	writeJSON(w, s.loadVMRises(ctx, ref.Snap, vm, win))
+	out := s.loadVMRises(ctx, ref.Snap, vm, win)
+	if s.gameBlind && out != nil {
+		out.Began = 0 // a detective game: the rows keep their times, SANset's "it began here" goes with the verdict
+	}
+	writeJSON(w, out)
+}
+
+// blindPortRow: in a detective game a switch port row keeps its port and
+// number, not the counter's name (credit loss, DIRL, link resets name the
+// cause); busy % stays, as a symptom any port shows.
+func blindPortRow(blind bool, c LoadChange) LoadChange {
+	if !blind || c.Kind == "port-busy" {
+		return c
+	}
+	f := strings.Fields(c.What)
+	if len(f) >= 2 {
+		c.What = f[0] + " " + f[1] + " a port counter"
+	}
+	c.Kind = "port"
+	return c
 }
 
 // risesWindows: the VM page's range picker drives "What changed" up to 12
@@ -215,7 +234,7 @@ func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topo
 	// The objects its LUNs share on the array: misaligned writes, sibling
 	// LUNs and volumes, the group's IOPS, cache hits and hottest device,
 	// pool space, SDS states, rebuilds (vmrises_scope.go).
-	for _, sr := range s.scopeRises(ctx, t, vm, start, end, step) {
+	for _, sr := range s.scopeRises(ctx, t, vm, start, end, step, out.Began) {
 		c := sr.c
 		var u *usualReq
 		if len(sr.usual) > 0 {
@@ -406,14 +425,14 @@ func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topo
 			{"port-crc", "CRC errors per 5 min", h.CRC, 5, "max(increase(sanset_mds_port_crc_errors_total" + psel + win + usualOff + "))", 1},
 			{"port-creditloss", "credit loss recoveries per 5 min", credit, 1, "max(increase(sanset_mds_port_credit_loss_total" + psel + win + usualOff + "))", 1}} {
 			if since, normal, now, ok := riseOf(x.pts, x.floor); ok {
-				add(LoadChange{What: p.Switch + " " + p.SwitchPort + " " + x.what, Kind: x.kind, Host: p.Fabric, Now: now, Normal: normal, Since: since},
+				add(blindPortRow(s.gameBlind, LoadChange{What: p.Switch + " " + p.SwitchPort + " " + x.what, Kind: x.kind, Host: p.Fabric, Now: now, Normal: normal, Since: since}),
 					&usualReq{exprs: []string{x.usual}, useMax: true, scale: x.scale, floor: x.floor})
 			}
 		}
 		// Link resets, FEC and DIRL on the same port (vmrises_link.go).
 		for _, x := range s.linkRiseSeries(ctx, psel, win, start, end, step) {
 			if since, normal, now, ok := riseOf(x.pts, x.floor); ok {
-				add(LoadChange{What: p.Switch + " " + p.SwitchPort + " " + x.what, Kind: x.kind, Host: p.Fabric, Now: now, Normal: normal, Since: since},
+				add(blindPortRow(s.gameBlind, LoadChange{What: p.Switch + " " + p.SwitchPort + " " + x.what, Kind: x.kind, Host: p.Fabric, Now: now, Normal: normal, Since: since}),
 					&usualReq{exprs: []string{x.usual}, useMax: true, scale: x.scale, floor: x.floor})
 			}
 		}
@@ -450,6 +469,21 @@ func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topo
 		}
 	}
 	out.UsualLoadNewHurt = loadUsual && latNew
+	// Another object's rise that began well after the latency did is not
+	// what changed (vmrises_more.go); an ONTAP event the change feed already
+	// lists is one row.
+	feed := ""
+	for _, c := range out.Changes {
+		if c.Kind == "config" && c.Host == "" { // the change feed's rows
+			feed += " " + c.After
+		}
+	}
+	out.Changes = slices.DeleteFunc(out.Changes, func(c LoadChange) bool {
+		if c.Kind == "config" && c.What == "ONTAP event" && c.Host != "" && c.After != "" && strings.Contains(feed, strings.SplitN(c.After, " (", 2)[0]) {
+			return true
+		}
+		return lateRow(c, out.Began)
+	})
 	// Usual rises last: what is new reads first.
 	slices.SortStableFunc(out.Changes, func(a, b LoadChange) int {
 		if (a.Kind == "config") != (b.Kind == "config") { // what someone changed reads first

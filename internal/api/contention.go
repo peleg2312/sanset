@@ -307,9 +307,11 @@ func (s *Server) loadContention(ctx context.Context, t *topology.Snapshot, c con
 		if pool != "" {
 			ps := fmt.Sprintf("{system=%q,pool=%q}", c.system, pool)
 			byVol := func(l map[string]string) string { return l["volume"] }
+			// Reads + writes, as the volume page's IOPS (write IOPS alone read as "IOPS" disagreed with it).
+			rio := g.run("max by (volume) ("+avg("sanset_powerflex_volume_read_iops", ps)+")", byVol)
 			for v, io := range g.run("max by (volume) ("+avg("sanset_powerflex_volume_write_iops", ps)+")", byVol) {
 				if v != c.volume {
-					cands = append(cands, analysis.Candidate{Name: v, Kind: "pf-volume", Shared: "PowerFlex pool " + pool, Load: analysis.Load{IOPS: io}})
+					cands = append(cands, analysis.Candidate{Name: v, Kind: "pf-volume", Shared: "PowerFlex pool " + pool, Load: analysis.Load{IOPS: sumSeries(io, rio[v])}})
 				}
 			}
 			// MB/s too: a volume writing large blocks fills the pool without many IOPS.
@@ -671,7 +673,8 @@ func describeContention(out *contentionResp, a analysis.Attribution, g *grid) {
 		out.Detail = fmt.Sprintf("%s%s. %s%s rose %s%s%s; correlation %.2f.", rose, selfTxt, top.Name, shares, riseText(top.Rise), unitOfRise(top), lead, top.Corr)
 	case "unclear":
 		out.Title = "Latency rose, and neither its load nor a neighbour's explains it"
-		out.Detail = rose + ". Its own load is flat and no object sharing its front end or pool rose with it: look at the array itself (back end, replication) or the fabric."
+		out.Detail = rose + ". Its own load is flat and no object sharing its front end, pool or node rose with it before it slowed: the cause is not load. " +
+			"Look for a fault, a limit or a state change on its path (the VM page's diagnosis and What changed name it)."
 	}
 }
 

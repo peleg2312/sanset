@@ -941,6 +941,7 @@ func blinded(d *Diagnosis) *Diagnosis {
 		v.State = "nodata" // the page then says SANset has not tied it to one cause (no team, no culprit)
 	}
 	v.Culprit, v.When = nil, "" // the culprit and the cause's time name the answer (diagnose_culprit.go)
+	v.Began = 0                 // SANset's own onset goes with its verdict; What changed rows keep their times
 	c.Verdict = v
 	c.Layers = blindLayers(c.Layers) // the measured split, without the verdict's place
 	c.Contention = nil

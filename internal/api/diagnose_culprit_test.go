@@ -3,6 +3,7 @@ package api
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCulpritText(t *testing.T) {
@@ -174,10 +175,92 @@ func TestBlindScopeRow(t *testing.T) {
 		{"device 04E06 (group SG_VDI_B_16) IOPS", "a device of the same group IOPS"},
 		{"volume vol_ds_pf_07 (same pool) IOPS", "a volume in the same pool IOPS"},
 		{"LUN ds_na_02 misaligned writes %", "LUN ds_na_02 misaligned writes %"}, // its own LUN keeps its name
+		{"node ntap-01-01 CPU domain wafl_exempt %", "node ntap-01-01 a CPU domain %"},
+		{"storage group SG_1 XCOPY MB/s (copies the array makes for ESXi)", "storage group SG_1 a background counter MB/s"},
+		{"FC port ntap-01-02 0e link errors (worst poll)", "FC port ntap-01-02 0e a port counter"},
 	} {
 		got := blindScopeRow(LoadChange{What: c.what, Object: "x"}, nil)
 		if got.What != c.want {
 			t.Errorf("%q: got %q, want %q", c.what, got.What, c.want)
 		}
+	}
+}
+
+// A neighbour named as the cause must be on the cause's scope and rise at or
+// before the victim's latency; the diagnosis's "Who is hurting" copy agrees
+// with the verdict (seen: a LUN that rose 10 min after a QoS throttle began,
+// on another aggregate of the node, titled "the likely cause").
+func TestCulpritScopeAndAgreement(t *testing.T) {
+	const began = 1_700_000_000
+	if nearBegan(began+10*60, began) || !nearBegan(began+5*60, began) || !nearBegan(began-30*60, began) {
+		t.Error("nearBegan: a rise 10 min after is not near; 5 min after and 30 min before are")
+	}
+	for _, c := range []struct {
+		cs, shared string
+		want       bool
+	}{
+		{"na-throttle", "node ntap-01-02", false}, {"na-throttle", "volume vol_g3", true},
+		{"na-aggr", "node ntap-01-02", false}, {"na-aggr", "aggregate aggr1_02", true},
+		{"na-back-to-back-cp", "node ntap-01-02", true}, {"pmax-fe-director", "director FA-1D", true},
+	} {
+		if got := onCauseScope(c.cs, c.shared); got != c.want {
+			t.Errorf("onCauseScope(%s, %s) = %v", c.cs, c.shared, got)
+		}
+	}
+	cont := &contentionResp{Object: "lun1", Verdict: "contention", Title: "Contention: esx_45_01 (volume vol_esx_45) is the likely cause",
+		Detail:   "Latency rose from 0.3 ms to 21 ms at 22:40 while its own IOPS stayed flat. x.",
+		Suspects: []ContSuspect{{Name: "esx_45_01 (volume vol_esx_45)", Shared: "node ntap-01-02", Rise: 2.7, Before: 48, After: 133, Unit: "MB/s"}}}
+	unclear := &contentionResp{Object: "lun1", Verdict: "unclear", Title: "Latency rose, and neither its load nor a neighbour's explains it", Detail: "Latency rose from 0.3 ms to 21 ms at 22:40. Its own load is flat."}
+	self := &contentionResp{Object: "lun1", Verdict: "self", Title: "Self-inflicted: its own load rose with its latency", Detail: "Latency rose from 0.3 ms to 9 ms at 22:30; its IOPS went x2.4. Look at what it runs."}
+	for _, c := range []struct {
+		name, cs, title string
+		r               *contentionResp
+		drivers         []Culprit
+		want            string
+	}{
+		{"throttle: node neighbour is not the cause", "na-throttle", "NetApp holds LUN x back on purpose", cont, nil, "Not a neighbour: esx_45_01"},
+		{"aggregate full: no boilerplate", "na-aggr-full", "NetApp aggregate aggr1_02 is 94% full", cont, nil, "not the cause"},
+		{"takeover: unclear agrees", "na-takeover", "NetApp node ntap-01-01 runs alone", unclear, nil, "That fits the cause above: NetApp node ntap-01-01 runs alone"},
+		{"shared LUN: names the other VM", "na-misaligned", "NetApp LUN ds_na_02 gets misaligned writes", self,
+			[]Culprit{{Kind: "vm", Name: "na-sql-44", Object: "LUN ds_na_02", Metric: "IOPS", Now: 2500, Normal: 70}}, "Not its own VM: VM na-sql-44"},
+	} {
+		d := &Diagnosis{Name: "victim", Contention: c.r, Verdict: Verdict{State: "cause", Case: c.cs, Title: c.title}}
+		agreeContention(d, c.drivers)
+		got := d.Contention.Title + " | " + d.Contention.Detail
+		if !strings.Contains(got, c.want) || strings.Contains(got, "likely cause") || strings.Contains(got, "look at the array itself") || strings.Contains(got, "Look at what it runs") {
+			t.Errorf("%s: %q", c.name, got)
+		}
+		if c.r.Title == d.Contention.Title {
+			t.Errorf("%s: the cached answer was edited, not a copy", c.name)
+		}
+	}
+}
+
+// A state already there when its history starts gets no invented time.
+func TestCauseRowNoHistory(t *testing.T) {
+	rz := &VMRises{Began: 1_700_000_000, Changes: []LoadChange{
+		{Kind: "config", What: "Snapshot depth (delta disks)", Object: "VM vdi-1", After: "4 (already so when SANset's history of it starts)", NoHistory: true, Since: 1_699_990_000},
+		{Kind: "latency", What: "latency ms", Now: 11, Normal: 1.5, Since: 1_700_000_000},
+	}}
+	v := &Verdict{Title: "vdi-1 runs on a snapshot: 4 delta disks deep"}
+	got := whenText(rz, v)
+	if !strings.Contains(got, "already so when") || strings.Contains(got, "0 -> 4") || strings.Contains(got, "(with it)") {
+		t.Errorf("when: %q", got)
+	}
+	if lateRow(LoadChange{Kind: "array", What: "storage group SG_GEN_02 (same array) MB/s", Since: 1_700_000_000 + 15*60}, 1_700_000_000) != true ||
+		lateRow(LoadChange{Kind: "array", What: "storage group SG_1 XCOPY MB/s", Since: 1_700_000_000 + 15*60}, 1_700_000_000) {
+		t.Error("lateRow: another group's later rise goes, the VM's own group's stays")
+	}
+	if changeWords("ems", "changed") != "ONTAP event" {
+		t.Error(changeWords("ems", "changed"))
+	}
+}
+
+func TestOneOnset(t *testing.T) {
+	began := time.Date(2026, 12, 12, 22, 30, 0, 0, time.Local).Unix()
+	v := &Verdict{Began: began, Title: "rebuilding at 401 MB/s since 22:26", Detail: "from 22:27 on; zone changed since 22:24; from 22:30."}
+	oneOnset(v)
+	if v.Title != "rebuilding at 401 MB/s since 22:30" || v.Detail != "from 22:30 on; zone changed since 22:24; from 22:30." {
+		t.Errorf("%q / %q", v.Title, v.Detail)
 	}
 }
