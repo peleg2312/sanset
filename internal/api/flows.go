@@ -230,15 +230,16 @@ func (s *Server) loadFlows(ctx context.Context, t *topology.Snapshot) (*flowSet,
 		set.errs = append(set.errs, "baseline: "+normErr.Error())
 	}
 	ends := map[string]map[string]topology.Endpoint{}
-	endpoint := func(fabric string, vsan int, fcid string) FlowEnd {
-		if ends[fabric] == nil {
-			m, err := t.Endpoints(ctx, fabric)
+	endpoint := func(sw, fabric string, vsan int, fcid string) FlowEnd {
+		ek := fabric + "|" + sw
+		if ends[ek] == nil {
+			m, err := t.EndpointsAt(ctx, fabric, sw)
 			if err != nil {
 				set.errs = append(set.errs, err.Error())
 			}
-			ends[fabric] = m
+			ends[ek] = m
 		}
-		e := ends[fabric][topology.EndpointKey(vsan, fcid)]
+		e := ends[ek][topology.EndpointKey(vsan, fcid)]
 		return FlowEnd{FCID: fcid, WWPN: e.WWPN, Switch: e.Switch, Port: e.Port, VC: e.VC, Host: e.Host, Cluster: e.Cluster, VMs: e.VMs, Array: e.Array, FEPort: e.FEPort}
 	}
 	div := func(a, b float64) *float64 {
@@ -277,7 +278,7 @@ func (s *Server) loadFlows(ctx context.Context, t *topology.Snapshot) (*flowSet,
 		}
 		row.NormalMs = finite(normal, k)
 		row.Verdict = verdict(row)
-		row.Initiator, row.Target = endpoint(row.Fabric, vsan, p[4]), endpoint(row.Fabric, vsan, p[5])
+		row.Initiator, row.Target = endpoint(row.Switch, row.Fabric, vsan, p[4]), endpoint(row.Switch, row.Fabric, vsan, p[5])
 		id := row.Fabric + "|" + p[3] + "|" + p[4] + "|" + p[5]
 		if i, dup := seen[id]; dup {
 			if set.rows[i].Side == "target" && row.Side == "initiator" {
@@ -483,7 +484,7 @@ func (s *Server) flowLUNs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	vsan, _ := strconv.Atoi(q.Get("vsan"))
-	if ends, err := t.Endpoints(ctx, q.Get("fabric")); err == nil {
+	if ends, err := t.EndpointsAt(ctx, q.Get("fabric"), q.Get("switch")); err == nil {
 		for i := range rows {
 			e := ends[topology.EndpointKey(vsan, rows[i].Target)]
 			rows[i].TargetEnd = FlowEnd{FCID: rows[i].Target, WWPN: e.WWPN, Switch: e.Switch, Port: e.Port, Array: e.Array, FEPort: e.FEPort}
