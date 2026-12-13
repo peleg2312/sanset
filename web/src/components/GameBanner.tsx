@@ -5,7 +5,7 @@ import { api, enc, fmtTime, type PracticeNote } from "../api";
 import { practice, practiceRefused, setPractice } from "../practice";
 import { caseNo, clock, parLeft } from "../gdtext";
 
-// Game days (docs/gamedays.md): the red bar while this tab shows a simulated game, and the short note every user sees
+// Game days (docs/gamedays.md): the dark practice bar while this tab shows a simulated game, and the short note every user sees
 // while someone practises on real test gear.
 export function GameBanner() {
   const qc = useQueryClient();

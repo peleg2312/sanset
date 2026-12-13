@@ -15,7 +15,7 @@ confirmed by a person and undone by SANset.
   separate practice view of the server (its own caches, `gameday_routes.go` practiceSet).
   Every other request, user, page, alert, incident, report, export and MCP call gets the
   normal SANset. Nothing is written to VictoriaMetrics. Changes (POST, PUT, DELETE) are
-  refused in the practice view. A red bar says the tab is in the practice view. Stop,
+  refused in the practice view. A dark bar (orange edge) says the tab is in the practice view. Stop,
   answer or give up ends it at once; a game left running ends after 4 hours.
   **Detective** option: the VM's diagnosis hides its verdict, the steps and numbers stay
   (+20 points).
@@ -49,7 +49,7 @@ player sees only the complaint under My games.
 - **Busy.** When a start answers 409, the page says whose game is in the way and since when (the 409 may carry `run`,
   `start`, `player`, flat or under `blocking`; without them the API's own words), links to that game, and can
   "Start mine when it ends" (tries again every 20 s while the page is open).
-- **Belongs to someone else.** When a practice-view read answers 403 "this game belongs to X", the red bar says so and
+- **Belongs to someone else.** When a practice-view read answers 403 "this game belongs to X", the practice bar says so and
   the tab stops sending the practice id: it shows the normal SANset, and says it does.
 - **Red bar:** the case number, the clock (m:ss elapsed) and the time against par.
 - **Case cards** fill `{{vars}}` with neutral words ("the VM", "its host"), never "…".
@@ -593,3 +593,11 @@ why: "no VM in vCenter X has a disk on NetApp", or "SANset already sees trouble 
 (n of m)". A pick runs 6 plans at once. Full demo, every case with a random site and a random vCenter (108 picks):
 every pick stayed inside the chosen site or vCenter and on the case's platform; the rest were "no NetApp there" (28),
 "everything tried already in trouble" (16, mostly site dr on the bad-day demo) or no fit (2).
+
+### Look (2026-12-13, Gilad: "make the GameDay look better")
+
+New game: compact case cards, four across at 1440 px (number + level, three-line story, technology tags, minutes),
+filters for level and technology; the picked case, the test VM (site, vCenter, "Choose the VM myself") and Start sit in
+the sticky side panel, so nothing is far below the grid (page 6,470 px -> about 2,400 px). The practice bar is ink
+with an orange edge (calm rule: red is a signal, not a fill). guide.css rules for its own `.gd-cards` are scoped to
+`.gx` (they leaked onto the game cards and stacked the tags).
