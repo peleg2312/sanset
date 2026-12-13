@@ -28,6 +28,7 @@ const (
 	quietTTL      = 15 * time.Minute
 	quietEvery    = 10 * time.Minute
 	quietPerVC    = 12 // quiet VMs wanted per vCenter
+	quietFirst    = 4  // quiet VMs per platform found before the vCenters
 	quietTriesVC  = 40 // VMs diagnosed per vCenter at most, per warm-up
 	quietWorkers  = 4
 	quietWarmTime = 90 * time.Second
@@ -198,26 +199,31 @@ func (s *Server) warmQuietIn(ctx context.Context, t *topology.Snapshot, where pi
 		return in(a) - in(b)
 	})
 	q := s.quiet()
-	// Each storage platform next: its cases pick only among its VMs.
-	defer func() {
+	// Each storage platform: its cases pick only among its VMs. A few per
+	// platform first (the first pick of a NetApp or PowerMax case must not
+	// wait for every vCenter), the rest after the vCenters.
+	platforms := func(enough int) {
 		want := map[string]string{"ontap": "netapp", "powermax": "pmax", "powerflex": "pflex"}
 		inv, err := t.ArrayInventory(ctx)
 		if err != nil {
 			return
 		}
+		rand.Shuffle(len(inv), func(i, j int) { inv[i], inv[j] = inv[j], inv[i] })
 		for _, a := range inv {
 			pl := want[a.Platform]
 			if pl == "" || a.LUNs == 0 || ctx.Err() != nil {
 				continue
 			}
-			if len(q.quietFor(where, []string{pl})) >= 3*quietPerVC {
+			if len(q.quietFor(where, []string{pl})) >= enough {
 				continue
 			}
 			s.warmList(ctx, t, topology.VMFilter{Array: a.Name, Site: where.Site, VC: where.VC}, func() bool {
-				return len(q.quietFor(where, []string{pl})) >= 3*quietPerVC
+				return len(q.quietFor(where, []string{pl})) >= enough
 			})
 		}
-	}()
+	}
+	platforms(quietFirst)
+	defer platforms(3 * quietPerVC)
 	for _, vc := range vcs {
 		if ctx.Err() != nil {
 			return
@@ -284,4 +290,17 @@ func withAllowBusy(ctx context.Context) context.Context {
 func allowsBusy(ctx context.Context) bool {
 	v, _ := ctx.Value(allowBusyKey{}).(bool)
 	return v
+}
+
+// RunGameDayWarm fills the quiet index once a minute after the API starts,
+// so the first Game Day pick after a restart or an upgrade reads it instead
+// of diagnosing VMs while the player waits. It is the same bounded warm-up
+// the Game Day page starts (quietWarmTime, quietWorkers), done once.
+func (s *Server) RunGameDayWarm(ctx context.Context) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(time.Minute):
+	}
+	s.warmQuiet(pickWhere{})
 }

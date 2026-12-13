@@ -626,3 +626,17 @@ with an orange edge (calm rule: red is a signal, not a fill). guide.css rules fo
   from UCS Central, which F-port-channels often lack. A refused VM names what the case needs ("a disk on NetApp",
   "an MDS switch port toward the array that SANset reads").
 - Not built: an OpenShift case (needs a PV root kind); a whole new LUN no host sees (no VM uses it, so no VM to play).
+
+### Pick speed at full scale (2026-12-13, round 6)
+
+Measured on the full-size demo (36k VMs, 14 vCenters, 25 PowerMax arrays), every case, auto pick and "choose the VM
+myself", right after an API restart and warm. Before: auto pick up to 9 s on the first picks after a restart, own pick
+up to 2 s. Fixed:
+- The API fills the quiet index a minute after it starts (RunGameDayWarm), a few VMs per storage platform first.
+- Platform candidate lists read 4 arrays and 3 windows each (was 6 arrays, 10 windows: tens of ms per read).
+- The pick's diagnosis leaves out who caused it and when (stepsOnly; the What changed read, about 1 s on a slow VM
+  with many RDMs). The VM page's diagnosis is unchanged and cached apart.
+- Root kind arrayport-vm reads VMs by host first (3 ms, was 0.5 to 2 s on a busy array port).
+- "Host reports per-disk numbers for the device" is one metric read (esxReportsLUN), not the whole ESXi page.
+After: warm, every case under 0.6 s for both picks (median 0.1 s); the first request after a restart about 1 s; picks
+made in the first minute after a restart, while the index fills, up to about 4 s.

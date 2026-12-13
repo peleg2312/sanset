@@ -623,7 +623,7 @@ func (s *Server) buildPlan(ctx context.Context, t *topology.Snapshot, sc gameday
 	// A case whose clues read the "ESXi latency" step (QAVG, DQLEN) sets
 	// numbers on the series Aria already has: the device must be one the host
 	// reports and one of the VM's own disks, or the step never shows it.
-	if mode == "sim" && p.Fits && slices.ContainsFunc(sc.Clues, func(c gameday.Clue) bool { return c.Hop == "host-esx" }) && !esxHasLUN(s.esxPathsMemo(ctx, d.VC, d.Host), d, v["naa"]) {
+	if mode == "sim" && p.Fits && slices.ContainsFunc(sc.Clues, func(c gameday.Clue) bool { return c.Hop == "host-esx" }) && !s.esxReportsLUN(ctx, d, v["naa"]) {
 		p.Fits, p.Why = false, "This case needs the host's own per-disk numbers (Aria) for the VM's disk; the host reports none for it. Let SANset pick, or pick another VM."
 	}
 	if mode == "lab" && sc.Lab == nil {
@@ -1250,7 +1250,7 @@ func (s *Server) pathTrouble(t *topology.Snapshot, d *topology.VMDetail) (out []
 	if e, ok := q.known(d.VC, d.Name); ok {
 		return e.Off // diagnosed for a game a few minutes ago (gameday_quiet.go)
 	}
-	dg, err := s.cachedDiagnosis(t, fmt.Sprintf("gameplan-%p", t), d.VC, d.Name)
+	dg, err := s.cachedDiagnosisOpt(t, fmt.Sprintf("gameplan-%p", t), d.VC, d.Name, true)
 	if err != nil || dg == nil {
 		return nil
 	}
@@ -1465,6 +1465,22 @@ func simUses(sc gameday.Scenario, name string) bool {
 
 // esxHasLUN: the host reports per-LUN numbers for naa, and naa is the VM's
 // datastore LUN or one of its RDMs (the devices the "ESXi latency" step shows).
+// esxReportsLUN is esxHasLUN in one read: the host's per-LUN numbers for
+// that one device, not the host's whole ESXi page (about 15 reads, 1 to 2 s
+// at full scale, per VM the pick tries).
+func (s *Server) esxReportsLUN(ctx context.Context, d *topology.VMDetail, naa string) bool {
+	if naa == "" || (naa != d.DatastoreNAA && !slices.Contains(d.RDMs, naa)) {
+		return false
+	}
+	sel := fmt.Sprintf("{vc=%s,host=%s,naa=%s}", pql(d.VC), pql(d.Host), pql(naa))
+	q := "count(last_over_time(sanset_esx_lun_device_latency_ms" + sel + "[15m]) or last_over_time(sanset_esx_lun_total_latency_ms" + sel + "[15m]))"
+	m, err := s.instant(ctx, q, func(map[string]string) string { return "" })
+	if err != nil {
+		return esxHasLUN(s.esxPathsMemo(ctx, d.VC, d.Host), d, naa)
+	}
+	return m[""] > 0
+}
+
 func esxHasLUN(p *ESXPaths, d *topology.VMDetail, naa string) bool {
 	if p == nil || naa == "" || (naa != d.DatastoreNAA && !slices.Contains(d.RDMs, naa)) {
 		return false

@@ -216,9 +216,20 @@ var errNotFound = errors.New("not found")
 // cachedDiagnosis is one VM's diagnosis from the cache (the page, Ask and the
 // incident's layer at fault share it); errNotFound for an unknown VM.
 func (s *Server) cachedDiagnosis(t *topology.Snapshot, sha, vc, name string) (*Diagnosis, error) {
+	return s.cachedDiagnosisOpt(t, sha, vc, name, false)
+}
+
+// cachedDiagnosisOpt with stepsOnly leaves out who drives the cause and when
+// it began (the What changed read, about 1 s for a slow VM with many RDMs):
+// the Game Day pick reads only the steps. Keep such a diagnosis under its
+// own sha key, never where the VM page reads.
+func (s *Server) cachedDiagnosisOpt(t *topology.Snapshot, sha, vc, name string, stepsOnly bool) (*Diagnosis, error) {
 	return s.diagCache.get(sha+"|"+vc+"/"+name, held(s.Snaps, t, func() (*Diagnosis, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
+		if stepsOnly {
+			ctx = context.WithValue(ctx, stepsOnlyKey{}, true)
+		}
 		vm, err := s.vmDetail(t, vc, name)
 		if err != nil {
 			return nil, errNotFound

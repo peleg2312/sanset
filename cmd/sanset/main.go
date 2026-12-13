@@ -734,6 +734,7 @@ func runAPI(ctx context.Context, args []string) error {
 	go s.RunAIDuty(ctx)              // AI on duty: auto investigations of new incidents and watched lists (docs/ai-duty.md)
 	api.NewLabExecutor = gamelab.New // game days lab mode: the only code that changes a system (internal/gamelab)
 	go s.RunGameLabUndo(ctx)         // game days lab mode: undo changes whose time is up (docs/gamedays.md)
+	go s.RunGameDayWarm(ctx)         // game days: quiet VMs known before the first pick (gameday_quiet.go)
 	{
 		// SANset as a read-only MCP server at /mcp (docs/ai.md, docs/mcp-plugin.md):
 		// on/off and tokens from Settings > MCP server (a Secret, or a file in

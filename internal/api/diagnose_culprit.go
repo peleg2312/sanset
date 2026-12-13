@@ -150,13 +150,16 @@ var culpritScope = map[string]string{
 	"pmax-xcopy": "array", "pmax-compression": "array", "pmax-srdfa-pacing": "array", "pf-pool-load": "array",
 }
 
+// stepsOnlyKey marks a diagnosis built for its steps alone (cachedDiagnosisOpt).
+type stepsOnlyKey struct{}
+
 // culpritWindow: the culprit's rise is read over the same hours as What changed.
 const culpritWindow = 3 * time.Hour
 
 // startCulpritRises reads What changed for a slow VM while the rest of the
 // diagnosis runs (its own 15 s budget: it is the slowest read of the page).
 func (s *Server) startCulpritRises(ctx context.Context, t *topology.Snapshot, d *Diagnosis, vm *topology.VMDetail) {
-	if !d.VM.Slow || t == nil || vm == nil || s.Metrics == nil {
+	if !d.VM.Slow || t == nil || vm == nil || s.Metrics == nil || ctx.Value(stepsOnlyKey{}) != nil {
 		return
 	}
 	ch := make(chan *VMRises, 1)
