@@ -1957,6 +1957,9 @@ func buildPowerMax(w *writer, st *Stats, invs []*unisphere.Inventory, lunID map[
 						for _, sg := range v.SGs {
 							w.exec("INSERT OR IGNORE INTO pmax_vol_sgs(volume,sg) VALUES(?,?)", first, sg)
 						}
+						// The extra server only fills what the first one lacks.
+						w.exec("UPDATE pmax_volumes SET name=COALESCE(name,?), alloc_bytes=COALESCE(alloc_bytes,?), size_bytes=CASE WHEN size_bytes=0 THEN ? ELSE size_bytes END WHERE id=?",
+							nullable(v.Name), v.AllocBytes, v.SizeBytes, first)
 						continue
 					}
 					id++
