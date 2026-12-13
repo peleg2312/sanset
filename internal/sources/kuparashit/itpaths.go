@@ -182,13 +182,18 @@ func MergeDirect(exports []*Export) []*Export {
 		}
 		out = append(out, e)
 	}
+	dshort := map[string]int{} // first label -> number of direct vCenters
+	for _, d := range direct {
+		dshort[vcLabel(d.VC)]++
+	}
 	for _, d := range direct {
 		i, ok := kup[strings.ToLower(d.VC)]
-		if !ok {
+		if !ok && dshort[vcLabel(d.VC)] == 1 {
 			// "vc01" and "vc01.corp.local" name one vCenter (not for IPs, and
 			// not when two kuparashit vCenters share the short name).
 			if sh := vcLabel(d.VC); sh != "" {
-				if j, found := short[sh]; found && j >= 0 {
+				// one side must be the bare label: vc01.siteA and vc01.siteB are two vCenters
+				if j, found := short[sh]; found && j >= 0 && (!strings.Contains(strings.TrimSpace(d.VC), ".") || !strings.Contains(strings.TrimSpace(out[j].VC), ".")) {
 					i, ok = j, true
 				}
 			}
