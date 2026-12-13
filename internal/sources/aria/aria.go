@@ -1068,7 +1068,10 @@ func (c *Client) cycle(ctx context.Context, rec *probe.Recorder, now time.Time) 
 		go func(i int, b []string) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			a, err := c.QueryBatch(ctx, b, begin, end, &noSplit)
+			a, err := func() (a Answer, err error) {
+				defer sched.CatchInto(&err)
+				return c.QueryBatch(ctx, b, begin, end, &noSplit)
+			}()
 			samples, seen := a.Samples, a.Seen
 			r := result{samples: len(samples), err: err, perKey: map[string]int{}, vcNewest: map[string]time.Time{},
 				skipped: a.Skipped, refused: len(a.Refused), refusedErr: a.RefusedErr}

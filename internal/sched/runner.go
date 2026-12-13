@@ -84,7 +84,7 @@ func EveryFrom(ctx context.Context, name string, interval, offset time.Duration,
 	if now {
 		cctx, cancel := context.WithTimeout(ctx, deadline)
 		t0 := time.Now()
-		err := Recover(job)(cctx, wallNow())
+		err := runWatched(name, deadline, Recover(job), cctx, wallNow())
 		cancel()
 		record(err, time.Since(t0).Round(time.Millisecond))
 	}
@@ -117,7 +117,7 @@ func EveryFrom(ctx context.Context, name string, interval, offset time.Duration,
 		skipping = false
 		cctx, cancel := context.WithTimeout(ctx, deadline)
 		t0 := time.Now()
-		err := Recover(job)(cctx, next)
+		err := runWatched(name, deadline, Recover(job), cctx, next)
 		took := time.Since(t0).Round(time.Millisecond)
 		cancel()
 		record(err, took)
@@ -247,4 +247,45 @@ func (b *Breaker) Record(now time.Time, err error) {
 	if b.OnChange != nil {
 		b.OnChange(b.openUntil, b.fails)
 	}
+}
+
+// OnStuck, if set, is told how long a cycle has run past its deadline
+// (running > 0) and, once it returns, 0. Every runs a job in its own loop, so
+// a job that ignores its context and never returns stops that source for
+// good with no failure to log: nothing else says so.
+var OnStuck func(job string, overrun time.Duration)
+
+// stuckGrace is how long past its deadline a cycle may run before it is
+// called stuck (a cycle normally returns within moments of its deadline).
+var stuckGrace = time.Minute
+
+// runWatched runs job and, while it is still running stuckGrace after its
+// deadline, logs it (error, then every 10 minutes) and reports it to OnStuck.
+func runWatched(name string, deadline time.Duration, job Job, ctx context.Context, now time.Time) error {
+	done := make(chan struct{})
+	t0 := time.Now()
+	go func() {
+		t := time.NewTimer(deadline + stuckGrace)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+			}
+			over := time.Since(t0) - deadline
+			slog.Error("cycle stuck: still running long after its deadline; this source gets no new cycles until it returns",
+				"job", name, "running", time.Since(t0).Round(time.Second).String(), "deadline", deadline.String())
+			if OnStuck != nil {
+				OnStuck(name, over)
+			}
+			t.Reset(10 * time.Minute)
+		}
+	}()
+	err := job(ctx, now)
+	close(done)
+	if OnStuck != nil && time.Since(t0) > deadline+stuckGrace {
+		OnStuck(name, 0)
+	}
+	return err
 }

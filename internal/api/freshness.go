@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/peleg2312/sanset/internal/config"
+	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -312,8 +313,7 @@ func (s *Server) vcenterVCenters() map[string][]string {
 // vcShort is a vCenter name as the collector's vcCover matches it: lower
 // case, without the domain (Aria and vCenter may differ there).
 func vcShort(vc string) string {
-	vc, _, _ = strings.Cut(strings.ToLower(vc), ".")
-	return vc
+	return metrics.VCKey(vc)
 }
 
 // setVCenter fills VCenter: the vCenters whose VM numbers a vcenter source

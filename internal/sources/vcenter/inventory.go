@@ -79,6 +79,7 @@ type Disk struct {
 // VM is one virtual machine.
 type VM struct {
 	MOID, Name, Host, Power   string
+	label                     string // the name the export and metrics give it ("name (moid)" for a repeated name); set by the cycle
 	UUID, InstanceUUID        string
 	Template                  bool
 	NumCPU                    int32
@@ -140,6 +141,7 @@ type MPLun struct {
 // Host is one ESXi host.
 type Host struct {
 	MOID, Name, Parent, Conn string
+	label                    string // the host name the topology uses (kuparashit's spelling), set by the cycle
 	Maintenance              bool
 	Version, Build           string
 	HBAs                     []HBA

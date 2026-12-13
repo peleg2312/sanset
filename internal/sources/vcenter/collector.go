@@ -221,6 +221,7 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 		r.ExportWritten = written
 	}
+	col.nameHosts(inv, vc)
 	r.State = append(r.State, col.stateSamples(inv, vc, now)...)
 	if col.eventsOn() {
 		n, readTo, eerr := col.readEvents(ctx, now, vc, prevInv, prevAt, inv)
@@ -300,6 +301,10 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		metrics.L("source", config.TypeVCenter), metrics.L("instance", src.Name)))
 	if !newEnd.IsZero() {
 		perDisk := src.VCenter.PerDisk != nil && *src.VCenter.PerDisk // off: the live view shows per disk
+		vmNames, _ := inv.exportNames()
+		for _, vm := range vmOf {
+			vm.label = pick(vmNames, vm.MOID, vm.Name)
+		}
 		for id, d := range data {
 			if vm := vmOf[id]; vm != nil {
 				r.Samples = append(r.Samples, vmSamples(d, ps, vm, vc, src.Name, start, newEnd, perDisk)...)
@@ -633,7 +638,7 @@ func (col *Collector) stateSamples(inv *Inventory, vc string, now time.Time) []m
 		if !h.storageRead || h.Name == "" {
 			continue
 		}
-		hl := []metrics.Label{metrics.L("vc", vc), metrics.L("host", h.Name), il}
+		hl := []metrics.Label{metrics.L("vc", vc), metrics.L("host", h.metricName()), il}
 		canon := map[string]string{}
 		for _, l := range h.LUNs {
 			canon[l.Key] = l.Canonical
@@ -803,7 +808,7 @@ func vmSamples(d entityData, ps *perfSetup, vm *VM, vc, inst string, start, end 
 			if strings.Contains(k.name, "_peak") {
 				v = a.peak
 			}
-			l := []metrics.Label{metrics.L("vm", vm.Name), metrics.L("vc", vc), metrics.L("moid", vm.MOID), metrics.L("instance", inst)}
+			l := []metrics.Label{metrics.L("vm", vm.metricName()), metrics.L("vc", vc), metrics.L("moid", vm.MOID), metrics.L("instance", inst)}
 			if k.disk != "" {
 				l = append(l, metrics.L("disk", k.disk))
 			}
@@ -860,7 +865,7 @@ func hostSamples(d entityData, ps *perfSetup, h *Host, vc, inst string, start, e
 	var out []metrics.Sample
 	for k, s := range d {
 		cn := ps.names[k.counter]
-		base := []metrics.Label{metrics.L("vc", vc), metrics.L("host", h.Name), metrics.L("instance", inst)}
+		base := []metrics.Label{metrics.L("vc", vc), metrics.L("host", h.metricName()), metrics.L("instance", inst)}
 		var name string
 		switch {
 		case strings.HasPrefix(cn, "storageAdapter."):
@@ -924,12 +929,13 @@ func hostSamples(d entityData, ps *perfSetup, h *Host, vc, inst string, start, e
 // inventory, sent every cycle (no-gap rule 1).
 func vmLimitSamples(inv *Inventory, vc, inst string, now time.Time) []metrics.Sample {
 	var out []metrics.Sample
+	vmNames, dsNames := inv.exportNames()
 	n := 0 // disks with a limit: sent even when 0, so the QoS page tells none from not read
 	for _, v := range inv.VMs {
 		if v.Template || v.Name == "" {
 			continue
 		}
-		l := []metrics.Label{metrics.L("vc", vc), metrics.L("vm", v.Name), metrics.L("instance", inst)}
+		l := []metrics.Label{metrics.L("vc", vc), metrics.L("vm", pick(vmNames, v.MOID, v.Name)), metrics.L("instance", inst)}
 		for _, d := range v.Disks {
 			if d.IOPSLimit > 0 {
 				disk := d.Instance
@@ -939,7 +945,7 @@ func vmLimitSamples(inv *Inventory, vc, inst string, now time.Time) []metrics.Sa
 				n++
 				ds := ""
 				if x := inv.DS[d.Datastore]; x != nil {
-					ds = x.Name
+					ds = pick(dsNames, x.MOID, x.Name)
 				}
 				// datastore, naa (RDM) and moid let the QoS page place the limit.
 				out = append(out, metrics.NewSample("sanset_vm_disk_iops_limit", float64(d.IOPSLimit), now, append(append([]metrics.Label{}, l...),
@@ -958,4 +964,51 @@ func vmLimitSamples(inv *Inventory, vc, inst string, now time.Time) []metrics.Sa
 	}
 	out = append(out, metrics.NewSample("sanset_vm_disk_iops_limits", float64(n), now, metrics.L("vc", vc), metrics.L("instance", inst)))
 	return out
+}
+
+// SetVC names the vCenter before the first cycle has (tests of callers).
+func (col *Collector) SetVC(vc string) {
+	col.mu.Lock()
+	col.vc = vc
+	col.mu.Unlock()
+}
+
+// nameHosts gives each host the name the topology uses for it: the kuparashit
+// export's spelling of the host (other case, or short name against FQDN; not
+// for IP addresses, and not where two hosts share the short name), so the
+// host's numbers meet its page.
+func (col *Collector) nameHosts(inv *Inventory, vc string) {
+	if col.KupVCs == nil {
+		return
+	}
+	var kup []string
+	for k, hs := range col.KupVCs() {
+		if strings.EqualFold(k, vc) {
+			kup = hs
+		}
+	}
+	exact, short := map[string]string{}, map[string]string{}
+	for _, k := range kup {
+		l := strings.ToLower(strings.TrimSpace(k))
+		exact[l] = k
+		if net.ParseIP(l) != nil {
+			continue
+		}
+		s, _, _ := strings.Cut(l, ".")
+		if _, dup := short[s]; dup {
+			short[s] = ""
+		} else {
+			short[s] = k
+		}
+	}
+	for _, h := range inv.Hosts {
+		l := strings.ToLower(strings.TrimSpace(h.Name))
+		h.label = ""
+		if k := exact[l]; k != "" {
+			h.label = k
+		} else if net.ParseIP(l) == nil {
+			s, _, _ := strings.Cut(l, ".")
+			h.label = short[s]
+		}
+	}
 }

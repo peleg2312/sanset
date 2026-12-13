@@ -4,6 +4,7 @@
 package metrics
 
 import (
+	"net"
 	"sort"
 	"strconv"
 	"strings"
@@ -77,3 +78,15 @@ func (s Sample) AppendText(b *strings.Builder) {
 var escaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
 
 func escape(v string) string { return escaper.Replace(v) }
+
+// VCKey is the key a vCenter name is matched by across sources: lower case,
+// without the domain ("vc01.corp.local" and "VC01" are one vCenter), but an
+// IP address whole ("10.1.1.5" and "10.2.2.6" are two, not both "10").
+func VCKey(vc string) string {
+	vc = strings.ToLower(strings.TrimSpace(vc))
+	if net.ParseIP(vc) != nil {
+		return vc
+	}
+	vc, _, _ = strings.Cut(vc, ".")
+	return vc
+}
