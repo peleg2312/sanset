@@ -130,7 +130,25 @@ func (c *QueryCache) get(ctx context.Context, owner *VMClient, q string, start, 
 	c.m[key] = en
 	c.mu.Unlock()
 
-	ser, err := load()
+	var ser []Series
+	var err error
+	func() {
+		// A panicking load must still release the askers waiting on it and
+		// drop its key; the panic goes on to the caller.
+		ok := false
+		defer func() {
+			if !ok {
+				err = fmt.Errorf("metrics: query load panicked")
+				c.mu.Lock()
+				en.err = err
+				close(en.done)
+				c.dropLocked(key, en)
+				c.mu.Unlock()
+			}
+		}()
+		ser, err = load()
+		ok = true
+	}()
 	n := 0
 	for _, x := range ser {
 		n += len(x.Points) + 1
