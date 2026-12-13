@@ -608,6 +608,18 @@ func runAPI(ctx context.Context, args []string) error {
 				}
 				return st.Base, nil
 			}}
+		// Passwords typed on Settings > Sources: the credentials Secret (the
+		// chart sets SANSET_CREDENTIALS_SECRET and lets the api patch it), or
+		// the secrets folder itself in one-process mode.
+		if name := os.Getenv("SANSET_CREDENTIALS_SECRET"); name != "" {
+			if cs, err := api.InClusterCredSecret(st.Namespace, name); err == nil {
+				s.Settings.Creds = cs
+			} else {
+				slog.Warn("settings: passwords cannot be typed on Settings", "err", err)
+			}
+		} else if st.ConfigMap == "" {
+			s.Settings.Creds = &api.FileCredStore{Dir: st.SecretsDir}
+		}
 		slog.Info("settings screen", "editors", st.Editors, "saved_in", store.Where())
 		// Saved change plans (docs/change-followup.md): <release>-plans, or plans.json next to the overlay.
 		var plans api.SettingsStore = &api.FileStore{Path: filepath.Join(filepath.Dir(st.File), "plans.json")}

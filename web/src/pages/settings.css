@@ -365,3 +365,7 @@
 .mcp-gives details { border-bottom: 1px solid var(--line-2); }
 .mcp-gives summary { cursor: pointer; padding: 7px 0; font-size: 13.5px; }
 .mcp-gives details .mcp-list { padding: 0 0 8px 14px; }
+
+/* Settings > Sources: typed password and Test sign-in (SettingsSourceSecret.tsx) */
+.set-sec-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.set-sec-res { grid-column: 1 / -1; margin: 0; }

@@ -241,6 +241,10 @@ var routeDocList = []routeDoc{
 		Live config.MetricsLive "json:\"live\""
 		typedCreds
 	})(nil)},
+	{Pat: "POST /api/settings/sources/test", Sum: "Sign in once to a source as the form shows it (typed password used for this test only, admin).", Body: (*struct {
+		Source   SourceSetting "json:\"source\""
+		Password string        "json:\"password\""
+	})(nil)},
 	{Pat: "GET /api/settings/netapp", Sum: "NetApp clusters found in Harvest's metrics.", Resp: (*netappFoundResp)(nil)},
 	{Pat: "DELETE /api/settings/{section}", Sum: "Hand one settings section back to config.yaml (admin).", Query: "version", Body: (*struct {
 		Version string          "json:\"version\""

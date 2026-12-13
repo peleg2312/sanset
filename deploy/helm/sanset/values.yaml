@@ -44,6 +44,11 @@ images:
 # password file) and point password_file in config at /etc/sanset/secrets/<key>.
 credentials:
   existingSecret: sanset-credentials
+  # Admins may type a source's password on Settings > Sources: the api writes
+  # it as key src-<source> of existingSecret and sets password_file itself.
+  # The api may only PATCH that one Secret (no get: it never reads passwords
+  # back). false: only password_file paths, the Secret is managed by hand.
+  typedPasswords: true
   # Optional Secret or ConfigMap with CA bundles, mounted at /etc/sanset/ca.
   caSecret: ""
   caConfigMap: ""
