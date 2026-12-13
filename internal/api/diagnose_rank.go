@@ -148,6 +148,7 @@ var caseDeps = []struct {
 	{[]string{"host-hba-one"}, []string{"host-wide", "host-peer-outlier"}, "every VM of the host sends half its I/O down the slow HBA, so they all slow down"},
 	{[]string{"fi-uplink-down"}, []string{"fab-overload", "fi-uplink-busy", "fab-slow-drain-host"}, "with an uplink down the ones left carry its load"},
 	{[]string{"host-psp-not-rr"}, []string{"port-one-of-n", "pmax-fe-port", "host-hba-one", "fab-overload"}, "one path carries all the I/O, so its HBA and ports are busy"},
+	{[]string{"lun-masking"}, []string{"path-dead-events", "port-one-of-n", "host-hba-one", "host-queue", "host-kavg"}, "the HBA left out of the group loses every path, and the other HBA carries all the I/O"},
 	{[]string{"path-dead-events"}, []string{"port-one-of-n", "pmax-fe-port", "host-hba-one", "host-queue", "host-kavg"}, "the paths left carry all the I/O"},
 	{[]string{"@array"}, []string{"host-queue", "host-queue-full", "host-kavg", "host-lun-one", "host-wide"},
 		"the host's queues fill because the array answers slowly, and the host's other VMs wait on the same array"},
@@ -238,7 +239,7 @@ var candLabels = map[string][]string{
 	"host-ds-full": {"Datastore free space"},
 
 	// ESXi log (diagnose_events.go, diagnose_esxlog.go)
-	"path-dead-events": {"Paths dead", "All paths down"}, "host-scsi-aborts": {"Commands aborted"},
+	"path-dead-events": {"Paths dead", "All paths down"}, "lun-masking": {"Masking"}, "host-scsi-aborts": {"Commands aborted"},
 	"host-thinprov-space": {"Array thin pool"}, "host-vmfs-heartbeat": {"VMFS heartbeat"},
 	"host-reservation-conflict": {"Reservation conflicts"},
 	// Array state (diagnose_arrays.go)

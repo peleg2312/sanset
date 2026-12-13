@@ -183,10 +183,14 @@ const (
 	// host, vc, optional system: the host's PowerFlex client (SDC) reads
 	// Disconnected from the MDM (pflex_sdcs.state).
 	InvSDCDown = "sdc-down"
+	// wwpn: the initiator is left out of every NetApp igroup and PowerMax
+	// initiator group that holds it (LUN masking: the array no longer
+	// presents its LUNs to that HBA).
+	InvInitiatorUnmasked = "initiator-unmasked"
 )
 
 // InvKinds lists the inventory overlay kinds.
-var InvKinds = []string{InvZoneMemberRemoved, InvPathDead, InvPSP, InvDQLEN, InvPCMemberDown, InvLIFDown, InvSDSDown, InvSDSAdded}
+var InvKinds = []string{InvZoneMemberRemoved, InvPathDead, InvPSP, InvDQLEN, InvPCMemberDown, InvLIFDown, InvSDSDown, InvSDSAdded, InvInitiatorUnmasked}
 
 // InvRule changes one inventory fact in a simulated game's practice view.
 type InvRule struct {

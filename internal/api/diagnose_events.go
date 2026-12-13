@@ -191,6 +191,12 @@ func logVerdict(find func(k, label string, states ...string) (*DiagItem, *Check)
 	if !slow {
 		return
 	}
+	if it, c := find("host-mp", "Masking", "bad"); it != nil {
+		set("host-mp", "lun-masking", "The array stopped presenting "+it.Name+" to one of the host's HBAs (LUN masking)",
+			"The HBA is zoned and logged in, but the LUN map or masking view no longer includes it: "+c.Note+". Every path through that HBA is dead and the device runs on the other HBA alone.",
+			"Add the HBA's WWPN back to the initiator group (NetApp: lun igroup add; PowerMax: Unisphere, Hosts, the host, add initiator), then rescan the host's adapters in vCenter.",
+			"Check every path of the device is active again (host page, Paths).")
+	}
 	if it, c := find("log", "All paths down", "bad"); it != nil {
 		set("log", "path-dead-events", fmt.Sprintf("The host lost its %s: all paths down or device lost", it.Name),
 			fmt.Sprintf("The host logged %s APD, PDL or lost-access events for it in 24 hours (%s): I/O to it stalls until a path comes back.", num(c.Now), strings.TrimPrefix(it.Sub, "on ")),

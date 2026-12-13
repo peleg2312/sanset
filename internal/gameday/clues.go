@@ -3,6 +3,7 @@ package gameday
 import (
 	"maps"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -188,12 +189,49 @@ var clues = map[string][]Clue{
 }
 
 func init() {
-	appendRound4() // last: after every catalogue_*.go file's init, so earlier case numbers do not move
+	appendRound4() // after every catalogue_*.go file's init
 	for i := range catalogue {
 		if c, ok := clues[catalogue[i].ID]; ok {
 			catalogue[i].Clues = c
 		}
 	}
+	sortCatalogue()
+}
+
+// The case numbers (Case 01, 02...) follow the catalogue's order. Gilad
+// 2026-12-13: number them by platform, NetApp first, then PowerMax, ESXi,
+// the fabric (MDS, UCS), PowerFlex, OpenShift; within a platform easy
+// before hard, so a team can work through one platform in order.
+var platformOrder = []string{"NetApp", "PowerMax", "ESXi", "MDS", "PowerFlex", "OpenShift", "VAST"}
+
+// CaseGroup: the platform a case is numbered under.
+func CaseGroup(s Scenario) string {
+	switch {
+	case slices.Contains(s.Platforms, "netapp"):
+		return "NetApp"
+	case slices.Contains(s.Platforms, "pmax"):
+		return "PowerMax"
+	case slices.Contains(s.Platforms, "pflex"):
+		return "PowerFlex"
+	case slices.Contains(s.Platforms, "vast"):
+		return "VAST"
+	case strings.HasPrefix(s.Cause, "ocp-"):
+		return "OpenShift"
+	case strings.HasPrefix(s.Cause, "fab-"), strings.HasPrefix(s.Cause, "fi-"), strings.HasPrefix(s.Cause, "path-"), slices.Contains(s.Platforms, "ucs"):
+		return "MDS"
+	}
+	return "ESXi"
+}
+
+var levelOrder = map[string]int{"easy": 0, "medium": 1, "hard": 2}
+
+func sortCatalogue() {
+	slices.SortStableFunc(catalogue, func(a, b Scenario) int {
+		if d := slices.Index(platformOrder, CaseGroup(a)) - slices.Index(platformOrder, CaseGroup(b)); d != 0 {
+			return d
+		}
+		return levelOrder[a.Level] - levelOrder[b.Level]
+	})
 }
 
 // FillClues fills a clue list's {{vars}}. A page that would keep a missing
@@ -205,7 +243,7 @@ func FillClues(cs []Clue, base map[string]string) []Clue {
 			vars[k+"_q"] = url.PathEscape(base[k])
 		}
 	}
-	for _, k := range []string{"host", "port"} {
+	for _, k := range []string{"host", "port", "array_port"} {
 		if base[k] != "" {
 			vars[k+"_q"] = url.QueryEscape(base[k])
 		}

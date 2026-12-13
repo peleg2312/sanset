@@ -395,14 +395,32 @@ func (s *Server) loadVMRises(ctx context.Context, t *topology.Snapshot, vm *topo
 			tl.LoadName = "" // blind: the neighbour is not named
 		}
 	}
-	// The switch ports on the VM's path, host side.
+	// The switch ports on the VM's path: host side (up to 4), then the
+	// ports facing the array (up to 4 more): a dim optic or a full link
+	// toward the array shows there, not on the host's port.
+	type swPort struct{ Switch, SwitchPort, Fabric string }
+	var ports []swPort
 	seen := map[string]bool{}
 	for _, p := range vm.Paths {
 		k := p.Switch + "/" + p.SwitchPort
-		if p.Switch == "" || p.SwitchPort == "" || seen[k] || len(seen) >= 4 {
+		if p.Switch == "" || p.SwitchPort == "" || seen[k] || len(ports) >= 4 {
 			continue
 		}
 		seen[k] = true
+		ports = append(ports, swPort{p.Switch, p.SwitchPort, p.Fabric})
+	}
+	host := len(ports)
+	for _, p := range vm.Paths {
+		for _, tg := range p.Targets {
+			k := tg.Switch + "/" + tg.SwitchPort
+			if tg.Switch == "" || tg.SwitchPort == "" || seen[k] || len(ports) >= host+4 {
+				continue
+			}
+			seen[k] = true
+			ports = append(ports, swPort{tg.Switch, tg.SwitchPort, cmp.Or(tg.Fabric, p.Fabric)})
+		}
+	}
+	for _, p := range ports {
 		h, err := s.loadPortHistory(ctx, p.Switch, p.SwitchPort, window, end)
 		psel := `{instance=` + pql(p.Switch) + `,port=` + pql(p.SwitchPort) + `}`
 		if err != nil || h == nil {

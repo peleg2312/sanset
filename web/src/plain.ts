@@ -64,6 +64,7 @@ const byCase: Record<string, PlainCause> = {
   "host-lun-qdepth": { what: "The ESXi host lets too few requests go to this disk at once, so the rest wait in the host.", team: "vmware", todo: "The VMware team can raise the LUN queue depth (within the array vendor's guidance) or spread the busy VMs." },
   "host-psp-not-rr": { what: "The ESXi host sends this disk's I/O down one path only, instead of all of them.", team: "vmware", todo: "Set the LUN's path policy to Round Robin on the host." },
   "path-dead-events": { what: "Paths to its storage are failing (ESXi logs say so).", team: "san", todo: "Tell the SAN network and VMware teams now: if the last path fails, the VM loses its disk." },
+  "lun-masking": { what: "The array stopped showing this disk to one of the host's two HBAs, so half its paths are gone.", team: "storage", todo: "Tell the storage team: add the host's HBA back to the LUN's initiator group, then rescan the host." },
   "host-queue-full": { what: "The array keeps answering 'busy', so ESXi slows down its I/O.", team: "storage", todo: "Tell the storage team (QUEUE FULL from the array)." },
   "host-wide": { what: "Many VMs on this ESXi host are slow while the storage is fine: the host is the problem.", team: "vmware", todo: "Check the host: its HBAs, driver, queues. Moving the VM to another host is a quick test." },
   "host-peer-outlier": { what: "This ESXi host is slower than the other hosts on the same storage.", team: "vmware", todo: "Check this host's HBAs, driver and paths. Moving the VM to another host is a quick test." },
@@ -101,7 +102,7 @@ const shortBy: Record<string, string> = {
   "pmax-few-devices": "a few LUNs", "pf-rebuild": "PowerFlex rebuild", "pf-degraded": "PowerFlex degraded", "pf-rebalance": "PowerFlex rebalance", "pf-disk": "a slow PowerFlex disk",
   "pf-pool-load": "busy PowerFlex pool", "na-throttle": "NetApp QoS limit", "na-qosmin": "NetApp QoS", "na-disk": "busy NetApp disks", "na-node": "busy NetApp node", "na-aggr": "busy NetApp aggregate",
   "na-lun-load": "its load grew", "na-misaligned": "misaligned writes", "na-indirect": "wrong NetApp node", "fab-credit-loss": "SAN credit loss", "fab-overload": "full SAN link",
-  "fab-slow-drain-host": "SAN slow drain", "fab-slow-drain-array": "SAN slow drain", "fab-crc": "bad cable or optic", "host-psp-not-rr": "one path only", "path-dead-events": "paths failing",
+  "fab-slow-drain-host": "SAN slow drain", "fab-slow-drain-array": "SAN slow drain", "fab-crc": "bad cable or optic", "host-psp-not-rr": "one path only", "path-dead-events": "paths failing", "lun-masking": "LUN not shown to an HBA",
   "host-queue-full": "array busy (queue full)", "host-wide": "its ESXi host", "host-peer-outlier": "its ESXi host", "host-queue": "too much queued I/O", "host-cpu": "waits for CPU", "host-guest": "inside the VM or host", "host-over-group": "mostly the VM or host",
   "fi-pc-imbalance": "uneven UCS uplinks", "fab-rxwait-host": "SAN congestion spreading", "fab-noisy-neighbour": "busy neighbour host", "host-hba-one": "one slow HBA", "fi-server-link": "blade link errors", "host-lun-one": "one slow LUN", "host-lun-qdepth": "LUN queue too small",
 };

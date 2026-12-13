@@ -135,6 +135,7 @@ var caseWhere = map[string]string{
 	"na-cp-time":             whereBack,
 	// Fabric, FI, host
 	"path-dead-events": whereFabric,
+	"lun-masking":      whereFront, // the array's front end stopped presenting the device to the HBA
 	"host-queue-full":  whereFront,
 	"host-davg":        whereSAN,
 	"host-psp-not-rr":  whereHost,
@@ -450,7 +451,7 @@ func budget(d *Diagnosis, v *Verdict) []TimeSlice {
 // logTimeCodes: causes the host logs whose time is retries and timeouts,
 // not the array's measured response.
 var logTimeCodes = map[string]bool{"host-thinprov-space": true, "host-scsi-aborts": true, "host-vmfs-heartbeat": true,
-	"host-reservation-conflict": true, "host-queue-full": true, "path-dead-events": true,
+	"host-reservation-conflict": true, "host-queue-full": true, "path-dead-events": true, "lun-masking": true,
 	// link errors: a corrupt frame costs a timeout and a retry, not array time
 	"fab-crc": true, "fab-credit-loss": true, "fi-port-errors": true, "fab-timeout-drops": true, "fab-path-aborts": true}
 

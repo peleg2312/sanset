@@ -58,8 +58,8 @@ func (s *Server) pickGameVM(ctx context.Context, t *topology.Snapshot, sc gameda
 		if time.Now().Before(pk.exp) {
 			if vc, name, ok := vmArg(pk.vm); ok {
 				if d, err := s.vmDetail(t, vc, name); err == nil {
-					if p := s.buildPlan(ctx, t, sc, d, "", "", typed, mode); p.Fits {
-						return d, p, nil
+					if p := s.buildPlan(withAllowBusy(ctx), t, sc, d, "", "", typed, mode); p.Fits {
+						return d, p, nil // the VM kept for this player (a busy last resort stays the same VM)
 					}
 				}
 			}
@@ -72,18 +72,36 @@ func (s *Server) pickGameVM(ctx context.Context, t *topology.Snapshot, sc gameda
 		}
 		return nil, nil, errors.New("no VM has a disk on " + pl)
 	}
+	s.warmQuiet(where)
 	deadline := time.Now().Add(budget)
 	tried := map[string]bool{}
 	var st pickStats
 	for round := 0; round < 12 && time.Now().Before(deadline) && ctx.Err() == nil; round++ {
 		// A case only a few VMs fit (one FI domain, one array type) may
 		// miss in one random draw: draw again while time is left.
-		if d, p := s.tryPick(ctx, t, sc, mode, typed, tried, deadline, where, &st); d != nil {
+		if d, p := s.tryPick(ctx, t, sc, mode, typed, tried, deadline, where, &st, round == 0 && mode != "lab"); d != nil {
 			gamePicks.Store(key, gamePick{vm: d.VC + "/" + d.Name, exp: time.Now().Add(15 * time.Minute)})
 			return d, p, nil
 		}
 		if mode == "lab" {
 			break // the lab list is every test-looking VM already
+		}
+	}
+	// Last resort for a simulated game: the VM with the least trouble of
+	// its own that fits the case otherwise, with a warning on the plan.
+	if mode == "sim" {
+		for _, e := range s.quiet().busyFor(where, sc.Platforms) {
+			if ctx.Err() != nil {
+				break
+			}
+			d, err := s.vmDetail(t, e.VC, e.Name)
+			if err != nil {
+				continue
+			}
+			if p := s.buildPlan(withAllowBusy(ctx), t, sc, d, "", "", typed, mode); p.Fits {
+				gamePicks.Store(key, gamePick{vm: d.VC + "/" + d.Name, exp: time.Now().Add(15 * time.Minute)})
+				return d, p, nil
+			}
 		}
 	}
 	if mode == "lab" {
@@ -115,7 +133,7 @@ func inWhere(w pickWhere) string {
 // tryPick: one draw of candidates, the first that fits. Plans run
 // pickWorkers at a time: most of a plan is waiting on metric reads, and a
 // narrowed pick (one site or vCenter) needs many tries in a busy estate.
-func (s *Server) tryPick(ctx context.Context, t *topology.Snapshot, sc gameday.Scenario, mode string, typed map[string]string, tried map[string]bool, deadline time.Time, where pickWhere, st *pickStats) (*topology.VMDetail, *gamePlan) {
+func (s *Server) tryPick(ctx context.Context, t *topology.Snapshot, sc gameday.Scenario, mode string, typed map[string]string, tried map[string]bool, deadline time.Time, where pickWhere, st *pickStats, quietOnly bool) (*topology.VMDetail, *gamePlan) {
 	wctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	var (
@@ -172,7 +190,11 @@ func (s *Server) tryPick(ctx context.Context, t *topology.Snapshot, sc gameday.S
 		}()
 	}
 	n := 0
-	for _, c := range s.pickCandidates(ctx, t, sc, mode, where) {
+	cands := s.quietCandidates(sc, where)
+	if !quietOnly {
+		cands = s.pickCandidates(ctx, t, sc, mode, where)
+	}
+	for _, c := range cands {
 		mu.Lock()
 		k := c.VC + "/" + c.Name
 		skip := tried[k] || busyCluster(c)
@@ -258,6 +280,10 @@ func (s *Server) pickCandidates(ctx context.Context, t *topology.Snapshot, sc ga
 		return out
 	}
 	arrays := platformArrays(ctx, t, sc)
+	rand.Shuffle(len(arrays), func(i, j int) { arrays[i], arrays[j] = arrays[j], arrays[i] })
+	if len(arrays) > 6 {
+		arrays = arrays[:6] // a few arrays a draw: each list read costs, and the next draw takes others
+	}
 	if len(arrays) > 0 {
 		// A platform case: only VMs on that platform's arrays can fit
 		// (buildPlan refuses a VM with no disk there).
@@ -332,4 +358,15 @@ func (s *Server) pickRandomGame(ctx context.Context, t *topology.Snapshot, level
 		}
 	}
 	return gameday.Scenario{}, nil, nil, errors.New("no case fits a VM right now: try again in a minute")
+}
+
+// quietCandidates: the known-quiet VMs of the case's platform in where
+// (gameday_quiet.go): the first draw of a pick, with no list to read and no
+// diagnosis to run.
+func (s *Server) quietCandidates(sc gameday.Scenario, where pickWhere) []topology.VMRow {
+	var out []topology.VMRow
+	for _, e := range s.quiet().quietFor(where, sc.Platforms) {
+		out = append(out, topology.VMRow{VC: e.VC, Name: e.Name, Cluster: e.Cluster})
+	}
+	return out
 }
