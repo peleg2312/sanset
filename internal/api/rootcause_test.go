@@ -92,15 +92,15 @@ func TestCounterQueries(t *testing.T) {
 		t.Errorf("TxWait from a counter's first sample: %v%%, want 100", p)
 	}
 	for _, tc := range []struct{ q, want string }{
-		{counterInc("sanset_mds_port_credit_loss_total", "", "24h"), "sum_over_time((increase(sanset_mds_port_credit_loss_total[15m]) <= 1800)[24h:15m])"},
-		{counterInc("sanset_mds_port_txwait_total", `{port="fc1/1"}`, "15m"), `(increase(sanset_mds_port_txwait_total{port="fc1/1"}[15m]) <= 7.2e+08)`},
-		{counterPeak("sanset_mds_port_txwait_total", ""), "max_over_time((increase(sanset_mds_port_txwait_total[15m]) <= 7.2e+08)[24h:15m])"},
+		{counterInc("sanset_mds_port_credit_loss_total", "", "24h"), "sum_over_time((increase(sanset_mds_port_credit_loss_total[15m]) <= 1800 and tfirst_over_time(sanset_mds_port_credit_loss_total[1h]) <= time() - 900)[24h:15m])"},
+		{counterInc("sanset_mds_port_txwait_total", `{port="fc1/1"}`, "15m"), `(increase(sanset_mds_port_txwait_total{port="fc1/1"}[15m]) <= 7.2e+08 and tfirst_over_time(sanset_mds_port_txwait_total{port="fc1/1"}[1h]) <= time() - 900)`},
+		{counterPeak("sanset_mds_port_txwait_total", ""), "max_over_time((increase(sanset_mds_port_txwait_total[15m]) <= 7.2e+08 and tfirst_over_time(sanset_mds_port_txwait_total[1h]) <= time() - 900)[24h:15m])"},
 	} {
 		if tc.q != tc.want {
 			t.Errorf("got %s\nwant %s", tc.q, tc.want)
 		}
 	}
-	if !strings.Contains(counterInc("sanset_mds_port_timeout_discards_total", "", "1h"), "<= 3.6e+07)[1h:15m]") {
+	if !strings.Contains(counterInc("sanset_mds_port_timeout_discards_total", "", "1h"), "<= 3.6e+07 and ") {
 		t.Error("discards bound")
 	}
 }

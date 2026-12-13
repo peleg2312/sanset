@@ -73,11 +73,14 @@ func TestCounterScaleSubquery(t *testing.T) {
 		{"24h", 24 * time.Hour, 2 * time.Hour, 18.0 * 2 / 24},
 		{"1d", 24 * time.Hour, 2 * time.Hour, 18.0 * 2 / 24},
 	} {
-		q := `max by (instance, port) (sum_over_time((increase(sanset_mds_port_txwait_total[15m]) <= 1e9)[` + c.win + `:15m]))`
-		at := st.Add(c.ran)
-		ser := o.Apply(q, []metrics.Series{{Labels: map[string]string{"instance": "mds-a01", "port": "fc9/40"}, Points: [][2]float64{{float64(at.Unix()), 0}}}}, at, at, time.Minute)
-		if pct := ser[0].Points[0][1] * 2.5e-6 / c.d.Seconds() * 100; math.Abs(pct-c.wantPct) > 0.01 {
-			t.Errorf("%s after %s: %.2f%%, want %.2f%%", c.win, c.ran, pct, c.wantPct)
+		// with and without the new-series guard of api counterStep (its own [1h] range)
+		for _, guard := range []string{"", " and tfirst_over_time(sanset_mds_port_txwait_total[1h]) <= time() - 900"} {
+			q := `max by (instance, port) (sum_over_time((increase(sanset_mds_port_txwait_total[15m]) <= 1e9` + guard + `)[` + c.win + `:15m]))`
+			at := st.Add(c.ran)
+			ser := o.Apply(q, []metrics.Series{{Labels: map[string]string{"instance": "mds-a01", "port": "fc9/40"}, Points: [][2]float64{{float64(at.Unix()), 0}}}}, at, at, time.Minute)
+			if pct := ser[0].Points[0][1] * 2.5e-6 / c.d.Seconds() * 100; math.Abs(pct-c.wantPct) > 0.01 {
+				t.Errorf("%s after %s (guard %q): %.2f%%, want %.2f%%", c.win, c.ran, guard, pct, c.wantPct)
+			}
 		}
 	}
 	// a 24-hour worst 15 minutes is one step
