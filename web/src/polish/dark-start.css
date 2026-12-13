@@ -1,0 +1,47 @@
+/* Dark mode fixes for the start pages (Dec 13 dark sweep). Hand-set dark values the build cannot guess.
+   Rules start with :root[data-theme="dark"] so the build adds no twin of their own. */
+
+/* ---------- Guide (/guide): follows the theme now. Its own tokens get dark values; the diagrams are SVG strings in
+   guide/content.ts, so each attribute colour is repainted here (beats the generic svg twins in theme.css). ---------- */
+:root[data-theme="dark"] .gx {
+  --gx-sand: #16141f; --gx-sand2: #2c2839; --gx-card: #211e2d; --gx-line: #3a3448;
+  --gx-ink: #ece8f3; --gx-ink2: #cfc8dc; --gx-mute: #aaa1b8; --gx-fa: #ada0f2; --gx-fb: #e8902a;
+}
+:root[data-theme="dark"] .gx-hero { background: #2a2540; border: 1px solid #3a3448; }
+:root[data-theme="dark"] .gx-hero h1 { color: #fff; }
+:root[data-theme="dark"] .gx-hero p { color: #d9d4e6; }
+:root[data-theme="dark"] .gx-path i { color: var(--fabric-b-ink); }
+:root[data-theme="dark"] .gx-brand svg path { fill: #e8902a; }
+:root[data-theme="dark"] .gx-brand svg rect { fill: #ece8f3; }
+:root[data-theme="dark"] .gd-steps > li::before { background: #4b3a9c; color: #fff; }
+:root[data-theme="dark"] .gd-tip { background: #2a2540; color: #cfc8dc; }
+:root[data-theme="dark"] .gx figure img { background: #211e2d; }
+:root[data-theme="dark"] .gx-search:focus { outline-color: #ada0f2; }
+:root[data-theme="dark"] .gd-diagram { background: #1b1926; }
+:root[data-theme="dark"] .gd-diagram g[fill="#1e1b2e"] { fill: #ece8f3; }
+:root[data-theme="dark"] .gd-diagram text[fill="#6b6580"] { fill: #aaa1b8; }
+:root[data-theme="dark"] .gd-diagram text[fill="#4a4560"] { fill: #cfc8dc; }
+:root[data-theme="dark"] .gd-diagram text[fill="#fff"] { fill: #fff; }
+:root[data-theme="dark"] .gd-diagram text[fill="#e7e3f6"] { fill: #e7e3f6; }
+:root[data-theme="dark"] .gd-diagram text[fill="#d9d4e6"] { fill: #d9d4e6; }
+:root[data-theme="dark"] .gd-diagram rect[fill="#fffdf9"] { fill: #2c2839; }
+:root[data-theme="dark"] .gd-diagram rect[fill="#efe6da"] { fill: #3a3448; }
+:root[data-theme="dark"] .gd-diagram rect[fill="#f8f3ec"] { fill: #211e2d; }
+/* The ink boxes (api pods) go darker than the ground with a light edge: still the strongest box, not a white one. */
+:root[data-theme="dark"] .gd-diagram rect[fill="#1e1b2e"] { fill: #0c0b12; stroke: #8d84a0; stroke-width: 1px; }
+:root[data-theme="dark"] .gd-diagram rect[fill="#4b3a9c"] { fill: #4b3a9c; }
+:root[data-theme="dark"] .gd-diagram rect[fill="#8b7fc4"] { fill: #5d50a8; }
+:root[data-theme="dark"] .gd-diagram rect[fill="#e8902a"] { fill: #a35a0c; }
+:root[data-theme="dark"] .gd-diagram [stroke="#e3d8c9"] { stroke: #4a4360; }
+:root[data-theme="dark"] .gd-diagram [stroke="#e8902a"] { stroke: #e8902a; }
+:root[data-theme="dark"] .gd-diagram g[stroke="#6b6580"] { stroke: #8d84a0; }
+:root[data-theme="dark"] .gd-diagram path[fill="#6b6580"] { fill: #8d84a0; }
+
+/* ---------- Ask (/ask): the chips and the Brain link were a half-white wash (rgba white has no dark twin). ---------- */
+:root[data-theme="dark"] .ask-sugg .ask-chip,
+:root[data-theme="dark"] .ask-brain { background: #211e2d; border-color: #3a3448; color: #cfc8dc; }
+:root[data-theme="dark"] .ask-sugg .ask-chip:hover,
+:root[data-theme="dark"] .ask-brain:hover { background: #2c2839; border-color: #8d84a0; color: #ece8f3; }
+/* The row arrow: 3:1 at rest (it was .55 of muted, 2.97:1). */
+:root[data-theme="dark"] .ask-go,
+:root[data-theme="dark"] .ask-now li > a::after { opacity: .8; }

@@ -172,7 +172,7 @@ export function MigrationPage() {
                 <td>{g.Owner}</td><td className="n">{num(g.Total)}</td><td className="n">{num(g.Moved)}</td>
                 <td className={`n ${g.Old ? "warn" : ""}`}>{num(g.Old)}</td><td className={`n ${g.Split ? "crit" : ""}`}>{num(g.Split)}</td>
                 <td className={`n ${g.Slower ? "crit" : ""}`}>{num(g.Slower)}</td><td className={`n ${g.PathBad ? "warn" : ""}`}>{num(g.PathBad)}</td>
-                <td><span className="mg-bar" aria-label={`${g.Done}% done`}><i style={{ width: `${g.Done}%` }} /></span> {g.Done}%</td>
+                <td><span className="mg-bar" aria-label={`${Math.round(g.Done * 100)}% done`}><i style={{ width: `${Math.round(g.Done * 100)}%` }} /></span> {Math.round(g.Done * 100)}%</td>
               </tr>))}</tbody>
           </table></div>
         </section>

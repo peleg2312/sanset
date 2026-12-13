@@ -26,7 +26,9 @@ const hides: [number, string][] = [[0, "Any"], [100, "100"], [1000, "1,000"]];
 const platformName: Record<string, string> = { powermax: "PowerMax", ontap: "ONTAP", ontap_lun: "ONTAP", powerflex: "PowerFlex", vast: "VAST" };
 
 // Sequential sand-to-red scale; each step is darker, so it reads without hue. The first (healthy) step stays quiet.
-const steps = ["#f1ebe3", "#f1c27d", "#e88f4e", "#cf5a2a", "#8f2a14"];
+// The light colours are the fallbacks; dark mode sets --hm-0..4 (polish/dark-perf.css): there the hot steps get LIGHTER,
+// so "10 ms and up" stays the loudest cell on a dark ground and "under 1 ms" stays apart from the hatched "no data".
+const steps = ["var(--hm-0, #f1ebe3)", "var(--hm-1, #f1c27d)", "var(--hm-2, #e88f4e)", "var(--hm-3, #cf5a2a)", "var(--hm-4, #8f2a14)"];
 const latencyBands: [number, string][] = [[1, "under 1 ms"], [2, "1 to 2"], [5, "2 to 5"], [10, "5 to 10"], [Infinity, "10 ms and up"]];
 const ratioBands: [number, string][] = [[1.5, "normal"], [2, "×1.5 to 2"], [4, "×2 to 4"], [8, "×4 to 8"], [Infinity, "×8 and up"]];
 // Write pending, % of cache (array) or of the group's own limit: PowerMax delays host writes near 100%.

@@ -169,6 +169,7 @@ function markPlugin(marks: ChartMark[]): uPlot.Plugin {
         ctx.save();
         ctx.font = `600 ${11 * r}px Inter, sans-serif`;
         ctx.textBaseline = "top";
+        ctx.textAlign = "left";
         for (const m of marks) {
           if (!(m.t >= x0 && m.t <= x1)) continue;
           const x = Math.round(u.valToPos(m.t, "x", true));
@@ -587,14 +588,14 @@ export function MemberCharts({ sets, win }: { sets: ObjSeriesSet[]; win?: [numbe
   );
 }
 
-/** The colour of a % busy cell: sand when quiet, amber as it fills, red past 90%. */
-function heatColor(v: number | undefined): string {
-  if (v == null) return "transparent";
-  if (v >= 90) return "#cf3f1c";
-  if (v >= 70) return "#e8902a";
-  if (v >= 50) return "#f2b766";
-  if (v >= 30) return "#f6dcae";
-  return "#efe6da";
+/** The step of a % busy cell (class ob-hs hN in objects.css, own dark steps): sand when quiet, amber as it fills, red past 90%. */
+function heatStep(v: number | undefined): string {
+  if (v == null) return "ob-hs nd";
+  if (v >= 90) return "ob-hs h4";
+  if (v >= 70) return "ob-hs h3";
+  if (v >= 50) return "ob-hs h2";
+  if (v >= 30) return "ob-hs h1";
+  return "ob-hs h0";
 }
 
 /** Rows = ports, columns = hours, colour = % busy. A row with an hour at 70% or more is flagged. */
@@ -614,13 +615,13 @@ export function Heatmap({ set }: { set: ObjSeriesSet }) {
           const by = new Map(l.Points.map((p) => [p[0], p[1]]));
           return [
             <span key={`${l.Name}-n`} className="ob-heat-n" role="rowheader">{l.Href ? <Link to={l.Href}>{l.Name}</Link> : l.Name}{l.Peak >= 70 && <span className={`ob-hot ${l.Peak >= 90 ? "b-crit" : "b-warn"}`}>hot</span>}</span>,
-            ...hours.map((t) => { const v = by.get(t); return <span key={`${l.Name}-${t}`} className="ob-heat-c" style={{ background: heatColor(v) }} title={`${l.Name} ${hh(t)}: ${v == null ? "no data" : `${Math.round(v)}% busy`}`} role="cell" />; }),
+            ...hours.map((t) => { const v = by.get(t); return <span key={`${l.Name}-${t}`} className={`ob-heat-c ${heatStep(v)}`} title={`${l.Name} ${hh(t)}: ${v == null ? "no data" : `${Math.round(v)}% busy`}`} role="cell" />; }),
             <span key={`${l.Name}-p`} className={`ob-heat-p ${l.Peak >= 90 ? "crit" : l.Peak >= 70 ? "warn" : ""}`} role="cell">{Math.round(l.Peak)}%</span>,
           ];
         })}
       </div>
       <p className="ob-heat-key">
-        {[["under 30%", 10], ["30-50%", 40], ["50-70%", 60], ["70-90%", 80], ["90% and over", 95]].map(([l, v]) => <span key={l as string}><i style={{ background: heatColor(v as number) }} />{l}</span>)}
+        {[["under 30%", 10], ["30-50%", 40], ["50-70%", 60], ["70-90%", 80], ["90% and over", 95]].map(([l, v]) => <span key={l as string}><i className={heatStep(v as number)} />{l}</span>)}
         {(set.Others ?? 0) > 0 && <span className="muted">{num(set.Others!)} quieter ports not drawn</span>}
       </p>
     </div>

@@ -25,6 +25,7 @@
   --fabric-a-fill: #4b3a9c;
   --fabric-b-ink-fill: #a35a0c;
   --panel: #211e2d;
+  --lift: #2a2633;
   --on-fill: #f8f3ec;
   --ctl-line: #4a4358;
   --ctl-ring: 0 0 0 3px rgba(236,232,243,.22);
@@ -42,18 +43,12 @@
    invert + hue-rotate keeps each series' hue (red stays red) and makes dark axis text light. */
 [data-theme="dark"] main canvas { filter: invert(.9) hue-rotate(180deg); }
 
-/* Heatmap: the "nothing" step is near white in light; in dark it is a quiet ground, the hot steps keep their colour. */
-[data-theme="dark"] .hc[style*="rgb(241, 235, 227)"], [data-theme="dark"] .legend i[style*="rgb(241, 235, 227)"] { background: #2c2839 !important; }
 
 /* Windows high contrast: the system picks every colour, so no filter on charts. */
 @media (forced-colors: active) {
   [data-theme="dark"] main canvas { filter: none; }
 }
 
-/* The theme picker in the header (components/ThemeMenu.tsx), same look as the site picker. */
-.top .theme-pick { display: flex; align-items: center; }
-.top .theme-pick .sel { height: 30px; min-width: 0; font-size: 13px; background: rgba(255, 255, 255, 0.12); color: #fff; border-color: rgba(255, 255, 255, 0.28); }
-.top .theme-pick .sel option { color: var(--ink, #1e1b2e); background: var(--panel, #fff); }
 /* Hand-set dark fixes (Dec 12). SVG text paints with fill, and the build's dark twins read "fill" as a shape and
    give it the dark fill token: switch names on the fabric map went dark on dark. Text stays light here. */
 :root[data-theme="dark"] .fm-name { fill: var(--ink); }

@@ -282,14 +282,14 @@ accounts, and joins them into one picture. It never changes anything. Grafana ke
         title: "The parts",
         body: `
 <svg class="gd-diagram" viewBox="0 0 860 330" role="img" aria-label="Sources are read by the collector, which writes the topology file and the numbers database; the api pods serve the web app; Grafana reads the same numbers">
-<defs><marker id="gda" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#736d85"/></marker></defs>
+<defs><marker id="gda" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#6b6580"/></marker></defs>
 <g font-family="Inter, sans-serif" font-size="13" fill="#1e1b2e">
-<text x="10" y="18" font-weight="600" fill="#736d85" font-size="12">YOUR SYSTEMS (READ-ONLY)</text>
-<rect x="10" y="30" width="200" height="44" rx="8" fill="#fffdf9" stroke="#e3d8c9"/><text x="22" y="50">vCenter, Aria</text><text x="22" y="66" font-size="11.5" fill="#736d85">VMs, hosts, paths, latency</text>
-<rect x="10" y="84" width="200" height="44" rx="8" fill="#fffdf9" stroke="#e3d8c9"/><text x="22" y="104">Unisphere, PowerFlex, VAST</text><text x="22" y="120" font-size="11.5" fill="#736d85">arrays, groups, LUNs</text>
-<rect x="10" y="138" width="200" height="44" rx="8" fill="#fffdf9" stroke="#e3d8c9"/><text x="22" y="158">NetApp ONTAP / AIQUM</text><text x="22" y="174" font-size="11.5" fill="#736d85">clusters, volumes, LUNs</text>
-<rect x="10" y="192" width="200" height="44" rx="8" fill="#fffdf9" stroke="#e3d8c9"/><text x="22" y="212">MDS switches, UCS Central</text><text x="22" y="228" font-size="11.5" fill="#736d85">ports, zones, FIs</text>
-<rect x="10" y="246" width="200" height="44" rx="8" fill="#fffdf9" stroke="#e3d8c9"/><text x="22" y="266">OpenShift</text><text x="22" y="282" font-size="11.5" fill="#736d85">PVs and claims</text>
+<text x="10" y="18" font-weight="600" fill="#6b6580" font-size="12">YOUR SYSTEMS (READ-ONLY)</text>
+<rect x="10" y="30" width="200" height="44" rx="8" fill="#fffdf9" stroke="#e3d8c9"/><text x="22" y="50">vCenter, Aria</text><text x="22" y="66" font-size="11.5" fill="#6b6580">VMs, hosts, paths, latency</text>
+<rect x="10" y="84" width="200" height="44" rx="8" fill="#fffdf9" stroke="#e3d8c9"/><text x="22" y="104">Unisphere, PowerFlex, VAST</text><text x="22" y="120" font-size="11.5" fill="#6b6580">arrays, groups, LUNs</text>
+<rect x="10" y="138" width="200" height="44" rx="8" fill="#fffdf9" stroke="#e3d8c9"/><text x="22" y="158">NetApp ONTAP / AIQUM</text><text x="22" y="174" font-size="11.5" fill="#6b6580">clusters, volumes, LUNs</text>
+<rect x="10" y="192" width="200" height="44" rx="8" fill="#fffdf9" stroke="#e3d8c9"/><text x="22" y="212">MDS switches, UCS Central</text><text x="22" y="228" font-size="11.5" fill="#6b6580">ports, zones, FIs</text>
+<rect x="10" y="246" width="200" height="44" rx="8" fill="#fffdf9" stroke="#e3d8c9"/><text x="22" y="266">OpenShift</text><text x="22" y="282" font-size="11.5" fill="#6b6580">PVs and claims</text>
 <rect x="250" y="120" width="150" height="76" rx="10" fill="#4b3a9c"/><text x="264" y="146" fill="#fff" font-weight="600">Collector</text><text x="264" y="164" fill="#e7e3f6" font-size="11.5">2 pods, 1 active</text><text x="264" y="180" fill="#e7e3f6" font-size="11.5">one reader per source</text>
 <rect x="450" y="60" width="170" height="60" rx="10" fill="#efe6da" stroke="#e3d8c9"/><text x="464" y="84" font-weight="600">topology.db</text><text x="464" y="102" font-size="11.5" fill="#4a4560">who connects to what</text>
 <rect x="450" y="160" width="170" height="60" rx="10" fill="#efe6da" stroke="#e3d8c9"/><text x="464" y="184" font-weight="600">VictoriaMetrics x2</text><text x="464" y="202" font-size="11.5" fill="#4a4560">numbers, kept 1 year</text>
@@ -298,7 +298,7 @@ accounts, and joins them into one picture. It never changes anything. Grafana ke
 <rect x="670" y="20" width="170" height="44" rx="8" fill="#fffdf9" stroke="#e3d8c9"/><text x="684" y="47">You, in a browser</text>
 <rect x="670" y="236" width="170" height="44" rx="8" fill="#fffdf9" stroke="#e3d8c9"/><text x="684" y="263">Grafana (alerts)</text>
 </g>
-<g stroke="#736d85" stroke-width="1.6" fill="none" marker-end="url(#gda)">
+<g stroke="#6b6580" stroke-width="1.6" fill="none" marker-end="url(#gda)">
 <path d="M210 52 C230 52 225 140 248 145"/><path d="M210 106 C225 106 228 150 248 152"/><path d="M210 160 L248 160"/><path d="M210 214 C228 214 228 170 248 168"/><path d="M210 268 C230 268 228 180 248 176"/>
 <path d="M400 145 C425 145 425 90 448 90"/><path d="M400 172 C425 172 425 190 448 190"/>
 <path d="M620 90 C645 90 645 130 668 132"/><path d="M620 190 C645 190 645 160 668 158"/><path d="M620 280 C650 280 650 175 668 172"/>
@@ -325,7 +325,7 @@ load balancer or registry. Every image comes in the install file.</p>
 <g font-family="Inter, sans-serif" font-size="12.5" fill="#1e1b2e">
 <rect x="300" y="8" width="260" height="34" rx="17" fill="#e8902a"/><text x="430" y="30" text-anchor="middle" fill="#fff" font-weight="600">Web address (VIP), kube-vip moves it</text>
 <g>
-<rect x="10" y="60" width="270" height="228" rx="12" fill="#fffdf9" stroke="#e3d8c9"/><text x="24" y="84" font-weight="600" font-size="14">Node 1 (VM)</text><text x="24" y="102" fill="#736d85" font-size="11.5">k3s server + etcd</text>
+<rect x="10" y="60" width="270" height="228" rx="12" fill="#fffdf9" stroke="#e3d8c9"/><text x="24" y="84" font-weight="600" font-size="14">Node 1 (VM)</text><text x="24" y="102" fill="#6b6580" font-size="11.5">k3s server + etcd</text>
 <rect x="24" y="114" width="242" height="26" rx="6" fill="#1e1b2e"/><text x="34" y="132" fill="#fff">api (web app)</text>
 <rect x="24" y="146" width="242" height="26" rx="6" fill="#4b3a9c"/><text x="34" y="164" fill="#fff">collector (active)</text>
 <rect x="24" y="178" width="242" height="26" rx="6" fill="#efe6da"/><text x="34" y="196">VictoriaMetrics copy 1</text>
@@ -333,7 +333,7 @@ load balancer or registry. Every image comes in the install file.</p>
 <rect x="24" y="242" width="242" height="26" rx="6" fill="#f8f3ec" stroke="#e3d8c9"/><text x="34" y="260">vmauth</text>
 </g>
 <g>
-<rect x="295" y="60" width="270" height="228" rx="12" fill="#fffdf9" stroke="#e3d8c9"/><text x="309" y="84" font-weight="600" font-size="14">Node 2 (VM)</text><text x="309" y="102" fill="#736d85" font-size="11.5">k3s server + etcd</text>
+<rect x="295" y="60" width="270" height="228" rx="12" fill="#fffdf9" stroke="#e3d8c9"/><text x="309" y="84" font-weight="600" font-size="14">Node 2 (VM)</text><text x="309" y="102" fill="#6b6580" font-size="11.5">k3s server + etcd</text>
 <rect x="309" y="114" width="242" height="26" rx="6" fill="#1e1b2e"/><text x="319" y="132" fill="#fff">api (web app)</text>
 <rect x="309" y="146" width="242" height="26" rx="6" fill="#8b7fc4"/><text x="319" y="164" fill="#fff">collector (standby)</text>
 <rect x="309" y="178" width="242" height="26" rx="6" fill="#efe6da"/><text x="319" y="196">VictoriaMetrics copy 2</text>
@@ -341,11 +341,11 @@ load balancer or registry. Every image comes in the install file.</p>
 <rect x="309" y="242" width="242" height="26" rx="6" fill="#f8f3ec" stroke="#e3d8c9"/><text x="319" y="260">vmauth</text>
 </g>
 <g>
-<rect x="580" y="60" width="270" height="228" rx="12" fill="#fffdf9" stroke="#e3d8c9"/><text x="594" y="84" font-weight="600" font-size="14">Node 3 (VM)</text><text x="594" y="102" fill="#736d85" font-size="11.5">k3s server + etcd</text>
+<rect x="580" y="60" width="270" height="228" rx="12" fill="#fffdf9" stroke="#e3d8c9"/><text x="594" y="84" font-weight="600" font-size="14">Node 3 (VM)</text><text x="594" y="102" fill="#6b6580" font-size="11.5">k3s server + etcd</text>
 <rect x="594" y="114" width="242" height="26" rx="6" fill="#1e1b2e"/><text x="604" y="132" fill="#fff">api (web app)</text>
-<text x="604" y="164" fill="#736d85" font-size="11.5">room for the pods of a failed node</text>
-<text x="604" y="196" fill="#736d85" font-size="11.5">upgrade agent on every node</text>
-<text x="604" y="212" fill="#736d85" font-size="11.5">(systemd, outside Kubernetes)</text>
+<text x="604" y="164" fill="#6b6580" font-size="11.5">room for the pods of a failed node</text>
+<text x="604" y="196" fill="#6b6580" font-size="11.5">upgrade agent on every node</text>
+<text x="604" y="212" fill="#6b6580" font-size="11.5">(systemd, outside Kubernetes)</text>
 </g>
 </g>
 </svg>

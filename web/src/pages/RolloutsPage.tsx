@@ -117,7 +117,7 @@ function RolloutCard({ r, open }: { r: Rollout; open: boolean }) {
         <span className={`tag ${cls}`} title={verdictHelp[r.Verdict]}>{label}</span>
       </div>
       <div className="ro-body">
-        <div className="bar ro-bar" role="img" aria-label={`${Math.round(pct)}% done`}><span style={{ width: `${pct}%`, background: "var(--ink)" }} /></div>
+        <div className="bar ro-bar" role="img" aria-label={`${Math.round(pct)}% done`}><span style={{ width: `${pct}%`, background: "var(--ro-fill, var(--ink))" }} /></div>
         <p className="ro-reason">{reasonText(r.Reason)}.{r.Verdict === "stop" && <span className="note"> Pause the rollout until this is explained.</span>}</p>
         <p className="note">First change seen {when(r.Started)} ({hours(r.Hours)} ago), last {when(r.Last)}. <Link to={`/history?kind=version&since=90d&q=${enc(`${r.Component} ${r.From} → ${r.To}`)}`}>Each change</Link></p>
         {scores.length > 0 && (r.Verdict === "fine" && !open ? (

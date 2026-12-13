@@ -5,7 +5,7 @@ import { Link } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ErrLine, LoadingRows } from "./Status";
 import uPlot from "uplot";
-import { UPlot24 } from "../uplot24";
+import { UPlot24, gridStroke } from "../uplot24";
 import { api, arrayLabel, bytes, fmtDateTime, num, type AskChart, type AskTable, type LUNRow, type PVRow, type Reclaim, type VMRow } from "../api";
 import { PagedTable, useWide } from "./PagedTable";
 import { loadPins, savePins } from "./pins";
@@ -136,8 +136,8 @@ export function QueryChart({ c, height = 170 }: { c: AskChart; height?: number }
       legend: { show: c.Series.length > 1 },
       cursor: { drag: { x: false, y: false } },
       axes: [
-        { grid: { stroke: "#efe5d9", width: 1 }, font: "11px Inter, sans-serif" },
-        { label: c.Unit, grid: { stroke: "#efe5d9", width: 1 }, font: "11px Inter, sans-serif", size: fitAxis(50) },
+        { grid: { stroke: gridStroke(), width: 1 }, font: "11px Inter, sans-serif" },
+        { label: c.Unit, grid: { stroke: gridStroke(), width: 1 }, font: "11px Inter, sans-serif", size: fitAxis(50) },
       ],
       series: [{ value: (_u, v) => (v == null ? "" : fmtDateTime(new Date(v * 1000))) },
         ...c.Series.map((_, i) => ({ label: seriesName(c, i), stroke: colours[i % colours.length], width: i === 0 ? 1.75 : 1.25, spanGaps: false }))],

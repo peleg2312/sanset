@@ -31,7 +31,7 @@ export function NetAppBox({ h, cluster }: { h: NAArrayHealth; cluster: string })
   const nodes = [...new Set((h.Spares ?? []).map((s) => s.Node))];
   const badAggrs = (h.Aggrs ?? []).filter((a) => (a.State && a.State !== "online") || (a.RAIDStatus && a.RAIDStatus !== "normal"));
   return (
-    <div className="ar-sub">
+    <div className="ar-na">
       {h.NotRead && h.NotRead.length > 0 && <p className="note">Not read for this cluster: {h.NotRead.join(", ")}. They are not counted as fine.</p>}
       <h3>HA pairs: can the partner carry a takeover?</h3>
       {h.Pairs.length === 0 ? <p className="muted">No HA partners read (node_labels ha_partner).</p> : (

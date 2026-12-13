@@ -2,8 +2,9 @@
 
 ## Dark mode
 
-Every page has a light and a dark look. The header has a picker next to the user menu:
-**Auto theme** (follows the computer's light/dark setting, and changes with it), **Light** or **Dark**.
+Every page has a light and a dark look. The theme button in the header (moon/sun/half circle; inside the user
+menu on windows under 1100 px) opens a small menu: **Auto** (follows the computer's light/dark setting, and
+changes with it), **Light** or **Dark**.
 The choice is kept in this browser only (localStorage `sanset.theme`), not on the server. Printing
 always uses the light look.
 
@@ -21,7 +22,12 @@ How it works (for developers):
   enough for 4.5:1 on every dark ground, lines go dark but stay visible, shadows stay. Red, amber and
   fabric fills keep their colour. A token used as a fill is renamed in the twin (`--ink` is light text in
   dark, so an ink button uses `--ink-fill`; `color: var(--critical)` uses `--critical-ink`).
-- The header is dark in both themes; its rules keep their colours.
+- Hover and pressed rules (every part of the selector has `:hover` or `:active`) lift instead of sinking: a light
+  tint, or `var(--sand-2)`, becomes a ground a step lighter than the panel (`--lift`), so row and button hovers show.
+- Hand-set dark rules for the shared controls (primary button, pop-up surfaces, selected rows, sort arrows) are in
+  `web/src/polish/dark-shared.css`.
+- The header is dark in both themes; its rules keep their colours. Its popovers (site, theme, user menu;
+  `components/HeaderPop.tsx`, `polish/topbar.css`) follow the theme through the tokens.
 - SVG colours written as attributes in the TSX (SAN path, flows scatter, sparklines) get twins in
   `theme.css` (`svg text[fill="#1e1b2e"]`), made from the colours found in `src/**/*.tsx`.
 - Canvas charts (uPlot, the flows scatter) are drawn by code: in dark they get

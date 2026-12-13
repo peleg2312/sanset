@@ -155,9 +155,10 @@ export function TierEditor({ pts, fill: fillIn, onCommit, onFill, onReset, range
     if (!g) return;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, W, H);
-    const css = getComputedStyle(document.documentElement);
-    const line = css.getPropertyValue("--line").trim() || "#e8ddd0";
-    const muted = css.getPropertyValue("--muted").trim() || "#6a6175";
+    // Light colours always: in dark the canvas gets filter invert(.9) hue-rotate(180deg) (theme.css), which turns
+    // these into the dark look. Reading the dark tokens here would invert them twice (light grid, dark labels).
+    const line = "#e8ddd0";
+    const muted = "#6a6175";
     // tier bands (from limit x fill to the next)
     const edges = [10 ** lo, ...lim.map((l) => l * fill)];
     for (let i = 0; i < lim.length; i++) {
@@ -205,7 +206,7 @@ export function TierEditor({ pts, fill: fillIn, onCommit, onFill, onReset, range
     g.globalAlpha = 1;
     if (tip) {
       const i = tip.i;
-      g.strokeStyle = css.getPropertyValue("--ink").trim() || "#1e1b2e"; g.lineWidth = 2;
+      g.strokeStyle = BIG; g.lineWidth = 2;
       g.beginPath(); g.arc(ys.xs[i], ys.y[i], 6, 0, 6.2832); g.stroke();
     }
   }, [W, ys, tiers, lim, fill, range, tip, lo, hi, n, pts, manual]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -393,7 +394,7 @@ export function PeakHeat({ days, heat }: { days: string[]; heat: number[][] }) {
           <Row key={d} d={d} row={heat[i]} mx={mx} />
         ))}
       </div>
-      <p className="note">Each cell is an hour (your time). Darker = more VMs with an unusual peak then. {num(total)} peaks in {days.length} days.</p>
+      <p className="note">Each cell is an hour (your time). Stronger colour = more VMs with an unusual peak then. {num(total)} peaks in {days.length} days.</p>
     </div>
   );
 }

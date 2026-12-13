@@ -1,0 +1,60 @@
+/* Dark mode fixes for the shared pages (Dec 13 dark sweep). Hand-set dark values the build cannot guess.
+   Rules start with :root[data-theme="dark"] so the build adds no twin of their own. */
+
+/* ---------- Buttons ---------- */
+/* Primary: in light it is the darkest ink; in dark the mirror is a light ink: a dusty lavender (not white, no glare)
+   under ink text (6:1), so the one action of a form stands out from the outlined buttons around it (the old
+   #4a4268 fill read like a pressed chip). Game day's start keeps its gradient. */
+:root[data-theme="dark"] .btn.primary:not(.gd-start) { background: #9f95c8; border-color: #9f95c8; color: #1e1b2e; box-shadow: 0 1px 2px rgba(0,0,0,.4); }
+:root[data-theme="dark"] .btn.primary:not(.gd-start):hover:not(:disabled) { background: #b3aad8; border-color: #b3aad8; color: #1e1b2e; }
+:root[data-theme="dark"] .btn.primary:not(.gd-start):focus-visible { border-color: #b3aad8; box-shadow: 0 0 0 3px rgba(236,232,243,.35); }
+/* Disabled primary: an outlined quiet box with legible text (about 4:1), not a muddy violet block. */
+:root[data-theme="dark"] .btn.primary:not(.gd-start):disabled { opacity: 1; background: #2a2637; border-color: #3f3950; color: #8f86a0; box-shadow: none; }
+/* Disabled outlined buttons and chips stay legible (~3.5:1). */
+:root[data-theme="dark"] .btn:disabled:not(.primary) { opacity: .6; }
+:root[data-theme="dark"] .ss-chip:disabled { opacity: .62; }
+/* Picked chip: its count is light on the ink fill. */
+:root[data-theme="dark"] .ss-chip[aria-pressed="true"] .ss-n { color: #d9d3e3; }
+
+/* ---------- Tables ---------- */
+/* Sort arrows: faint but visible (3:1) on unsorted columns. */
+:root[data-theme="dark"] th button .sortmark { opacity: .7; }
+:root[data-theme="dark"] th button.on .sortmark, :root[data-theme="dark"] th button:hover .sortmark { opacity: 1; }
+:root[data-theme="dark"] svg.sortmark { opacity: .7; }
+:root[data-theme="dark"] .pt-box th button:not(.on):hover svg.sortmark, :root[data-theme="dark"] .pt-box th button:not(.on):focus-visible svg.sortmark { opacity: .8; }
+/* Row hover: the build lifts hover tints above the panel (darkcss.ts, lift). Selected rows: a step lighter too
+   (the sand-2 twin is darker than the panel and did not show). */
+:root[data-theme="dark"] tbody tr[aria-selected="true"], :root[data-theme="dark"] tbody tr[aria-current="true"],
+:root[data-theme="dark"] tr[aria-selected="true"] td { background: #2e2940; }
+/* The sticky header's fade under it: a dark veil, not a light one. */
+:root[data-theme="dark"] .pt-box thead th::after { background: linear-gradient(rgba(0,0,0,.35), rgba(0,0,0,0)); }
+
+/* ---------- Pop-ups: one raised surface ---------- */
+/* Menus and small panels sat in the panel colour over panels and blended in: a lighter surface, a visible edge
+   and a real shadow lift them. */
+:root[data-theme="dark"] .ss-pop, :root[data-theme="dark"] .mf-pop, :root[data-theme="dark"] .tv-pop, :root[data-theme="dark"] .tk-pop {
+  background: #262233; border-color: #4a4358; box-shadow: 0 14px 36px rgba(0,0,0,.55), 0 2px 6px rgba(0,0,0,.35); }
+:root[data-theme="dark"] .ss-pop li.act, :root[data-theme="dark"] .ss-pop li[aria-selected="true"].act { background: #363049; }
+:root[data-theme="dark"] .ss-pop li[aria-selected="true"] { background: #2e2a3d; }
+:root[data-theme="dark"] .ss-find { border-bottom-color: #3a3448; }
+:root[data-theme="dark"] .tv-pop li { border-bottom-color: #3a3448; }
+/* Inputs inside a raised pop-up keep the field darker than the surface. */
+:root[data-theme="dark"] .ss-pop .inp, :root[data-theme="dark"] .mf-pop .inp, :root[data-theme="dark"] .tv-pop .inp, :root[data-theme="dark"] .tk-pop .inp,
+:root[data-theme="dark"] .tk-pop textarea { background: #1b1926; }
+/* Glossary tip (Term) and chart hover tip: an edge and a dark shadow so they stand off the page. */
+:root[data-theme="dark"] .term-tip { box-shadow: 0 0 0 1px rgba(255,255,255,.1), 0 10px 28px rgba(0,0,0,.55); }
+:root[data-theme="dark"] .u-tip { background: #262233; border-color: #4a4358; box-shadow: 0 4px 14px rgba(0,0,0,.5); }
+/* Toasts: a real shadow; the failure toast uses the darker red fill so white text reads (6:1). */
+:root[data-theme="dark"] .toast { box-shadow: 0 0 0 1px rgba(255,255,255,.1), 0 12px 32px rgba(0,0,0,.55); }
+:root[data-theme="dark"] .toast.crit { background: #b4350f; }
+
+/* ---------- Small status marks ---------- */
+/* White glyphs on round marks: the fills that keep white text above 4.5:1. */
+:root[data-theme="dark"] .ob-ico.crit { background: #b4350f; color: #fff; }
+:root[data-theme="dark"] .ob-ico.unknown, :root[data-theme="dark"] .ob-ico.info { background: #6a6175; color: #fff; }
+:root[data-theme="dark"] .diag .step.warn .smk { background: #8a5a00; }
+/* The Ask question box had no ground of its own: Chrome painted its grey default field in dark. */
+:root[data-theme="dark"] .ask-form input { background: var(--panel); color: var(--ink); border-color: var(--ctl-line); }
+:root[data-theme="dark"] .ask-form input::placeholder { color: var(--muted); }
+/* Disabled chips: legible count and label on every page (was .45 opacity, 2.4:1). */
+:root[data-theme="dark"] .ss-chip:disabled { opacity: .62; }

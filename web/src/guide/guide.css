@@ -1,9 +1,9 @@
 /* The guide's own look (the first SANset guide's: sand page, ink hero, purple steps). Used by the Guide page in
-   the app (pages/GuidePage.tsx, always light) and copied into the offline guide by docs/guide/build/standalone.cjs.
+   the app (pages/GuidePage.tsx, follows the theme; dark values in polish/dark-start.css) and copied into the offline guide by docs/guide/build/standalone.cjs.
    Everything sits under .gx so it never touches the app's pages. */
 .gx {
   --gx-sand: #f8f3ec; --gx-sand2: #efe6da; --gx-card: #fffdf9; --gx-line: #e3d8c9;
-  --gx-ink: #1e1b2e; --gx-ink2: #4a4560; --gx-mute: #736d85; --gx-fa: #4b3a9c; --gx-fb: #e8902a;
+  --gx-ink: #1e1b2e; --gx-ink2: #4a4560; --gx-mute: #6b6580; --gx-fa: #4b3a9c; --gx-fb: #e8902a;
   display: grid; grid-template-columns: 280px minmax(0, 1fr); min-height: 100vh;
   background: var(--gx-sand); color: var(--gx-ink); font: 16px/1.6 Inter, system-ui, sans-serif;
 }
