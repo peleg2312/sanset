@@ -25,8 +25,10 @@ SANset or on any source.
 ## 1. SANset as an MCP server (for the brain)
 
 `sanset api` serves the Model Context Protocol at `/mcp` (Streamable HTTP,
-plain JSON answers, protocol 2025-03-26 to 2025-11-25). It is off until
-`api.mcp.tokens_file` is set.
+plain JSON answers, protocol 2025-03-26 to 2025-11-25). Turn it on and make
+client tokens on **Settings > MCP server**, and download the Claude Code plugin
+(skills, agents, `.mcp.json`) there: docs/mcp-plugin.md. A tokens file still
+works too:
 
 ```yaml
 api:
@@ -178,10 +180,11 @@ In the team repository's `mcp.json` (the plugin carries it to every member):
 
 or for one person: `claude mcp add --transport http sanset https://sanset.corp.local/mcp --header "Authorization: Bearer <token>"`.
 
-`deploy/brain/sanset/SKILL.md` is a skill for the team plugin: it tells the
-brain to start with SANset for VM, LUN and "what breaks" questions and only
-then drill into one box with powermax-mcp, powerflex-mcp, mds-mcp or ucsc-mcp.
-Copy it to the team's `skills/sanset-triage/`.
+Better: download the SANset plugin from Settings > MCP server
+(docs/mcp-plugin.md). Its `san-triage` skill tells the brain to start with
+SANset for VM, LUN and "what breaks" questions and only then drill into one box
+with powermax-mcp, powerflex-mcp, mds-mcp or ucsc-mcp; nine task skills and
+three read-only agents come with it.
 
 SANset can also read the brain itself, from its GitLab repository, and give
 Ask SANset the team's skills, notes and read-only MCP servers: docs/brain.md.

@@ -722,9 +722,22 @@ func runAPI(ctx context.Context, args []string) error {
 	go s.RunAIDuty(ctx)              // AI on duty: auto investigations of new incidents and watched lists (docs/ai-duty.md)
 	api.NewLabExecutor = gamelab.New // game days lab mode: the only code that changes a system (internal/gamelab)
 	go s.RunGameLabUndo(ctx)         // game days lab mode: undo changes whose time is up (docs/gamedays.md)
-	if m := cfg.API.MCP; m.TokensFile != "" {
+	{
+		// SANset as a read-only MCP server at /mcp (docs/ai.md, docs/mcp-plugin.md):
+		// on/off and tokens from Settings > MCP server (a Secret, or a file in
+		// one-process mode), plus api.mcp.tokens_file when set.
+		m := cfg.API.MCP
 		s.MCP = &api.MCPConfig{TokensFile: m.TokensFile, PerClient: m.PerClient, Version: version}
-		slog.Info("MCP server on /mcp", "tokens", m.TokensFile)
+		if name := os.Getenv("SANSET_MCP_SECRET"); name != "" {
+			if st, err := api.InClusterMCPSecret(cfg.API.Settings.Namespace, name); err == nil {
+				s.MCP.Store = st
+			} else {
+				slog.Warn("mcp: tokens cannot be made on Settings", "err", err)
+			}
+		} else if cfg.API.Settings.ConfigMap == "" {
+			s.MCP.Store = &api.FileMCPStore{Path: filepath.Join(cfg.API.SnapshotDir, "mcp-clients.json")}
+		}
+		slog.Info("MCP server on /mcp", "tokens_file", m.TokensFile, "settings", s.MCP.Store != nil)
 	}
 	{
 		// The team brain from GitLab (docs/brain.md): synced by the collector,

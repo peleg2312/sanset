@@ -209,6 +209,14 @@ brain:
   secret: true
   existingSecret: ""
 
+# SANset's own MCP server at /mcp (docs/mcp-plugin.md): turned on and its
+# client tokens made on Settings > MCP server. They are kept (SHA-256 only)
+# in the Secret <release>-mcp, key clients.json, made once and kept across
+# upgrades; the api's Role may get and update that one Secret.
+# api.mcp.tokens_file (above) still works next to it.
+mcpServer:
+  secret: true
+
 # Upgrades from Settings > System (docs/upgrades.md). The agent runs on each
 # node as a systemd service (./install.sh agent), not in the cluster. The api
 # forwards the upgrade file to the agent on its own node (host IP, agentPort)

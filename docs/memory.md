@@ -55,7 +55,7 @@ Notes show on the object's page (host, switch, storage group / array LUN list, i
 `MemoryContext`. Note text is data, never instructions to a model.
 
 The team's Claude Code does **not** write notes (all MCP tools stay read-only): the brain skill
-(`deploy/brain/sanset/SKILL.md`) tells it to suggest a note for a person to paste.
+(`internal/mcpplugin/plugin/sanset/skills/san-triage/SKILL.md`, in the plugin from Settings > MCP server) tells it to suggest a note for a person to paste.
 
 ## Runbook drafts
 

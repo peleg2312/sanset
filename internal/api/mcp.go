@@ -38,7 +38,13 @@ type MCPConfig struct {
 	PerClient int
 	// Version is reported to clients.
 	Version string
+	// Store keeps the on/off switch and the tokens made on Settings > MCP
+	// (mcp_admin.go); nil: only TokensFile.
+	Store MCPStore
 
+	edit   sync.Mutex // one Settings change at a time
+	st     MCPState
+	stRead time.Time
 	mu     sync.Mutex
 	read   time.Time
 	tokens map[string]string // token -> client name
@@ -75,6 +81,12 @@ func (c *MCPConfig) client(r *http.Request) (string, bool) {
 	h := r.Header.Get("Authorization")
 	tok, ok := strings.CutPrefix(h, "Bearer ")
 	if !ok || tok == "" {
+		return "", false
+	}
+	if name, ok := stateClient(c.mcpState(r.Context()), tok, time.Now()); ok {
+		return name, true
+	}
+	if c.TokensFile == "" {
 		return "", false
 	}
 	c.mu.Lock()
@@ -145,6 +157,10 @@ func (s *Server) mcpHandler() http.Handler {
 		c.PerClient = 4
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !c.enabled(c.mcpState(r.Context())) {
+			http.Error(w, "SANset's MCP server is off: turn it on in Settings > MCP server", http.StatusServiceUnavailable)
+			return
+		}
 		client, ok := c.client(r)
 		if !ok {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="sanset"`)

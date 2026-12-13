@@ -30,6 +30,9 @@ test("old links map to their section", () => {
     ["aiactivity", "", "aiactivity"],
     ["brain", "#thresholds", "brain"], // ?tab= wins
     ["", "#thresholds", "thresholds"],
+    ["mcp", "", "mcp"],
+    ["MCP-server", "", "mcp"],
+    ["plugin", "", "mcp"],
     ["", "#golden-rules", "golden"],
     ["", "#sign-in", "signin"],
     ["nonsense", "#nonsense", "sources"],

@@ -162,6 +162,7 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 	base.Brain = config.Brain{Demo: true}
 	rt := brain.NewRuntime(base.Brain, "demo")
 	s.Brain = &api.BrainConf{Runtime: rt, Token: func() string { return "" }}
+	s.MCP = &api.MCPConfig{Store: &api.MemMCPStore{}, Version: "demo"} // Settings > MCP server: tokens in this tab's memory
 	s.Settings = &api.SettingsConf{Demo: true, Store: &api.MemStore{}, Apply: func(c *config.Config) { s.ApplyConfig(c); rt.Apply(c.Brain) },
 		Base: func() (*config.Config, error) { return base, nil }}
 	// Team state in its own store (docs/triage.md), here in this tab's memory:

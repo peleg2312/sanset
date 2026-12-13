@@ -4,6 +4,8 @@
 {{- $secretKeys := include "sanset.apiSecretKeys" . | fromJsonArray -}}
 {{- $tls := .Values.api.tls.secret -}}
 {{- $brain := include "sanset.brainSecret" . -}}
+{{- $mcp := "" -}}
+{{- if and .Values.api.settings.enabled (dig "secret" false (.Values.mcpServer | default dict)) }}{{ $mcp = printf "%s-mcp" $n }}{{ end -}}
 apiVersion: v1
 kind: Service
 metadata:
@@ -97,6 +99,10 @@ spec:
             {{- if and $brain .Values.api.settings.enabled }}
             # The GitLab token typed on Settings is saved into this Secret.
             - {name: SANSET_BRAIN_SECRET, value: {{ $brain }}}
+            {{- end }}
+            {{- if $mcp }}
+            # Settings > MCP server keeps its switch and token hashes here.
+            - {name: SANSET_MCP_SECRET, value: {{ $mcp }}}
             {{- end }}
             {{- if .Values.upgrade.enabled }}
             # The upgrade agent of this node listens on the host (docs/upgrades.md).
@@ -318,6 +324,13 @@ rules:
     resourceNames: [{{ $brain }}]
     verbs: [get, update]
   {{- end }}
+  {{- if $mcp }}
+  # ...and Settings > MCP server: the on/off switch and token hashes.
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [{{ $mcp }}]
+    verbs: [get, update]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -458,6 +471,22 @@ metadata:
 type: Opaque
 data:
   gitlab-token: {{ if $old }}{{ index $old.data "gitlab-token" | default "" | quote }}{{ else }}""{{ end }}
+{{- end }}
+{{- if $mcp }}
+---
+# Settings > MCP server (docs/mcp-plugin.md): on/off and SHA-256 hashes of the
+# client tokens, never the tokens. Created once; Helm keeps it across upgrades.
+{{- $oldMCP := lookup "v1" "Secret" .Release.Namespace $mcp }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $mcp }}
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+type: Opaque
+data:
+  clients.json: {{ if $oldMCP }}{{ index $oldMCP.data "clients.json" | default "" | quote }}{{ else }}""{{ end }}
 {{- end }}
 {{- if .Values.api.incidents.enabled }}
 ---

@@ -15,6 +15,7 @@ import { MetricsStorageSection } from "./SettingsMetricsStorage";
 import { TeamStoreSection } from "./SettingsTeam";
 import { BackupsSection } from "./SettingsBackups";
 import { BrainTab, type BrainSetting } from "./SettingsBrain";
+import { MCPTab } from "./SettingsMCP";
 import { AIActivityTab, AIDutyFields, AI_FEATURES } from "./SettingsAI";
 import { SitesTab, type SiteSetting } from "./SettingsSites";
 import { NetAppTab, type NetAppExclude } from "./SettingsNetApp";
@@ -168,6 +169,7 @@ export function SettingsPage() {
         {tab === "ai" && <AITab s={s} ro={ro} save={(v) => save("ai", v)} reset={resetLink("ai")} />}
         {tab === "aiactivity" && <AIActivityTab />}
         {tab === "brain" && <BrainTab v={s.brain} ro={ro} demo={s.demo} save={(v) => save("brain", v)} reset={resetLink("brain")} />}
+        {tab === "mcp" && <MCPTab ro={ro} demo={s.demo} />}
         {tab === "signin" && <SignInTab s={s} save={(v) => save("auth", v)} />}
         {tab === "system" && <SystemTab s={s} />}
         {tab === "history" && <HistoryTab s={s} />}
