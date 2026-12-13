@@ -1065,7 +1065,7 @@ func (r *run) rollbackAuto(ctx context.Context) {
 
 // appDataConfigMaps are the ConfigMaps the api writes as it runs (the chart
 // makes them once and copies their data into each revision with lookup).
-var appDataConfigMaps = []string{"incidents", "memory", "plans", "advisories", "signouts", "gamedays", "interop"}
+var appDataConfigMaps = []string{"incidents", "memory", "plans", "advisories", "signouts", "gamedays", "interop", "views", "migrations"}
 
 // keepAppData reads those ConfigMaps just before a helm rollback and returns
 // what puts them back after it: the rollback re-applies the old revision's

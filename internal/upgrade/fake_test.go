@@ -377,6 +377,11 @@ func (c *fakeCluster) helm(ctx context.Context, args []string) ([]byte, error) {
 				if _, ok := c.cms["sanset-incidents"]; ok {
 					c.cms["sanset-incidents"] = map[string]string{"state": ""} // the old revision's copy
 				}
+				for _, n := range []string{"sanset-views", "sanset-migrations"} {
+					if _, ok := c.cms[n]; ok {
+						c.cms[n] = map[string]string{} // the old revision's copy
+					}
+				}
 				c.deploy(r.AppVersion)
 				if v, ok := c.revSettings[rev]; ok {
 					c.cms["sanset-settings"] = map[string]string{"settings.yaml": v}

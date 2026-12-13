@@ -455,6 +455,31 @@ func TestRollbackKeepsAppData(t *testing.T) {
 	}
 }
 
+// The chart also makes the views and migrations ConfigMaps (lookup, keep), so
+// a helm rollback re-applies the old revision's copy of them too: saved team
+// views and migration plans written since were lost on every rollback.
+func TestRollbackKeepsViewsAndMigrations(t *testing.T) {
+	h := newHarness(t)
+	h.c.mu.Lock()
+	h.c.unhealthy = "1.2.0"
+	h.c.cms["sanset-views"] = map[string]string{"views.json": `{"views":[{"id":"v1"}]}`}
+	h.c.cms["sanset-migrations"] = map[string]string{"migrations.json": `{"migrations":[{"id":"m1"}]}`}
+	h.c.mu.Unlock()
+	if _, err := h.upload("node-1", h.bundle("v1.2.0", bundleOpts{}), UploadOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	st := h.wait("node-1")
+	if st.State != StateRolledBack {
+		t.Fatalf("%s", stepStates(st))
+	}
+	if got := h.c.cms["sanset-views"]["views.json"]; got == "" {
+		t.Errorf("views lost in the rollback")
+	}
+	if got := h.c.cms["sanset-migrations"]["migrations.json"]; got == "" {
+		t.Errorf("migrations lost in the rollback")
+	}
+}
+
 // After a failed rollback Helm has no deployed revision; the next upgrade
 // must still go (it stopped at backup before, found in the offline rig).
 func TestUpgradeOverFailedHelmRevision(t *testing.T) {
