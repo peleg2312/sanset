@@ -325,7 +325,10 @@ func parseHostProps(k hostKeys, props map[string]string) HostProps {
 // PropertiesOf lists one resource's properties (name -> value).
 func (c *Client) PropertiesOf(ctx context.Context, id string) (map[string]string, error) {
 	var resp struct {
-		Property []struct{ Name, Value string } `json:"property"`
+		Property []struct {
+			Name  string
+			Value anyText
+		} `json:"property"`
 	}
 	path := pathList + "/" + url.PathEscape(id) + "/properties"
 	if err := c.authed(ctx, func() error { return c.http.GetJSON(ctx, path, &resp) }); err != nil {
@@ -333,7 +336,7 @@ func (c *Client) PropertiesOf(ctx context.Context, id string) (map[string]string
 	}
 	out := make(map[string]string, len(resp.Property))
 	for _, p := range resp.Property {
-		out[p.Name] = p.Value
+		out[p.Name] = string(p.Value)
 	}
 	return out, nil
 }
@@ -440,8 +443,11 @@ func (c *Client) QueryProperties(ctx context.Context, ids, keys []string) (out m
 		}
 		var resp struct {
 			List []struct {
-				ResourceID string                         `json:"resourceId"`
-				Property   []struct{ Name, Value string } `json:"property"`
+				ResourceID string `json:"resourceId"`
+				Property   []struct {
+					Name  string
+					Value anyText
+				} `json:"property"`
 			} `json:"resourcePropertiesList"`
 		}
 		if err := c.authed(ctx, func() error { return c.http.GetJSON(ctx, pathPropsBulk+"?"+q.Encode(), &resp) }); err != nil {
@@ -450,7 +456,7 @@ func (c *Client) QueryProperties(ctx context.Context, ids, keys []string) (out m
 		for _, r := range resp.List {
 			m := map[string]string{}
 			for _, p := range r.Property {
-				m[p.Name] = p.Value
+				m[p.Name] = string(p.Value)
 			}
 			out[r.ResourceID] = m
 		}

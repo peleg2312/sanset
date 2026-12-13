@@ -22,6 +22,7 @@ type helmRevision struct {
 	Status     string `json:"status"`
 	Chart      string `json:"chart"`
 	AppVersion string `json:"app_version"`
+	Updated    string `json:"updated,omitempty"`
 }
 
 func (h *helm) history(ctx context.Context) ([]helmRevision, error) {
