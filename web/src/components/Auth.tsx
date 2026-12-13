@@ -15,6 +15,7 @@ import { Link, useLocation } from "react-router-dom";
 import { Logo } from "./Layout";
 import { HeaderPop } from "./HeaderPop";
 import { ThemeRows } from "./ThemeMenu";
+import { duskSignal, startDuskFlow } from "../duskflow";
 
 const MeCtx = createContext<Me | null>(null);
 
@@ -94,6 +95,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
             welcome={entering}
             onDone={async (user) => {
               tellTabs("in");
+              duskSignal("ok");
               setEntering(user || " ");
               const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
               const [next] = await Promise.all([fetchMe().catch(() => undefined), new Promise((r) => setTimeout(r, reduced ? 0 : 940))]);
@@ -188,7 +190,44 @@ function Dusk() {
           ))}
         </g>
       </svg>
+      <DuskFlow />
     </div>
+  );
+}
+
+/** After the sunrise, the scene keeps living (duskflow.ts): streams of light on both fabrics, a breathing sun, water
+ *  glints, stars or warm dust. Two canvases over the SVG; starts once the one-time pass is done, stops when the tab is
+ *  hidden, never runs with reduced motion (the finished SVG scene stays). */
+function DuskFlow() {
+  const back = useRef<HTMLCanvasElement>(null);
+  const front = useRef<HTMLCanvasElement>(null);
+  const sun = useRef<HTMLDivElement>(null);
+  const [on, setOn] = useState(() => !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+  useEffect(() => {
+    const mq = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    const f = () => setOn(!mq?.matches);
+    mq?.addEventListener?.("change", f);
+    return () => mq?.removeEventListener?.("change", f);
+  }, []);
+  useEffect(() => {
+    if (!on || !back.current || !front.current || !sun.current || typeof ResizeObserver === "undefined") return;
+    let stop = () => {};
+    const t = window.setTimeout(() => (stop = startDuskFlow(back.current!, front.current!, sun.current!)), 1700);
+    return () => {
+      window.clearTimeout(t);
+      stop();
+    };
+  }, [on]);
+  if (!on) return null;
+  return (
+    <>
+      <div ref={sun} className="dusk-flow dusk-sun">
+        <canvas className="dusk-sun-halo" />
+        <canvas className="dusk-sun-corona" />
+      </div>
+      <canvas ref={back} className="dusk-flow dusk-flow-back" />
+      <canvas ref={front} className="dusk-flow" />
+    </>
   );
 }
 
@@ -291,6 +330,7 @@ function SignIn({ onDone, welcome }: { onDone: (user: string) => void | Promise<
       void onDone(user.trim());
     } catch (x) {
       setErr((x as Error).message);
+      duskSignal("err");
       setTries((n) => n + 1);
       setPw("");
       pwRef.current?.focus();
@@ -319,7 +359,10 @@ function SignIn({ onDone, welcome }: { onDone: (user: string) => void | Promise<
             spellCheck={false}
             autoFocus
             value={user}
-            onChange={(e) => setUser(e.target.value)}
+            onChange={(e) => {
+              if (e.target.value.length > user.length) duskSignal("key");
+              setUser(e.target.value);
+            }}
             placeholder="jdoe"
             required
           />
@@ -334,7 +377,10 @@ function SignIn({ onDone, welcome }: { onDone: (user: string) => void | Promise<
               type={show ? "text" : "password"}
               autoComplete="current-password"
               value={pw}
-              onChange={(e) => setPw(e.target.value)}
+              onChange={(e) => {
+                if (e.target.value.length > pw.length) duskSignal("key");
+                setPw(e.target.value);
+              }}
               onKeyDown={capsKey}
               onKeyUp={capsKey}
               onBlur={() => setCaps(false)}
