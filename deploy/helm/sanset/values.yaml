@@ -313,6 +313,35 @@ victoriametrics:
     cacheTimestampOffset: 30m
   extraArgs: []
 
+# The 20 s store (docs/vcenter.md "20 s for 30 days"): a vcenter source's VM
+# samples every 20 s (latency, IOPS, throughput, CPU used and ready), kept 30
+# days in their own VictoriaMetrics pair. The main store keeps them as
+# 5-minute averages and worst-20-s peaks for a year. The VM chart draws the
+# 20 s samples for ranges of 24 h or less. Full scale (36k VMs, 8 lines
+# each, ~290k series): 1.22 billion samples/day, measured 2 bytes/sample on
+# the simulator's numbers (real ones are usually calmer): up to ~2.5 GB/day,
+# ~75 GB for 30 days. VictoriaMetrics frees a past month whole, so a copy
+# can briefly hold up to ~2 months: plan ~150 GB per node. Same image as
+# victoriametrics; works with an external main VictoriaMetrics too.
+vmfine:
+  enabled: true
+  replicas: 2
+  retention: 31d
+  # One sample per series per 20 s (a re-asked window sends some twice).
+  dedupInterval: 20s
+  # Above the main store's 120GB (the node disk is shared): when the node
+  # runs short, the 20 s store stops taking samples first, the main store
+  # keeps going.
+  minFreeDiskSpace: 150GB
+  persistence:
+    size: 150Gi
+    storageClass: ""
+  resources:
+    requests: {cpu: 500m, memory: 2Gi}
+    limits: {cpu: "2", memory: 2Gi}
+  terminationGracePeriodSeconds: 60
+  extraArgs: []
+
 vmagent:
   replicas: 2
   scrapeInterval: 1m

@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { fmtDateTime, type ArrayDisk, type Change, type Latency } from "../api";
 import { LIVE_RANGES, arrayViewQ, latencyQ, vmChartLiveQ, vmLiveCheckQ } from "../queries";
 import { LatencyChart, vmBands, vmIopsLines, vmCpuLines, vmCpuMax5Lines, vmIopsMax5Lines, vmKbpsLines, vmKbpsMax5Lines, vmLines, type ChartExtra, type ChartLine, type ChartUnit } from "./LatencyChart";
-import { chartWindow } from "./RangePicker";
+import { chartWindow, rangeSecs } from "./RangePicker";
 
 // The VM page's disk chart: latency, IOPS or throughput as Aria gives them (5-minute averages), the worst
 // 20 s of each 5 minutes where this Aria keeps it, and on request the VM's devices as the arrays measure
@@ -93,34 +93,44 @@ export function VmDiskChart({ vc, name, range, marks, normal, slowAt }: {
   const ld = lq.data as (Latency & { LiveFrom?: number; LiveSource?: string; LiveError?: string }) | undefined;
   const aq = useQuery({ ...arrayViewQ(vc, name, range), enabled: arrayOn && view === "lat" });
   const [, , viewLines, unit] = views.find(([v]) => v === view) ?? views[0];
+  // Where the lines turn 20 s: the 20 s store's first sample (kept 30 days), else vCenter's live hour.
+  const from20 = Math.min(ld?.FineFrom || Infinity, ld?.LiveFrom || Infinity);
+  const from20s = Number.isFinite(from20) ? from20 : 0;
+  // 20 s over the whole range (its first 5 minutes may still be a 5-min point).
+  const whole20 = from20s > 0 && from20s <= Date.now() / 1000 - rangeSecs(range) + 600;
   // The max next to the average: Aria's peak (worst 20 s of each 5 min) where it keeps one, else for IOPS and
   // throughput the highest 5-min average in each step (sent when a step holds several 5-min samples).
   const peakHas = viewLines.some(([m]) => m.includes("peak") && lq.data?.Series[m]?.length);
   const max5 = !peakHas ? max5Of[view] ?? null : null;
   const max5Has = !!max5?.some(([m]) => lq.data?.Series[m]?.length);
   const lines = useMemo(() => {
-    const ls = max5Has && max5 ? [...viewLines.filter(([m]) => !m.includes("peak")), ...max5] : viewLines;
-    // The legend says what the line is: 20 s for the last hour, 5-min average before.
+    let ls = max5Has && max5 ? [...viewLines.filter(([m]) => !m.includes("peak")), ...max5] : viewLines;
+    // 20 s over the whole range: the worst-20-s lines have no points left (the 20 s lines are that detail).
+    if (whole20) ls = ls.filter(([m]) => !m.includes("peak"));
+    // The legend says what the line is: every 20 s (the 20 s store, the last hour read from vCenter), 5-min
+    // average before the first 20 s sample.
     const say = (label: string) => {
       let l = vcFed ? label.replace("(Aria)", "(vCenter)") : label;
-      if (ld?.LiveFrom) l = l.replace("average of 5 min", "every 20 s for the last hour, 5-min average before");
+      if (from20s) l = l.replace("average of 5 min", whole20 ? "every 20 s" : `every 20 s from ${fmtDateTime(from20s * 1000)}, 5-min average before`);
       return l;
     };
-    return vcFed ? ls.map(([m, label, ...rest]) => [m, say(label), ...rest] as ChartLine) : ls;
-  }, [viewLines, max5, max5Has, ld?.LiveFrom, vcFed]);
+    return vcFed || from20s ? ls.map(([m, label, ...rest]) => [m, say(label), ...rest] as ChartLine) : ls;
+  }, [viewLines, max5, max5Has, from20s, whole20, vcFed]);
   const disks = aq.data?.Disks ?? [];
   const on = useMemo(() => picked ?? new Set(disks.slice(0, 1).map((d) => d.NAA)), [disks, picked]);
   const extra = useMemo(() => (arrayOn && view === "lat" ? overlay(disks, on) : undefined), [arrayOn, view, disks, on]);
   const avgHas = lines.some(([m]) => !m.includes("peak") && lq.data?.Series[m]?.length);
-  const noPeaks = lq.data && !peakHas && avgHas && view !== "cpu";
+  // 20 s lines need no peaks (they are the detail the peaks stood for).
+  const noPeaks = lq.data && !peakHas && avgHas && view !== "cpu" && !from20s;
   const toggle = (naa: string) => setPicked(() => { const n = new Set(on); if (n.has(naa)) n.delete(naa); else n.add(naa); return n; });
 
   const below = (
     <>
-      {vcFed && <p className="note muted vdc-note">{ld?.LiveFrom
-        ? `From vCenter (${ld.LiveSource || check.data?.Source}): the last hour is its 20 s samples, read now; before that its 5-minute averages${view === "cpu" ? "" : " and worst 20 s"}.`
+      {(vcFed || from20s > 0) && <p className="note muted vdc-note">{from20s
+        ? `From vCenter (${ld?.LiveSource || check.data?.Source || "vcenter source"}): its 20 s samples, kept 30 days${ld?.LiveFrom ? ", the last hour read from vCenter now" : ""}${whole20 ? "" : `; before ${fmtDateTime(from20s * 1000)} its 5-minute averages${view === "cpu" ? "" : " and worst 20 s"}`}.`
         : ld?.LiveError ? `From vCenter (${check.data?.Source}): its 20 s samples could not be read just now (${ld.LiveError}); showing 5-minute averages.`
-        : `From vCenter (${check.data?.Source}), stored as 5-minute averages and the worst 20 s of each. A range of 24 h or less draws the last hour at 20 s.`}</p>}
+        : ld?.FineError ? `From vCenter (${check.data?.Source}): the 20 s store did not answer (${ld.FineError}); showing 5-minute averages.`
+        : `From vCenter (${check.data?.Source}), stored as 5-minute averages and the worst 20 s of each. A range of 24 h or less draws its 20 s samples (kept 30 days).`}</p>}
       {view === "cpu" && avgHas && <CpuWorst data={ld} range={range} />}
       {view === "cpu" && avgHas && <p className="note muted vdc-note">CPU ready is the share of time the VM had work but waited for a physical CPU on its host.
         Over about 5% it slows everything the VM does, its disks too, while the storage looks fine.</p>}

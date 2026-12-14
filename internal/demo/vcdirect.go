@@ -1,11 +1,16 @@
 package demo
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"net/http"
+	"regexp"
+	"strconv"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/sources/vcenter"
 )
 
@@ -83,19 +88,7 @@ func (o *OnDemand) serveLiveVM(w http.ResponseWriter, r *http.Request, now float
 		}
 		return nil
 	}
-	// One 20-second sample: the average curve with a wiggle that averages
-	// out over 5 minutes, latency now and then spiking (the worst 20 s).
-	jig := func(p *float64, key string, t, spike float64) *float64 {
-		if p == nil {
-			return nil
-		}
-		f := 0.8 + 0.2*math.Sin(t/240+frac(key)*6) + 0.4*frac(fmt.Sprint(key, "n", int64(t/20)))
-		if frac(fmt.Sprint(key, int64(t/20))) > 0.93 {
-			f *= spike
-		}
-		x := math.Round(*p*f*100) / 100
-		return &x
-	}
+	jig := jig20
 	out := vcenter.LiveVM{VC: vc, VM: v.Name, MOID: fmt.Sprintf("vm-%d", 1000+h32(v.Name)%90000), Host: v.Host, Source: src}
 	end := math.Floor(now/20) * 20
 	disks := []vcenter.LiveDisk{{Disk: "scsi0:0", Datastore: "DS_" + v.Cluster}}
@@ -134,10 +127,95 @@ func (o *OnDemand) serveLiveVM(w http.ResponseWriter, r *http.Request, now float
 	answer(w, out)
 }
 
+// jig20 is one 20-second sample: the average curve with a wiggle that
+// averages out over 5 minutes, latency now and then spiking (the worst 20 s).
+func jig20(p *float64, key string, t, spike float64) *float64 {
+	if p == nil {
+		return nil
+	}
+	f := 0.8 + 0.2*math.Sin(t/240+frac(key)*6) + 0.4*frac(fmt.Sprint(key, "n", int64(t/20)))
+	if frac(fmt.Sprint(key, int64(t/20))) > 0.93 {
+		f *= spike
+	}
+	x := math.Round(*p*f*100) / 100
+	return &x
+}
+
+// Fine is the demo's 20 s store (api/fine.go): the VMs of DirectVC at 20 s,
+// from the same curves as their stored numbers and live panel.
+type Fine struct{ M *Metrics }
+
+var (
+	reFineName = regexp.MustCompile(`\b` + vcenter.FinePrefix + `(\w+)\{`)
+	reFineVC   = regexp.MustCompile(`vc=~?"\|?([^"]*)"`)
+	reFineVM   = regexp.MustCompile(`vm="([^"]*)"`)
+)
+
+// QueryRange answers the VM chart's 20 s query (one VM, one line).
+func (f Fine) QueryRange(_ context.Context, q string, start, end time.Time, step time.Duration) ([]metrics.Series, error) {
+	n, c, v := reFineName.FindStringSubmatch(q), reFineVC.FindStringSubmatch(q), reFineVM.FindStringSubmatch(q)
+	if n == nil || c == nil || v == nil || f.M.directOf(c[1]) == "" {
+		return nil, nil
+	}
+	vm, ok := f.M.vmOf(c[1], v[1])
+	if !ok {
+		return nil, nil
+	}
+	spike := map[string]float64{"read_latency_ms": 3, "write_latency_ms": 3, "cpu_ready_pct": 2.2, "cpu_usage_pct": 1.3}[n[1]]
+	if spike == 0 {
+		spike = 1.6
+	}
+	metric := "sanset_vm_" + n[1]
+	gens := f.M.series(metric, fmt.Sprintf(`%s{vm="%s"}`, metric, vm.Name))
+	out := metrics.Series{Labels: map[string]string{"vc": vm.VC, "vm": vm.Name}}
+	st := max(step, 20*time.Second).Seconds()
+	from := math.Ceil(float64(start.Unix())/st) * st
+	for _, g := range gens {
+		if g.labels["vc"] != vm.VC {
+			continue
+		}
+		for t := from; t <= float64(end.Unix()); t += st {
+			x := g.f(t)
+			p := jig20(&x, vm.Name+"fine"+n[1], t, spike)
+			if n[1] == "cpu_usage_pct" {
+				p = cap100(p)
+			}
+			out.Points = append(out.Points, [2]float64{t, *p})
+		}
+		break
+	}
+	if len(out.Points) == 0 {
+		return nil, nil
+	}
+	return []metrics.Series{out}, nil
+}
+
 func cap100(p *float64) *float64 {
 	if p != nil && *p > 100 {
 		x := 100.0
 		return &x
 	}
 	return p
+}
+
+// ServeHTTP answers /fine/api/v1/query_range for sanset-demo (api.fine_read_urls).
+func (f Fine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	start, _ := strconv.ParseFloat(r.FormValue("start"), 64)
+	end, _ := strconv.ParseFloat(r.FormValue("end"), 64)
+	step, _ := time.ParseDuration(r.FormValue("step"))
+	ser, _ := f.QueryRange(r.Context(), r.FormValue("query"), time.Unix(int64(start), 0), time.Unix(int64(end), 0), step)
+	type result struct {
+		Metric map[string]string `json:"metric"`
+		Values [][2]any          `json:"values"`
+	}
+	out := []result{}
+	for _, x := range ser {
+		res := result{Metric: x.Labels, Values: make([][2]any, len(x.Points))}
+		for i, p := range x.Points {
+			res.Values[i] = [2]any{p[0], strconv.FormatFloat(p[1], 'f', 4, 64)}
+		}
+		out = append(out, res)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": map[string]any{"resultType": "matrix", "result": out}})
 }

@@ -161,6 +161,35 @@ Simulator: `sansim -fault vmconf` plants a 3-deep snapshot chain, a disk capped 
   newest stored sample, `seeder`) is read again up to 55 minutes back.
 - VMs missing in an answer are asked once more in the same cycle; the rest is a warning on the Sources page.
 
+## 20 s for 30 days (Gilad 2026-12-14)
+vCenter keeps its real-time (20 s) samples for about an hour. Every 5 minutes the collector already reads
+all of them (15 per counter per VM); the main store keeps them as a 5-minute average and the worst 20 s,
+for a year. The 20 s store (`vmfine` in the chart, on by default) keeps the 20 s samples themselves for 30
+days, for 8 lines per VM: read and write latency, IOPS and KB/s, CPU used and ready
+(`sanset_vm20s_<name>`, the same labels as `sanset_vm_<name>`).
+
+- No extra vCenter calls: the same cycle, the same samples, the source's own 20 s times.
+- Its own VictoriaMetrics pair (same image, retention 31d, dedup 20 s). It stops taking samples when the
+  node has under 150 GB free, before the main store (120 GB), so it can never crowd the main store out. The main store's
+  one-year retention and 1-minute dedup stay as they are, so the main store does not grow.
+- The collector writes both copies itself, in the background (a slow or down copy never holds up a cycle;
+  up to 4 batches wait per copy). Not re-emitted (no-gap rule 1 is for the main store), not refilled
+  beyond what a re-asked window sends again.
+- The API reads both copies and joins them by time, so one copy down or restarting leaves no hole.
+- VM chart, ranges up to 24 h: 20 s lines in place of the 5-minute line, never both. A 5-minute point and
+  its peak are left out where 20 s samples cover those 5 minutes; where the 20 s store has a hole, or
+  before its first sample, the 5-minute numbers stay. The newest hour is still read from vCenter (the
+  stored samples lag one cycle). 7 and 30 days keep 5-minute averages and peaks: at that width they say
+  the same.
+- Size at full scale, measured 2026-12-14 (SANSET_BIG test with SANSET_FINE_VM, a real VictoriaMetrics
+  v1.158.0): 4,238,400 samples per 5 minutes for 36,180 VMs (285,956 series), 55.1M samples in an hour took
+  113 MB after a forced merge: 2.05 bytes a sample on the simulator's numbers. A day is 1.22 billion samples,
+  so up to ~2.5 GB a day and ~75 GB for 30 days (real numbers are usually calmer and pack smaller).
+  VictoriaMetrics deletes a past month's data as whole parts, so a copy can briefly hold up to ~2 months:
+  plan ~150 GB on each node. The collector's cycle time did not change (same 15 s steady cycle with and
+  without it in the sandbox).
+- `vmfine.enabled: false` turns it off: the VM chart then draws only the last hour at 20 s.
+
 ## Load at site scale (measured)
 
 `SANSET_BIG=1 go test ./internal/sources/vcenter -run FullScale -v`: 14 fake vCenters (36,180 VMs, 2,540 hosts),

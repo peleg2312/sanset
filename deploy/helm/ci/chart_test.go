@@ -359,13 +359,13 @@ func TestPDBAllowsDrainWithOneReplica(t *testing.T) {
 		return got
 	}
 	for n, v := range min() {
-		want := map[string]int{"t-api": 2, "t-collector": 1, "t-victoriametrics": 1, "t-vmagent": 1, "t-vmauth": 1}[n]
+		want := map[string]int{"t-api": 2, "t-collector": 1, "t-victoriametrics": 1, "t-vmagent": 1, "t-vmauth": 1, "t-vmfine": 1}[n]
 		if v != want {
 			t.Errorf("3-node default: %s minAvailable %v, want %d", n, v, want)
 		}
 	}
-	got := min("--set", "api.replicas=1,collector.replicas=1,vmagent.replicas=1,victoriametrics.replicas=1,vmauth.replicas=1")
-	if len(got) != 5 {
+	got := min("--set", "api.replicas=1,collector.replicas=1,vmagent.replicas=1,victoriametrics.replicas=1,vmauth.replicas=1,vmfine.replicas=1")
+	if len(got) != 6 {
 		t.Fatalf("PDBs %v", got)
 	}
 	for n, v := range got {

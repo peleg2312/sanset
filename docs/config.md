@@ -32,6 +32,7 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `api.topology_path` | | Instead of `collector_url`: serve this local file (dev, demos). |
 | `api.vmauth_url` | **chart** | Metrics reads: the bundled vmauth, or an external VictoriaMetrics. |
 | `api.metrics` | | Credentials and CA for `vmauth_url` (external VictoriaMetrics only). |
+| `api.fine_read_urls` | **chart** | The 20 s store's copies (`vmfine`), read for the VM chart's 20 s lines over 30 days. Empty: 20 s only for the last hour, from vCenter. |
 | `api.metrics.username` | | Basic auth user. |
 | `api.metrics.password_file` | | Basic auth password file. |
 | `api.metrics.bearer_token_file` | | Instead of basic auth: `Authorization: Bearer <file content>`. |
@@ -298,6 +299,7 @@ that is not listed here, or a key listed here the code does not read, fails the 
 | `collector.vmagent_url` | **chart** | Where samples go, e.g. `http://vmagent:8429/api/v1/import/prometheus`. |
 | `collector.vmauth_url` | **chart** | Reads for the gap checker and refill. Empty: no gap checker. |
 | `collector.metrics` | | Credentials and CA for `vmauth_url`, as `api.metrics`. |
+| `collector.fine_write_urls` | **chart** | Import URLs of the 20 s store's copies; vcenter sources write their VMs' 20 s samples there. Empty: off. |
 | `collector.metrics.username` | | |
 | `collector.metrics.password_file` | | |
 | `collector.metrics.bearer_token_file` | | |

@@ -12,6 +12,10 @@ export type Series = { Labels: Record<string, string>; Points: [number, number][
 export type Latency = { Range: string; Step: string; Series: Record<string, Series[]>;
   /** The normal band could not be read: the chart still draws without it. */
   NormalError?: string;
+  /** VM chart: the first point (s) of the 20 s store's samples, drawn in place of the 5-minute line from there. */
+  FineFrom?: number;
+  /** VM chart: the 20 s store did not answer; the 5-minute line is drawn. */
+  FineError?: string;
   /** Device page only: the storage object charted (sg | pflex | ontap), absent when the device has none. */
   Kind?: string; Label?: string; System?: string; ID?: string;
   /** VM only: some peak series (worst 20 s of each 5 min, from Aria) came; false: this Aria keeps none for the VM. */

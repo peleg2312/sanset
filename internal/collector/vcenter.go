@@ -28,6 +28,7 @@ func (c *Collector) vcenterCycle(src config.Source) (sched.Job, func(time.Time),
 	col.Dir = c.kupDir()
 	col.EventsDir = c.cfg.Collector.InventoryDir // vCenter events (docs/vcenter.md "Events"); the topology build reads them there
 	col.KupVCs = c.kupVCHosts
+	col.Fine = c.fine != nil
 	c.vcLive.set(src.Name, col)
 	seed := c.seeder(src, func(m map[string]time.Time) { col.SeedLastEnd(m[""]) }, "")
 	return func(ctx context.Context, now time.Time) error {
@@ -35,6 +36,7 @@ func (c *Collector) vcenterCycle(src config.Source) (sched.Job, func(time.Time),
 		r, err := col.Cycle(ctx, now)
 		sampleAge(r.Pull, r.Newest)
 		c.vcCover.note(r.Samples, time.Now())
+		c.fine.Write(r.Fine) // the 20 s store, in the background; never re-emitted
 		if r.ExportWritten {
 			slog.Info("vcenter: inventory file updated", "instance", src.Name, "vc", col.VC())
 		}

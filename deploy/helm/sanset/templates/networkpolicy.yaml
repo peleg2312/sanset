@@ -8,6 +8,9 @@
 {{- if .Values.victoriametrics.external.enabled }}
 {{- $_ := unset $from "victoriametrics" }}
 {{- end }}
+{{- if .Values.vmfine.enabled }}
+{{- $_ := set $from "vmfine" (list "collector" "api") }}
+{{- end }}
 {{- range $to, $peers := $from }}
 ---
 apiVersion: networking.k8s.io/v1

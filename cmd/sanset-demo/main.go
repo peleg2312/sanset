@@ -106,6 +106,7 @@ func main() {
 	cfg.WriteString("brain: {demo: true}\n")                 // a sample team brain with in-process fake MCP servers
 	// collector_url only serves on-demand reads here (flow LUNs, device latency): topology_path wins for the snapshot.
 	fmt.Fprintf(&cfg, "api:\n  listen: %q\n  topology_path: %q\n  vmauth_url: http://%s\n  collector_url: http://%s\n", *apiListen, db, *listen, *listen)
+	fmt.Fprintf(&cfg, "  fine_read_urls: [http://%s/fine]\n", *listen)
 	// Settings screen: anyone may change settings in this local demo; changes go next to the topology.
 	// Syslog events: a fake VictoriaLogs query API on the same address (made-up lines).
 	fmt.Fprintf(&cfg, "  events: {url: http://%s}\n", *listen)
@@ -179,6 +180,7 @@ func main() {
 	m := &demo.Metrics{E: e, Sources: srcs}
 	mux := http.NewServeMux()
 	mux.Handle("/ondemand/", &demo.OnDemand{M: m})
+	mux.Handle("/fine/", demo.Fine{M: m})             // the 20 s store (api.fine_read_urls)
 	mux.Handle("/fingerprints", &demo.OnDemand{M: m}) // workload fingerprints (the collector's)
 	mux.Handle("/fingerprints.json", &demo.OnDemand{M: m})
 	mux.Handle("/fingerprints/", &demo.OnDemand{M: m})

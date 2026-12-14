@@ -145,6 +145,8 @@ type Collector struct {
 	cfg  *config.Config
 	sink metrics.Sink
 	lv   *metrics.LastValues
+	// fine: the 20 s store (vcenter sources' VM samples at 20 s); nil: off.
+	fine *metrics.Fine
 
 	mu      sync.RWMutex
 	leading bool
@@ -362,6 +364,7 @@ func New(cfg *config.Config, sink metrics.Sink) (*Collector, error) {
 		srcs: config.Enabled(cfg.Sources), names: sourceNames(cfg.Sources), all: cfg.Sources, siteRules: cfg.SiteRules(), th: cfg.API.Thresholds, reload: make(chan struct{}, 1),
 		live: liveMetrics{tee: tee, routes: &metrics.Routes{}}}
 	c.applyMetrics(cfg)
+	c.fine = metrics.NewFine(cfg.Collector.FineWriteURLs) // the 20 s store; nil: off
 	if cfg.Collector.Telemetry.On() {
 		c.tel = unisphere.NewTelemetry(cfg.Collector.Telemetry.ArrayAttribute)
 	}
