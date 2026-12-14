@@ -72,6 +72,10 @@ type API struct {
 	// WarmParallel is how many of the pages' first answers the warm pass
 	// (after each topology swap and every 5 minutes) loads at once. 0 = 3.
 	WarmParallel int `yaml:"warm_parallel"`
+	// FineReadURLs: the 20 s store's VictoriaMetrics (both copies), for the
+	// VM chart's 20 s line over the last 30 days (docs/vcenter.md "20 s for
+	// 30 days"). Empty: 20 s only for the last hour, read from vCenter.
+	FineReadURLs []string `yaml:"fine_read_urls,omitempty"`
 	// VCenterHosts: the host name each vCenter (the kuparashit name, as listed
 	// in the topology) answers to in a browser, for the "Open in vCenter" links
 	// (docs/sources.md). Unset: the host in the export's url, else the vCenter name.
@@ -392,6 +396,10 @@ type Collector struct {
 	DriftEvery  Duration `yaml:"drift_every"`
 	Reemit      Duration `yaml:"reemit"`       // default 5m
 	TopologyGap Duration `yaml:"topology_gap"` // least time between two rebuilds once the first is built; default 5m
+	// FineWriteURLs: import URLs of the 20 s store (each copy), e.g.
+	// http://sanset-vmfine-0.sanset-vmfine:8428/api/v1/import/prometheus.
+	// A vcenter source then also writes its VMs' 20 s samples there. Empty: off.
+	FineWriteURLs []string `yaml:"fine_write_urls,omitempty"`
 	// MinQueueDepth: the ESXi device queue depth below which the
 	// mp_queue_depth check flags a LUN (docs/multipath.md). Default 32.
 	MinQueueDepth int `yaml:"min_queue_depth"`

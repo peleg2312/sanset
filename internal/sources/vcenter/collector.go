@@ -50,6 +50,9 @@ type Collector struct {
 	// wrote) with their host names, to name this vCenter the way the
 	// topology already does. nil: the address's host name is the name.
 	KupVCs func() map[string][]string
+	// Fine: also return each VM's 20 s samples as they are (Result.Fine,
+	// the 30-day 20 s store, docs/vcenter.md "20 s for 30 days").
+	Fine bool
 
 	setupMu sync.Mutex
 	ps      *perfSetup
@@ -123,6 +126,9 @@ type Result struct {
 	ExportWritten bool
 	// Events: new vCenter events saved this cycle (events.go).
 	Events int
+	// Fine: the VMs' 20 s samples of the same buckets (FineNames), for the
+	// 20 s store only: never re-emitted, never in the main store.
+	Fine []metrics.Sample
 }
 
 func (col *Collector) opt() config.VCenterOptions { return col.c.src.VCenter }
@@ -307,7 +313,9 @@ func (col *Collector) Cycle(ctx context.Context, now time.Time) (Result, error) 
 		}
 		for id, d := range data {
 			if vm := vmOf[id]; vm != nil {
-				r.Samples = append(r.Samples, vmSamples(d, ps, vm, vc, src.Name, start, newEnd, perDisk)...)
+				five, fine := vmSamples(d, ps, vm, vc, src.Name, start, newEnd, perDisk, col.Fine)
+				r.Samples = append(r.Samples, five...)
+				r.Fine = append(r.Fine, fine...)
 			} else if h := hostOf[id]; h != nil {
 				r.Samples = append(r.Samples, hostSamples(d, ps, h, vc, src.Name, start, newEnd)...)
 			}
@@ -687,8 +695,18 @@ func (col *Collector) stateSamples(inv *Inventory, vc string, now time.Time) []m
 	return out
 }
 
-// vmSamples turns one VM's 20-s samples into 5-minute averages and peaks.
-func vmSamples(d entityData, ps *perfSetup, vm *VM, vc, inst string, start, end time.Time, perDisk bool) []metrics.Sample {
+// FinePrefix starts the names of the 20 s series (the 20 s store only).
+const FinePrefix = "sanset_vm20s_"
+
+// FineNames are the 20 s series, each the 20 s form of the 5-minute VM
+// series with the same suffix (sanset_vm20s_read_latency_ms is
+// sanset_vm_read_latency_ms every 20 s): only what the VM chart draws.
+var FineNames = []string{"read_latency_ms", "write_latency_ms", "read_iops", "write_iops",
+	"read_kbps", "write_kbps", "cpu_usage_pct", "cpu_ready_pct"}
+
+// vmSamples turns one VM's 20-s samples into 5-minute averages and peaks,
+// and with fine also returns the 20 s values themselves (FineNames).
+func vmSamples(d entityData, ps *perfSetup, vm *VM, vc, inst string, start, end time.Time, perDisk, fine bool) ([]metrics.Sample, []metrics.Sample) {
 	id := func(n string) int32 { return ps.ids[n] }
 	disks := instances(d, id(cDiskRI))
 	for _, x := range instances(d, id(cDiskRL)) {
@@ -711,6 +729,14 @@ func vmSamples(d entityData, ps *perfSetup, vm *VM, vc, inst string, start, end 
 			m[k] = a
 		}
 		a.add(v, t)
+	}
+	var fineOut []metrics.Sample
+	// One label set for all of this VM's 20 s samples, already in order.
+	fl := []metrics.Label{metrics.L("instance", inst), metrics.L("moid", vm.MOID), metrics.L("vc", vc), metrics.L("vm", vm.metricName())}
+	put := func(name string, v float64, t time.Time) {
+		if fine && !math.IsNaN(v) && !math.IsInf(v, 0) {
+			fineOut = append(fineOut, metrics.Sample{Name: FinePrefix + name, Labels: fl, Value: round2(v), Time: t})
+		}
 	}
 	cpus := float64(max(vm.NumCPU, 1))
 	memSeen := swapSeen(get(cMemSwap, ""), get(cMemBall, ""), get(cMemSwapIn, ""))
@@ -778,15 +804,20 @@ func vmSamples(d entityData, ps *perfSetup, vm *VM, vc, inst string, start, end 
 			} {
 				add(b, key{x.avg, ""}, x.v, t)
 				if x.peak != "" {
+					put(strings.TrimPrefix(x.avg, "sanset_vm_"), x.v, t)
+				}
+				if x.peak != "" {
 					add(b, key{x.peak, ""}, x.v, t)
 				}
 			}
 		}
 		if v := get(cCPUReady, "").at(t); !math.IsNaN(v) {
 			add(b, key{"sanset_vm_cpu_ready_pct", ""}, get(cCPUReady, "").readyPct(t, cpus), t)
+			put("cpu_ready_pct", get(cCPUReady, "").readyPct(t, cpus), t)
 		}
 		if v := get(cCPUUsage, "").at(t); !math.IsNaN(v) {
 			add(b, key{"sanset_vm_cpu_usage_pct", ""}, v/100, t)
+			put("cpu_usage_pct", v/100, t)
 		}
 		for _, m := range []struct{ c, name string }{{cMemActive, "sanset_vm_mem_active_mb"}, {cMemCons, "sanset_vm_mem_consumed_mb"},
 			{cMemBall, "sanset_vm_mem_balloon_mb"}, {cMemSwap, "sanset_vm_mem_swapped_mb"}, {cMemSwapIn, "sanset_vm_mem_swapin_mbps"}} {
@@ -815,7 +846,7 @@ func vmSamples(d entityData, ps *perfSetup, vm *VM, vc, inst string, start, end 
 			out = append(out, metrics.NewSample(k.name, round2(v), b, l...))
 		}
 	}
-	return out
+	return out, fineOut
 }
 
 func nz(v float64) float64 {

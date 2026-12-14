@@ -79,6 +79,7 @@ The single steps it runs are still there for doing it by hand: [Air-gap bundle](
 | `sanset api` + UI | Deployment | 3, one per node | emptyDir (kept across container restarts, re-downloaded when the pod moves) | Ready once a topology snapshot is loaded. NodePort 30081 by default. |
 | VictoriaMetrics single-node | StatefulSet | 2, on different nodes | 300 Gi PVC each | Retention 1y, dedup 1m. Each holds a full copy. |
 | vmagent | StatefulSet | 2, on different nodes | 40 Gi PVC each (on-disk queue, 16 GiB per target) | Writes every sample to both VictoriaMetrics. Scrapes the pods of this release annotated `sanset.io/scrape`. |
+| vmfine (20 s store) | StatefulSet | 2, on different nodes | 150 Gi PVC each | vCenter's 20 s VM samples, 30 days, dedup 20 s ([docs/vcenter.md](vcenter.md#20-s-for-30-days-gilad-2026-12-14)). The collector writes both copies; the API reads both. `vmfine.enabled: false` turns it off. |
 | vmauth | Deployment | 2 | none | Read paths only (query, query_range, query_exemplars, series, labels, label values, metadata, status/buildinfo; no export, import or admin), first available VictoriaMetrics, retry on 5xx. Every read signs in: Grafana with basic auth, SANset with a token ([docs/grafana.md](grafana.md#sign-in-to-sansets-vmauth)). NodePort 30427 for Grafana. |
 | Harvest | not on these nodes | | | **The site's own Harvest, on its own VM.** SANset only reads it (its database, or its exporter ports through vmagent): [Use the Harvest you already have](#use-the-harvest-and-victoriametrics-you-already-have). The chart can still run pollers (`harvest.pollers`), but the site layout and the bundle leave them out. |
 
@@ -96,12 +97,14 @@ Site: 3 k3s nodes, each a server (control plane + etcd) and a worker, 16 vCPU, 3
 | collector | 2 (1 active) | required anti-affinity | 1 / 4 | 4 Gi / 4 Gi | 20 Gi PVC each |
 | VictoriaMetrics | 2 | required anti-affinity | 4 / 4 (Guaranteed) | 8 Gi / 8 Gi | 300 Gi PVC each |
 | vmagent | 2 | required anti-affinity | 0.5 / 2 | 1.5 Gi / 1.5 Gi | 40 Gi PVC each (queue) |
+| vmfine (20 s store, 30 days) | 2 | required anti-affinity | 0.5 / 2 | 2 Gi / 2 Gi | 150 Gi PVC each |
 | vmauth | 2 | preferred anti-affinity | 0.1 / 1 | 256 Mi / 256 Mi | none |
 | Harvest | none: the site's own Harvest VM | | | | |
-| **Total** | 11 pods | | **20.2 vCPU** of 42 | **45.5 Gi** of 84 (limits the same) | ~720 Gi of PVCs |
+| **Total** | 13 pods | | **21.2 vCPU** of 42 | **49.5 Gi** of 84 (limits the same) | ~1,020 Gi of PVCs |
 
-The busiest node (an api, a collector, a VictoriaMetrics, a vmagent and a vmauth) asks 8.6 vCPU and 20 Gi of its
-14 vCPU and 27.5 Gi. With one node down, the busiest survivor (also the second vmauth) asks 8.7 vCPU and 20 Gi.
+The busiest node (an api, a collector, a VictoriaMetrics, a vmagent, a vmfine and a vmauth) asks 9.1 vCPU and
+22 Gi of its 14 vCPU and 27.5 Gi. With one node down, the busiest survivor (also the second vmauth) asks 9.2 vCPU
+and 22 Gi.
 Harvest runs on the site's own VM, so none of its pollers sit here. Every value is in `values.yaml`.
 
 **The api is the biggest pod on purpose.** All the work is on the server so the browser stays light: the api
@@ -176,6 +179,9 @@ the api's CPU limit stops it from taking the whole node.
   `<component>.persistence.storageClass`). local-path does not enforce sizes; the sizes say what to plan for.
   **One 600 GB disk per node is enough.** Per node at most: VictoriaMetrics 300 + vmagent 40 + collector 20 +
   api 10 = 370 GB of data, plus ~60 GB for the OS, k3s, images and etcd = ~430 GB, leaving ~170 GB (28%) free.
+  The 20 s store (vmfine) adds ~75 GB per node in steady use, up to ~150 GB for a few days after a month turns
+  (VictoriaMetrics frees a past month whole); it stops taking samples when the disk has under 150 GB free, so it
+  gives way before the main store does.
   Because data and etcd share the disk, VictoriaMetrics stops taking writes when the disk has less than 120 GB free
   (`victoriametrics.minFreeDiskSpace`, `-storage.minFreeDiskSpaceBytes`); vmagent queues meanwhile, so etcd and
   the OS never run out of space. 120 GB sits above the kubelet's eviction line (`nodefs.available<10%` = 60 GB of

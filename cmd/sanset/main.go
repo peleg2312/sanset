@@ -542,6 +542,13 @@ func runAPI(ctx context.Context, args []string) error {
 			go vc.Replica.Run(ctx, &pq, 30*time.Second)
 		}
 		s.Metrics = vc
+		for _, u := range cfg.API.FineReadURLs { // the 20 s store's copies (api/fine.go)
+			fc, err := metrics.NewVMClient(u, config.MetricsRead{})
+			if err != nil {
+				return fmt.Errorf("api.fine_read_urls: %w", err)
+			}
+			s.Fine = append(s.Fine, fc)
+		}
 		go func() { // same cluster name at two sites: key the two apart (metrics/netappsites.go)
 			defer logx.Recover("api:netapp-sites")
 			for {

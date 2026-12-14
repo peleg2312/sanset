@@ -233,6 +233,16 @@ url_map:
 {{- if .Values.victorialogs.enabled }}
 {{- $_ := set $defaults.api "events" (dict "url" (printf "http://%s-vlogs:9428" $n) "max_lines" (int .Values.victorialogs.maxLines)) }}
 {{- end }}
+{{- if .Values.vmfine.enabled }}
+{{- /* The 20 s store (vmfine.yaml): the collector writes each copy, the API reads both. */ -}}
+{{- $fw := list }}{{- $fr := list }}
+{{- range $i := until (int .Values.vmfine.replicas) }}
+{{- $u := printf "http://%s-vmfine-%d.%s-vmfine:8428" $n $i $n }}
+{{- $fw = append $fw (printf "%s/api/v1/import/prometheus" $u) }}{{- $fr = append $fr $u }}
+{{- end }}
+{{- $_ := set $defaults.collector "fine_write_urls" $fw }}
+{{- $_ := set $defaults.api "fine_read_urls" $fr }}
+{{- end }}
 {{- toYaml (mustMergeOverwrite $defaults (deepCopy .Values.config)) -}}
 {{- end -}}
 

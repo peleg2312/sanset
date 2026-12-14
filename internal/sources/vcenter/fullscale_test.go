@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/sim"
 )
 
@@ -42,14 +44,32 @@ func TestFullScale(t *testing.T) {
 		}
 		cols[i] = NewCollector(cl)
 		cols[i].Dir = t.TempDir()
+		cols[i].Fine = true // the 20 s store's samples too (docs/vcenter.md "20 s for 30 days")
 	}
 	deadline := 3 * time.Minute
+	// SANSET_FINE_VM=<import URL>: also write the 20 s samples there, and
+	// SANSET_FINE_CYCLES=n more steady cycles, to measure the 20 s store's
+	// size per day on a real VictoriaMetrics (docs/vcenter.md).
+	var fineSink func([]metrics.Sample)
+	var fineWG sync.WaitGroup
+	if u := os.Getenv("SANSET_FINE_VM"); u != "" {
+		w := &metrics.Writer{URL: u}
+		fineSink = func(s []metrics.Sample) {
+			fineWG.Add(1)
+			go func() {
+				defer fineWG.Done()
+				if err := w.Write(context.Background(), s); err != nil {
+					t.Errorf("20 s store write: %v", err)
+				}
+			}()
+		}
+	}
 	run := func(now time.Time, label string) {
 		var wg sync.WaitGroup
 		t0 := time.Now()
 		var mu sync.Mutex
 		var worst time.Duration
-		samples := 0
+		samples, fine := 0, 0
 		for _, col := range cols {
 			wg.Add(1)
 			go func() {
@@ -65,11 +85,20 @@ func TestFullScale(t *testing.T) {
 				mu.Lock()
 				worst = max(worst, r.Pull.Duration)
 				samples += len(r.Samples)
+				fine += len(r.Fine)
+				if fineSink != nil {
+					fineSink(r.Fine)
+				}
 				mu.Unlock()
 			}()
 		}
 		wg.Wait()
-		t.Logf("%s: all 14 vCenters in %v (slowest %v), %d samples", label, time.Since(t0).Round(time.Millisecond), worst.Round(time.Millisecond), samples)
+		t.Logf("%s: all 14 vCenters in %v (slowest %v), %d samples, %d at 20 s", label, time.Since(t0).Round(time.Millisecond), worst.Round(time.Millisecond), samples, fine)
+		// 8 lines per powered-on VM, 15 samples each per 5 minutes (the first
+		// cycle may hold fewer complete buckets).
+		if label == "steady cycle" && (fine < e.Scale.VMs*4*15 || fine > e.Scale.VMs*8*15) {
+			t.Errorf("%s: %d samples at 20 s for %d VMs, want 4-8 lines x 15 each", label, fine, e.Scale.VMs)
+		}
 		if worst > deadline {
 			t.Errorf("%s: slowest cycle %v over the deadline %v", label, worst, deadline)
 		}
@@ -81,6 +110,14 @@ func TestFullScale(t *testing.T) {
 	skew.Store(int64(5 * time.Minute))
 	run(now.Add(5*time.Minute), "steady cycle")
 	steady := meter.Report(true)
+	if n, _ := strconv.Atoi(os.Getenv("SANSET_FINE_CYCLES")); n > 0 {
+		for k := 2; k <= n+1; k++ {
+			skew.Store(int64(time.Duration(k) * 5 * time.Minute))
+			run(now.Add(time.Duration(k)*5*time.Minute), "steady cycle")
+			fineWG.Wait()
+		}
+	}
+	fineWG.Wait()
 	var maxSteady, maxFirst int64
 	for i, r := range steady {
 		maxFirst = max(maxFirst, first[i].Calls)

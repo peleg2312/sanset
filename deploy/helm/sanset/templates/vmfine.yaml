@@ -1,0 +1,92 @@
+{{- include "sanset.defaults" . }}
+{{- if .Values.vmfine.enabled }}
+{{- $n := include "sanset.name" . -}}
+{{- $sel := dict "ctx" $ "component" "vmfine" -}}
+{{- $v := .Values.vmfine -}}
+# The 20 s store (docs/vcenter.md "20 s for 30 days"): two independent
+# single-node VictoriaMetrics with 30-day retention. The collector writes
+# every copy itself; the API reads both and joins them, so one copy down
+# or restarting leaves no hole in the chart.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $n }}-vmfine
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector: {{- include "sanset.selector" $sel | nindent 4 }}
+  ports:
+    - {name: http, port: 8428, targetPort: http}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $n }}-vmfine
+  labels: {{- include "sanset.labels" . | nindent 4 }}
+    app.kubernetes.io/component: vmfine
+spec:
+  serviceName: {{ $n }}-vmfine
+  replicas: {{ $v.replicas }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: {{- include "sanset.selector" $sel | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "sanset.labels" . | nindent 8 }}
+        app.kubernetes.io/component: {{ $sel.component }}
+      annotations:
+        sanset.io/scrape: "true"
+        sanset.io/port: "8428"
+    spec:
+      automountServiceAccountToken: false
+      {{- include "sanset.pullSecrets" . | nindent 6 }}
+      securityContext: {{- include "sanset.podSecurity" . | nindent 8 }}
+      {{- include "sanset.spread" $sel | nindent 6 }}
+      {{- include "sanset.priority" (dict "ctx" $ "tier" "critical") | nindent 6 }}
+      # Flushes in-memory parts to disk on SIGTERM.
+      terminationGracePeriodSeconds: {{ $v.terminationGracePeriodSeconds }}
+      containers:
+        - name: victoriametrics
+          image: {{ include "sanset.image" (dict "ctx" $ "image" .Values.images.victoriametrics) }}
+          imagePullPolicy: {{ .Values.global.pullPolicy }}
+          args:
+            - -httpListenAddr=:8428
+            - -storageDataPath=/storage
+            - -retentionPeriod={{ $v.retention }}
+            - -dedup.minScrapeInterval={{ $v.dedupInterval }}
+            # Samples land 5-10 minutes after their time (one 5-minute cycle):
+            # keep the newest 30 minutes out of the answer cache.
+            - -search.cacheTimestampOffset=30m
+            {{- with $v.minFreeDiskSpace }}
+            - -storage.minFreeDiskSpaceBytes={{ . }}
+            {{- end }}
+            {{- range $v.extraArgs }}
+            - {{ . }}
+            {{- end }}
+          ports:
+            - {name: http, containerPort: 8428}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 20
+            failureThreshold: 6
+          resources: {{- toYaml $v.resources | nindent 12 }}
+          securityContext: {{- include "sanset.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - {name: storage, mountPath: /storage}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+  volumeClaimTemplates:
+    - metadata:
+        name: storage
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- include "sanset.storageClassFor" (dict "ctx" $ "sc" $v.persistence.storageClass) | nindent 8 }}
+        resources:
+          requests:
+            storage: {{ $v.persistence.size }}
+{{- end }}

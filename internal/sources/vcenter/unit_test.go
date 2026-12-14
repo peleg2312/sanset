@@ -100,7 +100,31 @@ func TestVMSamples(t *testing.T) {
 	put(cDiskRI, "scsi0:1", 100, 100, 0)
 	put(cCPUReady, "", 400, 800, 1200) // 2 vCPUs: 1%, 2%, 3%
 	vm := &VM{MOID: "vm-1", Name: "app01", NumCPU: 2}
-	ss := vmSamples(d, ps, vm, "vc01", "vc-a", end.Add(-Step), end, true)
+	ss, fine := vmSamples(d, ps, vm, "vc01", "vc-a", end.Add(-Step), end, true, true)
+	// The 20 s store gets each sample as it is, at its own time.
+	fineAt := map[string]float64{}
+	for _, s := range fine {
+		if len(s.Labels) != 4 || s.Labels[0].Name != "instance" || s.Labels[3].Value != "app01" {
+			t.Errorf("fine labels %v", s.Labels)
+		}
+		fineAt[s.Name+"@"+s.Time.Format("15:04:05")] = s.Value
+	}
+	for k, want := range map[string]float64{
+		"sanset_vm20s_read_latency_ms@10:04:20": 11, "sanset_vm20s_read_latency_ms@10:04:40": 26, "sanset_vm20s_read_latency_ms@10:05:00": 2,
+		"sanset_vm20s_read_iops@10:05:00": 100, "sanset_vm20s_cpu_ready_pct@10:04:40": 2,
+	} {
+		if v, ok := fineAt[k]; !ok || v != want {
+			t.Errorf("%s = %v (present %v), want %v", k, v, ok, want)
+		}
+	}
+	// 3 times x (read latency, read and write IOPS, read and write KB/s, CPU
+	// ready): no write latency (none measured), no CPU used (not asked).
+	if len(fine) != 3*6 {
+		t.Errorf("fine samples: %d, want 18", len(fine))
+	}
+	if _, off := vmSamples(d, ps, vm, "vc01", "vc-a", end.Add(-Step), end, true, false); off != nil {
+		t.Error("fine samples without Fine")
+	}
 	got := map[string]float64{}
 	for _, s := range ss {
 		k := s.Name

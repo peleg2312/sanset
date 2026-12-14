@@ -289,7 +289,7 @@ var routeDocList = []routeDoc{
 	{Pat: "GET /api/vms/{vc}/{name}/budget", Sum: "Where a VM's latency comes from, layer by layer, over time.", Query: "kind range", Resp: (*BudgetHistory)(nil)},
 	{Pat: "GET /api/vms/{vc}/{name}/diagnosis", Sum: "Why a VM is slow: ranked causes with evidence.", Resp: (*Diagnosis)(nil)},
 	{Pat: "GET /api/vms/{vc}/{name}/hops", Sum: "Health of each hop on a VM's path.", Resp: (*HopHealth)(nil)},
-	{Pat: "GET /api/vms/{vc}/{name}/latency", Sum: "A VM's latency and IOPS series.", Query: "range"},
+	{Pat: "GET /api/vms/{vc}/{name}/latency", Sum: "A VM's latency and IOPS series (every 20 s up to 24 h where the 20 s store has them).", Query: "range"},
 	{Pat: "GET /api/vms/{vc}/{name}/live", Sum: "A VM's last 5 minutes (window=1h: last hour) from vCenter at 20 s.", Query: "check, window", Resp: (*VMLive)(nil)},
 	{Pat: "GET /api/vms/{vc}/{name}/pflexlimits", Sum: "PowerFlex I/O limits each of a VM's PowerFlex disks has on its host, with the volume's last-hour peak (near limit at 90%).", Resp: (*PFLimits)(nil)},
 	{Pat: "GET /api/vms/{vc}/{name}/rises", Sum: "What changed around a VM in the last hours (window 1h, 3h, 6h or 12h; default 6h).", Query: "window", Resp: (*VMRises)(nil)},

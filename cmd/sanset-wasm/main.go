@@ -130,6 +130,8 @@ func boot(vms, hosts int, prebuilt bool, progress js.Value) (any, error) {
 		Sources: api.SourceList(cfg),
 		Owners:  demo.OwnerRules,
 		Metrics: &api.VMClient{URL: "http://metrics.demo", Direct: metrics},
+		// The 20 s store: DirectVC's VMs every 20 s (api/fine.go).
+		Fine: []*api.VMClient{{URL: "http://fine.demo", Direct: demo.Fine{M: metrics}}},
 		// On-demand reads (flow LUNs, device latency) go to a fake collector.
 		CollectorURL:    "http://collector.demo",
 		CollectorClient: &http.Client{Transport: local{&demo.OnDemand{M: metrics}}},

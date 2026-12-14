@@ -11,6 +11,9 @@
 {{- $_ := set $rep "victoriametrics" .Values.victoriametrics.replicas }}
 {{- $_ := set $rep "vmauth" .Values.vmauth.replicas }}
 {{- end }}
+{{- if .Values.vmfine.enabled }}
+{{- $_ := set $rep "vmfine" .Values.vmfine.replicas }}
+{{- end }}
 {{- $pdb := dict -}}
 {{- range $c, $r := $rep }}
 {{- $_ := set $pdb $c (sub (int $r) 1 | max 0 | min (ternary 99 1 (eq $c "api"))) }}

@@ -278,6 +278,9 @@ type Server struct {
 	esxCache cache[[]esxInactive] // hosts with paths not active, Aria (esxpaths.go)
 
 	haAlertCache cache[[]haAlert] // ONTAP HA pairs that cannot take over, Harvest Health (hacheck.go)
+	// Fine: the 20 s store's copies (fine.go); empty: the VM chart's 20 s
+	// line covers only the last hour, read from vCenter.
+	Fine []*VMClient
 }
 
 // impactCacheMax bounds the impact cache: a whole-fabric answer lists every
@@ -605,6 +608,13 @@ func (s *Server) latency(w http.ResponseWriter, r *http.Request) {
 		q := fmt.Sprintf(`max(%s{kind="vm",id=%s})`, m, id)
 		loads = append(loads, func() { normSer[i], normErr[i] = s.Metrics.QueryRange(qctx, q, start, end, step) })
 	}
+	// A day or less: the 20 s store's samples, where it has them (fine.go).
+	var fr *fineRead
+	if step == fiveMin && rng <= fineRange {
+		var fl []func()
+		fl, fr = s.fineLoads(ctx, sel, start, end)
+		loads = append(loads, fl...)
+	}
 	parallel(loads...)
 	// VictoriaMetrics keeps answers older than -search.cacheTimestampOffset:
 	// one computed before late or refilled samples arrived stays short
@@ -628,6 +638,13 @@ func (s *Server) latency(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := map[string]any{"Range": rng.String(), "Step": step.String(), "Series": out}
 	resp["Peaks"] = hasPeaks(out) // false: this Aria keeps no peak values (for this VM), the UI says so
+	if fr != nil {
+		if pts, err := fr.points(); err != nil {
+			resp["FineError"] = "20 s store not readable: " + err.Error() // the 5-minute line stays
+		} else if from := mergeFine(out, pts); from > 0 {
+			resp["FineFrom"] = from // the first 20 s point: from here the lines are every 20 s
+		}
+	}
 	if err := errors.Join(normErr[0], normErr[1]); err != nil {
 		resp["NormalError"] = "normal band not readable: " + err.Error() // the chart still draws, without the band
 	}
