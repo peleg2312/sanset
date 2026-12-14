@@ -71,7 +71,7 @@ type IncidentConf struct {
 // seed replays Seed once.
 func (s *Server) seedIncidents(ctx context.Context) {
 	c := s.Incidents
-	if c == nil || c.Seed == nil {
+	if c == nil || c.Seed == nil || s.inGame {
 		return
 	}
 	c.seedOnce.Do(func() {
@@ -158,7 +158,7 @@ func (s *Server) releaseIncidents() {
 // one is recent (GET /api/incidents is polled by every open Home).
 func (s *Server) incidentsSoon() {
 	c := s.Incidents
-	if c == nil || c.looping.Load() || c.running.Load() {
+	if c == nil || s.inGame || c.looping.Load() || c.running.Load() {
 		return
 	}
 	if st := c.Engine.Cached(); st != nil && time.Since(st.Computed) < c.every()-5*time.Second {
@@ -179,6 +179,9 @@ func (s *Server) incidentsSoon() {
 // apply them and write.
 func (s *Server) incidentCycle(ctx context.Context, now time.Time) error {
 	c := s.Incidents
+	if s.inGame {
+		return nil // a game's practice view reads the incidents, never computes or writes them
+	}
 	s.seedIncidents(ctx)
 	if !c.running.CompareAndSwap(false, true) {
 		return nil

@@ -640,3 +640,47 @@ up to 2 s. Fixed:
 - "Host reports per-disk numbers for the device" is one metric read (esxReportsLUN), not the whole ESXi page.
 After: warm, every case under 0.6 s for both picks (median 0.1 s); the first request after a restart about 1 s; picks
 made in the first minute after a restart, while the index fills, up to about 4 s.
+
+## End to end (2026-12-14): every connected object reacts
+
+Gilad: "end to end simulate everything that connected, MDS, VM, UCS and all". A
+6-agent audit played cases and listed what stayed calm. What a simulated game
+now moves, besides the catalogue's own rules (internal/api/gameday_path.go,
+`pathRules`, run in spreadGameRules after parentRules):
+
+- **Host numbers.** A LUN's device latency (DAVG) rule also sets the host's
+  total latency for that LUN (DAVG + 0.3 ms) and adds the LUN row when the
+  host's list lacks it. Past the host, the host's HBA read/write latency rises
+  part of the way (FI/switch cases 0.6 of DAVG, array-wide spreads 0.5, one
+  LUN 0.25; `AtLeast`, never lower than the real number).
+- **Load along the path.** An HBA's extra load (Plus kbps per WWPN) is added on
+  the MDS port it logged in on and that port-channel's members (evenly, with
+  utilisation from the port speed), on the FI uplinks its vHBA is pinned to
+  (counter rules = 15-minute increase), on the zoned array ports of the loaded
+  array (NetApp `fcp_lif_*_data`, PowerMax FE port MB/s) and on the MDS ports
+  those array ports logged in on. A series the catalogue already sets is left alone.
+- **Port-channel rows follow their members.** Error counters summed, TxWait
+  and the like the worst member, load untouched (the channel's own traffic
+  already holds its members').
+- **Dead paths.** `path-dead` and `lif-down` (with host) lower the host's
+  `sanset_esx_paths_active` (by the I-T rows' active paths, or by the dead
+  HBA's share when there is no per-target list) and the dead HBA reads no I/O.
+- **Neighbours.** A `switch` or `fi` case with no Spread slows the VMs behind
+  the same FI at 0.6 (`fi-pc`). Spread copies of a latency are `AtLeast`: a
+  neighbour already slower keeps its own number.
+- **Home and lists.** The practice view keeps the real open problems
+  (incidents read-only: seed, cycle and naming do nothing in a game) and puts
+  the game's VM first in the slow list and the estate's slow VMs, then the
+  VMs it spreads to. Outside detective mode one cause row for the game
+  (`game:<id>`, kind from the cause: fi, fabric, aggr, group, pool, host) heads
+  the causes (gameday_focus.go).
+- **20 s data and live numbers.** The fine store (`sanset_vm20s_*`) is overlaid
+  by the same rules as `sanset_vm_*`, and /live answers go through the overlay.
+- **FI page.** An uplink that lands on the MDS port-channel itself (member not
+  known, F port-channels) no longer repeats the channel's MDS numbers on every
+  uplink: they show once, on the channel row, and that row takes the worse of
+  its own and its members' errors and TxWait.
+- Practice bar is one line ("Practice · case NN", time, Back, Leave).
+
+Not done: per-uplink pairing to MDS members (never guessed); the surviving
+HBA taking over a dead HBA's load; MDS syslog lines for link events.

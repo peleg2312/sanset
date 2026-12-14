@@ -103,6 +103,10 @@ type Rule struct {
 	// object (up to +-Jitter of it, fixed by the series' labels), so the
 	// neighbours a Spread slows do not all read the same 8.5 ms.
 	Jitter float64 `json:"jitter,omitempty"`
+	// AtLeast: a set Value never lowers the series (the number is the larger
+	// of the two): a neighbour a Spread slows that is already slower keeps
+	// its own, worse number.
+	AtLeast bool `json:"at_least,omitempty"`
 }
 
 // LogLine is an ESXi log line a simulated game adds, every Every from the start.

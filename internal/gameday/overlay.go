@@ -79,7 +79,11 @@ func laid(r Rule, base, scale, j float64) float64 {
 	case r.Plus:
 		return base + r.Value*scale
 	}
-	return r.Value * scale * (1 + j)
+	v := r.Value * scale * (1 + j)
+	if r.AtLeast && base > v {
+		return base
+	}
+	return v
 }
 
 // jitterOf is a rule's per-object spread for a series with labels l: a
