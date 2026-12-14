@@ -1169,13 +1169,23 @@ func (s *Server) loadEstate(ctx context.Context, t *topology.Snapshot) (*Estate,
 		a, b := e.Slow[i], e.Slow[j]
 		return *a.Now > *b.Now || *a.Now == *b.Now && a.VC+"/"+a.Name < b.VC+"/"+b.Name
 	})
-	if len(e.Slow) > 200 {
-		e.Slow = e.Slow[:200]
-	}
 	for _, c := range rc.causes {
 		e.Causes = append(e.Causes, *c)
 	}
 	slices.SortFunc(e.Causes, causeOrder)
+	// A simulated game's practice view: its VMs and cause first, before the cut (gameday_focus.go).
+	s.game.focusSlow(e, slow, func(k string) (SlowVM, bool) {
+		for _, v := range dm.VMs {
+			if vmKey(v.VC, v.Name) == k {
+				return SlowVM{VC: v.VC, Name: v.Name, Cluster: v.Cluster, Host: v.Host, Datastore: v.Datastore, Fabrics: v.Fabrics,
+					Measure: Measure{ptr(vNow, k), ptr(vNorm, k)}}, true
+			}
+		}
+		return SlowVM{}, false
+	})
+	if len(e.Slow) > 200 {
+		e.Slow = e.Slow[:200]
+	}
 	return e, nil
 }
 

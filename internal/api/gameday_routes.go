@@ -21,6 +21,8 @@ import (
 
 	"github.com/peleg2312/sanset/internal/gameday"
 	"github.com/peleg2312/sanset/internal/logx"
+	"github.com/peleg2312/sanset/internal/metrics"
+	"github.com/peleg2312/sanset/internal/sources/vcenter"
 	"github.com/peleg2312/sanset/internal/topology"
 )
 
@@ -875,6 +877,19 @@ func (p *practiceSet) entry(s *Server, g GameRun, sc gameday.Scenario) *practice
 		ov := &gameday.Overlay{Rules: s.spreadGameRules(gameday.FillRules(sc.Sim, g.Vars), sc, g.Vars), Start: g.Start.Add(-gameday.SimLead), End: end}
 		mc.After = ov.Apply
 		ps.Metrics = &mc
+		ps.game = newGameFocus(g, sc, ov.Rules)
+		ps.gameOv = ov
+		// The 20 s store (fine.go): its sanset_vm20s_ series are the 20 s
+		// forms of sanset_vm_ ones, so the game's VM rules lay over them too
+		// (the VM chart drew the normal 20 s line next to a slow 5-minute one).
+		ps.Fine = nil
+		for _, f := range s.Fine {
+			fc := *f
+			fc.After = func(q string, ser []metrics.Series, start, end time.Time, step time.Duration) []metrics.Series {
+				return ov.Apply(strings.ReplaceAll(q, vcenter.FinePrefix, "sanset_vm_"), ser, start, end, step)
+			}
+			ps.Fine = append(ps.Fine, &fc)
+		}
 	}
 	if len(sc.Logs) > 0 && g.Mode == "sim" {
 		var lines []gameday.LogLine
@@ -903,7 +918,10 @@ func (p *practiceSet) entry(s *Server, g GameRun, sc gameday.Scenario) *practice
 	// change, and the pages' notes and similar incidents answer as usual
 	// (they answered 503 in a game).
 	ps.Auth, ps.UI, ps.MCP, ps.AI, ps.NewAI, ps.Brain = nil, nil, nil, nil, nil, nil
-	ps.Plans, ps.Incidents, ps.Investigations, ps.Games = nil, nil, nil, nil
+	// Incidents stay, read only (inGame): Home kept its real open problems
+	// (they dropped 13 rows and the incidents tile said the engine was off).
+	ps.Plans, ps.Investigations, ps.Games = nil, nil, nil
+	ps.inGame = true
 	ps.gameBlind = g.Blind
 	ps.gameSim = g.Mode == "sim"
 	ps.Handler()
@@ -1067,14 +1085,22 @@ func (s *Server) spreadGameRules(rules []gameday.Rule, sc gameday.Scenario, vars
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	rules = parentRules(ctx, ref.Snap, rules, vars, s.hbaWWPNs)
+	rules = pathRules(ctx, ref.Snap, rules, sc, gameday.FillInv(sc.Inv, vars))
 	rules = append(lifDownRules(ctx, ref.Snap, rules, gameday.FillInv(sc.Inv, vars)), rules...)
 	spreads := sc.Spread
 	if len(spreads) == 0 {
 		switch sc.Where {
 		case "array", "backend", "array-port":
 			spreads = []gameday.Spread{{Scope: gameday.SpreadDevice}}
+		case "switch", "fi":
+			// a fabric or FI cause slows the other hosts behind the same
+			// FI port-channel too, a little less than the player's VM
+			if vars["fi"] == "" {
+				return memberLabels(ctx, ref.Snap, rules, vars)
+			}
+			spreads = []gameday.Spread{{Scope: gameday.SpreadFIPC, Factor: 0.6}}
 		default:
-			return memberLabels(ctx, ref.Snap, rules, vars) // a host, switch, FI or guest cause stays with the player's VM
+			return memberLabels(ctx, ref.Snap, rules, vars) // a host or guest cause stays with the player's VM
 		}
 	}
 	var copies []gameday.Rule
@@ -1478,6 +1504,7 @@ func spreadCopies(rules []gameday.Rule, sc spreadScope, scope string, f float64,
 			}
 			c := scaledRule(r, f)
 			c.Jitter = spreadJitter
+			c.AtLeast = !r.Plus && r.Factor == 0 && isLatencyMetric(r.Metric) // an already slower neighbour stays slower
 			c.Query = []string{`vm="` + v.Name + `"`}
 			c.Labels = map[string]string{"vm": v.Name, "vc": v.VC}
 			out = append(out, c)

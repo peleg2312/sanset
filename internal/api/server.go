@@ -32,6 +32,7 @@ import (
 	"github.com/peleg2312/sanset/internal/defchange"
 	"github.com/peleg2312/sanset/internal/events"
 	"github.com/peleg2312/sanset/internal/fingerprint"
+	"github.com/peleg2312/sanset/internal/gameday"
 	"github.com/peleg2312/sanset/internal/metrics"
 	"github.com/peleg2312/sanset/internal/sources/ontap"
 	"github.com/peleg2312/sanset/internal/topology"
@@ -89,9 +90,12 @@ type Server struct {
 	Team *TeamStore
 	// Games keeps game day runs (gameday.go); nil: kept in memory on this replica.
 	Games     *GameBook
-	practice  practiceSet // per-run practice views of simulated games (gameday_routes.go)
-	gameBlind bool        // a practice view that hides SANset's verdict (detective game)
-	gameSim   bool        // a simulated game's practice view: SAN Analytics flows are not simulated
+	practice  practiceSet      // per-run practice views of simulated games (gameday_routes.go)
+	gameBlind bool             // a practice view that hides SANset's verdict (detective game)
+	gameSim   bool             // a simulated game's practice view: SAN Analytics flows are not simulated
+	inGame    bool             // any practice view: nothing it serves writes or starts background work
+	game      *gameFocus       // a simulated game's VMs and cause, put first on the estate pages (gameday_focus.go)
+	gameOv    *gameday.Overlay // a simulated game's numbers, for reads that do not go through Metrics (vmlive.go)
 	// Settings is the Settings screen (view and change SANset's own config); nil: off.
 	Settings *SettingsConf
 	// Incidents groups problems into incidents (api.incidents); nil: off.

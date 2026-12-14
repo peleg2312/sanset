@@ -971,6 +971,13 @@ main h1, main h2, main h3, main small, main p, main .note, main .empty { overflo
 .gd-bar .btn { color: var(--ink); }
 .gd-bar-time { padding: 2px 8px; border-radius: 6px; background: #ffffff26; font-variant-numeric: tabular-nums; font-size: 13px; }
 .gd-bar-refused { font-weight: 600; }
+/* one calm line (Game day polish): the note folds first, the buttons stay */
+.gd-bar { flex-wrap: nowrap; gap: 10px; padding: 5px 10px 5px 14px; min-height: 36px; font-size: 13px; }
+.gd-bar > b { white-space: nowrap; }
+.gd-bar-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .8; }
+.gd-bar-time { white-space: nowrap; }
+.gd-bar-acts { display: flex; gap: 6px; margin-left: auto; flex: none; }
+@media (max-width: 760px) { .gd-bar { flex-wrap: wrap; } }
 .gd-labnote { margin: 0 0 10px; padding: 6px 10px; border-radius: 8px; background: #fbf0dc; color: var(--ink); font-size: 13px; }
 
 /* Why is it slow: where the time goes (diagnose_where.go). The part the verdict names is red, the rest muted by place. */

@@ -357,6 +357,9 @@ func (s *Server) slowList(w http.ResponseWriter, r *http.Request) {
 	// candidate is read and the list is cut after the filters.
 	off, lim := slowPage(r)
 	cand := slowKeys
+	if !filtered {
+		cand = s.game.first(cand) // a practice view: the game's VMs head the list
+	}
 	var causeOf map[string]string
 	if filtered {
 		if f.cause != "" {
@@ -408,6 +411,9 @@ func (s *Server) slowList(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Slice(out.Slow, func(i, j int) bool {
 		a, b := out.Slow[i], out.Slow[j]
+		if ra, rb := s.game.rank(vmKey(a.VC, a.Name)), s.game.rank(vmKey(b.VC, b.Name)); !filtered && ra != rb {
+			return ra < rb
+		}
 		return *a.Now > *b.Now || *a.Now == *b.Now && a.VC+"/"+a.Name < b.VC+"/"+b.Name
 	})
 	out.Listed = min(lim, max(0, len(slowKeys)-off))

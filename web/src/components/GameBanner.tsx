@@ -37,12 +37,12 @@ export function GameBanner() {
     <>
       {p && (
         <div className="gd-bar" role="status">
-          <b>Game day practice{no ? <>: case {no}</> : p.title && p.title !== "Case" ? <>: {p.title}</> : ""}.</b>{" "}
+          <b>Practice{no ? <> · case {no}</> : p.title && p.title !== "Case" ? <> · {p.title}</> : ""}</b>
           {refused ? <span className="gd-bar-refused">{refused}. This tab shows the normal SANset, not the game.</span>
-            : <>This tab shows a simulated problem on {p.vm}. Only you see it; nothing is changed.</>}
+            : <span className="gd-bar-note" title={`This tab shows a simulated problem on ${p.vm}. Only you see it; nothing is changed.`}>simulated, only you see it</span>}
           {secs !== null && !refused && <span className="gd-bar-time" title="Time since the game started, and the case's par">{clock(secs)} elapsed{p.par ? ` · ${parLeft(secs, p.par)}` : ""}</span>}
-          <Link className="btn xs" to={`/gameday?run=${enc(p.id)}`}>Back to the game</Link>
-          <button type="button" className="btn xs" onClick={() => { setPractice(null); void qc.resetQueries(); }}>Leave the practice view</button>
+          <span className="gd-bar-acts"><Link className="btn xs" to={`/gameday?run=${enc(p.id)}`}>Back to the game</Link>
+          <button type="button" className="btn xs" onClick={() => { setPractice(null); void qc.resetQueries(); }}>Leave</button></span>
         </div>
       )}
       {lab.length > 0 && (

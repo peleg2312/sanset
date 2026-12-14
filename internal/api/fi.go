@@ -257,17 +257,28 @@ func (s *Server) fiNumbers(ctx context.Context, out *FIDetailPage) {
 					}
 				}
 			}
-			if n.MDSCRC == nil {
-				n.MDSCRC = crc
+			// the channel's own row may read lower than its members (a
+			// switch that sums only some counters per channel): the worse wins
+			more := func(own, mem *float64) *float64 {
+				if own == nil || mem != nil && *mem > *own {
+					return mem
+				}
+				return own
 			}
-			if n.MDSCredit == nil {
-				n.MDSCredit = cl
-			}
-			if n.MDSTxWait == nil {
-				n.MDSTxWait = tw
-			}
+			n.MDSCRC, n.MDSCredit, n.MDSTxWait = more(n.MDSCRC, crc), more(n.MDSCredit, cl), more(n.MDSTxWait, tw)
 		}
 		out.Numbers["pc-"+pc.ID] = n
+	}
+	// An uplink that lands on the MDS port-channel itself (its member is
+	// not known: F port-channels) shows the channel's MDS numbers once, on
+	// the channel's row, not the same line again on every uplink.
+	for _, u := range p.Uplinks {
+		if u.Switch == "" || !strings.HasPrefix(strings.ToLower(u.SwitchPort), "port-channel") {
+			continue
+		}
+		n := out.Numbers[u.Port]
+		n.MDSUtil, n.MDSCRC, n.MDSTxWait, n.MDSCredit = nil, nil, nil, nil
+		out.Numbers[u.Port] = n
 	}
 	sort.Slice(faults, func(i, j int) bool { return faults[i].Port+faults[i].Code < faults[j].Port+faults[j].Code })
 	out.Faults = append(out.Faults, faults...)
