@@ -103,7 +103,9 @@ func TestCycleAgainstFake(t *testing.T) {
 		}
 	}
 	hba := byName(r.Samples, "sanset_esx_hba_read_latency_ms")
-	if len(hba) != 2*hosts {
+	// One sample per FC HBA per complete 5-minute bucket: a run that
+	// crosses a 5-minute boundary (slow under -race) gets two buckets.
+	if len(hba) == 0 || len(hba)%(2*hosts) != 0 {
 		t.Errorf("%d HBA samples for %d hosts (2 FC HBAs each; vmhba0 is no FC HBA)", len(hba), hosts)
 	}
 	if len(byName(r.Samples, "sanset_esx_lun_device_latency_ms")) == 0 {
